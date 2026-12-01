@@ -49,6 +49,8 @@ export interface ReconnectOptions {
   factor?: number;
   /** Max buffered frames while the link is down (drop oldest past this). Default 1024. */
   maxOutboxFrames?: number;
+  /** Leave policy close 1008 paused until the user retries. Default false. */
+  stopOnPolicyViolation?: boolean;
 }
 
 const OPEN = 1; // WebSocket.OPEN
@@ -59,6 +61,7 @@ const DEFAULTS: Required<ReconnectOptions> = {
   maxDelayMs: 15_000,
   factor: 2,
   maxOutboxFrames: 1024,
+  stopOnPolicyViolation: false,
 };
 
 const defaultScheduler: SchedulerLike = {
@@ -79,6 +82,7 @@ export class WebSocketTransport implements Transport {
   private socket: WebSocketLike | undefined;
   private readonly handlers = new Set<(data: Uint8Array) => void>();
   private readonly statusHandlers = new Set<(status: TransportStatus) => void>();
+  private readonly policyHandlers = new Set<() => void>();
   private readonly outbox: Uint8Array[] = [];
   private bound:
     | {
@@ -90,6 +94,7 @@ export class WebSocketTransport implements Transport {
     | undefined;
   /** True between `connect()` and `disconnect()` — i.e. we WANT a live link. */
   private wantConnected = false;
+  private policyDenied = false;
   /** Pending reconnect timer handle, if any. */
   private reconnectTimer: unknown;
   /** Consecutive failed-link count, for exponential backoff. */
@@ -107,6 +112,7 @@ export class WebSocketTransport implements Transport {
   private readonly scheduler: SchedulerLike;
 
   send(data: Uint8Array): void {
+    if (this.policyDenied) return;
     const socket = this.socket;
     if (socket !== undefined && socket.readyState === OPEN) socket.send(data);
     else {
@@ -127,6 +133,11 @@ export class WebSocketTransport implements Transport {
     return () => this.statusHandlers.delete(handler);
   }
 
+  onPolicyDenied(handler: () => void): () => void {
+    this.policyHandlers.add(handler);
+    return () => this.policyHandlers.delete(handler);
+  }
+
   private emitStatus(status: TransportStatus): void {
     for (const h of [...this.statusHandlers]) h(status);
   }
@@ -134,6 +145,7 @@ export class WebSocketTransport implements Transport {
   connect(): void {
     if (this.socket !== undefined) return;
     this.wantConnected = true;
+    this.policyDenied = false;
     this.attempt = 0;
     this.openSocket();
   }
@@ -153,12 +165,20 @@ export class WebSocketTransport implements Transport {
       const data = asBytes((event as { data?: unknown }).data);
       if (data !== undefined) for (const h of [...this.handlers]) h(data);
     };
-    const onDrop = (): void => this.handleDrop(socket);
+    const close = (event: unknown): void => {
+      const code = (event as { code?: number } | undefined)?.code;
+      this.handleDrop(socket, this.opts.stopOnPolicyViolation && code === 1008);
+    };
+    const error = (): void => {
+      // The WebSocket API follows an error with a close event. Leave the close
+      // listener installed when policy handling needs to inspect its code.
+      if (!this.opts.stopOnPolicyViolation) this.handleDrop(socket);
+    };
     socket.addEventListener("open", open);
     socket.addEventListener("message", message);
-    socket.addEventListener("close", onDrop);
-    socket.addEventListener("error", onDrop);
-    this.bound = { open, message, close: onDrop, error: onDrop };
+    socket.addEventListener("close", close);
+    socket.addEventListener("error", error);
+    this.bound = { open, message, close, error };
     this.socket = socket;
   }
 
@@ -167,12 +187,17 @@ export class WebSocketTransport implements Transport {
    * schedule a backoff reconnect — unless we intentionally disconnected or
    * reconnection is disabled. Idempotent: a close after an error is ignored.
    */
-  private handleDrop(socket: WebSocketLike): void {
+  private handleDrop(socket: WebSocketLike, policyDenied = false): void {
     if (this.socket !== socket) return; // already handled / superseded
     this.unbind(socket);
     this.socket = undefined;
+    this.policyDenied = policyDenied;
+    if (policyDenied) {
+      this.outbox.length = 0;
+      for (const handler of [...this.policyHandlers]) handler();
+    }
     this.emitStatus("closed");
-    if (!this.wantConnected || !this.opts.enabled) return;
+    if (!this.wantConnected || !this.opts.enabled || policyDenied) return;
     const delay = Math.min(
       this.opts.maxDelayMs,
       this.opts.baseDelayMs * this.opts.factor ** this.attempt,
@@ -207,12 +232,14 @@ export class WebSocketTransport implements Transport {
       this.scheduler.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
+    this.policyDenied = false;
     this.attempt = 0;
     this.openSocket();
   }
 
   disconnect(): void {
     this.wantConnected = false;
+    this.policyDenied = false;
     if (this.reconnectTimer !== undefined) {
       this.scheduler.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;

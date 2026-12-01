@@ -10,10 +10,11 @@
  */
 import { describe, it, expect } from "vitest";
 import type { CapabilityRoomRecord, CapabilityRoomStore } from "@galley/shared";
-import { isCapabilityRoomId } from "@galley/shared";
+import { isRegisteredRoomId } from "@galley/shared";
 import {
   registerCapabilityRoom,
   revokeCapabilityRoom,
+  listHumanShares,
   listConnectedProjects,
   listProjectReplicas,
   setConnectorReviewMode,
@@ -33,13 +34,13 @@ const SESSION_EXP = NOW + 8 * 60 * 60 * 1000;
 const ROOM = "share-0123456789abcdef0123456789abcdef";
 
 class MemStore implements CapabilityRoomStore {
-  readonly map = new Map<string, CapabilityRoomRecord>();
+  constructor(readonly map = new Map<string, CapabilityRoomRecord>()) {}
   async get(roomId: string): Promise<CapabilityRoomRecord | null> {
-    if (!isCapabilityRoomId(roomId)) return null;
+    if (!isRegisteredRoomId(roomId)) return null;
     return this.map.get(roomId) ?? null;
   }
   async put(record: CapabilityRoomRecord): Promise<void> {
-    if (!isCapabilityRoomId(record.roomId)) throw new Error("invalid roomId");
+    if (!isRegisteredRoomId(record.roomId)) throw new Error("invalid roomId");
     this.map.set(record.roomId, record);
   }
   async list(): Promise<CapabilityRoomRecord[]> {
@@ -59,6 +60,7 @@ const register = (
     nowMs: number;
     allowConnector: boolean;
     allowCopy: boolean;
+    allowHumanShare: boolean;
   }> = {},
 ) =>
   registerCapabilityRoom(store, {
@@ -70,6 +72,7 @@ const register = (
       ? { allowConnector: over.allowConnector }
       : {}),
     ...(over.allowCopy !== undefined ? { allowCopy: over.allowCopy } : {}),
+    ...(over.allowHumanShare === true ? { allowHumanShare: true } : {}),
   });
 
 describe("registerCapabilityRoom — validation", () => {
@@ -127,6 +130,65 @@ describe("registerCapabilityRoom — validation", () => {
 });
 
 describe("registerCapabilityRoom — idempotency, conflicts, resurrection", () => {
+  it("concurrent starts for one owner and project return one pair of invitations", async () => {
+    const store = new MemStore();
+    const humanShare = { kind: "share", projectId: "project-a", humanShare: true };
+    const results = await Promise.all([
+      register(store, { ...humanShare, roomId: ROOM }, { allowHumanShare: true }),
+      register(store, { ...humanShare, roomId: "share-other00000000000000000000000" }, { allowHumanShare: true }),
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    const [share] = await listHumanShares(store, "alice", "project-a", NOW);
+    expect(share).toEqual({ roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/) });
+    expect(results[0]?.body).toEqual({ ok: true, ...share });
+    expect(store.map.size).toBe(2);
+    expect(await listHumanShares(store, "bob", "project-a", NOW)).toEqual([]);
+  });
+
+  it("promotes an existing own share and retires its independent viewer invitation", async () => {
+    const store = new MemStore();
+    await register(store, { roomId: ROOM, kind: "share", projectId: "project-a" });
+    const promotion = await register(store, {
+      roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true,
+    }, { allowHumanShare: true });
+    expect(promotion.body).toMatchObject({
+      ok: true, roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/),
+    });
+    const viewer = promotion.status === 200 ? promotion.body.viewerRoomId! : "";
+    expect(store.map.get(viewer)).toMatchObject({ kind: "share-viewer", viewerForRoomId: ROOM });
+    await revokeCapabilityRoom(store, { userId: "alice", roomId: ROOM, nowMs: NOW + 1 });
+    expect(store.map.has(viewer)).toBe(false);
+    expect(await listHumanShares(store, "alice", "project-a", NOW + 1)).toEqual([]);
+  });
+
+  it("promotion never overwrites a revocation from another web process", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const writingAlias = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    class PausedPromotion extends MemStore {
+      override async put(record: CapabilityRoomRecord): Promise<void> {
+        if (record.kind === "share-viewer") {
+          entered();
+          await gate;
+        }
+        await super.put(record);
+      }
+    }
+    const first = new PausedPromotion();
+    const second = new MemStore(first.map);
+    await register(first, { roomId: ROOM, kind: "share" });
+    const promotion = register(first, {
+      roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true,
+    }, { allowHumanShare: true });
+    await writingAlias;
+    await revokeCapabilityRoom(second, { userId: "alice", roomId: ROOM, nowMs: NOW + 1 });
+    release();
+    expect(await promotion).toEqual({ status: 403, body: { ok: false, code: "forbidden" } });
+    expect(await listHumanShares(first, "alice", "project-a", NOW + 1)).toEqual([]);
+    expect(first.map.get(ROOM)?.revokedAtMs).toBe(NOW + 1);
+  });
+
   it("re-POST of the same active registration (same user+kind) is idempotent", async () => {
     const store = new MemStore();
     await register(store, { roomId: ROOM, kind: "share" });

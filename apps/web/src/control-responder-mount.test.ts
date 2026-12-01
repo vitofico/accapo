@@ -1106,10 +1106,10 @@ describe("control-responder-mount — H2: a bad response never wedges the pass",
       { op: "list_projects", params: {} },
       REQUESTER,
     );
-    await flush();
-    const badResp = getControlResponse(state.kernelHost, bad);
     // The pass did NOT silently drop it: it got a small fail response.
-    expect(badResp?.ok).toBe(false);
+    await expect
+      .poll(() => getControlResponse(state.kernelHost, bad)?.ok)
+      .toBe(false);
 
     // The loop is not wedged: a following well-formed request still answers.
     const ok = publishControlRequest(
@@ -1119,8 +1119,9 @@ describe("control-responder-mount — H2: a bad response never wedges the pass",
     );
     // list_versions seam in baseDeps was overridden away above (listProjects only),
     // so it falls back to the baseDeps default for list_versions.
-    await flush();
-    expect(getControlResponse(state.kernelHost, ok)).toBeDefined();
+    await expect
+      .poll(() => getControlResponse(state.kernelHost, ok))
+      .toBeDefined();
   });
 });
 

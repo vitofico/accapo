@@ -265,7 +265,9 @@ export function createProjectSession(
   // so a pre-role join's presence is byte-for-byte unchanged.
   const connection = new CollabConnection(
     project,
-    new WebSocketTransport(() => makeSocket(url)),
+    new WebSocketTransport(() => makeSocket(url), {
+      reconnect: { stopOnPolicyViolation: config.stopOnPolicyViolation === true },
+    }),
     {
       author,
       user: userField(author),

@@ -16,6 +16,7 @@ import {
   DURABLE_DELIVERY_MAX_CLIENTS,
   encodeDurableDelivery,
   readDurableDeliveryBody,
+  type DurableDeliveryFrame,
   CollabProject,
   materializeProject,
 } from "@galley/collab";
@@ -24,7 +25,7 @@ import {
   HostedBlobHandler,
   HOSTED_BLOB_SUBPROTOCOL,
 } from "./hosted-blob-handler.js";
-import type { HostedStorage } from "@galley/shared";
+import { isShareViewerRoomId, type HostedStorage } from "@galley/shared";
 import { createBlobRelay, BLOB_SUBPROTOCOL } from "./blob-handler.js";
 import type { CrdtStore } from "@galley/shared";
 import * as Y from "yjs";
@@ -56,6 +57,26 @@ export const messageStorageFull = 4;
 const syncStep1 = 0; // SyncStep1 — read/handshake, never gated
 const syncStep2 = 1; // SyncStep2 — carries an update payload (growth)
 const syncUpdate = 2; // Update — carries an update payload (growth)
+
+function readDurabilityVector(bytes: Uint8Array): Map<number, number> | undefined {
+  const dec = decoding.createDecoder(bytes);
+  const count = decoding.readVarUint(dec);
+  if (count > DURABLE_DELIVERY_MAX_CLIENTS) return;
+  const clocks = new Map<number, number>();
+  for (let i = 0; i < count; i++) {
+    const client = decoding.readVarUint(dec);
+    const clock = decoding.readVarUint(dec);
+    if (
+      !Number.isSafeInteger(client) ||
+      !Number.isSafeInteger(clock) ||
+      clocks.has(client)
+    )
+      throw new Error("Invalid durability vector");
+    clocks.set(client, clock);
+  }
+  if (decoding.hasContent(dec)) throw new Error("Trailing durability vector");
+  return clocks;
+}
 
 /**
  * Why a growth-write was refused, sent in the {@link messageStorageFull} frame.
@@ -284,6 +305,7 @@ interface Room {
   capsRequest?: object;
   persistenceFailed: boolean;
   durabilityToken: object;
+  durabilityFlushed: boolean;
   /** A `store.compact` is chained + running (the in-flight flag: no double-fire). */
   compacting: boolean;
   /**
@@ -375,6 +397,13 @@ type CapsCache =
   | { kind: "ok"; maxContentBytes: number | undefined; expiresAt: number }
   | { kind: "failed"; until: number };
 
+interface CapabilityAccess {
+  /** Canonical relay room. For a viewer it is deliberately different from the URL. */
+  room: string;
+  writable: boolean;
+  revalidate?: boolean;
+}
+
 export interface SyncServerOptions {
   /** Optional fsync-backed, token-bound acknowledgement after live delivery. Default off. */
   durableDelivery?: boolean;
@@ -425,19 +454,18 @@ export interface SyncServerOptions {
    *   (a) parse the room (no join yet);
    *   (b) Origin policy (above, including the absent-Origin capability carve-out);
    *   (c) authorize: a room in the reserved capability namespace
-   *       (`isCapabilityRoom`) is admitted iff `authorize` resolves true (active
+   *       (`isCapabilityRoom`) is admitted iff `authorize` grants access (active
    *       in the shared registry — NO cookie consulted); any OTHER room takes the
    *       existing `authorizeUpgrade` cookie→session→membership path UNCHANGED;
    *   (d) only then the room cap + join.
-   * Authorization happens at the UPGRADE only — never per message — so a
-   * revocation denies future joins/reconnects while live connections persist
-   * until they disconnect. `authorize` failures/throws fail closed (1008).
+   * A grant can alias an invite URL to its canonical room and restrict writes.
+   * `revalidate` grants are checked periodically so revocation closes live sockets.
    */
   capabilityRooms?: {
     /** Pure namespace predicate — picks the path; MUST NOT touch storage. */
     isCapabilityRoom: (room: string) => boolean;
     /** The registry decision for a capability-namespace room. */
-    authorize: (room: string) => boolean | Promise<boolean>;
+    authorize: (room: string) => boolean | CapabilityAccess | Promise<boolean | CapabilityAccess>;
   };
 
   /**
@@ -633,6 +661,15 @@ export function startSyncServer(
     dropped.add(ws);
     ws.terminate();
   };
+  const closeAccess = (ws: WebSocket, code: 1008 | 1013, reason: string): void => {
+    if (ws.readyState !== 1 /* OPEN */) return;
+    dropped.add(ws);
+    ws.close(code, reason);
+    // Do not retain a passive peer which never completes the close handshake.
+    const timer = setTimeout(() => ws.terminate(), 1000);
+    timer.unref();
+    ws.once("close", () => clearTimeout(timer));
+  };
   // A plain HTTP server carries the WebSocket upgrade AND a health endpoint, so
   // orchestrators (k8s) and test harnesses (Playwright's webServer) can poll
   // readiness over HTTP. WebSocket clients connect to ws://host:port/<room>.
@@ -662,12 +699,15 @@ export function startSyncServer(
       void (async () => {
         const roomName = history[1]!;
         const cap = options.capabilityRooms;
-        const allowed =
+        const access =
           !retired.has(roomName) &&
           (!origin || Boolean(allowedOrigin)) &&
           (cap?.isCapabilityRoom(roomName)
             ? await cap.authorize(roomName)
             : await options.authorizeUpgrade?.({ room: roomName, req }));
+        // History is scoped to the canonical room's writable capability.
+        const allowed = access === true ||
+          (typeof access === "object" && access.writable && access.room === roomName);
         if (
           !allowed ||
           (req.method !== "GET" && req.method !== "POST") ||
@@ -1202,6 +1242,7 @@ export function startSyncServer(
       capsInFlight: false,
       persistenceFailed: false,
       durabilityToken: {},
+      durabilityFlushed: false,
       compacting: false,
       notifiedFull: new Map<
         WebSocket,
@@ -1379,7 +1420,7 @@ export function startSyncServer(
       ws.resume();
     };
     ws.binaryType = "arraybuffer";
-    const roomName = (req.url ?? "/").slice(1).split("?")[0] || "default";
+    const requestedRoom = (req.url ?? "/").slice(1).split("?")[0] || "default";
 
     // Attach an error handler IMMEDIATELY (#22.2 S6). The `ws` receiver emits
     // 'error' on protocol-level faults a hostile peer can trigger — an over-cap
@@ -1395,7 +1436,12 @@ export function startSyncServer(
     // NAMESPACE test only — the registry is consulted later, in step (c).
     const cap = options.capabilityRooms;
     const isCapabilityRoom =
-      cap !== undefined && cap.isCapabilityRoom(roomName);
+      cap !== undefined && cap.isCapabilityRoom(requestedRoom);
+    const viewerInvite = isShareViewerRoomId(requestedRoom);
+    if (viewerInvite && !isCapabilityRoom) {
+      closePending(1008, "unauthorized");
+      return;
+    }
 
     // Origin allowlist (default OFF; #22.2 S2 — CSWSH defense). Checked BEFORE the
     // auth gate and any room join: a cross-site page (wrong/absent Origin) is closed
@@ -1424,7 +1470,17 @@ export function startSyncServer(
     // Authorization gate (default OFF). Resolve the decision BEFORE touching the
     // room or sending any doc data; a denied connection is closed (1008) and never
     // joins. Errors fail closed.
-    const proceed = (): void => {
+    const directAccess: CapabilityAccess = { room: requestedRoom, writable: true };
+    const authorize = async (): Promise<CapabilityAccess | null> => {
+      const result = isCapabilityRoom
+        ? await cap!.authorize(requestedRoom)
+        : await options.authorizeUpgrade?.({ room: requestedRoom, req }) ?? true;
+      if (viewerInvite &&
+        (typeof result !== "object" || result.writable || result.room === requestedRoom))
+        return null;
+      return result === true ? directAccess : result || null;
+    };
+    const proceed = ({ room: roomName, writable, revalidate }: CapabilityAccess): void => {
       if (retired.has(roomName)) {
         closePending(1008, "room retired");
         return;
@@ -1432,45 +1488,53 @@ export function startSyncServer(
       // The client may have disconnected while an async gate was pending — don't
       // resurrect a room/connection for a dead socket (resource leak).
       if (ws.readyState !== 1 /* OPEN */) return;
-      if (options.revalidateConnections) {
+      const stillAuthorized = async (): Promise<boolean> => {
+        const access = await authorize();
+        return access?.room === roomName && access.writable === writable;
+      };
+      if (options.revalidateConnections || revalidate) {
         let checking = false;
+        let checkDeadline: ReturnType<typeof setTimeout> | undefined;
+        const unavailable = (): void => {
+          if (revalidate) closeAccess(ws, 1013, "authorization unavailable");
+          else drop(ws);
+        };
         const timer = setInterval(() => {
-          if (checking) return;
+          if (checking || ws.readyState !== 1 /* OPEN */) return;
           checking = true;
-          void Promise.resolve()
-            .then(() =>
-              isCapabilityRoom
-                ? cap!.authorize(roomName)
-                : (options.authorizeUpgrade?.({ room: roomName, req }) ?? true),
-            )
+          checkDeadline = setTimeout(unavailable, 1000);
+          checkDeadline.unref();
+          void stillAuthorized()
             .then(
               (allowed) => {
-                if (!allowed) drop(ws);
+                if (allowed) return;
+                if (revalidate) closeAccess(ws, 1008, "unauthorized");
+                else drop(ws);
               },
-              () => drop(ws),
+              unavailable,
             )
             .finally(() => {
+              clearTimeout(checkDeadline);
               checking = false;
             });
         }, 1000);
         timer.unref();
-        ws.once("close", () => clearInterval(timer));
+        ws.once("close", () => {
+          clearInterval(timer);
+          clearTimeout(checkDeadline);
+        });
       }
       // The blob channel (galley-blob-v1 subprotocol) takes the SAME room + the
       // SAME auth gate as the sync socket, but routes to the near-stateless blob
       // relay — it never allocates a Y.Doc/Awareness Room. Authorization has
       // already passed at this point (this is inside the authorized path).
       if (ws.protocol === HOSTED_BLOB_SUBPROTOCOL && hostedBlobs) {
-        hostedBlobs.handleConnection(ws, roomName, async () =>
-          isCapabilityRoom
-            ? cap!.authorize(roomName)
-            : (options.authorizeUpgrade?.({ room: roomName, req }) ?? true),
-        );
+        hostedBlobs.handleConnection(ws, roomName, stillAuthorized, writable);
         ws.resume();
         return;
       }
       if (ws.protocol === BLOB_SUBPROTOCOL) {
-        blobRelay.handleConnection(ws, roomName);
+        blobRelay.handleConnection(ws, roomName, writable);
         ws.resume();
         return;
       }
@@ -1486,7 +1550,7 @@ export function startSyncServer(
         // Stateless room (no store, or an unsafe-key room): join immediately —
         // byte-for-byte the previous behavior.
         room.conns.set(ws, new Set());
-        onAuthorized(ws, roomName, room);
+        onAuthorized(ws, roomName, room, writable);
         return;
       }
       // Load barrier (B1.3): park this joiner until the persisted state has
@@ -1521,7 +1585,7 @@ export function startSyncServer(
           return;
         }
         room.conns.set(ws, new Set());
-        onAuthorized(ws, roomName, room);
+        onAuthorized(ws, roomName, room, writable);
       });
     };
     // (c) Capability-namespace rooms (#1 slice 2): admitted iff ACTIVE in the
@@ -1531,45 +1595,26 @@ export function startSyncServer(
     // room is denied even if the connection carries a valid session cookie
     // (fail closed — old pre-auth links die until re-shared). Errors (sync or
     // async) fail closed, mirroring the cookie gate below.
-    if (isCapabilityRoom) {
-      void (async () => {
-        let allowed = false;
-        try {
-          allowed = await cap!.authorize(roomName);
-        } catch {
-          allowed = false;
-        }
-        if (allowed) proceed();
-        else closePending(1008, "unauthorized");
-      })();
-      return;
-    }
-
-    const gate = options.authorizeUpgrade;
-    if (gate === undefined) {
-      proceed();
+    if (!isCapabilityRoom && options.authorizeUpgrade === undefined) {
+      proceed(directAccess);
     } else {
-      // Async IIFE so a SYNCHRONOUS throw in the gate is caught too (it would
-      // otherwise escape before any .catch attaches). Any failure → fail closed.
-      void (async () => {
-        let allowed = false;
-        try {
-          allowed = await gate({ room: roomName, req });
-        } catch {
-          allowed = false;
-        }
-        if (allowed) proceed();
-        else closePending(1008, "unauthorized");
-      })();
+      void authorize().then(
+        (access) => access ? proceed(access) : closePending(1008, "unauthorized"),
+        () => isCapabilityRoom
+          ? closePending(1013, "authorization unavailable")
+          : closePending(1008, "unauthorized"),
+      );
     }
   });
 
-  function onAuthorized(ws: WebSocket, roomName: string, room: Room): void {
-    // Initial sync: server -> client step1, plus any current awareness.
-    const hello = encoding.createEncoder();
-    encoding.writeVarUint(hello, messageSync);
-    syncProtocol.writeSyncStep1(hello, room.doc);
-    sendRaw(ws, encoding.toUint8Array(hello));
+  function onAuthorized(ws: WebSocket, roomName: string, room: Room, writable: boolean): void {
+    // Editors send missing changes back. Viewers initiate their own read handshake.
+    if (writable) {
+      const hello = encoding.createEncoder();
+      encoding.writeVarUint(hello, messageSync);
+      syncProtocol.writeSyncStep1(hello, room.doc);
+      sendRaw(ws, encoding.toUint8Array(hello));
+    }
     if (room.awareness.getStates().size > 0) {
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, messageAwareness);
@@ -1589,7 +1634,8 @@ export function startSyncServer(
     let windowStart = Date.now();
     let windowCount = 0;
     const pendingDurable = new Set<string>();
-    const durableProbe = (token: string, expected: Uint8Array): void => {
+    const durableProbe = (frame: Extract<DurableDeliveryFrame, { kind: "request" | "snapshot" }>): void => {
+      const { token } = frame;
       const unavailable = () =>
         sendRaw(ws, encodeDurableDelivery({ kind: "unavailable", token }));
       const store = room.store;
@@ -1604,34 +1650,19 @@ export function startSyncServer(
         unavailable();
         return;
       }
-      // Parse the bounded vector before taking a pending slot. The requested
-      // clocks bind the acknowledgement to this client's actual document state.
-      const dec = decoding.createDecoder(expected);
-      const count = decoding.readVarUint(dec);
-      if (count > DURABLE_DELIVERY_MAX_CLIENTS) {
+      // The original vector-only request remains supported for agent publishers.
+      // Browser backups require the deletion ranges as well as the clocks.
+      const snapshot = frame.kind === "snapshot" ? Y.decodeSnapshot(frame.snapshot) : undefined;
+      const clocks = frame.kind === "request" ? readDurabilityVector(frame.stateVector) : snapshot?.sv;
+      if (
+        !clocks ||
+        clocks.size > DURABLE_DELIVERY_MAX_CLIENTS ||
+        (snapshot && snapshot.ds.clients.size > DURABLE_DELIVERY_MAX_CLIENTS)
+      ) {
         unavailable();
         return;
       }
-      const clocks = new Map<number, number>();
-      for (let i = 0; i < count; i++) {
-        if (!decoding.hasContent(dec))
-          throw new Error("Truncated durability vector");
-        const client = decoding.readVarUint(dec);
-        if (!decoding.hasContent(dec))
-          throw new Error("Truncated durability clock");
-        const clock = decoding.readVarUint(dec);
-        if (
-          !Number.isSafeInteger(client) ||
-          !Number.isSafeInteger(clock) ||
-          clocks.has(client)
-        )
-          throw new Error("Invalid durability vector");
-        clocks.set(client, clock);
-      }
-      if (decoding.hasContent(dec))
-        throw new Error("Trailing durability vector");
-      const generation = room.durabilityToken,
-        priorWrites = room.whenWritten;
+      const generation = room.durabilityToken;
       pendingDurable.add(token);
       durableProbes++;
       let responded = false;
@@ -1649,7 +1680,6 @@ export function startSyncServer(
       const timer = setTimeout(() => finish(false), 10000);
       timer.unref();
       void (async () => {
-        await priorWrites;
         const current = rooms.get(roomName);
         if (
           !current ||
@@ -1661,7 +1691,18 @@ export function startSyncServer(
         const actual = Y.decodeStateVector(Y.encodeStateVector(current.doc));
         for (const [client, clock] of clocks)
           if ((actual.get(client) ?? 0) < clock) return false;
-        await store.flush!(roomName);
+        if (snapshot?.ds.clients.size) {
+          const deleted = Y.snapshot(current.doc).ds;
+          const union = Y.mergeDeleteSets([deleted, snapshot.ds]);
+          if (!Y.equalDeleteSets(deleted, union)) return false;
+        }
+        // Drain the exact write queue represented by the state just inspected.
+        // Another peer may have supplied part of the requested snapshot.
+        await current.whenWritten;
+        if (current.persistenceFailed || rooms.get(roomName) !== current)
+          return false;
+        await store.flush!(roomName, current.durabilityFlushed);
+        current.durabilityFlushed = true;
         const latest = rooms.get(roomName);
         return (
           latest?.durabilityToken === generation &&
@@ -1713,6 +1754,15 @@ export function startSyncServer(
           if (dropped.has(ws)) return;
           const type = decoding.readVarUint(decoder);
           if (type === messageSync) {
+            if (!writable) {
+              const subtype = decoding.peekVarUint(decoder);
+              if (subtype !== syncStep1) {
+                if (subtype !== syncStep2 && subtype !== syncUpdate) return;
+                decoding.readVarUint(decoder);
+                decoding.readVarUint8Array(decoder);
+                continue;
+              }
+            }
             // Storage-cap admission peek (B2) — ONLY on a persisted room with a
             // quota, so the default path never clones/peeks. On refuse the sub-body
             // is consumed and any storage-full frame emitted; `continue` skips the
@@ -1728,9 +1778,9 @@ export function startSyncServer(
               sendRaw(ws, encoding.toUint8Array(encoder));
           } else if (type === DURABLE_DELIVERY_MESSAGE) {
             const frame = readDurableDeliveryBody(decoder);
-            if (frame.kind !== "request")
+            if (frame.kind !== "request" && frame.kind !== "snapshot")
               throw new Error("Invalid client durability frame");
-            durableProbe(frame.token, frame.stateVector);
+            if (writable) durableProbe(frame);
           } else if (type === messageQueryAwareness) {
             const encoder = encoding.createEncoder();
             encoding.writeVarUint(encoder, messageAwareness);

@@ -17,6 +17,7 @@
  * which must hold the link back until success and surface failures) can share
  * one source of truth without threading state through the frozen ProjectApp.
  */
+import { isCapabilityRoomId, isShareViewerRoomId } from "@galley/shared";
 import { isAuthEnabled } from "./auth-gate.js";
 
 /** The room kinds the registry accepts (mirrors `@galley/shared`). */
@@ -26,12 +27,22 @@ export type RegisterCapabilityRoomResult =
   | { ok: true }
   | { ok: false; error: string };
 
+export interface HumanShare {
+  roomId: string;
+  viewerRoomId: string;
+}
+
+type HumanShareResult =
+  | { ok: true; share: HumanShare }
+  | { ok: false; error: string };
+
 /** The minimal fetch surface (same shape as auth-gate's `AuthFetch`). */
 export type CapabilityFetch = (
   input: string,
   init?: {
     method?: string;
     credentials?: "same-origin";
+    cache?: "no-store";
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
@@ -74,6 +85,15 @@ export function capabilityAuthActive(
   return isAuthEnabled(config);
 }
 
+/** Live viewer permissions require both web sign-in and an enforcing relay. */
+export function managedSharingActive(
+  config: unknown = (globalThis as { __GALLEY_CONFIG__?: unknown })
+    .__GALLEY_CONFIG__,
+): boolean {
+  return capabilityAuthActive(config) &&
+    (config as { managedSharing?: unknown }).managedSharing === true;
+}
+
 /** User-facing failure copy, keyed off the server's constant error codes. */
 const ERROR_NOT_SIGNED_IN =
   "You're not signed in — this deployment requires sign-in before sharing. Sign in and try again.";
@@ -81,6 +101,145 @@ const ERROR_CAP =
   "You have too many active shares or agent sessions on this server — stop sharing (or revoke) one and try again.";
 const ERROR_GENERIC =
   "The server could not register this share. Try again, or contact the operator if it persists.";
+const ERROR_REVOKE =
+  "The server couldn’t confirm that sharing stopped. Try again. Existing links may still work.";
+const ERROR_LIST =
+  "Couldn’t check this project’s share links. Try again before creating a link.";
+
+function isConfirmed(value: unknown): value is { ok: true } {
+  return typeof value === "object" && value !== null && (value as { ok?: unknown }).ok === true;
+}
+
+function parseHumanShare(value: unknown): HumanShare | null {
+  if (!value || typeof value !== "object") return null;
+  const { roomId, viewerRoomId } = value as Partial<HumanShare>;
+  return isCapabilityRoomId(roomId) && isShareViewerRoomId(viewerRoomId)
+    ? { roomId, viewerRoomId }
+    : null;
+}
+
+function rememberHumanShare(share: HumanShare): void {
+  // The server just confirmed the canonical room. Connecting it must not POST
+  // again as a legacy share, particularly when another tab created it first.
+  tracked.set(share.roomId, { status: "ok" });
+  inflight.set(share.roomId, Promise.resolve({ ok: true }));
+  emit();
+}
+
+export async function createHumanShare(
+  roomId: string,
+  projectId: string,
+  fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
+): Promise<HumanShareResult> {
+  try {
+    const signal = timeoutSignal(CAPABILITY_FETCH_TIMEOUT_MS);
+    const res = await fetchImpl("/auth/capability-rooms", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ roomId, kind: "share", projectId, humanShare: true }),
+      ...(signal !== undefined ? { signal } : {}),
+    });
+    if (res.status === 401) return { ok: false, error: ERROR_NOT_SIGNED_IN };
+    if (res.status === 409) return { ok: false, error: ERROR_CAP };
+    if (!res.ok) return { ok: false, error: ERROR_GENERIC };
+    const body: unknown = await res.json();
+    const share = isConfirmed(body) ? parseHumanShare(body) : null;
+    if (!share) return { ok: false, error: ERROR_GENERIC };
+    rememberHumanShare(share);
+    return { ok: true, share };
+  } catch {
+    return { ok: false, error: ERROR_GENERIC };
+  }
+}
+
+export async function activeHumanShare(
+  projectId: string,
+  fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
+): Promise<{ ok: true; share: HumanShare | null } | { ok: false; error: string }> {
+  const result = await listHumanShares(projectId, fetchImpl);
+  if (!result.ok) return result;
+  const share = result.shares[0] ?? null;
+  if (share) rememberHumanShare(share);
+  return { ok: true, share };
+}
+
+async function listHumanShares(
+  projectId: string,
+  fetchImpl: CapabilityFetch,
+): Promise<{ ok: true; shares: HumanShare[] } | { ok: false; error: string }> {
+  try {
+    const signal = timeoutSignal(CAPABILITY_FETCH_TIMEOUT_MS);
+    const res = await fetchImpl(
+      `/auth/capability-rooms/shares?projectId=${encodeURIComponent(projectId)}`,
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+        ...(signal !== undefined ? { signal } : {}),
+      },
+    );
+    if (res.status === 401) return { ok: false, error: ERROR_NOT_SIGNED_IN };
+    if (!res.ok) return { ok: false, error: ERROR_LIST };
+    const body = (await res.json()) as { shares?: unknown };
+    if (!isConfirmed(body) || !Array.isArray(body.shares))
+      return { ok: false, error: ERROR_LIST };
+    const shares: HumanShare[] = [];
+    for (const value of body.shares) {
+      const share = parseHumanShare(value);
+      if (!share) return { ok: false, error: ERROR_LIST };
+      shares.push(share);
+    }
+    return { ok: true, shares };
+  } catch {
+    return { ok: false, error: ERROR_LIST };
+  }
+}
+
+export async function revokeProjectHumanShares(
+  projectId: string,
+  fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
+): Promise<
+  | { ok: true; roomIds: string[] }
+  | { ok: false; error: string; roomIds: string[] }
+> {
+  const listed = await listHumanShares(projectId, fetchImpl);
+  if (!listed.ok) return { ok: false, error: ERROR_REVOKE, roomIds: [] };
+  const results = await Promise.all(listed.shares.map(async ({ roomId }) => ({
+    roomId,
+    revoked: (await revokeShareRoom(roomId, fetchImpl)).ok,
+  })));
+  const roomIds = results.filter(({ revoked }) => revoked).map(({ roomId }) => roomId);
+  return roomIds.length === listed.shares.length
+    ? { ok: true, roomIds }
+    : { ok: false, error: ERROR_REVOKE, roomIds };
+}
+
+export async function revokeShareRoom(
+  roomId: string,
+  fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
+  timeoutMs: number = CAPABILITY_FETCH_TIMEOUT_MS,
+): Promise<RegisterCapabilityRoomResult> {
+  try {
+    const signal = timeoutSignal(timeoutMs);
+    const res = await fetchImpl(
+      `/auth/capability-rooms/${encodeURIComponent(roomId)}/revoke`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        ...(signal !== undefined ? { signal } : {}),
+      },
+    );
+    if (res.ok && isConfirmed(await res.json())) {
+      tracked.delete(roomId);
+      inflight.delete(roomId);
+      emit();
+      return { ok: true };
+    }
+  } catch {
+    // Keep the active link and let its owner retry.
+  }
+  return { ok: false, error: ERROR_REVOKE };
+}
 
 /**
  * Register one capability room with the server (cookie-authenticated,
@@ -127,29 +286,15 @@ export async function registerCapabilityRoom(
 
 /**
  * Revoke a capability room, BEST-EFFORT: revocation closes the door server-side
- * (future joins/reconnects), but the local teardown ("Stop sharing" / Agent
- * Access Revoke) must proceed regardless of whether this call lands — so it
- * never throws and callers never await it on the teardown path.
+ * (future joins/reconnects), but Agent Access tears down locally regardless of
+ * whether this call lands. Human shares await confirmation separately.
  */
 export async function revokeCapabilityRoomBestEffort(
   roomId: string,
   fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
   timeoutMs: number = CAPABILITY_FETCH_TIMEOUT_MS,
 ): Promise<void> {
-  try {
-    const signal = timeoutSignal(timeoutMs);
-    await fetchImpl(
-      `/auth/capability-rooms/${encodeURIComponent(roomId)}/revoke`,
-      {
-        method: "POST",
-        credentials: "same-origin",
-        ...(signal !== undefined ? { signal } : {}),
-      },
-    );
-  } catch {
-    // best-effort (incl. timeout/abort): the server may be unreachable or
-    // wedged; local teardown already won either way
-  }
+  await revokeShareRoom(roomId, fetchImpl, timeoutMs);
 }
 
 // ---- The share-registration tracker -----------------------------------------

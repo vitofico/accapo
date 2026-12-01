@@ -199,6 +199,7 @@ export default defineConfig({
         PORT: "4179",
         WEB_ROOT: WEB_DIST,
         GALLEY_AUTH_MODE: "oidc",
+        GALLEY_SYNC_AUTH: "required",
         GALLEY_OIDC_ISSUER: "http://localhost:4180",
         GALLEY_OIDC_CLIENT_ID: "galley-e2e",
         GALLEY_OIDC_ALLOW_HTTP: "1",

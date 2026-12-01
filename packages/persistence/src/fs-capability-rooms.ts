@@ -7,7 +7,7 @@
  *
  * SECURITY: `roomId` is UNTRUSTED everywhere it arrives (a request body, a URL
  * param, a ws room path) and it becomes a FILENAME here. Every entry point
- * validates it with the shared `isCapabilityRoomId` namespace gate (no `.`,
+ * validates it with the shared `isRegisteredRoomId` namespace gate (no `.`,
  * `/`, `\`, `%`, NUL; bounded length) BEFORE any path is built — reads of an
  * invalid id resolve null, writes throw. Malformed/garbage files on the volume
  * parse to null/are skipped, so they can never authorize anything.
@@ -20,10 +20,11 @@ import {
   rm,
   readdir,
   rename,
+  link,
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  isCapabilityRoomId,
+  isRegisteredRoomId,
   type CapabilityRoomRecord,
   type CapabilityRoomStore,
 } from "@galley/shared";
@@ -54,7 +55,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async get(roomId: string): Promise<CapabilityRoomRecord | null> {
-    if (!isCapabilityRoomId(roomId)) return null; // untrusted → reject before any fs access
+    if (!isRegisteredRoomId(roomId)) return null; // untrusted → reject before any fs access
     const record = await readRecord(this.file(roomId));
     // Filename↔record binding (security round, LOW): a record whose embedded
     // roomId disagrees with the file it was read from is foreign/corrupt — it
@@ -64,6 +65,14 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async put(record: CapabilityRoomRecord): Promise<void> {
+    await this.write(record, false);
+  }
+
+  async create(record: CapabilityRoomRecord): Promise<boolean> {
+    return this.write(record, true);
+  }
+
+  private write(record: CapabilityRoomRecord, ifMissing: boolean): Promise<boolean> {
     return FsCapabilityRoomRegistry.ownerLock.run(
       record.createdBy,
       async () => {
@@ -74,7 +83,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           throw new Error("Account is closed");
         if (await this.isUserClosed?.(record.createdBy))
           throw new Error("Account is closed");
-        if (!isCapabilityRoomId(record.roomId)) {
+        if (!isRegisteredRoomId(record.roomId)) {
           // A write with a hostile id is a caller bug — loud, never a silent file.
           throw new Error("capability-room registry: invalid roomId");
         }
@@ -108,13 +117,15 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
             throw new OwnedProjectLimitError("Owned project limit");
         }
         await mkdir(this.dir(), { recursive: true });
-        await this.lock.run(record.roomId, () =>
-          writeJsonAtomic(this.file(record.roomId), record),
+        const written = await this.lock.run(record.roomId, () =>
+          writeJsonAtomic(this.file(record.roomId), record, ifMissing),
         );
+        if (!written) return false;
         if (await this.isUserClosed?.(record.createdBy)) {
           await this.remove(record.roomId);
           throw new Error("Account is closed");
         }
+        return true;
         if (
           record.revokedAtMs === undefined &&
           (await new FsSessionStore(this.root).isUserClosed(record.createdBy))
@@ -138,7 +149,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
       const roomId = name.slice(0, -5);
-      if (!isCapabilityRoomId(roomId)) continue; // a foreign file is not a record
+      if (!isRegisteredRoomId(roomId)) continue; // a foreign file is not a record
       const rec = await readRecord(this.file(roomId));
       // Same filename↔record binding as get(): skip mismatched records so a
       // mis-filed payload can't ride into cap counts or the GC sweep.
@@ -148,18 +159,19 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async remove(roomId: string): Promise<void> {
-    if (!isCapabilityRoomId(roomId)) return;
+    if (!isRegisteredRoomId(roomId)) return;
     await this.lock.run(roomId, () => rm(this.file(roomId), { force: true }));
   }
 }
 
-/** Parse one record file; null for missing/unreadable/malformed (fail closed). */
+/** Parse one record file; storage failure and missing/corrupt records have distinct outcomes. */
 async function readRecord(path: string): Promise<CapabilityRoomRecord | null> {
   let raw: string;
   try {
     raw = await readFile(path, "utf8");
-  } catch {
-    return null; // ENOENT or unreadable — either way, no record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error("Capability registry unavailable");
   }
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -171,8 +183,25 @@ async function readRecord(path: string): Promise<CapabilityRoomRecord | null> {
   }
 }
 
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+async function writeJsonAtomic(
+  path: string,
+  value: unknown,
+  ifMissing: boolean,
+): Promise<boolean> {
   const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
-  await writeFile(tmp, JSON.stringify(value));
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, JSON.stringify(value));
+    if (ifMissing) {
+      // Publishing a complete file with link() is create-only across web replicas.
+      await link(tmp, path);
+    } else {
+      await rename(tmp, path);
+    }
+    return true;
+  } catch (error) {
+    if (ifMissing && (error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw new Error("Capability registry unavailable");
+  } finally {
+    await rm(tmp, { force: true }).catch(() => undefined);
+  }
 }

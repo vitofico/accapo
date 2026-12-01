@@ -59,6 +59,7 @@ services:
       # authorize those rooms. Without it, those flows fail closed against an
       # auth-required relay (web logs a startup warning).
       # GALLEY_AUTH_MODE: "oidc"
+      # GALLEY_SYNC_AUTH: "required"  # match the relay to enable managed share links
       # GALLEY_OIDC_ISSUER: "https://idp.example.com/application/o/galley/"
       # GALLEY_OIDC_CLIENT_ID: "galley"
       # GALLEY_PUBLIC_BASE_URL: "https://galley.example.com"

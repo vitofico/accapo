@@ -147,6 +147,7 @@ test("late verified image bytes recompile a joined document without another edit
       owner.locator('[data-testid="preview"] image').first(),
     ).toBeVisible();
     await owner.getByTestId("share-button").click();
+    await owner.getByTestId("start-share").click();
     const shareUrl = await owner.getByTestId("share-link").inputValue();
 
     const joined = await joinedContext.newPage();
@@ -405,11 +406,14 @@ test("a viewer sees a synced row but no ops, receives the image bytes over D1 bl
     await expect(binaryRow(host, "/logo.png")).toBeVisible({ timeout: 30_000 });
 
     await host.getByTestId("share-button").click();
+    await host.getByTestId("start-share").click();
     await expect(host.getByTestId("share-link")).toBeVisible({
       timeout: 30_000,
     });
-    await host.getByTestId("share-role-viewer").check();
-    const viewerUrl = await host.getByTestId("share-link").inputValue();
+    // The local stack exercises the legacy viewer UI; hosted invites are tested in share.spec.ts.
+    const legacyLink = new URL(await host.getByTestId("share-link").inputValue());
+    legacyLink.searchParams.set("role", "viewer");
+    const viewerUrl = legacyLink.toString();
     expect(new URL(viewerUrl).searchParams.get("role")).toBe("viewer");
 
     // Viewer joins: the binary POINTER syncs over the relay (row shows) and every

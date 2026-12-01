@@ -8,7 +8,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   capabilityAuthActive,
+  activeHumanShare,
+  createHumanShare,
+  managedSharingActive,
   registerCapabilityRoom,
+  revokeProjectHumanShares,
+  revokeShareRoom,
   revokeCapabilityRoomBestEffort,
   ensureShareRoomRegistered,
   peekShareRegistration,
@@ -20,6 +25,8 @@ import {
 import { roomFromShareLink } from "./share.js";
 
 const ROOM = "share-0123456789abcdef0123456789abcdef";
+const OTHER_ROOM = "share-9876543210abcdef0123456789abcdef";
+const VIEWER_ROOM = "view-0123456789abcdef0123456789abcdef";
 
 type Call = { url: string; init?: Parameters<CapabilityFetch>[1] };
 
@@ -127,6 +134,86 @@ describe("revokeCapabilityRoomBestEffort", () => {
         throw new Error("gone");
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("managed human shares", () => {
+  it("offers restricted invitations only when runtime config confirms an enforcing relay", () => {
+    expect(managedSharingActive({ auth: true, managedSharing: true })).toBe(true);
+    expect(managedSharingActive({ auth: true })).toBe(false);
+    expect(managedSharingActive({ managedSharing: true })).toBe(false);
+    expect(managedSharingActive(null)).toBe(false);
+  });
+
+  it("uses the existing canonical room returned by a concurrent registration", async () => {
+    g.__GALLEY_CONFIG__ = { auth: true };
+    const existing = { roomId: OTHER_ROOM, viewerRoomId: VIEWER_ROOM };
+    const { fetch, calls } = fakeFetch(200, { ok: true, ...existing });
+    await expect(createHumanShare(ROOM, "p1", fetch)).resolves.toEqual({
+      ok: true,
+      share: existing,
+    });
+    expect(JSON.parse(calls[0]!.init?.body ?? "")).toEqual({
+      roomId: ROOM,
+      kind: "share",
+      projectId: "p1",
+      humanShare: true,
+    });
+    expect(peekShareRegistration(ROOM)).toBeNull();
+    await expect(ensureShareRoomRegistered(OTHER_ROOM, { fetchImpl: fetch })).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("recovers a project’s active links only from a no-store owner request", async () => {
+    const share = { roomId: ROOM, viewerRoomId: VIEWER_ROOM };
+    const additional = {
+      roomId: OTHER_ROOM,
+      viewerRoomId: "view-9876543210abcdef0123456789abcdef",
+    };
+    const { fetch, calls } = fakeFetch(200, { ok: true, shares: [share, additional] });
+    await expect(activeHumanShare("project / 1", fetch)).resolves.toEqual({ ok: true, share });
+    expect(calls[0]).toMatchObject({
+      url: "/auth/capability-rooms/shares?projectId=project%20%2F%201",
+      init: { cache: "no-store", credentials: "same-origin" },
+    });
+    await expect(activeHumanShare("p1", fakeFetch(200, { ok: true, shares: [] }).fetch))
+      .resolves.toEqual({ ok: true, share: null });
+  });
+
+  it("attempts to revoke every active project share and reports partial completion", async () => {
+    const revokeAttempts: string[] = [];
+    const fetch: CapabilityFetch = async (url) => {
+      if (url.includes("?projectId=")) {
+        return fakeFetch(200, {
+          ok: true,
+          shares: [
+            { roomId: ROOM, viewerRoomId: VIEWER_ROOM },
+            { roomId: OTHER_ROOM, viewerRoomId: "view-9876543210abcdef0123456789abcdef" },
+          ],
+        }).fetch(url);
+      }
+      revokeAttempts.push(url);
+      return fakeFetch(url.includes(OTHER_ROOM) ? 503 : 200).fetch(url);
+    };
+    await expect(revokeProjectHumanShares("p1", fetch)).resolves.toMatchObject({
+      ok: false,
+      roomIds: [ROOM],
+    });
+    expect(revokeAttempts).toEqual([
+      `/auth/capability-rooms/${ROOM}/revoke`,
+      `/auth/capability-rooms/${OTHER_ROOM}/revoke`,
+    ]);
+  });
+
+  it("keeps the active room unless the server explicitly confirms the revoke", async () => {
+    await createHumanShare(ROOM, "p1", fakeFetch(200, {
+      ok: true, roomId: ROOM, viewerRoomId: VIEWER_ROOM,
+    }).fetch);
+    await expect(revokeShareRoom(ROOM, fakeFetch(503).fetch)).resolves.toMatchObject({ ok: false });
+    await expect(revokeShareRoom(ROOM, fakeFetch(200, null).fetch)).resolves.toMatchObject({ ok: false });
+    expect(peekShareRegistration(ROOM)).toEqual({ status: "ok" });
+    await expect(revokeShareRoom(ROOM, fakeFetch(200).fetch)).resolves.toEqual({ ok: true });
+    expect(peekShareRegistration(ROOM)).toBeNull();
   });
 });
 

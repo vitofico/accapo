@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { ProjectApp } from "./ProjectApp.js";
 import type { CollabConfig } from "./collab-session.js";
 import { JoinNamePrompt } from "./components/JoinNamePrompt.js";
+import { capabilityAuthActive, managedSharingActive } from "./capability-rooms-client.js";
 import { loadLocalProfile, updateLocalProfile } from "./local-profile.js";
 import { navigate } from "./router.js";
 import { resolveSyncUrl, configuredSyncUrlOverride } from "./share.js";
@@ -75,12 +76,14 @@ export function JoinRoot({
     );
   }
 
-  const syncUrl = sync ?? resolveSyncUrl(configuredSyncUrlOverride(), window.location);
+  const configuredRelay = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
+  const syncUrl = capabilityAuthActive() ? configuredRelay : sync ?? configuredRelay;
   const config: CollabConfig = {
     enabled: true,
     project: true,
     syncUrl,
     room,
+    stopOnPolicyViolation: managedSharingActive(),
     ...(role ? { role } : {}),
   };
   return <ProjectApp config={config} onOpenLibrary={() => navigate("/library")} />;

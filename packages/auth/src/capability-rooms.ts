@@ -35,6 +35,7 @@ import {
   type CapabilityRoomStore,
   type ConnectorReviewMode,
 } from "@galley/shared";
+import { randomToken } from "./oidc-core.js";
 
 /** Max ACTIVE capability rooms (share + control) one user may hold. */
 export const MAX_ACTIVE_CAPABILITY_ROOMS_PER_USER = 128;
@@ -61,6 +62,7 @@ export const MAX_ACTIVE_COPY_ROOMS_PER_USER = 1024;
  * bounded at ~512 tiny JSON files per user.
  */
 export const TOMBSTONE_CAP_PER_USER = 512;
+const ORPHAN_VIEWER_GRACE_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Per-key in-process serialization (a local copy of the persistence
@@ -106,7 +108,7 @@ function locksFor(store: CapabilityRoomStore): KeyedMutex {
 
 /** The constant-shape route result the HTTP layer serializes verbatim. */
 export type CapabilityRoomRouteResult =
-  | { status: 200; body: { ok: true } }
+  | { status: 200; body: { ok: true; roomId?: string; viewerRoomId?: string } }
   | {
       status: 400 | 401 | 403 | 404 | 409 | 413;
       body: { ok: false; code: CapabilityRoomErrorCode };
@@ -148,6 +150,8 @@ export interface RegisterCapabilityRoomInput {
    * registration is `invalid`, like any unknown kind.
    */
   allowCopy?: boolean;
+  /** Whether the web server advertises managed invitations for its relay. */
+  allowHumanShare?: boolean;
 }
 
 const isReviewMode = (value: unknown): value is ConnectorReviewMode =>
@@ -160,25 +164,114 @@ const isProjectName = (v: unknown): v is string =>
   v.length <= 120 &&
   !/[\u0000-\u001f\u007f]/.test(v);
 
+export const isShareProjectId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= 256 &&
+  !/[\u0000-\u001f\u007f]/.test(value);
+
+export interface HumanShare {
+  roomId: string;
+  viewerRoomId: string;
+}
+
+export async function listHumanShares(
+  store: CapabilityRoomStore,
+  userId: string,
+  projectId: string,
+  nowMs: number,
+): Promise<HumanShare[]> {
+  const records = await store.list();
+  const recordsByRoom = new Map(records.map((record) => [record.roomId, record]));
+  return records.flatMap((alias) => {
+    if (
+      alias.kind !== "share-viewer" ||
+      alias.createdBy !== userId ||
+      alias.projectId !== projectId ||
+      !isCapabilityRoomId(alias.viewerForRoomId) ||
+      !isActiveCapabilityRoom(alias, nowMs)
+    ) return [];
+    const parent = recordsByRoom.get(alias.viewerForRoomId);
+    return isLiveViewerParent(parent, alias, nowMs)
+      ? [{ roomId: parent.roomId, viewerRoomId: alias.roomId }]
+      : [];
+  });
+}
+
+async function putHumanShare(
+  store: CapabilityRoomStore,
+  locks: KeyedMutex,
+  record: CapabilityRoomRecord,
+  options: { projectId: string; nowMs: number; registerParent: boolean },
+): Promise<CapabilityRoomRouteResult> {
+  const viewerRoomId = `view-${randomToken()}`;
+  return locks.run<CapabilityRoomRouteResult>(`room:${viewerRoomId}`, async () => {
+    if (await store.get(viewerRoomId)) throw new Error("Viewer invitation collision");
+    const alias: CapabilityRoomRecord = {
+      version: 1,
+      roomId: viewerRoomId,
+      kind: "share-viewer",
+      createdBy: record.createdBy,
+      createdAtMs: record.createdAtMs,
+      projectId: options.projectId,
+      viewerForRoomId: record.roomId,
+    };
+    await store.put(alias);
+    if (options.registerParent) {
+      try {
+        // Fresh shares publish the parent last. A failed or interrupted
+        // registration leaves no active room or working invitation.
+        if (store.create !== undefined) {
+          if (!(await store.create(record))) {
+            await store.remove(viewerRoomId).catch(() => undefined);
+            return fail(409, "exists");
+          }
+        } else {
+          await store.put(record);
+        }
+      } catch (error) {
+        await store.remove(viewerRoomId).catch(() => undefined);
+        throw error;
+      }
+    } else {
+      // A concurrent revoke can never be overwritten by promotion.
+      const parent = await store.get(record.roomId);
+      if (!isLiveViewerParent(parent, alias, options.nowMs)) {
+        await store.remove(viewerRoomId).catch(() => undefined);
+        return fail(403, "forbidden");
+      }
+    }
+    return { status: 200, body: { ok: true, roomId: record.roomId, viewerRoomId } };
+  });
+}
+
 /** Validated registration request, or null (one constant `invalid` for all faults). */
 function parseRegisterBody(
   body: unknown,
-  allowConnector: boolean,
-  allowCopy: boolean,
+  { allowConnector, allowCopy, allowHumanShare }: {
+    allowConnector?: boolean;
+    allowCopy?: boolean;
+    allowHumanShare?: boolean;
+  },
 ): {
   roomId: string;
   kind: CapabilityRoomKind;
   projectId?: string;
   reviewMode?: ConnectorReviewMode;
   projectName?: string;
+  humanShare?: true;
 } | null {
   if (typeof body !== "object" || body === null || Array.isArray(body))
     return null;
-  const { roomId, kind, projectId, reviewMode, projectName } = body as Record<
-    string,
-    unknown
-  >;
+  const { roomId, kind, projectId, reviewMode, projectName, humanShare } =
+    body as Record<string, unknown>;
   if (!isCapabilityRoomId(roomId)) return null;
+  if (
+    humanShare !== undefined &&
+    (!allowHumanShare || humanShare !== true || kind !== "share" ||
+      !isShareProjectId(projectId))
+  )
+    return null;
   if (
     projectName !== undefined &&
     (!isProjectReplicaKind(kind) || !isProjectName(projectName))
@@ -199,12 +292,7 @@ function parseRegisterBody(
   )
     return null;
   if (projectId !== undefined) {
-    if (
-      typeof projectId !== "string" ||
-      projectId.length === 0 ||
-      projectId.length > 256 ||
-      /[\u0000-\u001f\u007f]/.test(projectId)
-    ) {
+    if (!isShareProjectId(projectId)) {
       return null;
     }
     return isProjectReplicaKind(kind)
@@ -215,7 +303,7 @@ function parseRegisterBody(
           ...(kind === "connector" ? { reviewMode: reviewMode ?? "ask" } : {}),
           ...(projectName !== undefined ? { projectName } : {}),
         }
-      : { roomId, kind, projectId };
+      : { roomId, kind, projectId, ...(humanShare === true ? { humanShare } : {}) };
   }
   return { roomId, kind };
 }
@@ -246,8 +334,24 @@ async function gcCapabilityRooms(
   } catch {
     return; // housekeeping only — a listing failure must not block registration
   }
+  const recordsByRoom = new Map(all.map((record) => [record.roomId, record]));
   for (const candidate of all) {
     if (candidate.revokedAtMs !== undefined) continue; // tombstones live forever
+    if (candidate.kind === "share-viewer" && isCapabilityRoomId(candidate.viewerForRoomId)) {
+      if (isLiveViewerParent(recordsByRoom.get(candidate.viewerForRoomId), candidate, nowMs)) continue;
+      // A second web replica can observe a new alias before its parent is
+      // published. Leave recent aliases alone while that registration finishes.
+      if (nowMs - candidate.createdAtMs < ORPHAN_VIEWER_GRACE_MS) continue;
+      // Reclaim orphan aliases after a crash or interrupted revoke. Registration
+      // holds the alias lock from its first write through the parent's commit.
+      await locks.run(`room:${candidate.roomId}`, async () => {
+        const alias = await store.get(candidate.roomId);
+        if (alias?.kind !== "share-viewer" || !isCapabilityRoomId(alias.viewerForRoomId)) return;
+        const parent = await store.get(alias.viewerForRoomId);
+        if (!isLiveViewerParent(parent, alias, nowMs)) await store.remove(alias.roomId);
+      }).catch(() => undefined);
+      continue;
+    }
     if (
       candidate.kind !== "control" ||
       typeof candidate.expiresAtMs !== "number" ||
@@ -277,6 +381,18 @@ async function gcCapabilityRooms(
   }
 }
 
+export function isLiveViewerParent(
+  parent: CapabilityRoomRecord | null | undefined,
+  alias: CapabilityRoomRecord,
+  nowMs: number,
+): parent is CapabilityRoomRecord {
+  return parent?.kind === "share" &&
+    parent.createdBy === alias.createdBy &&
+    parent.roomId === alias.viewerForRoomId &&
+    parent.createdAtMs === alias.createdAtMs &&
+    isActiveCapabilityRoom(parent, nowMs);
+}
+
 /**
  * Register (or idempotently re-affirm) a capability room. Decision order:
  *
@@ -300,11 +416,7 @@ export async function registerCapabilityRoom(
   store: CapabilityRoomStore,
   input: RegisterCapabilityRoomInput,
 ): Promise<CapabilityRoomRouteResult> {
-  const parsed = parseRegisterBody(
-    input.body,
-    input.allowConnector === true,
-    input.allowCopy === true,
-  );
+  const parsed = parseRegisterBody(input.body, input);
   if (parsed === null) return fail(400, "invalid");
   const { roomId, kind, projectId, reviewMode, projectName } = parsed;
   const locks = locksFor(store);
@@ -314,6 +426,11 @@ export async function registerCapabilityRoom(
   // (In-process is sufficient: one web-server process owns registry writes.)
   return locks.run(`user:${input.userId}`, async () => {
     await gcCapabilityRooms(store, locks, input.nowMs);
+    const humanProjectId = parsed.humanShare ? projectId : undefined;
+    if (humanProjectId !== undefined) {
+      const [share] = await listHumanShares(store, input.userId, humanProjectId, input.nowMs);
+      if (share) return { status: 200, body: { ok: true, ...share } };
+    }
 
     // The room lock pairs every read-decide-write on ONE record (register vs
     // revoke vs GC re-read) so no interleaving can resurrect or double-write.
@@ -322,9 +439,14 @@ export async function registerCapabilityRoom(
       if (existing !== null) {
         if (existing.revokedAtMs !== undefined) return fail(403, "forbidden"); // no resurrection
         if (isActiveCapabilityRoom(existing, input.nowMs)) {
-          if (existing.createdBy === input.userId && existing.kind === kind)
-            return ok(); // idempotent
-          return fail(403, "forbidden");
+          if (existing.createdBy !== input.userId || existing.kind !== kind)
+            return fail(403, "forbidden");
+          if (humanProjectId === undefined) return ok(); // idempotent legacy registration
+          if (existing.projectId !== undefined && existing.projectId !== humanProjectId)
+            return fail(403, "forbidden");
+          return putHumanShare(store, locks, existing, {
+            projectId: humanProjectId, nowMs: input.nowMs, registerParent: false,
+          });
         }
         // Expired (or malformed-inactive) and not revoked: only the original
         // creator may claim the id again — a fresh record is written below.
@@ -345,6 +467,7 @@ export async function registerCapabilityRoom(
       const mine = records.filter(
         (r) =>
           r.createdBy === input.userId &&
+          r.kind !== "share-viewer" &&
           isActiveCapabilityRoom(r, input.nowMs),
       );
       const copies = mine.filter((r) => r.kind === "copy");
@@ -390,6 +513,10 @@ export async function registerCapabilityRoom(
           ? { expiresAtMs: input.sessionExpiresAtMs }
           : {}),
       };
+      if (humanProjectId !== undefined)
+        return putHumanShare(store, locks, record, {
+          projectId: humanProjectId, nowMs: input.nowMs, registerParent: true,
+        });
       await store.put(record);
       return ok();
     });
@@ -410,9 +537,9 @@ export interface RevokeCapabilityRoomInput {
  * re-registered). Only the creator may revoke; an unknown room and a room
  * someone else created answer IDENTICALLY (`404 unknown`) so revoke can't be
  * used as an existence/ownership oracle. Revoking an already-revoked own room
- * is idempotent (`ok`). Revocation denies FUTURE joins/reconnects at the
- * relay; connections already inside the room persist until they disconnect
- * (there is no live-kick channel — documented in docs/security-model.md).
+ * is idempotent (`ok`). Revocation denies new joins immediately. The relay
+ * periodically rechecks live share connections and closes them after
+ * revocation (see docs/security-model.md).
  *
  * The whole flow runs under the USER lock (the same one registration holds —
  * the tombstone-cap prune below is a count-then-delete that must not race a
@@ -432,12 +559,24 @@ export async function revokeCapabilityRoom(
       const existing = await store.get(input.roomId);
       if (existing === null || existing.createdBy !== input.userId)
         return fail(404, "unknown");
-      if (existing.revokedAtMs !== undefined) return ok(); // already a tombstone
-      await store.put({
-        ...existing,
-        revokedAtMs: input.nowMs,
-        revokedBy: input.userId,
-      });
+      if (existing.revokedAtMs === undefined) {
+        await store.put({
+          ...existing,
+          revokedAtMs: input.nowMs,
+          revokedBy: input.userId,
+        });
+      }
+      if (existing.kind === "share") {
+        const aliases = await store.list().catch(() => []);
+        for (const alias of aliases) {
+          if (
+            alias.kind === "share-viewer" &&
+            alias.viewerForRoomId === existing.roomId &&
+            alias.createdBy === existing.createdBy &&
+            alias.createdAtMs === existing.createdAtMs
+          ) await store.remove(alias.roomId).catch(() => undefined);
+        }
+      }
       return ok();
     });
     // A NEW tombstone may have pushed this user over the retention cap —
@@ -462,7 +601,7 @@ export async function setProjectCopyPreference(
   if (
     typeof localOnly !== "boolean" ||
     typeof projectId !== "string" ||
-    !parseRegisterBody({ kind: "copy", projectId, roomId }, false, true) ||
+    !parseRegisterBody({ kind: "copy", projectId, roomId }, { allowCopy: true }) ||
     !isCapabilityRoomId(roomId)
   )
     return fail(400, "invalid");

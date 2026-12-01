@@ -6,6 +6,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { Doc } from "yjs";
+import { createEncoder, toUint8Array, writeVarUint } from "lib0/encoding";
+import { writeSyncStep2 } from "y-protocols/sync";
 import { CollabConnection } from "./collab-connection.js";
 import type { ConnectionStatus } from "./collab-connection.js";
 import { WebSocketTransport } from "./websocket-transport.js";
@@ -40,9 +42,12 @@ class FakeSocket implements WebSocketLike {
     this.readyState = 1;
     this.dispatch("open");
   }
-  drop(): void {
+  drop(code = 1006): void {
     this.readyState = 3;
-    this.dispatch("close");
+    this.dispatch("close", { code });
+  }
+  receive(data: Uint8Array): void {
+    this.dispatch("message", { data });
   }
 }
 
@@ -80,6 +85,39 @@ function makeTransport(opts?: ConstructorParameters<typeof WebSocketTransport>[1
 }
 
 describe("WebSocketTransport reconnection", () => {
+  it("pauses opted-in policy denial and keeps transient closure retryable", () => {
+    const sched = new ManualScheduler();
+    const { t, sockets } = makeTransport({
+      scheduler: sched,
+      reconnect: { stopOnPolicyViolation: true },
+    });
+    const denied: boolean[] = [];
+    t.onPolicyDenied(() => denied.push(true));
+    t.connect();
+    t.send(bytes(1));
+    sockets[0]!.drop(1008);
+    t.send(bytes(2));
+    expect(denied).toEqual([true]);
+    expect(sched.pending).toBe(0);
+
+    t.retryNow();
+    sockets[1]!.open();
+    expect(sockets[1]!.sent).toEqual([]);
+    sockets[1]!.drop(1013);
+    expect(sched.pending).toBe(1);
+    expect(denied).toEqual([true]);
+    t.disconnect();
+  });
+
+  it("keeps policy closure reconnectable for background connections", () => {
+    const sched = new ManualScheduler();
+    const { t, sockets } = makeTransport({ scheduler: sched });
+    t.connect();
+    sockets[0]!.drop(1008);
+    expect(sched.pending).toBe(1);
+    t.disconnect();
+  });
+
   it("buffers sends until open, then flushes", () => {
     const { t, sockets } = makeTransport();
     t.connect();
@@ -231,6 +269,31 @@ class FakeTransport implements Transport {
 }
 
 describe("CollabConnection reconnect handshake", () => {
+  it("clears terminal denial only after the retried link completes Yjs sync", () => {
+    const { t, sockets } = makeTransport({ reconnect: { stopOnPolicyViolation: true } });
+    const doc = new Doc();
+    const conn = new CollabConnection({ doc }, t);
+    const policies: boolean[] = [];
+    conn.onPolicyDenied((denied) => policies.push(denied));
+    try {
+      conn.connect();
+      sockets[0]!.drop(1008);
+      expect(policies).toEqual([true]);
+      conn.retryNow();
+      sockets[1]!.open();
+      expect(sockets[1]!.sent.length).toBeGreaterThan(0);
+      expect(policies).toEqual([true]);
+      const step2 = createEncoder();
+      writeVarUint(step2, 0); // sync message
+      writeSyncStep2(step2, doc);
+      sockets[1]!.receive(toUint8Array(step2));
+      expect(policies).toEqual([true, false]);
+    } finally {
+      conn.destroy();
+      doc.destroy();
+    }
+  });
+
   it("re-runs the sync handshake on a reconnect (not on the first open)", () => {
     const tr = new FakeTransport();
     const conn = new CollabConnection({ doc: new Doc() }, tr);

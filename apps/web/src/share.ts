@@ -10,6 +10,7 @@
  * Collaboration stays an EXPLICIT user action — nothing here runs unless the user
  * clicks Share. The default boot never touches a sync server.
  */
+import { isShareViewerRoomId } from "@galley/shared";
 import { withBase } from "./base.js";
 
 /** The fixed port the `apps/sync` relay listens on (mirrors apps/sync/server.ts). */
@@ -140,13 +141,8 @@ export function mintGrantId(): string {
 }
 
 /**
- * A share grants one of two access levels (B19-sharing-roles). `editor` is the
- * full read+write capability; `viewer` is read-only — the joiner sees the whole
- * project but every mutating UI path is gated off. A join URL must EXPLICITLY ask
- * for `editor` (`?role=editor`) to grant write — an absent/forged role fails
- * closed to `viewer` (see {@link parseShareRole}). Server enforcement (and a
- * fully read-only editor binding) is a later slice; this slice carries the role
- * on the link + presence and gates the client UI fail-closed.
+ * The browser's display and editing mode. For managed viewer invitations the
+ * relay independently limits access using the invitation credential.
  */
 export type ShareRole = "viewer" | "editor";
 
@@ -173,6 +169,14 @@ export const DEFAULT_SHARE_ROLE: ShareRole = "editor";
  */
 export function parseShareRole(value: string | null | undefined): ShareRole {
   return value === "editor" || value === "viewer" ? value : "viewer";
+}
+
+/** A managed viewer invite keeps the viewer UI regardless of legacy query hints. */
+export function joinShareRole(
+  roomId: string | undefined,
+  legacyRole: string | null | undefined,
+): ShareRole {
+  return isShareViewerRoomId(roomId) ? "viewer" : parseShareRole(legacyRole);
 }
 
 /**
@@ -216,13 +220,9 @@ export function resolveSessionRole(
  * `?project=1&collab=1&room=…&sync=…` redirect preserves an explicit override
  * the same way).
  *
- * `role` (B19-sharing-roles) rides along as `?role=<role>`. BOTH roles are now
- * encoded EXPLICITLY: since {@link parseShareRole} fails closed to `viewer` for
- * any absent/unknown role, an editor invite MUST carry `role=editor` or the
- * recipient would (correctly, least-privilege) be downgraded to a viewer. An
- * omitted `role` (when the caller passes none) means "use the historical
- * everyone-edits share with no explicit role" — those links resolve to `viewer`
- * on join, the fail-closed default; pass `role="editor"` to grant edit.
+ * A managed viewer invitation has a separate `view-…` credential. The optional
+ * `?role=` parameter is a display hint on legacy links. Edit links keep the
+ * explicit editor hint for compatibility with older clients.
  *
  * Old query-param share links keep working via `legacyRedirect` (router.ts).
  */

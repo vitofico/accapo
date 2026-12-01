@@ -57,6 +57,9 @@ export type { AuthorizeSyncUpgradeOptions } from "./upgrade.js";
 export {
   registerCapabilityRoom,
   revokeCapabilityRoom,
+  listHumanShares,
+  isShareProjectId,
+  isLiveViewerParent,
   listConnectedProjects,
   setConnectorReviewMode,
   listProjectReplicas,
@@ -74,6 +77,7 @@ export type {
   CapabilityRoomErrorCode,
   RegisterCapabilityRoomInput,
   RevokeCapabilityRoomInput,
+  HumanShare,
   ConnectedProject,
   SetConnectorReviewModeInput,
   ProjectReplica,

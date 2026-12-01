@@ -1,0 +1,58 @@
+import { expect, test } from "@playwright/test";
+import { skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
+
+test("a project stays in the library until its share revocation is confirmed", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    baseURL: "http://localhost:4179",
+  });
+  try {
+    const page = await context.newPage();
+    await skipDemoSeed(page);
+    await suppressCoachOverlay(page);
+    await page.goto("/");
+    await page.getByTestId("auth-signin-button").click();
+    await expect(page.getByTestId("library-controls")).toBeVisible();
+
+    await page.getByTestId("new-project-tile").click();
+    await page.getByTestId("new-project-name").fill("Shared deletion test");
+    await page.getByTestId("create-project").click();
+    const card = page
+      .getByTestId("project-card")
+      .filter({ hasText: "Shared deletion test" });
+    await expect(card).toBeVisible();
+    const projectId = (await card.getAttribute("data-project-id"))!;
+    await card.getByTestId("open-project").click();
+    await page.getByTestId("share-button").click();
+    await page.getByTestId("start-share").click();
+    await expect(page.getByTestId("share-link")).toBeVisible();
+    await page.getByTestId("open-library").click();
+
+    const deleteFromLibrary = async () => {
+      await card.getByTestId("project-menu").click();
+      await card.getByTestId("delete-project").click();
+      await card.getByTestId("delete-project-confirm").click();
+    };
+    const revokePath = "**/auth/capability-rooms/*/revoke";
+    await page.route(revokePath, (route) =>
+      route.fulfill({
+        status: 503,
+        json: { ok: false },
+      }),
+    );
+    await deleteFromLibrary();
+    await expect(page.getByText(/Project kept/)).toBeVisible();
+    await expect(card).toBeVisible();
+
+    await page.unroute(revokePath);
+    await deleteFromLibrary();
+    await expect(card).toHaveCount(0);
+    const response = await page.request.get(
+      `/auth/capability-rooms/shares?projectId=${encodeURIComponent(projectId)}`,
+    );
+    expect(await response.json()).toEqual({ ok: true, shares: [] });
+  } finally {
+    await context.close();
+  }
+});

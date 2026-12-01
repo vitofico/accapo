@@ -47,6 +47,10 @@ import { SAMPLE_PROJECT_NAME } from "./project-sample.js";
 import { applyTheme, resolveInitialTheme, STORAGE_KEY } from "./theme.js";
 import { applySkin, resolveInitialSkin, SKIN_STORAGE_KEY } from "./skin.js";
 import { getActiveAuthUser } from "./auth-gate.js";
+import {
+  managedSharingActive,
+  revokeProjectHumanShares,
+} from "./capability-rooms-client.js";
 // The dark "press" overrides (`:root[data-theme="dark"]`). App/ProjectApp import
 // this for their shells; the library route is a separate boot, so without this
 // import the `data-theme` attribute would be set but its override block absent,
@@ -100,6 +104,20 @@ function useServerCopies(
   const [accountLocalOnly, setAccountLocalOnly] = useState<string[]>([]);
   const setState = (id: string, state: ServerCopyState) =>
     setStates((prev) => new Map(prev).set(id, state));
+  const uploadState = (
+    result: Awaited<ReturnType<typeof uploadServerCopy>>,
+  ): ServerCopyState => {
+    switch (result) {
+      case "synced":
+        return "server";
+      case "assets":
+        return "assets";
+      case "empty":
+        return "local";
+      case "failed":
+        return "unconfirmed";
+    }
+  };
   const syncUrl = () =>
     resolveSyncUrl(configuredSyncUrlOverride(), window.location);
 
@@ -112,7 +130,6 @@ function useServerCopies(
         store.listProjectsForUser(userId),
       ]);
       if (cancelled) return;
-      // No answer: nothing is known to be on the server, and the cards say so.
       const onServer = listed.ok ? listed.copies : [];
       const accountPrefs = listed.ok ? listed.localOnly : [];
       if (listed.ok) {
@@ -138,21 +155,19 @@ function useServerCopies(
         : [];
       setCopies(onServer);
       setStates(
-        new Map(
-          held.map((p) => [p.id, pending.includes(p) ? "uploading" : "local"]),
-        ),
+        new Map(held.map((p) => [
+          p.id,
+          pending.includes(p)
+            ? "uploading"
+            : !listed.ok && !isLocalOnly(p.id)
+              ? "unconfirmed"
+              : "local",
+        ])),
       );
       for (const p of pending) {
         const result = await uploadServerCopy(p, copyOf(p.id), syncUrl());
         if (cancelled) return;
-        setState(
-          p.id,
-          result === "synced"
-            ? "server"
-            : result === "assets"
-              ? "assets"
-              : "local",
-        );
+        setState(p.id, uploadState(result));
       }
     })();
     return () => {
@@ -187,26 +202,29 @@ function useServerCopies(
       }
       setState(project.id, "uploading");
       const result = await uploadServerCopy(project, undefined, syncUrl());
-      setState(
-        project.id,
-        result === "synced"
-          ? "server"
-          : result === "assets"
-            ? "assets"
-            : "local",
-      );
+      setState(project.id, uploadState(result));
       return result === "failed"
         ? "The server copy could not be written. It is retried when you open the project or this page."
         : null;
     },
     restore: async (copy) => {
       const held = copies?.find((c) => c.projectId === copy.projectId);
-      if (held === undefined) return "This project is no longer on the server.";
+      if (held === undefined)
+        return {
+          status: "failed",
+          error: "This project is no longer on the server.",
+        };
       const result = await restoreServerCopy(held, syncUrl());
       if (result === "empty")
-        return "The server has no text for this project yet. Open it once in the browser that holds it.";
+        return {
+          status: "failed",
+          error: "The server has no text for this project yet. Open it once in the browser that holds it.",
+        };
       if (result === "failed")
-        return "The server copy could not be fetched. Nothing was changed; try again.";
+        return {
+          status: "failed",
+          error: "The server copy could not be fetched. Try again.",
+        };
       try {
         await store.createProject({
           id: copy.projectId,
@@ -221,7 +239,11 @@ function useServerCopies(
         // The row survived under an earlier local identity: join it instead.
         await store.addMember(copy.projectId, userId, "owner");
       }
-      return null;
+      if (result === "restored-incomplete") {
+        setState(copy.projectId, "assets");
+        return { status: "incomplete" };
+      }
+      return { status: "restored" };
     },
     erase: async (projectId) => {
       const erased = await eraseServerCopy(projectId);
@@ -230,6 +252,11 @@ function useServerCopies(
         : `The project was not deleted, because the server still holds it. ${erased.error}`;
     },
   };
+}
+
+async function revokeSharingBeforeDelete(projectId: string): Promise<string | null> {
+  const revoked = await revokeProjectHumanShares(projectId);
+  return revoked.ok ? null : `Project kept. ${revoked.error}`;
 }
 
 export function LibraryRoot() {
@@ -323,6 +350,9 @@ export function LibraryRoot() {
       connected={connected}
       onOpenConnected={(id) => navigate(routeHref({ kind: "connected", id }))}
       {...(serverCopies ? { serverCopies } : {})}
+      {...(authUser && managedSharingActive()
+        ? { beforeDelete: revokeSharingBeforeDelete }
+        : {})}
       onDeleted={(id) => {
         deleteLocalProjectDb(id);
         try {

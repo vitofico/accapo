@@ -25,7 +25,7 @@
  *  - **Frame-loop.** A single transport frame may carry several top-level
  *    messages (a real server batches); we drain them all.
  */
-import { encodeStateVector, type Doc } from "yjs";
+import { encodeSnapshot, snapshot, type Doc } from "yjs";
 import { DURABLE_DELIVERY_MESSAGE, decodeDurableDelivery, encodeDurableDelivery } from "./durable-delivery.js";
 import * as syncProtocol from "y-protocols/sync";
 import {
@@ -170,14 +170,15 @@ export class CollabConnection {
   private desiredPresence: Presence | null;
   /** Whether we've already sent a reactive step1 this connection (loop guard). */
   private resyncRequested = false;
-  /** Whether the transport has opened at least once this connection — tells the
-   *  initial handshake (queued synchronously in `connect()`) apart from a
-   *  reconnect "open", which must re-run the handshake to reconcile. */
-  private hasOpened = false;
+  /** Whether the next transport open needs a fresh handshake. */
+  private rehandshakeOnOpen = false;
   /** Unsubscribe from the transport's status stream (reconnect-aware transports). */
   private unsubscribeStatus: (() => void) | undefined;
+  private unsubscribePolicyDenied: (() => void) | undefined;
   /** UI-facing link-status observers. */
   private readonly statusHandlers = new Set<(status: ConnectionStatus) => void>();
+  private policyDenied = false;
+  private readonly policyHandlers = new Set<(denied: boolean) => void>();
   /** UI-facing storage-full observers (the relay refused a growth write, B2). */
   private readonly storageFullHandlers = new Set<(info: StorageFullInfo) => void>();
   /**
@@ -289,7 +290,7 @@ export class CollabConnection {
     if (this.connected) return;
     this.connected = true;
     this.resyncRequested = false;
-    this.hasOpened = false;
+    this.rehandshakeOnOpen = false;
     // Re-announce our presence (a prior disconnect cleared local state).
     if (this.desiredPresence !== null) this.awareness.setLocalState(this.desiredPresence);
 
@@ -300,17 +301,22 @@ export class CollabConnection {
     // `onStatus` (the in-process test network) keeps the historical one-shot flow.
     this.unsubscribeStatus = this.transport.onStatus?.((status) => {
       if (status === "open") {
-        const reconnected = this.hasOpened;
-        this.hasOpened = true;
-        if (reconnected) {
+        if (this.rehandshakeOnOpen) {
           this.resyncRequested = false;
           if (this.desiredPresence !== null) this.awareness.setLocalState(this.desiredPresence);
           this.sendHandshake();
         }
+        this.rehandshakeOnOpen = true;
         this.emitStatus("connected");
       } else {
         this.emitStatus("disconnected");
       }
+    });
+    this.unsubscribePolicyDenied = this.transport.onPolicyDenied?.(() => {
+      // A denied transport drops its outbox. Ensure a manual retry sends the
+      // handshake even if this attempt ended before the first open event.
+      this.rehandshakeOnOpen = true;
+      this.setPolicyDenied(true);
     });
 
     this.transport.connect();
@@ -354,6 +360,19 @@ export class CollabConnection {
 
   private emitStatus(status: ConnectionStatus): void {
     for (const h of [...this.statusHandlers]) h(status);
+  }
+
+  /** Report a policy denial until a retry gets an authorized sync reply. */
+  onPolicyDenied(handler: (denied: boolean) => void): () => void {
+    this.policyHandlers.add(handler);
+    if (this.policyDenied) handler(true);
+    return () => this.policyHandlers.delete(handler);
+  }
+
+  private setPolicyDenied(denied: boolean): void {
+    if (this.policyDenied === denied) return;
+    this.policyDenied = denied;
+    for (const handler of [...this.policyHandlers]) handler(denied);
   }
 
   /**
@@ -402,18 +421,38 @@ export class CollabConnection {
     return () => this.syncedHandlers.delete(handler);
   }
 
-  /** Confirm this snapshot has reached persistent storage before a short-lived
-   * publisher disconnects. Quota resolution may initially refuse growth; the
-   * relay requests the missing Yjs updates again once admission is ready. */
-  confirmPersisted(timeoutMs: number): Promise<boolean> {
-    const token = crypto.randomUUID();
-    const request = encodeDurableDelivery({ kind: "request", token, stateVector: encodeStateVector(this.doc) });
-    return new Promise(resolve => {
+  /** Confirm that persistent storage includes the current snapshot, including
+   * delete-only edits that do not advance the Yjs state vector. */
+  async confirmPersisted(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+    let token: string;
+    let request: Uint8Array;
+    try {
+      token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      request = encodeDurableDelivery({
+        kind: "snapshot",
+        token,
+        snapshot: encodeSnapshot(snapshot(this.doc)),
+      });
+    } catch {
+      return false;
+    }
+    return new Promise((resolve) => {
       let retry: ReturnType<typeof setTimeout> | undefined;
-      const send = () => this.transport.send(request);
+      const send = () => {
+        try {
+          this.transport.send(request);
+        } catch {
+          finish(false);
+        }
+      };
+      const abort = () => finish(false);
       const finish = (ok: boolean) => {
         clearTimeout(deadline);
         clearTimeout(retry);
+        signal?.removeEventListener("abort", abort);
         unsubscribe();
         resolve(ok);
       };
@@ -430,6 +469,7 @@ export class CollabConnection {
           }
         } catch { /* Ignore a malformed acknowledgement. */ }
       });
+      signal?.addEventListener("abort", abort, { once: true });
       send();
     });
   }
@@ -450,13 +490,15 @@ export class CollabConnection {
     }
     this.connected = false;
     this.resyncRequested = false;
-    this.hasOpened = false;
+    this.rehandshakeOnOpen = false;
     this.doc.off("update", this.onDocUpdate);
     this.awareness.off("update", this.onAwarenessUpdate);
     this.unsubscribeMessage?.();
     this.unsubscribeMessage = undefined;
     this.unsubscribeStatus?.();
     this.unsubscribeStatus = undefined;
+    this.unsubscribePolicyDenied?.();
+    this.unsubscribePolicyDenied = undefined;
     this.transport.disconnect();
     this.emitStatus("disconnected");
 
@@ -490,6 +532,7 @@ export class CollabConnection {
           // also resolves there. Fire-once + sticky (markSynced).
           if (syncType === syncProtocol.messageYjsSyncStep2) {
             this.markSynced();
+            this.setPolicyDenied(false);
           }
           // Only reply if there's a real payload beyond the type byte.
           if (encoding.length(encoder) > 1) {

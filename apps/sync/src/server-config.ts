@@ -50,10 +50,15 @@ import {
 } from "@galley/persistence";
 import {
   authorizeSyncUpgrade,
-  authorizeCapabilityRoomUpgrade,
   createAccountResourcePolicyReader,
+  isLiveViewerParent,
 } from "@galley/auth";
-import { isCapabilityRoomId, isProjectReplicaKind } from "@galley/shared";
+import {
+  isActiveCapabilityRoom,
+  isCapabilityRoomId,
+  isProjectReplicaKind,
+  isRegisteredRoomId,
+} from "@galley/shared";
 import { readFileSync, lstatSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { compactUpdates } from "@galley/collab";
@@ -276,7 +281,7 @@ export function buildSyncOptions(
       crdtStore: {
         appendUpdate: (room, bytes) => store.appendUpdate(room, bytes),
         loadUpdates: (room) => store.loadUpdates(room),
-        flush: (room) => store.flush!(room),
+        flush: (room, previouslyFlushed) => store.flush!(room, previouslyFlushed),
         retire: (room) => store.retire!(room),
         compact: async (room) => {
           await store.compact(room);
@@ -378,9 +383,7 @@ export function buildSyncOptions(
   const replicaRooms = new Set<string>();
   const connectorOpt: SyncServerOptions = persistOpt.crdtStore
     ? {
-        ...(persistOpt.hostedStorage
-          ? { durableReplica: (room: string) => replicaRooms.has(room) }
-          : {}),
+        durableReplica: (room: string) => replicaRooms.has(room),
         ...(connectorRoomsOnly
           ? { persistRoom: (room) => replicaRooms.has(room) }
           : {}),
@@ -401,20 +404,30 @@ export function buildSyncOptions(
     ...lifecycleOpt,
     ...connectorOpt,
     capabilityRooms: {
-      isCapabilityRoom: isCapabilityRoomId,
+      isCapabilityRoom: isRegisteredRoomId,
       authorize: async (room) => {
+        const now = Date.now();
         const record = await capabilityRegistry.get(room);
-        if (record && (await sessionStore.isUserClosed(record.createdBy)))
+        if (
+          !record ||
+          !isActiveCapabilityRoom(record, now) ||
+          (await sessionStore.isUserClosed(record.createdBy))
+        ) {
+          replicaRooms.delete(room);
           return false;
-        const allowed = await authorizeCapabilityRoomUpgrade({
-          room,
-          registry: capabilityRegistry,
-          nowMs: Date.now(),
-        });
-        if (allowed && isProjectReplicaKind(record?.kind))
-          replicaRooms.add(room);
+        }
+        if (record.kind === "share-viewer") {
+          if (!isCapabilityRoomId(record.viewerForRoomId)) return false;
+          const parent = await capabilityRegistry.get(record.viewerForRoomId);
+          return isLiveViewerParent(parent, record, now)
+            ? { room: parent.roomId, writable: false, revalidate: true }
+            : false;
+        }
+        if (record.kind === "share")
+          return { room, writable: true, revalidate: true };
+        if (isProjectReplicaKind(record.kind)) replicaRooms.add(room);
         else replicaRooms.delete(room);
-        return allowed;
+        return true;
       },
     },
     authorizeUpgrade: ({ room, req }) =>

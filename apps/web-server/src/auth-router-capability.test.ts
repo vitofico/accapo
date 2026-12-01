@@ -81,6 +81,7 @@ async function setup(
   hostedConnector = false,
   history?: ConnectorHistoryReader,
   serverCopy = false,
+  managedSharing = false,
 ) {
   const sessionStore = new InMemorySessionStore(
     () => `sid${Math.random().toString(36).slice(2)}`,
@@ -99,6 +100,7 @@ async function setup(
       ? {
           capabilityRooms: {
             store,
+            ...(managedSharing ? { managedSharing: true as const } : {}),
             ...(serverCopy ? { serverCopy: true as const } : {}),
             ...(hostedConnector
               ? {
@@ -347,6 +349,31 @@ describe("POST /capability-rooms/:roomId/revoke", () => {
     const noSession = await post(app, `/capability-rooms/${ROOM}/revoke`, {});
     expect(noSession.status).toBe(401);
   });
+});
+
+it("keeps human share management scoped to the signed-in owner and project", async () => {
+  const { app, sid, sessionStore } = await setup(true, false, undefined, false, true);
+  const ownerCookie = cookieFor(sid);
+  const created = await post(app, "/capability-rooms", {
+    cookie: ownerCookie,
+    body: JSON.stringify({ roomId: ROOM, kind: "share", projectId: "draft", humanShare: true }),
+  });
+  expect(created.status).toBe(200);
+  const invite = await created.json() as { viewerRoomId: string };
+  expect(invite).toEqual({ ok: true, roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/) });
+
+  const path = "/capability-rooms/shares?projectId=draft";
+  const own = await app.request(path, { headers: { cookie: ownerCookie } });
+  expect(own.headers.get("cache-control")).toBe("no-store");
+  expect(await own.json()).toEqual({
+    ok: true, shares: [{ roomId: ROOM, viewerRoomId: invite.viewerRoomId }],
+  });
+  expect((await app.request(path)).status).toBe(401);
+  const other = await sessionStore.create({
+    userId: "bob", createdAtMs: NOW, expiresAtMs: NOW + SESSION_TTL,
+  });
+  const foreign = await app.request(path, { headers: { cookie: cookieFor(other.id) } });
+  expect(await foreign.json()).toEqual({ ok: true, shares: [] });
 });
 
 describe("router without a registry store", () => {

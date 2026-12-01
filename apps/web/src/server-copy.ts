@@ -13,7 +13,6 @@
  * nothing here touches the network and a project stays in the browser only.
  * Pure of React (injectable fetch, socket and draft store).
  */
-import { hostedStorageEnabled } from "./blob-session.js";
 import { syncCopyAssets } from "./server-copy-assets.js";
 import * as Y from "yjs";
 import {
@@ -23,7 +22,7 @@ import {
 } from "@galley/collab";
 import { isCapabilityRoomId, isProjectReplicaKind } from "@galley/shared";
 import { isAuthEnabled } from "./auth-gate.js";
-import type { CapabilityFetch } from "./capability-rooms-client.js";
+import { timeoutSignal, type CapabilityFetch } from "./capability-rooms-client.js";
 import { createIndexeddbDraftStore, type DraftStore } from "./collab-session.js";
 import {
   call,
@@ -256,7 +255,7 @@ export async function ensureServerCopy(
     return null;
   }
   const listed = await listServerCopies(fetchImpl);
-  if (!listed.ok) return null;
+  if (!listed.ok) throw new Error(listed.error);
   const existing = listed.copies.find((c) => c.projectId === projectId);
   if (existing !== undefined) {
     await relabelServerCopy(existing, name, fetchImpl);
@@ -264,7 +263,80 @@ export async function ensureServerCopy(
   }
   if (listed.localOnly.includes(projectId)) return null;
   const kept = await keepServerCopy(projectId, name, fetchImpl);
-  return kept.ok ? kept.copy : null;
+  if (!kept.ok) throw new Error(kept.error);
+  return kept.copy;
+}
+
+export type ServerCopyTextState = "uploading" | "unconfirmed" | "server";
+
+/** Keep the saved indicator tied to the most recent document state and link. */
+export function watchServerCopyText(
+  doc: Y.Doc,
+  connection: Pick<CollabConnection, "onStatus" | "onSynced" | "confirmPersisted">,
+  report: (state: ServerCopyTextState) => void,
+): () => void {
+  let online = false;
+  let synced = false;
+  let revision = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let probe: AbortController | undefined;
+
+  const schedule = (delay = 400) => {
+    if (timer !== undefined || probe || !online || !synced) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      const attempt = new AbortController();
+      const checked = revision;
+      probe = attempt;
+      void connection.confirmPersisted(8_000, attempt.signal).then((confirmed) => {
+        if (attempt.signal.aborted) return;
+        probe = undefined;
+        if (!confirmed) report("unconfirmed");
+        else if (checked === revision) report("server");
+        if (!confirmed || checked !== revision) schedule(confirmed ? 400 : 4_000);
+      });
+    }, delay);
+  };
+  const cancelProbe = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    probe?.abort();
+    probe = undefined;
+  };
+  const changed = () => {
+    revision++;
+    if (!online || !synced) return;
+    report("uploading");
+    schedule();
+  };
+  report("uploading");
+  const initial = setTimeout(() => {
+    if (!synced) report("unconfirmed");
+  }, 8_000);
+  const offStatus = connection.onStatus((status) => {
+    online = status === "connected";
+    if (online) {
+      report("uploading");
+      schedule();
+    } else {
+      cancelProbe();
+      report("unconfirmed");
+    }
+  });
+  const offSynced = connection.onSynced(() => {
+    clearTimeout(initial);
+    synced = true;
+    online = true;
+    schedule();
+  });
+  doc.on("update", changed);
+  return () => {
+    clearTimeout(initial);
+    cancelProbe();
+    offSynced();
+    offStatus();
+    doc.off("update", changed);
+  };
 }
 
 /** The browser database a project this device holds keeps its document in. */
@@ -337,10 +409,8 @@ export async function uploadServerCopy(
     );
     if (!(await whenSynced(connection, deps.timeoutMs ?? 30_000)))
       return "failed";
-    if (
-      hostedStorageEnabled() &&
-      !(await connection.confirmPersisted(deps.timeoutMs ?? 30_000))
-    ) return "failed";
+    if (!(await connection.confirmPersisted(deps.timeoutMs ?? 30_000)))
+      return "failed";
     try {
       await syncCopyAssets(project, held.id, syncUrl, copy.roomId);
     } catch {
@@ -366,7 +436,7 @@ export async function restoreServerCopy(
   copy: ServerCopy,
   syncUrl: string,
   deps: ServerCopySyncDeps = {},
-): Promise<"restored" | "empty" | "failed"> {
+): Promise<"restored" | "restored-incomplete" | "empty" | "failed"> {
   const project = new CollabProject();
   let connection: CollabConnection | undefined;
   let store: DraftStore | undefined;
@@ -380,22 +450,22 @@ export async function restoreServerCopy(
     if (!(await whenSynced(connection, deps.timeoutMs ?? 30_000)))
       return "failed";
     if (!hasContent(project.doc)) return "empty";
-    // Copies created before hosted assets can contain pointers whose bytes
-    // were never uploaded. Preserve their text; the editor retries the assets
-    // and displays an incomplete-copy status while any are missing.
-    await syncCopyAssets(
-      project,
-      copy.projectId,
-      syncUrl,
-      copy.roomId,
-      true,
-    ).catch(() => undefined);
     store = (deps.draftStore ?? createIndexeddbDraftStore)(
       localProjectDbName(copy.projectId),
       project.doc,
     );
     await store.whenSynced;
-    return "restored";
+    // Older copies can have missing bytes. Give the initial asset pass a
+    // bounded budget and let the editor resume it after text is available.
+    const assetsRestored = await syncCopyAssets(
+      project,
+      copy.projectId,
+      syncUrl,
+      copy.roomId,
+      true,
+      timeoutSignal(10_000),
+    ).then(() => true, () => false);
+    return assetsRestored ? "restored" : "restored-incomplete";
   } catch {
     return "failed";
   } finally {

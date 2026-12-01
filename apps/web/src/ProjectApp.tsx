@@ -69,7 +69,7 @@ import {
   type ThreadView,
 } from "@galley/collab";
 import type { Awareness } from "y-protocols/awareness";
-import { isReservedProjectPath, isSafeProjectPath } from "@galley/shared";
+import { isReservedProjectPath, isSafeProjectPath, isShareViewerRoomId } from "@galley/shared";
 import type {
   Author,
   CompileInput,
@@ -125,7 +125,15 @@ import {
   DEFAULT_SHARE_ROLE,
   type ShareRole,
 } from "./share.js";
-import { shareRegistrationHandoffGate } from "./capability-rooms-client.js";
+import {
+  activeHumanShare,
+  createHumanShare,
+  managedSharingActive,
+  revokeProjectHumanShares,
+  revokeShareRoom,
+  shareRegistrationHandoffGate,
+  type HumanShare,
+} from "./capability-rooms-client.js";
 import { loadLocalProfile, updateLocalProfile } from "./local-profile.js";
 import {
   shouldShowPaletteNudge,
@@ -186,7 +194,12 @@ import {
 } from "./hosted-connector.js";
 import { watchCopyAssets } from "./server-copy-assets.js";
 import { hostedStorageEnabled } from "./blob-session.js";
-import { ensureServerCopy, serverCopyEnabled } from "./server-copy.js";
+import {
+  ensureServerCopy,
+  serverCopyEnabled,
+  watchServerCopyText,
+  type ServerCopyTextState,
+} from "./server-copy.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { FigurePanel } from "./components/FigurePanel.js";
@@ -800,11 +813,9 @@ export function ProjectApp({
   // connector room. Proposals from the connector arrive over that link, so it
   // turns the review surface on just as a Share connection does.
   const [connectorLinked, setConnectorLinked] = useState(false);
-  // Server copy (ADR-0035): whether the server holds a replica of this project.
-  // Null while that is being found out; "local" means this browser holds the
-  // only copy, which the topbar says for as long as it is true.
+  // The server badge represents the latest confirmed text and asset state.
   const [serverCopy, setServerCopy] = useState<
-    "server" | "local" | "assets" | null
+    ServerCopyTextState | "local" | "assets" | null
   >(null);
   // M8: a live connection means a SHARED session, where `offline` is a real
   // signal (edits aren't reaching peers); solo-local sessions suppress it.
@@ -824,6 +835,10 @@ export function ProjectApp({
   // link-status.ts). Drives a calm "Reconnecting…"/"Reconnected" banner and dims
   // stale presence while a drop is in flight. "initial" until the first connect.
   const [linkStatus, setLinkStatus] = useState<LinkStatus>("initial");
+  const [syncedShareConnection, setSyncedShareConnection] =
+    useState<ProjectSession["connection"]>();
+  const [deniedShareConnection, setDeniedShareConnection] =
+    useState<ProjectSession["connection"]>();
   // H8 timeout: whether the host's first handshake has already overrun
   // SHARE_CONNECT_TIMEOUT_MS. Only a timer can observe "nobody answered"
   // — an unanswered socket produces no status edge and no error.
@@ -906,14 +921,21 @@ export function ProjectApp({
   // tab — so flipping Ask→Auto never retroactively auto-applies the existing
   // pending backlog. First-sight is recorded here, once per id, on each refresh.
   const autoEligibilityRef = useRef(newAutoEligibility());
-  const [shareLink, setShareLink] = useState<string | null>(null);
+  const managedSharing = managedSharingActive();
+  const shareOwnerId = getActiveAuthUser()?.userId;
+  const [humanShare, setHumanShare] = useState<HumanShare | null>(null);
+  const [shareAction, setShareAction] = useState<"check" | "start" | "stop" | null>(
+    managedSharing && config.syncUrl === undefined ? "check" : null,
+  );
+  const [shareCheckAttempt, setShareCheckAttempt] = useState(0);
+  const [shareCheckFailed, setShareCheckFailed] = useState(false);
+  const [shareRevocationPartial, setShareRevocationPartial] = useState(false);
+  const shareActionInFlight = useRef(false);
+  const shareMounted = useRef(false);
   const [shareCopied, setShareCopied] = useState(false);
-  // B19-sharing-roles: the access level the NEXT-minted share link grants. The
-  // host toggles this in the Share popover BEFORE minting; the chosen role is
-  // encoded into the link and carried on this peer's presence. Defaults to the
-  // historical `editor` (backward compatible: an unchanged Share mints an
-  // editor link, byte-for-byte the pre-role behavior).
-  const [shareRole, setShareRole] = useState<ShareRole>(DEFAULT_SHARE_ROLE);
+  const [shareRole, setShareRole] = useState<ShareRole>(
+    managedSharing ? "viewer" : DEFAULT_SHARE_ROLE,
+  );
   // B19-sharing-roles: THIS session's effective access level — the CONNECTION is
   // the source of truth. A LOCAL/owner boot (no live connection) is always an
   // editor (it owns the project). Once connected, the role the connection was
@@ -940,16 +962,17 @@ export function ProjectApp({
       ),
     [connection, session, config.role],
   );
-  const isViewer = sessionRole === "viewer";
+  const roomAccessDenied = connection !== undefined && connection === deniedShareConnection;
+  const isViewer = sessionRole === "viewer" || roomAccessDenied;
+  const hasLegacyViewerLink =
+    config.syncUrl !== undefined && sessionRole === "viewer" && !isShareViewerRoomId(config.room);
   // B19-sharing-roles (SEC): the ONE central client-side write gate. A viewer
   // joined a SHARED room read-only, so EVERY path that mutates the project CRDT /
   // room — not just file create/rename/delete/set-main, but agent/MCP Accept,
   // bibliography, instructions, import/restore, insert-reference, template apply,
   // and folder rename — must fail closed (early-return / no-op) for a viewer and
   // hide/disable its affordance. A local owner/editor (`isViewer === false`) is
-  // unaffected: `canMutate` is true, so every gate is a transparent pass-through
-  // and the existing owner/editor tests stay green. (Full server-side enforcement
-  // is a separate accepted follow-up; this slice makes the UI client write-proof.)
+  // unaffected. Managed viewer invitations also have independent relay enforcement.
   const canMutate = !isViewer;
   // Share failure (#19.4, spec §8): surfaced as a `Notice` INSIDE the Share
   // popover (where the user just acted), with the actual cause — never a bare
@@ -964,7 +987,7 @@ export function ProjectApp({
   // #16.3: the active share room id, tracked when WE mint it (Share) or when a
   // CONNECTED boot joins one — so the agent open-project path can REUSE the
   // existing room instead of minting a second. Null until a room is live.
-  const [activeShareRoom, setActiveShareRoom] = useState<string | null>(
+  const [activeShareRoom, setActiveShareRoomState] = useState<string | null>(
     // A session that booted CONNECTED (a joiner / CONNECTED-mode boot) already
     // has a live room — seed it so a later agent request reuses it, never mints a
     // second. A LOCAL boot starts null; Share (or the agent path) mints the first.
@@ -981,6 +1004,24 @@ export function ProjectApp({
       return target?.room ?? config.room ?? null;
     },
   );
+  const activeShareRoomRef = useRef(activeShareRoom);
+  const setActiveShareRoom = useCallback((room: string | null) => {
+    activeShareRoomRef.current = room;
+    setActiveShareRoomState(room);
+  }, []);
+  const shareLink = config.syncUrl !== undefined
+    ? config.room && !hasLegacyViewerLink && !roomAccessDenied && typeof window !== "undefined"
+      ? window.location.href
+      : null
+    : humanShare
+      ? shareRevocationPartial
+        ? null
+        : shareRole === "viewer"
+          ? buildShareLink(humanShare.viewerRoomId)
+          : buildShareLink(humanShare.roomId, undefined, "editor")
+      : !managedSharing && activeShareRoom
+        ? buildShareLink(activeShareRoom, undefined, "editor")
+        : null;
   // #16.3: the pending agent open-project consent (the blocking modal). Null when
   // nothing is awaiting a decision — the modal renders absent, the shipped path
   // is unchanged. Only ONE consent may be pending at a time (single-consent lock).
@@ -1288,10 +1329,10 @@ export function ProjectApp({
     ]);
   // A1: blobOpts built from the ACTIVE grant (used on the reuse / reload-rebind
   // paths, where a grant is already live). Undefined when no BlobStore.
-  const onInboundStored = (hash: string, size: number): void => {
+  const onInboundStored = useCallback((hash: string, size: number): void => {
     BINARY_STORAGE_UPDATES.get(project)?.();
     inboundStoredRef.current?.(hash, size);
-  };
+  }, [project]);
   const agentBlobOpts = (): AgentBlobOpts => {
     if (!blobStore) return undefined;
     const mgr = getControlResponderManager();
@@ -1907,13 +1948,20 @@ export function ProjectApp({
     return () => clearTimeout(timer);
   }, [linkStatus]);
 
-  // H8 timeout: a minted room whose socket never opens leaves `linkStatus` at
-  // "initial" forever, which used to render a permanent "Connecting…". Arm a
-  // timer for exactly that window. The flag RESETS whenever the window is not
-  // open (no connection, or the link has connected at least once), so a later
-  // share attempt starts clean and a reconnect never inherits a stale timeout.
   useEffect(() => {
-    if (connection === undefined || linkStatus !== "initial") {
+    return connection?.onSynced(() => setSyncedShareConnection(connection));
+  }, [connection]);
+
+  useEffect(() => {
+    return connection?.onPolicyDenied((denied) => {
+      setDeniedShareConnection(denied ? connection : undefined);
+    });
+  }, [connection]);
+
+  // A socket may open before the relay authorizes and syncs the room.
+  const hasSyncedShare = connection !== undefined && connection === syncedShareConnection;
+  useEffect(() => {
+    if (connection === undefined || hasSyncedShare) {
       setShareConnectTimedOut(false);
       return;
     }
@@ -1922,7 +1970,7 @@ export function ProjectApp({
       SHARE_CONNECT_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [connection, linkStatus]);
+  }, [connection, hasSyncedShare]);
 
   // L6: staleness degrade. `onStatus` only fires on a real (re)open/drop, so a link
   // that stays "online" while its peer quietly vanishes — the joiner whose host
@@ -2400,9 +2448,6 @@ export function ProjectApp({
     } catch {
       return { refused: "sharing is unavailable: no secure random source" };
     }
-    // The HOST is always an editor (it owns the project); the chosen `shareRole`
-    // governs only the LINK others open. So the connection's own presence is an
-    // editor, and the role is encoded into the join link below.
     // A1 export channel: open the galley-blob-v1 byte channel beside the sync
     // connection (when this project has a BlobStore) so the agent's export_compiled
     // can push the compiled PDF to the kernel over it. The grant is recorded only
@@ -2430,7 +2475,6 @@ export function ProjectApp({
     setConnection(conn);
     setActiveAwareness(conn.awareness);
     setActiveShareRoom(room);
-    setShareLink(buildShareLink(room, undefined, shareRole));
     // M2 (#1 slice 2): connectProjectSession kicked the registration and will
     // only open the socket on success; AWAIT that same (memoized) outcome here
     // so the handoff returns the room only once it is a registered, usable
@@ -2442,6 +2486,9 @@ export function ProjectApp({
     recordGrant(room);
     return { room, syncUrl, mainFile: mainPath, grantId };
   };
+
+  const serverCopyShare = useRef(humanShare);
+  serverCopyShare.current = humanShare;
 
   // Server replica (ADR-0035, ADR-0033 §1): while a project this browser holds
   // is open, keep its server replica current over a connection of its own,
@@ -2459,6 +2506,8 @@ export function ProjectApp({
     }
     let disposed = false;
     let stopAssets: (() => void) | undefined;
+    let stopText: (() => void) | undefined;
+    let stopSynced: (() => void) | undefined;
     let replica: ReturnType<typeof openConnectorReplica> | undefined;
     // The name is read from the library's registry once the project has
     // loaded: the header's own copy of it may not have arrived yet.
@@ -2468,9 +2517,8 @@ export function ProjectApp({
           .catch(() => null)
           .then((row) => ensureServerCopy(projectId, row?.name ?? ""))
       : listConnectedProjects().then((listed) => {
-          const found = listed.ok
-            ? listed.projects.find((p) => p.projectId === projectId)
-            : undefined;
+          if (!listed.ok) throw new Error(listed.error);
+          const found = listed.projects.find((p) => p.projectId === projectId);
           return found ? { roomId: found.roomId, kind: "connector" } : null;
         });
     void Promise.all([session.whenReady, room])
@@ -2480,35 +2528,45 @@ export function ProjectApp({
           setServerCopy("local");
           return;
         }
-        replica = openConnectorReplica(
-          session.project,
-          resolveSyncUrl(configuredSyncUrlOverride(), window.location),
-          found.roomId,
-        );
-        replica.onSynced(() => {
-          if (disposed) return;
-          if (copies && hostedStorageEnabled()) {
+        const syncUrl = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
+        replica = openConnectorReplica(session.project, syncUrl, found.roomId);
+        const includeAssets = copies && hostedStorageEnabled();
+        let text: ServerCopyTextState = "uploading";
+        let assets: "server" | "assets" = includeAssets ? "assets" : "server";
+        const render = () => setServerCopy(text === "server" ? assets : text);
+        stopText = watchServerCopyText(session.project.doc, replica, (next) => {
+          text = next;
+          render();
+        });
+        if (includeAssets) {
+          stopSynced = replica.onSynced(() => {
+            if (disposed) return;
             stopAssets = watchCopyAssets(
               session.project,
               projectId,
-              resolveSyncUrl(configuredSyncUrlOverride(), window.location),
+              syncUrl,
               found.roomId,
-              setServerCopy,
+              (next) => {
+                assets = next;
+                render();
+              },
+              () => serverCopyShare.current?.roomId,
             );
-          } else setServerCopy("server");
-        });
+          });
+        }
         if (found.kind === "connector") {
           connectorRoom.current = found.roomId;
           setConnectorLinked(true);
         }
       })
       .catch(() => {
-        // A misconfigured relay address: stay local, and say so.
-        if (!disposed) setServerCopy("local");
+        if (!disposed) setServerCopy("unconfirmed");
       });
     return () => {
       disposed = true;
+      stopSynced?.();
       stopAssets?.();
+      stopText?.();
       replica?.destroy();
       connectorRoom.current = undefined;
       setConnectorLinked(false);
@@ -2550,7 +2608,6 @@ export function ProjectApp({
         setConnection(conn);
         setActiveAwareness(conn.awareness);
         setActiveShareRoom(target.room);
-        setShareLink(buildShareLink(target.room, undefined, shareRole));
       })
       .catch(() =>
         setNotice(
@@ -2576,76 +2633,174 @@ export function ProjectApp({
     setSessionDisplayName(session, trimmed);
   };
 
-  const onShare = () => {
-    if (connection) {
-      setShareCopied(false);
+  const attachHumanShare = useCallback((room: string) => {
+    if (session.connection) {
+      if (activeShareRoomRef.current !== room) {
+        setShareError(
+          "This project is connected to a different session here. You can stop its links from this panel.",
+        );
+      }
       return;
     }
-    setShareError(null);
-    void ensureSharedForAgent().then((result) => {
-      if ("refused" in result) {
-        // Map the inner's structured refusal to the Share popover's user-facing
-        // copy (the two share-blocking causes Share can hit).
-        if (result.refused.includes("misconfigured")) {
-          setShareError(
-            "Sharing is unavailable: the sync server URL is misconfigured — it must be a ws:// or wss:// address. Fix the server's VITE_GALLEY_SYNC_URL (or its derived origin) and reload.",
-          );
-        } else if (result.refused.includes("secure random")) {
-          setShareError(
-            "Sharing is unavailable: this browser has no secure random source, so an unguessable join link can't be created. Open Galley over HTTPS (or in a modern browser) and try again.",
-          );
-        } else {
-          setShareError(`Sharing is unavailable: ${result.refused}.`);
-        }
-      }
-      // Success: ensureSharedForAgent already set the connection + link state.
-    });
-  };
+    const syncUrl = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
+    if (!/^wss?:\/\//.test(syncUrl)) {
+      setShareError("The sync server address must start with ws:// or wss://.");
+      return;
+    }
+    const conn = connectProjectSession(
+      session,
+      syncUrl,
+      room,
+      {},
+      "editor",
+      blobStore
+        ? {
+            store: blobStore,
+            onInboundStored,
+            onHostedStorageError: () => HOSTED_STORAGE_ERRORS.get(project)?.(),
+          }
+        : undefined,
+    );
+    setConnection(conn);
+    setActiveAwareness(conn.awareness);
+    setActiveShareRoom(room);
+  }, [blobStore, onInboundStored, project, session, setActiveShareRoom]);
 
-  // B19-sharing-roles: change the access level the share LINK grants. If a room
-  // is already live AND we minted it (the host, not a joiner), rebuild the
-  // displayed link so the role chooser updates the copy-able link in place. The
-  // host's OWN connection role never changes (it always edits its own project).
-  const onShareRoleChange = (role: ShareRole) => {
-    setShareRole(role);
-    if (connection && !isViewer && activeShareRoom) {
-      setShareCopied(false);
-      setShareLink(buildShareLink(activeShareRoom, undefined, role));
+  useEffect(() => {
+    shareMounted.current = true;
+    return () => { shareMounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!managedSharing || config.syncUrl !== undefined) return;
+    if (!shareOwnerId) {
+      setShareAction(null);
+      return;
+    }
+    let disposed = false;
+    void activeHumanShare(projectId).then(async (result) => {
+      if (disposed) return;
+      setShareCheckFailed(!result.ok);
+      if (!result.ok) {
+        setShareError(result.error);
+      } else if (result.share) {
+        setHumanShare(result.share);
+        await session.whenReady;
+        if (!disposed) attachHumanShare(result.share.roomId);
+      }
+    }).catch(() => {
+      if (!disposed) setShareError("Couldn’t reconnect this project to its existing share.");
+    }).finally(() => {
+      if (!disposed) setShareAction(null);
+    });
+    return () => { disposed = true; };
+  }, [
+    attachHumanShare,
+    config.syncUrl,
+    managedSharing,
+    projectId,
+    session,
+    shareCheckAttempt,
+    shareOwnerId,
+  ]);
+
+  const onShare = async () => {
+    if (shareAction || shareActionInFlight.current) return;
+    setShareError(null);
+    if (shareCheckFailed) {
+      setShareAction("check");
+      setShareCheckAttempt((value) => value + 1);
+      return;
+    }
+    shareActionInFlight.current = true;
+    setShareAction("start");
+    setShareCopied(false);
+    try {
+      await session.whenReady;
+      if (!shareMounted.current) return;
+      const room = activeShareRoomRef.current ?? mintShareRoom();
+      if (managedSharing) {
+        const result = await createHumanShare(room, projectId);
+        if (!shareMounted.current) return;
+        if (!result.ok) {
+          setShareError(result.error);
+          return;
+        }
+        setHumanShare(result.share);
+        attachHumanShare(result.share.roomId);
+      } else {
+        attachHumanShare(room);
+      }
+    } catch {
+      if (shareMounted.current) setShareError("Couldn’t create a share link. Try again.");
+    } finally {
+      shareActionInFlight.current = false;
+      if (shareMounted.current) setShareAction(null);
     }
   };
 
-  // B18 — stop sharing: gracefully close the live sync connection and revert to
-  // LOCAL-only editing. Idempotent (a no-op when not connected) and a joiner
-  // never reaches it (the Unshare button is hidden without this handler). The
-  // local project doc + its persistence stay intact; we swap the editor back to
-  // the session's local awareness (the connection's awareness is closing), clear
-  // the share link/room/error state, and drop the connection so the topbar
-  // reverts to "Share". A later Share mints a BRAND-NEW room (a fresh capability).
-  const onUnshare = () => {
-    if (!connection) return;
-    disconnectProjectSession(session);
-    const hosted = hostedRunsConfig();
-    if (hosted) forgetHostedRunTarget(projectId, hosted.apiPath);
-    setConnection(undefined);
-    // F10: the connection is dropped — a genuine later (re)attach must re-evaluate
-    // the resumed-Auto backlog once more.
-    reattachReevaluated.current = false;
-    setActiveAwareness(session.awareness);
-    setPeers([]);
-    setShareLink(null);
+  const onShareRoleChange = (role: ShareRole) => {
+    setShareRole(role);
     setShareCopied(false);
+  };
+
+  const onUnshare = async (): Promise<boolean> => {
+    const room = humanShare?.roomId ?? activeShareRoomRef.current;
+    if (room === null || shareAction || shareActionInFlight.current) return false;
+    shareActionInFlight.current = true;
     setShareError(null);
-    setActiveShareRoom(null);
-    setShareRole(DEFAULT_SHARE_ROLE);
-    // SECURITY (ADR-0024 §3): ending the share must end the GRANT it authorized.
-    // Without this, the persisted Agent-Access grant for THIS share room outlives
-    // Stop-sharing, so a later `open_project` would silently reuse it (no modal)
-    // and ADR-0023's reload re-bind would reconnect the just-closed room with no
-    // open_project at all — reopening a write-capability the user explicitly
-    // ended. clearActiveGrant() drops the grant/verifier-keys/auto-accept/audit
-    // (the same clearing Revoke runs) while keeping the agent paired; a re-Share
-    // mints a fresh room AND a fresh grant via the consent path.
-    getControlResponderManager().clearActiveGrant();
+    try {
+      const revokedRooms = new Set<string>();
+      let error: string | undefined;
+      if (managedSharing) {
+        setShareAction("stop");
+        if (humanShare) {
+          const result = await revokeProjectHumanShares(projectId);
+          for (const roomId of result.roomIds) revokedRooms.add(roomId);
+          if (result.ok) revokedRooms.add(room);
+          else error = result.error;
+        } else {
+          const result = await revokeShareRoom(room);
+          if (result.ok) revokedRooms.add(room);
+          else error = result.error;
+        }
+      } else {
+        revokedRooms.add(room);
+      }
+      // Clear related grants even if the drawer closed during the request.
+      const mgr = getControlResponderManager();
+      const grantRoom = mgr.getActiveGrant()?.shareRoom;
+      if (grantRoom && revokedRooms.has(grantRoom)) mgr.clearActiveGrant();
+      const hosted = hostedRunsConfig();
+      if (hosted) {
+        const syncUrl = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
+        const target = readHostedRunTarget(projectId, hosted.apiPath, syncUrl);
+        if (target && revokedRooms.has(target.room))
+          forgetHostedRunTarget(projectId, hosted.apiPath);
+      }
+      if (!shareMounted.current) return error === undefined;
+      if (activeShareRoomRef.current && revokedRooms.has(activeShareRoomRef.current)) {
+        disconnectProjectSession(session);
+        setConnection(undefined);
+        reattachReevaluated.current = false;
+        setActiveAwareness(session.awareness);
+        setPeers([]);
+        setActiveShareRoom(null);
+      }
+      if (error) {
+        if (revokedRooms.size > 0) setShareRevocationPartial(true);
+        setShareError(error);
+        return false;
+      }
+      setShareRevocationPartial(false);
+      setHumanShare(null);
+      setShareCopied(false);
+      setShareRole(managedSharing ? "viewer" : DEFAULT_SHARE_ROLE);
+      return true;
+    } finally {
+      shareActionInFlight.current = false;
+      if (shareMounted.current) setShareAction(null);
+    }
   };
 
   // #16.3: keep the ref pointing at the LATEST ensureSharedForAgent so the
@@ -5828,7 +5983,11 @@ export function ProjectApp({
       group: "Project",
       // An owner's connector room on another device has no Share (ADR-0034).
       available: () => config.connectedProjectId === undefined,
-      run: onShare,
+      run: () => {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="share-button"][aria-expanded="false"]')
+          ?.click();
+      },
     },
     {
       id: "open-library",
@@ -6963,9 +7122,9 @@ export function ProjectApp({
         />
       ) : (
         <p className="agent-provider-hint" data-testid="agent-readonly-hint">
-          You joined this project as a viewer, so it&rsquo;s read-only — the AI
-          agent and editing tools are disabled. Ask the owner for an edit link
-          to make changes.
+          {roomAccessDenied
+            ? "Ask the owner for a new edit link to use the agent and make changes."
+            : "You joined as a viewer. Ask the owner for an edit link to use the agent and make changes."}
         </p>
       )}
     </aside>
@@ -7173,8 +7332,9 @@ export function ProjectApp({
           </>
         ) : (
           <p className="agent-provider-hint" data-testid="insert-readonly-hint">
-            You joined as a viewer, so inserting figures, citations, or imported
-            documents is disabled. Ask the owner for an edit link.
+            {roomAccessDenied
+              ? "Ask the owner for a new edit link to insert figures, citations, or imported documents."
+              : "You joined as a viewer. Ask the owner for an edit link to insert figures, citations, or imported documents."}
           </p>
         )}
       </div>
@@ -7474,19 +7634,25 @@ export function ProjectApp({
               data-state={serverCopy}
               title={
                 serverCopy === "assets"
-                  ? "The text is synced. Some project assets still need to finish copying."
+                  ? "The server confirmed the text. Some images or fonts are still missing or copying."
                   : serverCopy === "server"
                     ? hostedStorageEnabled() && serverCopyEnabled()
                       ? "This server keeps the project text and referenced assets."
                       : "This server keeps a copy of this project's text. Images and fonts stay in this browser."
-                    : "This project exists only in this browser. Clearing the browser's data deletes it."
+                    : serverCopy === "local"
+                      ? "This browser keeps the project. Clearing the browser's data can delete it."
+                      : "The latest changes are still awaiting confirmation from the server."
               }
             >
               {serverCopy === "server"
                 ? "Saved on this server"
                 : serverCopy === "assets"
                   ? "Asset copy incomplete"
-                  : "Only in this browser"}
+                  : serverCopy === "uploading"
+                    ? "Saving to server"
+                    : serverCopy === "unconfirmed"
+                      ? "Server copy unconfirmed"
+                      : "Only in this browser"}
             </span>
           )}
         </div>
@@ -7498,31 +7664,37 @@ export function ProjectApp({
             {config.connectedProjectId === undefined && (
               <>
                 <SharePopover
-                  connected={connection !== undefined}
+                  connected={connection !== undefined || humanShare !== null}
                   shareLink={shareLink}
                   error={shareError}
                   peers={peers}
                   stalePresence={linkStatus === "reconnecting"}
                   copied={shareCopied}
                   onCopy={copyShareLink}
-                  onShare={onShare}
                   // B18: only the OWNING host can stop sharing — a joiner that booted
                   // CONNECTED (config.syncUrl set) is visiting someone else's room, so
                   // it never gets the Unshare affordance. B19: likewise the role
                   // chooser is the host's link-minting control (joiners don't mint).
                   {...(config.syncUrl === undefined
                     ? {
-                        // H8: gate the copyable link on the first "connected" status,
-                        // and go loud if that status never arrives — host-only (a
-                        // joiner boots into an already-served room).
                         connectPhase: shareConnectPhase(
                           connection !== undefined,
-                          linkStatus,
+                          hasSyncedShare ? linkStatus : "initial",
                           shareConnectTimedOut,
                         ),
-                        onUnshare,
-                        role: shareRole,
-                        onRoleChange: onShareRoleChange,
+                        managed: managedSharing,
+                        actionPending: shareAction,
+                        ...(shareLink === null && !shareRevocationPartial
+                          ? {
+                              onShare: () => void onShare(),
+                              ...(shareCheckFailed ? { startLabel: "Retry" } : {}),
+                              ...(ready ? { onExportPdf: runPdfExport } : {}),
+                            }
+                          : {}),
+                        ...(humanShare !== null || connection !== undefined ? { onUnshare } : {}),
+                        ...(managedSharing
+                          ? { role: shareRole, onRoleChange: onShareRoleChange }
+                          : {}),
                         displayName,
                         onSetDisplayName,
                       }
@@ -7682,9 +7854,32 @@ export function ProjectApp({
           />
         </div>
       )}
-      {joinCue && (
+      {roomAccessDenied && (
+        <div className="durability-bar">
+          <Notice
+            severity="warning"
+            testId="share-link-unavailable"
+            message="This link is no longer available. You can read and export any content already saved in this browser."
+            action={{
+              label: "Retry link",
+              onClick: () => connection?.retryNow(),
+            }}
+          />
+        </div>
+      )}
+      {joinCue && !roomAccessDenied && (
         <div className="durability-bar" data-testid={joinCue.testId}>
           <Notice severity={joinCue.severity} message={joinCue.message} />
+        </div>
+      )}
+      {hasLegacyViewerLink && (
+        <div className="durability-bar" data-testid="legacy-viewer-link">
+          <Notice
+            severity="warning"
+            message={managedSharing
+              ? "This older link opens in view mode. Ask the owner for a new View only link to restrict who can edit."
+              : "This older link opens in view mode. Ask the owner for a PDF to read outside the live session."}
+          />
         </div>
       )}
       {config.connectedProjectId !== undefined &&
@@ -7703,7 +7898,7 @@ export function ProjectApp({
           brief "Reconnected." Gated on a live connection so teardown's explicit
           disconnect() can't flash it; not dismissable (it's an ongoing
           condition that self-heals). Distinct from the initial-join cue above. */}
-      {linkCue && (
+      {linkCue && !roomAccessDenied && (
         <div className="durability-bar">
           <Notice
             severity={linkCue.severity}

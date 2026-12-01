@@ -9,9 +9,8 @@
  * popover, so the e2e suite's assertions only gain an "open the popover"
  * step where they previously read the island directly.
  *
- * Clicking Share (a) triggers the host's live-upgrade (`onShare` — idempotent;
- * a no-op when already shared) and (b) opens the popover. A joiner who booted
- * connected sees their own page URL as the link (see share-popover.ts).
+ * Opening the panel reveals the access controls. A separate action explicitly
+ * starts sharing the project. A joiner sees their own invitation.
  *
  * A11y: trigger has `aria-haspopup="dialog"`/`aria-expanded`; the popover is
  * a named non-modal dialog; Escape closes and refocuses the trigger; outside
@@ -19,15 +18,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Presence } from "@galley/collab";
-import { roomFromShareLink, type ShareRole } from "../share.js";
+import type { ShareRole } from "../share.js";
 import {
-  capabilityAuthActive,
-  peekShareRegistration,
-  revokeCapabilityRoomBestEffort,
-  subscribeShareRegistrations,
-} from "../capability-rooms-client.js";
-import {
-  displayedShareLink,
   peerDisplayName,
   peerRoleLabel,
   presenceSummary,
@@ -78,14 +70,12 @@ export interface SharePopoverProps {
    * popover can fall back to focus+selecting the link for a manual ⌘C (M5).
    */
   onCopy: () => Promise<boolean> | void;
-  /** The host's Share action: live-upgrade to a room (idempotent when shared). */
-  onShare: () => void;
-  /**
-   * The host's Unshare action (B18): gracefully close the sync connection and
-   * revert to local-only editing. Optional — absent (e.g. a joiner visiting
-   * someone else's room) hides the Unshare button entirely.
-   */
-  onUnshare?: () => void;
+  onShare?: () => void;
+  startLabel?: string;
+  onUnshare?: () => Promise<boolean>;
+  managed?: boolean;
+  actionPending?: "check" | "start" | "stop" | null;
+  onExportPdf?: () => void;
   /**
    * The access level the NEXT-built share link grants (B19-sharing-roles).
    * Controlled by the host so the minted link + presence agree. Absent → the
@@ -119,7 +109,11 @@ export function SharePopover({
   copied,
   onCopy,
   onShare,
+  startLabel = "Create link",
   onUnshare,
+  managed,
+  actionPending,
+  onExportPdf,
   role,
   onRoleChange,
   displayName,
@@ -174,22 +168,10 @@ export function SharePopover({
   }, []);
   useDismissable(open, rootRef, close);
 
-  // #1 slice 2 — registration gate (auth-on deployments only). The HOST's
-  // share upgrade registers the freshly minted room with the server before
-  // connecting; this popover watches the SAME tracker and (a) holds the link
-  // back while registration is pending, (b) surfaces a clean error when it
-  // failed (cap hit / signed out / server unreachable). Untracked rooms — a
-  // JOINER's popover, or any auth-off run, where the tracker is always
-  // empty — render exactly as before.
-  const [, setRegVersion] = useState(0);
-  useEffect(() => subscribeShareRegistrations(() => setRegVersion((v) => v + 1)), []);
-  const room = roomFromShareLink(shareLink);
-  const registration = room !== null ? peekShareRegistration(room) : null;
-
   const link =
-    typeof window === "undefined"
-      ? shareLink
-      : displayedShareLink(shareLink, connected, window.location.origin, window.location.href);
+    shareLink && typeof window !== "undefined"
+      ? new URL(shareLink, window.location.origin).toString()
+      : shareLink;
 
   return (
     <div className="share-popover-wrap" ref={rootRef}>
@@ -211,7 +193,6 @@ export function SharePopover({
             close("action");
             return;
           }
-          onShare();
           setOpen(true);
         }}
       >
@@ -265,11 +246,49 @@ export function SharePopover({
               </div>
             </div>
           )}
-          {error ? (
+          {error && (
             <Notice severity="error" testId="share-error" message={error} />
-          ) : registration?.status === "error" ? (
-            <Notice severity="error" testId="share-error" message={registration.error} />
-          ) : registration?.status === "pending" ? (
+          )}
+          {onShare && (
+            <p className="share-popover-pending">
+              Live sharing includes the whole project’s source, assets, comments, instructions, and recoverable deleted files.
+              {managed
+                ? " Collaborators sign in to Galley before joining in their browser."
+                : " Anyone with the live link can edit."}
+            </p>
+          )}
+          {role && onRoleChange && (
+            <fieldset className="share-role" data-testid="share-role">
+              <legend className="share-bar-label">Anyone with this link can</legend>
+              <label className="share-role-option">
+                <input
+                  type="radio"
+                  name="share-role"
+                  value="viewer"
+                  data-testid="share-role-viewer"
+                  checked={role === "viewer"}
+                  onChange={() => onRoleChange("viewer")}
+                />
+                <span>View only</span>
+              </label>
+              <label className="share-role-option">
+                <input
+                  type="radio"
+                  name="share-role"
+                  value="editor"
+                  data-testid="share-role-editor"
+                  checked={role === "editor"}
+                  onChange={() => onRoleChange("editor")}
+                />
+                <span>Edit</span>
+              </label>
+            </fieldset>
+          )}
+          {actionPending === "check" ? (
+            <p className="share-popover-pending" role="status">
+              Checking existing share links…
+            </p>
+          ) : actionPending === "start" ? (
             <p className="share-popover-pending" role="status">
               Creating a share link…
             </p>
@@ -295,52 +314,31 @@ export function SharePopover({
             />
           ) : link ? (
             <div className="share-bar" data-testid="share-bar" role="status">
-              {role && onRoleChange ? (
-                <fieldset className="share-role" data-testid="share-role">
-                  <legend className="share-bar-label">Anyone with this link can:</legend>
-                  <label className="share-role-option">
-                    <input
-                      type="radio"
-                      name="share-role"
-                      value="editor"
-                      data-testid="share-role-editor"
-                      checked={role === "editor"}
-                      onChange={() => onRoleChange("editor")}
-                    />
-                    <span>Edit</span>
-                  </label>
-                  <label className="share-role-option">
-                    <input
-                      type="radio"
-                      name="share-role"
-                      value="viewer"
-                      data-testid="share-role-viewer"
-                      checked={role === "viewer"}
-                      onChange={() => onRoleChange("viewer")}
-                    />
-                    <span>View only</span>
-                  </label>
-                </fieldset>
-              ) : (
-                <span className="share-bar-label">Anyone with this link can edit:</span>
-              )}
               <input
                 ref={linkInputRef}
                 className="share-bar-link"
                 data-testid="share-link"
                 readOnly
+                aria-label="Invitation link"
                 value={link}
                 onFocus={(e) => e.currentTarget.select()}
               />
-              <button type="button" data-testid="copy-share-link" onClick={handleCopy}>
+              <button type="button" data-testid="copy-share-link" disabled={actionPending === "stop"} onClick={handleCopy}>
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-          ) : (
-            <p className="share-popover-pending" role="status">
-              Creating a share link…
-            </p>
-          )}
+          ) : onShare ? (
+            <div className="share-actions">
+              <button type="button" className="pill-btn" data-testid="start-share" disabled={Boolean(actionPending)} onClick={onShare}>
+                {startLabel}
+              </button>
+              {onExportPdf && (
+                <button type="button" className="pill-btn" onClick={onExportPdf}>
+                  Export PDF instead
+                </button>
+              )}
+            </div>
+          ) : null}
           {connected && (
             <div
               className={`share-popover-room${stalePresence ? " share-popover-room--stale" : ""}`}
@@ -372,44 +370,33 @@ export function SharePopover({
                   ))}
                 </ul>
               )}
-              {/* B18 — stop sharing: close the live connection and revert to
-                  local-only editing. Hidden when the host gives no handler (a
-                  joiner visiting someone else's room can't unshare it). */}
-              {onUnshare && (
-                <button
-                  type="button"
-                  className="share-unshare"
-                  data-testid="unshare-button"
-                  onClick={() => {
-                    // M6: stop-sharing is destructive and one-way — it drops
-                    // every peer and the next Share mints a NEW link (this one
-                    // dies). Confirm first (same `window.confirm` guard the
-                    // template-switch replace uses) so a stray click can't end a
-                    // live session.
-                    const ok = window.confirm(
-                      "Stop sharing this project?\n\n" +
-                        "The live session ends and this link stops working for everyone in " +
-                        "the room. You can share again later, but it creates a new link.",
-                    );
-                    if (!ok) return;
-                    // #1 slice 2: under auth, "Stop sharing" also REVOKES the
-                    // room's registration server-side — best-effort and never
-                    // awaited: the local teardown below proceeds regardless.
-                    // The tombstone denies FUTURE joins/reconnects; peers
-                    // already in the room drain when they disconnect. Only the
-                    // host reaches this button (no handler → no button), and
-                    // with auth off no call is made at all.
-                    if (capabilityAuthActive() && room !== null) {
-                      void revokeCapabilityRoomBestEffort(room);
-                    }
-                    onUnshare();
-                    close("action");
-                  }}
-                >
-                  Stop sharing
-                </button>
-              )}
             </div>
+          )}
+          {onUnshare && (
+            <button
+              type="button"
+              className="share-unshare"
+              data-testid="unshare-button"
+              disabled={Boolean(actionPending)}
+              onClick={() => {
+                const ok = window.confirm(
+                  managed
+                    ? "Stop sharing this project?\n\nThe server will revoke this project’s live links and disconnect collaborators. People may keep copies they already received."
+                    : "Leave this live session?\n\nEditing continues in this browser. Others in the session may keep using the link.",
+                );
+                if (ok) {
+                  void onUnshare().then((stopped) => {
+                    if (stopped) close("action");
+                  });
+                }
+              }}
+            >
+              {actionPending === "stop"
+                ? "Stopping sharing…"
+                : managed
+                  ? "Stop sharing"
+                  : "Leave live session"}
+            </button>
           )}
         </div>
       )}

@@ -1083,6 +1083,7 @@ for (const theme of ["light", "dark"] as const) {
       timeout: 60_000,
     });
     await page.getByTestId("share-button").click();
+    await page.getByTestId("start-share").click();
     const linkInput = page.getByTestId("share-link");
     await expect(linkInput).toBeVisible({ timeout: 30_000 });
     const shareUrl = new URL(await linkInput.inputValue());

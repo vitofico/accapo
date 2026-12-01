@@ -73,6 +73,23 @@ describe("FsCapabilityRoomRegistry", () => {
     expect((await reg.list()).map((r) => r.roomId)).toEqual([ROOM]);
   });
 
+  it("create never overwrites an existing record, including a tombstone", async () => {
+    const web = new FsCapabilityRoomRegistry(dir);
+    const retryingWeb = new FsCapabilityRoomRegistry(dir);
+    expect(await web.create(record())).toBe(true);
+    await web.put(record({ revokedAtMs: 2000, revokedBy: "user-1" }));
+    expect(await retryingWeb.create(record())).toBe(false);
+    expect(await retryingWeb.get(ROOM)).toEqual(record({
+      revokedAtMs: 2000, revokedBy: "user-1",
+    }));
+  });
+
+  it("reports an unavailable record without logging its credential path", async () => {
+    const registry = new FsCapabilityRoomRegistry(dir);
+    await mkdir(join(dir, "capability-rooms", `${ROOM}.json`), { recursive: true });
+    await expect(registry.get(ROOM)).rejects.toThrow(/^Capability registry unavailable$/);
+  });
+
   it("list() skips malformed files and foreign filenames (they never become records)", async () => {
     const reg = new FsCapabilityRoomRegistry(dir);
     await reg.put(record());

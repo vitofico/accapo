@@ -85,10 +85,12 @@ and a server copy would have brought the project back.
 
 ### 6. The state is always visible
 
-Each project says "Saved on this server", "Uploading" or "Only in this
-browser" on its card and in the editor, permanently, not as a dismissible
-notice. The app also asks the browser for durable storage on every page, not
-only in the editor.
+The card and editor show where the project is saved. "Saved on this server"
+requires the relay to confirm that persistent storage includes the latest
+Yjs state and delete ranges. Where hosted storage is enabled, Galley also
+checks that the referenced asset bytes are available. The status shows upload
+progress, an unconfirmed server copy, incomplete assets or browser-only
+storage as applicable. Every page asks the browser for persistent storage.
 
 ## What does not change
 
@@ -105,9 +107,14 @@ only in the editor.
 - The privacy statement of a signed-in deployment is reversed: the server
   holds every project unless the person or the operator opts out. README, the
   security model and the self-host guide say so.
-- Where hosted storage is configured, the replica includes live binary assets
-  such as images and project fonts. The browser sends locally granted bytes
-  through the quota-enforced hosted channel and verifies bytes on restore.
+- Where hosted storage is configured, the replica includes binary assets such
+  as images and project fonts, including deleted files the project still keeps
+  for recovery. The browser sends locally granted bytes through the
+  quota-enforced hosted channel and verifies bytes on restore. While sharing
+  live, the owner can also back up bytes retrieved and verified from that
+  share's hosted storage. This leaves the browser's peer-serving permissions
+  unchanged. A partial restore preserves the text and reports any missing
+  referenced bytes while the editor retries their download.
   A background upload on these deployments waits for the relay to confirm
   the local document's state vector has reached persistent storage.
   Other deployments keep a text copy. Existing text copies can recover text
