@@ -125,7 +125,6 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           await this.remove(record.roomId);
           throw new Error("Account is closed");
         }
-        return true;
         if (
           record.revokedAtMs === undefined &&
           (await new FsSessionStore(this.root).isUserClosed(record.createdBy))
@@ -133,6 +132,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           await this.remove(record.roomId);
           throw new Error("Account is closed");
         }
+        return true;
       },
     );
   }

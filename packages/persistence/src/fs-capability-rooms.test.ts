@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { FsCapabilityRoomRegistry } from "./fs-capability-rooms.js";
+import { FsSessionStore } from "./fs-auth-stores.js";
 import type { CapabilityRoomRecord } from "@galley/shared";
 
 const ROOM = "share-0123456789abcdef0123456789abcdef";
@@ -82,6 +83,16 @@ describe("FsCapabilityRoomRegistry", () => {
     expect(await retryingWeb.get(ROOM)).toEqual(record({
       revokedAtMs: 2000, revokedBy: "user-1",
     }));
+  });
+
+  it("withdraws an invitation when account closure races registration", async () => {
+    const sessions = new FsSessionStore(dir);
+    const registry = new FsCapabilityRoomRegistry(dir, undefined, async (userId) => {
+      await sessions.closeUser(userId, { operationId: "test-closure" });
+      return null;
+    });
+    await expect(registry.create(record())).rejects.toThrow("Account is closed");
+    await expect(registry.get(ROOM)).resolves.toBeNull();
   });
 
   it("reports an unavailable record without logging its credential path", async () => {

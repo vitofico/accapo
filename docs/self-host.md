@@ -203,6 +203,12 @@ and **Agent Access** must be **registered** before the relay admits anyone:
 With relay auth off, live sharing uses trusted editor links. Managed access
 and live revocation require the paired auth configuration above.
 
+On deployments with multiple web replicas, serialize share-management requests
+for each account and project through one writer. Simultaneous link creation can
+otherwise create separate live rooms, and a project deletion can race with
+creation of a new link. **Stop sharing** revokes every link the registry lists
+for the project.
+
 #### Server copies (on by default with sign-in)
 
 A project lives in the browser that created it, and a browser's "clear data"

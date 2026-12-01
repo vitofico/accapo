@@ -349,7 +349,8 @@ it("a human share syncs read-only text and assets and revokes every live connect
     // The reader's local replica must never fan out to other peers.
     viewerDoc.source.insert(viewerDoc.source.length, " Local annotation");
     ownerDoc.source.insert(ownerDoc.source.length, " revised");
-    await vi.waitFor(() => expect(viewerDoc.getSource()).toContain("Shared document revised"), settle);
+    await vi.waitFor(() => expect(viewerDoc.getSource()).toContain(" revised"), settle);
+    expect(viewerDoc.getSource()).toContain(" Local annotation");
     expect(ownerDoc.getSource()).toBe("Shared document revised");
 
     const asset = Uint8Array.of(1, 2, 3);
