@@ -11,7 +11,7 @@ import {
   getFileProposal,
   type WebSocketLike,
 } from "@galley/collab";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 // Synthetic authenticated cloud transport + REAL relay/mailbox/editor apply.
 // This suite never calls a model or billing provider.
@@ -176,6 +176,7 @@ async function fixture(
   };
 }
 async function prepare(page: Page) {
+  await openAgentPanel(page);
   await page
     .getByLabel("Hosted request", { exact: true })
     .fill("Improve the active file.");
@@ -213,11 +214,20 @@ test("hosted snapshot consent, reload recovery, manual Accept in Auto mode and l
       const button = document.querySelector(
         ".hosted-consent button:last-child",
       )!;
+      // Computed color-mix values serialize as color(srgb ...), whose channels
+      // are already 0–1. Sample through a canvas rather than parsing them as RGB bytes.
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d")!;
       const luminance = (color: string) => {
-        const rgb = color
-          .match(/[\d.]+/g)!
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const pixel = context.getImageData(0, 0, 1, 1).data;
+        if (pixel[3] !== 255)
+          throw new Error(`Expected an opaque contrast color: ${color}`);
+        const rgb = Array.from(pixel)
           .slice(0, 3)
-          .map(Number)
           .map((channel) => {
             const value = channel / 255;
             return value <= 0.04045
@@ -250,12 +260,14 @@ test("hosted snapshot consent, reload recovery, manual Accept in Auto mode and l
       else root.setAttribute("data-theme", before.theme);
       return rows;
     });
-    for (const contrast of contrasts)
-      expect(contrast.ratio).toBeGreaterThanOrEqual(4.5);
     await writeFile(
       testInfo.outputPath("hosted-contrast.json"),
       JSON.stringify(contrasts, null, 2),
     );
+    for (const contrast of contrasts)
+      expect(contrast.ratio, JSON.stringify(contrast)).toBeGreaterThanOrEqual(
+        4.5,
+      );
     await page.screenshot({
       path: testInfo.outputPath("hosted-consent.png"),
       fullPage: true,
@@ -272,6 +284,7 @@ test("hosted snapshot consent, reload recovery, manual Accept in Auto mode and l
     ).not.toContainText("Hosted change awaiting Accept.");
     // The previously-consented room is rejoined, but no model request is repeated.
     await page.reload();
+    await openAgentPanel(page);
     await expect(page.getByTestId("hosted-run")).toContainText(
       "Draft ready for review",
     );
@@ -367,6 +380,7 @@ test("hosted queued cancellation survives reload without another create", async 
     await page.getByRole("button", { name: "Cancel hosted run" }).click();
     await expect(page.getByTestId("hosted-run")).toContainText("Canceled");
     await page.reload();
+    await openAgentPanel(page);
     await expect(page.getByTestId("hosted-run")).toContainText("Canceled");
     expect(f.state.creates).toBe(1);
   } finally {
@@ -415,6 +429,7 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
     f.state.access = "upgrade_required";
     f.state.keyConfigured = false;
     await gotoEditor(page, { id: "hosted-gates" });
+    await openAgentPanel(page);
     await expect(page.getByTestId("hosted-access")).toContainText(
       "Account access is required",
     );

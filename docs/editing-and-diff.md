@@ -58,17 +58,19 @@ is expected to read them and produce corrected blocks.
 
 ## Producing the reviewable diff
 
-When the run finishes (`compiled_clean` or `max_iters_reached` with content):
+In Ask mode, a held in-app proposal adds **Review changes** to the workspace.
+Opening it captures the live project, including its main file and resolved
+assets. Current shows that input. Proposed substitutes the result of resolving
+the agent’s edits against the captured target file. A dedicated local worker
+renders both snapshots, with page counts and diagnostics alongside the source
+diff. The diff shows changes with nearby context and lets you expand unchanged
+lines. A compile failure still allows source review when the edits resolve.
 
-1. Compute a **unified diff** from `baseSource` → final scratch source, using a
-   unified-diff library, for display only.
-2. Render it in the **diff review UI** with **Accept** / **Reject** controls.
-3. Show, alongside the diff: the final `AgentRunOutcome`, page count, and any
-   remaining **warnings** (or remaining **errors** if `max_iters_reached`).
-
-The diff shown to the human is a *view*. The thing actually applied on Accept is
-the **edit blocks**, re-matched against current source (next section) — not the
-textual diff. This is what makes Accept conflict-aware.
+**Accept changes** rechecks the target and the exact reviewed inputs before
+applying the resolved source. Changes to the project or its assets require a
+refreshed comparison. Conflicting edits keep Accept disabled and allow the user
+to refine or reject the proposal. Closing the view keeps the pending proposal in
+its Agent conversation. The source diff is a view of the planned result.
 
 ## Accept: conflict-aware application
 

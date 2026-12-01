@@ -1,5 +1,6 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 
 /**
@@ -37,6 +38,7 @@ test("Auto mode auto-applies a finished run without a manual Accept, with Undo",
   const projectId = "e2e-inapp-auto";
   await setAutoMode(page, projectId);
   await gotoEditor(page, { id: projectId });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
@@ -73,6 +75,7 @@ test("Ask mode (default) still shows the mandatory Accept gate", async ({
   const projectId = "e2e-inapp-ask";
   // No setAutoMode → default Ask.
   await gotoEditor(page, { id: projectId });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
@@ -81,7 +84,8 @@ test("Ask mode (default) still shows the mandatory Accept gate", async ({
 
   // The Accept gate renders — Ask mode keeps the mandatory human review.
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
   await expect(page.getByTestId("accept")).toBeVisible();
   // Nothing auto-applied.
   await expect(page.getByTestId("agent-auto-applied")).toHaveCount(0);
@@ -125,6 +129,7 @@ test("switching files while an Auto checkpoint is pending never redirects the ed
     };
   });
   await gotoEditor(page, { id: projectId });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });

@@ -116,7 +116,7 @@ describe("dock metadata", () => {
 
   it("the editor-prefs dock is retired (#19.7 — prefs live on /settings)", () => {
     expect(DOCK_IDS).not.toContain("prefs");
-    expect(DOCK_IDS).toEqual(["files", "search", "history", "git", "insert", "outline"]);
+    expect(DOCK_IDS).toEqual(["files", "search", "history", "git", "insert", "outline", "tools"]);
   });
 
   it("the document outline docks here (relocated from the center stats block)", () => {

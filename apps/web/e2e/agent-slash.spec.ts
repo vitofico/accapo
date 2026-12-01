@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * Agent-pane `/` quick-actions — typing `/` at the start of the composer offers a
@@ -14,6 +14,7 @@ test("slash: typing / offers quick-actions and picking one expands it in place",
   page,
 }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const composer = page.getByTestId("agent-request");
@@ -39,6 +40,7 @@ test("slash: typing / offers quick-actions and picking one expands it in place",
 
 test("slash: expanding a quick-action never sends a run", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   await page.getByTestId("agent-request").fill("/proofread");
@@ -55,6 +57,7 @@ test("slash: expanding a quick-action never sends a run", async ({ page }) => {
 
 test("slash: the picker is start-anchored and leaves ordinary prose alone", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const composer = page.getByTestId("agent-request");

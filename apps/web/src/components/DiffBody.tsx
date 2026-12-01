@@ -1,4 +1,5 @@
 import { diffLines } from "diff";
+import { useMemo, useState } from "react";
 
 /**
  * The unified line-diff VIEW (base → next), extracted from {@link DiffReview} so
@@ -7,23 +8,73 @@ import { diffLines } from "diff";
  * a SINGLE card-level Accept/Reject (the change set is atomic). The diff is a
  * view only; Accept re-applies the edit blocks conflict-aware in the caller.
  */
-export function DiffBody({ base, next }: { base: string; next: string }) {
-  const parts = diffLines(base, next);
+export function DiffBody({
+  base,
+  next,
+  context,
+}: {
+  base: string;
+  next: string;
+  /** Maximum unchanged lines to show on either side of an edit. */
+  context?: number;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const parts = useMemo(() => {
+    const diff = diffLines(base, next);
+    return diff.map((part, index) => {
+      const lines = part.value.replace(/\n$/, "").split("\n");
+      const leading = index === 0 ? 0 : (context ?? 0);
+      const trailing = index === diff.length - 1 ? 0 : (context ?? 0);
+      const hidden =
+        context === undefined || part.added || part.removed
+          ? 0
+          : Math.max(0, lines.length - leading - trailing);
+      return { ...part, lines, leading, trailing, hidden };
+    });
+  }, [base, next, context]);
   return (
-    <pre className="diff-body">
-      {parts.map((part, i) => {
-        const cls = part.added ? "diff-add" : part.removed ? "diff-del" : "diff-ctx";
-        const sign = part.added ? "+" : part.removed ? "-" : " ";
-        return part.value
-          .replace(/\n$/, "")
-          .split("\n")
-          .map((line, j) => (
-            <span key={`${i}-${j}`} className={cls}>
-              {sign} {line}
-              {"\n"}
-            </span>
-          ));
-      })}
-    </pre>
+    <>
+      {parts.some((part) => part.hidden > 0) && (
+        <button
+          type="button"
+          className="diff-context-toggle"
+          aria-expanded={showAll}
+          onClick={() => setShowAll((visible) => !visible)}
+        >
+          {showAll ? "Hide unchanged lines" : "Show unchanged lines"}
+        </button>
+      )}
+      <pre className="diff-body">
+        {parts.map((part, i) => {
+          const cls = part.added
+            ? "diff-add"
+            : part.removed
+              ? "diff-del"
+              : "diff-ctx";
+          const sign = part.added ? "+" : part.removed ? "-" : " ";
+          const lines =
+            showAll || part.hidden === 0
+              ? part.lines
+              : [
+                  ...part.lines.slice(0, part.leading),
+                  null,
+                  ...part.lines.slice(part.lines.length - part.trailing),
+                ];
+          return lines.map((line, j) =>
+            line === null ? (
+              <span key={`${i}-${j}`} className="diff-ellipsis">
+                … {part.hidden} unchanged {part.hidden === 1 ? "line" : "lines"}{" "}
+                …{"\n"}
+              </span>
+            ) : (
+              <span key={`${i}-${j}`} className={cls}>
+                {sign} {line}
+                {"\n"}
+              </span>
+            ),
+          );
+        })}
+      </pre>
+    </>
   );
 }

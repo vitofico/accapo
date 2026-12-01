@@ -15,7 +15,7 @@
  */
 
 /** The panels the rail can dock, in rail order. */
-export const DOCK_IDS = ["files", "search", "history", "git", "insert", "outline"] as const;
+export const DOCK_IDS = ["files", "search", "history", "git", "insert", "outline", "tools"] as const;
 export type DockId = (typeof DOCK_IDS)[number];
 
 /** Tabs of the single docked Insert panel (spec §1: one panel, three tabs). */
@@ -37,6 +37,7 @@ export const DOCK_TITLES: Record<DockId, string> = {
   git: "Git sync",
   insert: "Insert",
   outline: "Outline",
+  tools: "Document tools",
 };
 
 /**

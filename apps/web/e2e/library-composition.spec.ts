@@ -7,7 +7,7 @@ test("project desk has cover cards and keyboard-safe actions without losing CRUD
   await skipDemoSeed(page);
   await page.goto("/library");
   await expect(page.getByTestId("library-empty")).toBeVisible();
-  const primary = page.getByTestId("library-new-from-template");
+  const primary = page.getByTestId("library-new-project");
   const search = page.getByTestId("library-search");
   expect(
     await primary.evaluate((el) => getComputedStyle(el).backgroundColor),
@@ -17,6 +17,7 @@ test("project desk has cover cards and keyboard-safe actions without losing CRUD
     "Research notes",
     "Quarterly report",
   ]) {
+    await page.getByTestId("library-new-project").click();
     await page.getByTestId("new-project-tile").click();
     await page.getByTestId("new-project-name").fill(name);
     await page.getByTestId("create-project").click();

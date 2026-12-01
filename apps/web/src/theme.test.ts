@@ -173,7 +173,7 @@ describe("import side effects (Architect invariant)", () => {
  * The chrome tokens live in CSS only (no TS mirror), so this guard parses the
  * REAL stylesheets — styles.css (`:root` light + the @supports translucency
  * override) and theme.css (the dark override block + its @supports override) —
- * and asserts, for BOTH themes:
+ * and asserts, for all four skin×mode palettes:
  *
  *   1. Ink text on the OPAQUE chrome fallback (`--chrome-opaque`) — what every
  *      browser without backdrop-filter renders — clears AA (4.5:1).
@@ -183,11 +183,8 @@ describe("import side effects (Architect invariant)", () => {
  *      dark: the zoom pill / popovers over the page) — still clears AA for
  *      `--ink` (body) and `--ink-soft` (ghost buttons, pill/status-chip text).
  *      The blur is atmosphere only; it must NEVER carry legibility.
- *   3. `--ink-faint` (tertiary hints/carets inside menus) clears AA on the
- *      opaque fallback and ≥ 3:1 on the translucent composite — documented
- *      exception: it labels nothing primary (hint lines, carets), every
- *      adjacent primary label is `--ink`/`--ink-soft`, and non-glass renderers
- *      get the full 4.5:1.
+ *   3. `--ink-faint` (tertiary hints/carets inside menus) also clears AA on
+ *      opaque and translucent chrome: small hints are normal-size text.
  *   4. Accent-filled chrome (the on-accent label) and the active accent-soft
  *      chip text clear AA.
  * ------------------------------------------------------------------------- */
@@ -293,7 +290,7 @@ function tokensForSelector(text: string, selector: string): Map<string, string> 
  * Load and compose the four skin×mode palettes.
  *
  * Each palette is built by cascading, exactly as the browser does:
- *   1. Start from the :root block in styles.css (Press-light defaults, all
+ *   1. Start from the :root block in styles.css (Studio-light defaults, all
  *      shared tokens + 22 skin-varying tokens).
  *   2. Layer the matching skin / mode block's declared tokens on top.
  *   3. For --chrome glass: repeat the same merge over the @supports bodies.
@@ -365,18 +362,6 @@ function loadThemeTokens() {
 describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#19.5 / R6)", () => {
   const themes = loadThemeTokens();
   const AA = 4.5;
-  /** Documented floor for --ink-faint on the glass composite (see header). */
-  const FAINT_ON_GLASS = 3.0;
-  /**
-   * The primary CTA fills with the VIVID brand accent and carries a bold
-   * label (--on-accent). Bold/large UI text qualifies for WCAG's 3:1 floor
-   * (SC 1.4.3 large-scale text / SC 1.4.11 components), not the 4.5:1
-   * normal-text bar — a deliberate brand exception so the fill stays vivid
-   * rather than a brick-dark fill. Small accent TEXT instead uses the
-   * deep --accent-deep, which is held to full AA below.
-   */
-  const BRAND_CTA_LABEL_MIN = 3.0;
-
   const cases = [
     { name: "press-light",  tokens: themes.pressLight  },
     { name: "press-dark",   tokens: themes.pressDark   },
@@ -432,19 +417,18 @@ describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#
           contrast(tok("ink-soft"), surface),
           `${name} --ink-soft on glass over --${backdrop}`,
         ).toBeGreaterThanOrEqual(AA);
-        // --ink-faint: tertiary hints only (documented 3:1 floor on glass).
+        // --ink-faint: normal-size tertiary hints also need full AA.
         expect(
           contrast(tok("ink-faint"), surface),
           `${name} --ink-faint on glass over --${backdrop}`,
-        ).toBeGreaterThanOrEqual(FAINT_ON_GLASS);
+        ).toBeGreaterThanOrEqual(AA);
       }
     });
 
-    it(`${name}: the bold CTA label clears the brand floor on the vivid fill; accent-deep text clears AA on the soft wash`, () => {
-      // Primary pill buttons fill with the vivid brand accent; the bold label
-      // clears the 3:1 brand floor.
+    it(`${name}: normal-size CTA labels and accent-soft chip text clear AA`, () => {
+      // Primary buttons carry normal-size labels, including Projects.
       expect(contrast(tok("on-accent"), tok("accent"))).toBeGreaterThanOrEqual(
-        BRAND_CTA_LABEL_MIN,
+        AA,
       );
       // Active rail icon / insert tab / compiler segment: accent-deep text on
       // the accent-soft wash — small text, held to full AA.
@@ -453,11 +437,9 @@ describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#
   }
 });
 
-describe("vivid-accent brand rule (fill label vs small accent text)", () => {
+describe("accent contrast for normal-size labels and text", () => {
   const themes = loadThemeTokens();
   const AA = 4.5;
-  /** Bold/large CTA-label floor — see the chrome-contrast describe above. */
-  const BRAND_CTA_LABEL_MIN = 3.0;
   const cases = [
     { name: "press-light",  tokens: themes.pressLight  },
     { name: "press-dark",   tokens: themes.pressDark   },
@@ -478,11 +460,17 @@ describe("vivid-accent brand rule (fill label vs small accent text)", () => {
       expect(raw("on-accent")).not.toBe(raw("accent"));
     });
 
-    it(`${name}: the bold CTA label clears the brand floor on the vivid accent fill`, () => {
+    it(`${name}: normal-size CTA labels clear AA on the action fill`, () => {
       expect(
         contrast(tok("on-accent"), tok("accent")),
         `${name} on-accent / accent`,
-      ).toBeGreaterThanOrEqual(BRAND_CTA_LABEL_MIN);
+      ).toBeGreaterThanOrEqual(AA);
+    });
+
+    it(`${name}: normal-size CTA labels clear AA on the hover fill`, () => {
+      expect(raw("accent-hover")).toBe("color-mix(in srgb, var(--accent) 92%, #000)");
+      const hover = composite({ ...tok("accent"), a: 0.92 }, parseColor("#000000"));
+      expect(contrast(tok("on-accent"), hover)).toBeGreaterThanOrEqual(AA);
     });
 
     it(`${name}: small accent TEXT (--accent-deep) clears full AA on the theme's paper`, () => {
@@ -496,40 +484,24 @@ describe("vivid-accent brand rule (fill label vs small accent text)", () => {
   }
 });
 
-describe("light syntax palette clears AA on the editor ground (R6)", () => {
-  // The dark --syn-* are pinned by typst-highlight.contrast.test.ts; the light
-  // palette was previously unguarded. The editor paints on --paper-raised
-  // (.cm-editor { background: var(--paper-raised) }), and the active-line wash is
-  // a NEUTRAL faint grey (styles.css), so the white ground is the worst case for
-  // these warm tokens. Every COLORED token must clear the 4.5:1 normal-text bar;
-  // --syn-comment is intentionally muted (a quiet grey) and is exempt by design.
-  // The default Studio-light ground (#ffffff) is used; the light --syn-* are the
-  // same in both skins, so Press-light's slightly warmer #fbf8f2 ground only
-  // widens the margins — this white ground is the worst case for the warm tokens.
+describe("syntax palette clears AA on every editor ground", () => {
   const themes = loadThemeTokens();
-  const AA = 4.5;
-  const ground = parseColor(themes.light.base.get("paper-raised")!);
-  const tokens = [
-    "syn-heading",
-    "syn-keyword",
-    "syn-list",
-    "syn-function",
-    "syn-variable",
-    "syn-string",
-    "syn-math",
-    "syn-raw",
-    "syn-number",
-    "syn-escape",
-    "syn-label",
-  ];
-  for (const key of tokens) {
-    it(`--${key} clears AA on --paper-raised`, () => {
-      const value = themes.light.base.get(key);
-      expect(value, `--${key} present`).toBeTruthy();
-      expect(
-        contrast(parseColor(value!), ground),
-        `--${key} on --paper-raised`,
-      ).toBeGreaterThanOrEqual(AA);
-    });
+  const stylesCss = readFileSync(fileURLToPath(new URL("./styles.css", import.meta.url)), "utf8");
+  const activeLineBackground = /\.cm-editor \.cm-activeLine\s*\{[^}]*background:\s*([^;]+);/.exec(stylesCss)?.[1];
+  if (!activeLineBackground) throw new Error("missing editor active-line background");
+  for (const name of ["studioLight", "studioDark", "pressLight", "pressDark"] as const) {
+    const tokens = themes[name];
+    const ground = parseColor(tokens.base.get("paper-raised")!);
+    // Read the actual neutral overlay. For dark text,
+    // a darker light-mode ground reduces contrast; white is not the worst case.
+    const activeLine = composite(parseColor(activeLineBackground), ground);
+    for (const [key, value] of tokens.base) {
+      if (!key.startsWith("syn-")) continue;
+      it(`${name}: --${key} clears AA on the editor and active line`, () => {
+        for (const surface of [ground, activeLine]) {
+          expect(contrast(parseColor(value), surface), `--${key} / editor ground`).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    }
   }
 });

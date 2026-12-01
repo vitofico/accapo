@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 
 /**
@@ -19,6 +19,7 @@ async function paneWidth(page: import("@playwright/test").Page, selector: string
 
 test("single-file: drag resizes panes, double-click resets, and it persists", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Three panes, two splitters between them.
@@ -60,6 +61,7 @@ test("single-file: drag resizes panes, double-click resets, and it persists", as
 
 test("project shell: the agent sidebar collapses and re-expands from the rail", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const sidebar = page.locator(".sidebar");
@@ -70,8 +72,7 @@ test("project shell: the agent sidebar collapses and re-expands from the rail", 
   await page.getByTestId("collapse-sidebar").click();
   await expect(sidebar).toHaveAttribute("aria-hidden", "true");
 
-  // Re-expand from the rail's agent toggle (sidebar collapse is ephemeral view
-  // state in the project shell, so there is no persisted-across-reload step).
+  // Re-expand from the header Agent entry; the chosen preference is persisted.
   await page.getByTestId("rail-agent").click();
   await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
   await expect(page.getByTestId("agent-panel")).toBeVisible();
@@ -82,6 +83,7 @@ test("project shell: file dock closes + persists, with all panes present", async
   // preview/agent stay SplitPanes tiles (3 panes → 2 splitters). The rail's
   // Files icon toggles the dock and an explicit choice persists across reload.
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("open-library")).toBeVisible();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 

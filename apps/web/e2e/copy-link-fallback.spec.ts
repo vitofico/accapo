@@ -25,6 +25,7 @@ test("copy-link failure focuses the share link for a manual copy (M5)", async ({
 
   // Share, then wait for the link to be ready (past H8's "Connecting…" gate).
   await page.getByTestId("share-button").click();
+  await page.getByTestId("publish-share").click();
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
 
@@ -53,6 +54,7 @@ test("copy success shows Copied and does not force-focus the link (M5)", async (
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   await page.getByTestId("share-button").click();
+  await page.getByTestId("publish-share").click();
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
 

@@ -191,7 +191,7 @@
   transition: background 140ms ease;
 }
 .instructions-save:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .instructions-cancel:focus-visible,

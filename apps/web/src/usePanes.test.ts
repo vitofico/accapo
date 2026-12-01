@@ -140,6 +140,13 @@ describe("persistence round-trip", () => {
     expect(loadState("single")).toEqual(defaultState("single"));
   });
 
+  it("fresh workspace can start with the agent collapsed without changing existing choices", () => {
+    expect(loadState("rail", ["sidebar"]).collapsed.sidebar).toBe(true);
+    saveState("rail", { sizes: { ...DEFAULTS.rail }, collapsed: {} });
+    expect(loadState("rail", ["sidebar"]).collapsed.sidebar).toBeUndefined();
+    expect(loadState("single").collapsed).toEqual({});
+  });
+
   it("saveState then loadState restores sizes + collapsed", () => {
     const state = { sizes: { editor: 1.5, center: 0.8, sidebar: 0.74 }, collapsed: { sidebar: true } };
     saveState("single", state);

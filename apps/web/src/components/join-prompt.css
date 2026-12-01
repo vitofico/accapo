@@ -78,7 +78,7 @@
   transition: background 140ms ease;
 }
 .join-prompt-join:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .join-prompt-skip {

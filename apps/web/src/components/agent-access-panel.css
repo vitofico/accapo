@@ -69,7 +69,7 @@
 }
 
 .agent-access-mode-btn--active:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 /* --- Caption ----------------------------------------------------------- */
@@ -101,7 +101,7 @@
 }
 
 .agent-auto-killswitch:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
   border-color: var(--accent-deep);
 }
 

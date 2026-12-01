@@ -1,3 +1,5 @@
+import { openAgentPanel } from "./app-helpers.js";
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -136,6 +138,7 @@ test("project mode: the active-file agent runs with whole-project context and Ac
 }) => {
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openAgentPanel(page);
   // The agent targets the active file (main by default).
   await expect(page.getByTestId("agent-target")).toContainText("/main.typ");
 
@@ -143,9 +146,11 @@ test("project mode: the active-file agent runs with whole-project context and Ac
   // clean compile — checked against the WHOLE project (the #import resolves).
   await page.getByTestId("agent-send").click();
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
-  await expect(diff).toContainText(/Demo Section/);
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId("agent-trace")).toContainText(/error/i); // self-corrected
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
+  await expect(diff).toContainText(/Demo Section/);
 
   // Accept applies the edit to the active file and the project recompiles clean.
   await page.getByTestId("accept").click();

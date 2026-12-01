@@ -168,7 +168,7 @@
 }
 
 .template-primary:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .template-primary:disabled {

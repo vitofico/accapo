@@ -1,3 +1,4 @@
+import { HostedRunDestination } from "./ProviderDestination.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -299,6 +300,7 @@ export function HostedRunsPanel({
         placeholder="Describe a change to the active file…"
         rows={3}
       />
+      <HostedRunDestination apiPath={config.apiPath} />
       <button
         type="button"
         data-testid="hosted-prepare"
@@ -482,7 +484,9 @@ export function HostedRunsPanel({
                 sync service so the hosted agent can deliver a draft. The
                 service receives the project’s full synced content and room
                 capability. This browser remembers the mailbox and reconnects
-                after reload. Sharing continues until you stop sharing.
+                after reload. Sharing continues until this device disconnects.
+                Other collaborators may remain connected; disconnecting cannot
+                recall shared copies.
               </p>
               <p>
                 Your host and its configured model provider receive this request
@@ -490,6 +494,7 @@ export function HostedRunsPanel({
                 <strong>{consent.snapshot.path}</strong>. Later edits are
                 checked when you Accept. Your provider may charge for this run.
               </p>
+              <HostedRunDestination apiPath={config.apiPath} />
               <details>
                 <summary>Review exact request and file snapshot</summary>
                 <pre>{consent.request}</pre>
