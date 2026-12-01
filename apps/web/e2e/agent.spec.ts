@@ -1,5 +1,6 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * M2 + M3 acceptance e2e: the full human-in-the-loop agent loop, offline and
@@ -9,6 +10,7 @@ import { gotoEditor } from "./app-helpers.js";
  */
 test("runs the agent, reviews the diff, accepts, and re-renders", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Kick off the agent (the request is prefilled). The agent loads its own
@@ -17,11 +19,13 @@ test("runs the agent, reviews the diff, accepts, and re-renders", async ({ page 
 
   // The run finishes with a reviewable diff (the agent self-corrected to clean).
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
-  await expect(diff).toContainText(/compiled_clean/);
-  await expect(diff).toContainText(/Demo Section/);
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 90_000 });
   // The trace shows the self-correction: it hit an error before converging.
   await expect(page.getByTestId("agent-trace")).toContainText(/error/i);
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
+  await expect(diff).toHaveAttribute("data-outcome", "compiled_clean");
+  await expect(diff).toContainText(/Demo Section/);
 
   // Accept applies the edits to the live document and re-renders cleanly.
   await page.getByTestId("accept").click();
@@ -34,11 +38,13 @@ test("runs the agent, reviews the diff, accepts, and re-renders", async ({ page 
 
 test("rejecting the diff discards it and leaves the document unchanged", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   await page.getByTestId("agent-send").click();
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
 
   await page.getByTestId("reject").click();
   await expect(diff).toHaveCount(0);

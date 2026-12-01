@@ -1,8 +1,10 @@
+import { openDocumentTools } from "./document-tools.js";
+import { openProposalReview } from "./proposal-helpers.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
-import { gotoEditor, suppressCoachOverlay } from "./app-helpers.js";
+import { gotoEditor, suppressCoachOverlay, openAgentPanel } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 import {
   CollabDocument,
@@ -185,6 +187,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
+    await page.getByTestId("library-new-project").click();
     await page.getByTestId("new-project-tile").click();
     await expect(page.getByTestId("new-project-name")).toBeVisible();
     await freeze(page);
@@ -200,6 +203,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
+    await page.getByTestId("library-new-project").click();
     await page.getByTestId("new-project-tile").click();
     await page.getByTestId("new-project-name").fill("Doomed Draft");
     await page.getByTestId("create-project").click();
@@ -360,7 +364,9 @@ for (const theme of ["light", "dark"] as const) {
     await settle(page);
     await setTheme(page, theme);
     // Drive a run (demo model) to a pending proposal, then open the Refine input.
+    await openAgentPanel(page);
     await page.getByTestId("agent-send").click();
+    await openProposalReview(page);
     await expect(page.getByTestId("diff-review")).toBeVisible({
       timeout: 30_000,
     });
@@ -706,6 +712,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
+    await page.getByTestId("library-new-project").click();
     await page.getByTestId("library-new-from-template").click();
     await expect(page.getByTestId("template-picker")).toBeVisible();
     await freeze(page);
@@ -1019,6 +1026,7 @@ for (const theme of ["light", "dark"] as const) {
         'Write tersely.\n\n## Constraints\n\nmax-words: 120\nrequired-section: "Introduction"\nforbidden-word: "utilize"',
       );
     await page.getByTestId("instructions-save").click();
+    await openDocumentTools(page);
     await expect(page.getByTestId("writing-goals")).toBeVisible();
     await freeze(page);
     await page.waitForTimeout(150);
@@ -1083,6 +1091,7 @@ for (const theme of ["light", "dark"] as const) {
       timeout: 60_000,
     });
     await page.getByTestId("share-button").click();
+    await page.getByTestId("publish-share").click();
     const linkInput = page.getByTestId("share-link");
     await expect(linkInput).toBeVisible({ timeout: 30_000 });
     const shareUrl = new URL(await linkInput.inputValue());
@@ -1378,6 +1387,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
+    await openAgentPanel(page);
     const panel = page.getByTestId("agent-access-panel");
     await expect(panel).toBeVisible({ timeout: 30_000 });
     await panel.getByTestId("agent-mode-auto").click();

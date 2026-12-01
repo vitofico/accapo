@@ -1,3 +1,4 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -57,7 +58,8 @@ test("11.8b project shell: revise a selection → reviewable diff, Accept-gated 
 
   // The run flows through the NORMAL agent loop and produces a reviewable diff.
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
   // Accept is present — the edit is NOT auto-applied (the gate is mandatory).
   await expect(page.getByTestId("accept")).toBeVisible();
   await expect(page.getByTestId("reject")).toBeVisible();

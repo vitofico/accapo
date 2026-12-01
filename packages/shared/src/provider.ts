@@ -10,7 +10,7 @@
 export type ProviderKind =
   | "openai-compatible" // any endpoint speaking the OpenAI Chat Completions API
   | "anthropic"
-  | "ollama"; // local; treated as openai-compatible transport but flagged local
+  | "ollama"; // treated as openai-compatible transport; endpoint may be remote
 
 /**
  * How the client reaches the provider. A provider is EITHER called directly
@@ -50,7 +50,8 @@ export interface ProviderConfig {
   baseUrl: string;
   /** Model identifier as the endpoint expects it, e.g. "gpt-4o". */
   model: string;
-  /** Whether the model runs locally (Ollama, llama.cpp). Drives privacy UI. */
+  /** Legacy model-locality hint. Privacy UI must classify the actual transport URL;
+   * this flag does not prove where the endpoint or model runs. */
   isLocal: boolean;
   /** Direct browser call vs. routed through @galley/proxy. */
   transport: ProviderTransport;

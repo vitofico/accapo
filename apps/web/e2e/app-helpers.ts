@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /**
  * Navigate to a blank, reload-stable EDITOR.
@@ -60,4 +60,15 @@ export async function skipDemoSeed(page: Page): Promise<void> {
       /* storage unavailable — nothing to skip */
     }
   });
+}
+
+/** Explicitly request the on-demand Agent from either responsive workspace. */
+export async function openAgentPanel(page: Page): Promise<void> {
+  const tab = page.locator('[data-testid="tab"][data-tab="agent"]');
+  if (await tab.isVisible()) await tab.click();
+  else {
+    const toggle = page.getByTestId("rail-agent");
+    if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
+  }
+  await expect(page.getByTestId("agent-panel")).toBeVisible();
 }

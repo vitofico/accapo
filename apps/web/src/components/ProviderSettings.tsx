@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { createModelClient, listModels, privacyStatement } from "@galley/agent";
+import {
+  createModelClient,
+  listModels,
+  privacyStatement,
+  endpointDestination,
+} from "@galley/agent";
 import type {
   ProviderCapabilities,
   ProviderConfig,
@@ -134,7 +139,9 @@ export function ProviderSettings({
     label: label || kind,
     baseUrl: effectiveBaseUrl,
     model: model.trim(),
-    isLocal: kind === "ollama",
+    isLocal:
+      mode === "direct" &&
+      endpointDestination(effectiveBaseUrl).scope === "loopback",
     transport:
       mode === "direct"
         ? { mode: "direct", ...(apiKey ? { apiKey } : {}) }
@@ -284,7 +291,7 @@ export function ProviderSettings({
       </div>
       <p className="settings-privacy" data-testid="provider-mode-hint">
         {isOllama
-          ? "Direct: your browser calls Ollama on this machine (set OLLAMA_ORIGINS). Proxy: route through @galley/proxy to reach an Ollama on a server/cluster."
+          ? "Direct: your browser calls the configured Ollama endpoint (set OLLAMA_ORIGINS). Proxy: the proxy selects the upstream endpoint."
           : "Direct: your browser calls the endpoint (key stored here). Proxy: route through @galley/proxy so the key stays server-side and CORS is handled."}
       </p>
       {mode === "direct" ? (
@@ -294,7 +301,7 @@ export function ProviderSettings({
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder="stored in this browser only"
+            placeholder="Stored here; sent to the endpoint"
             data-testid="provider-apikey"
           />
         </div>

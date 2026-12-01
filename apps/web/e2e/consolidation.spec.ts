@@ -29,14 +29,14 @@ test("R8 budget: the top islands hold exactly the consolidated controls", async 
   await page.getByTestId("first-run-dismiss").click();
 
   // Brand pill: wordmark, status chip. Actions pill: Comments, Share, Export, ⌘K.
-  // Six buttons total — the export trio, the 3-mode compiler toggle, and the
+  // Seven buttons total, including the on-demand Agent entry — the export trio, the 3-mode compiler toggle, and the
   // notice spans are gone from the always-visible chrome. Templates moved to the
   // Projects page, so the ⊞ new-from-template button is gone from the editor.
   // (Comments Phase A added the 💬 overview toggle — a single trigger that opens a
   // TRANSIENT popover, not a permanent panel, so it stays within the island budget.)
   // (#19.4: the one-time ⌘K onboarding nudge is excluded from the steady-state
   // budget — it disappears forever the first time the palette opens.)
-  await expect(page.locator(".shell-top button:not(.nudge-pill)")).toHaveCount(6);
+  await expect(page.locator(".shell-top button:not(.nudge-pill)")).toHaveCount(7);
   await expect(page.getByTestId("compiler-mode-toggle")).toHaveCount(0);
   await expect(page.getByTestId("export-bundle")).toHaveCount(0);
   await expect(page.locator(".share-island")).toHaveCount(0);

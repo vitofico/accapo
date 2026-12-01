@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * #15 agent-pane @-mention file context — typing `@` in the composer offers the
@@ -15,6 +15,7 @@ test("@-mention: typing @ offers project files and picking one inserts its path"
   page,
 }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const composer = page.getByTestId("agent-request");

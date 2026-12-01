@@ -41,7 +41,10 @@ export function resolveTransport(config: ProviderConfig): ResolvedTransport {
     config.kind === "anthropic" ? { "anthropic-version": "2023-06-01" } : {};
   if (config.transport.mode === "proxy") {
     headers[GALLEY_UPSTREAM_HEADER] = config.transport.upstreamId;
-    return { baseUrl: `${config.transport.proxyUrl.replace(/\/+$/, "")}/forward`, headers };
+    return {
+      baseUrl: `${config.transport.proxyUrl.replace(/\/+$/, "")}/forward`,
+      headers,
+    };
   }
   // direct: attach the client-side key in the provider's auth scheme.
   const key = config.transport.apiKey;
@@ -55,35 +58,114 @@ export function resolveTransport(config: ProviderConfig): ResolvedTransport {
   return { baseUrl: config.baseUrl, headers };
 }
 
-export type PrivacyPosture = "local" | "cloud-direct" | "cloud-via-proxy";
+export type DestinationScope = "loopback" | "lan" | "remote" | "unknown";
 
-/** Where the document context actually goes when the agent runs. */
-export function privacyPosture(config: ProviderConfig): PrivacyPosture {
-  if (config.isLocal) return "local";
-  return config.transport.mode === "proxy" ? "cloud-via-proxy" : "cloud-direct";
+export interface EndpointDestination {
+  /** Host and port only: never credentials, paths, query strings or fragments. */
+  host: string | null;
+  scope: DestinationScope;
 }
 
-/** Honest, UI-ready privacy statement (local-first has edges; reflect them). */
+/** Classify the configured first hop without DNS requests or ownership guesses. */
+export function endpointDestination(
+  value: string,
+  protocols: readonly string[] = ["http:", "https:"],
+): EndpointDestination {
+  try {
+    const url = new URL(value);
+    if (!protocols.includes(url.protocol) || !url.hostname)
+      return { host: null, scope: "unknown" };
+    const hostname = url.hostname.toLowerCase();
+    const ip = hostname.split(".").map(Number);
+    const ipv4 =
+      ip.length === 4 &&
+      ip.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+    const loopback =
+      hostname === "localhost" ||
+      hostname === "[::1]" ||
+      (ipv4 && ip[0] === 127);
+    const lan =
+      (ipv4 &&
+        (ip[0] === 10 ||
+          (ip[0] === 172 && ip[1]! >= 16 && ip[1]! <= 31) ||
+          (ip[0] === 192 && ip[1] === 168) ||
+          (ip[0] === 169 && ip[1] === 254))) ||
+      /^\[(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)/.test(hostname);
+    return {
+      host: url.host,
+      scope: loopback ? "loopback" : lan ? "lan" : "remote",
+    };
+  } catch {
+    return { host: null, scope: "unknown" };
+  }
+}
+
+export interface ProviderDestination extends EndpointDestination {
+  mode: "direct" | "proxy";
+}
+
+/** The browser's actual call target. `isLocal` and the provider label are not evidence. */
+export function providerDestination(
+  config: ProviderConfig,
+): ProviderDestination {
+  return {
+    ...endpointDestination(
+      config.transport.mode === "proxy"
+        ? config.transport.proxyUrl
+        : config.baseUrl,
+    ),
+    mode: config.transport.mode,
+  };
+}
+
+export type PrivacyPosture =
+  | "local"
+  | "lan-direct"
+  | "unknown-direct"
+  | "cloud-direct"
+  | "cloud-via-proxy";
+
+/** Compatibility posture names; proxy upstream locality cannot be inferred client-side. */
+export function privacyPosture(config: ProviderConfig): PrivacyPosture {
+  const destination = providerDestination(config);
+  if (destination.mode === "proxy") return "cloud-via-proxy";
+  if (destination.scope === "loopback") return "local";
+  if (destination.scope === "lan") return "lan-direct";
+  if (destination.scope === "unknown") return "unknown-direct";
+  return "cloud-direct";
+}
+
+/** Honest first-hop disclosure; even a loopback service may forward data elsewhere. */
 export function privacyStatement(config: ProviderConfig): string {
-  if (config.isLocal) {
-    // A self-hosted model is never sent to a third-party cloud — but if it is
-    // reached THROUGH a proxy (e.g. an in-cluster Ollama), the document still
-    // leaves this browser to that infrastructure. Be honest about which.
-    if (config.transport.mode === "proxy") {
-      return `Your document context goes to your proxy (${config.transport.proxyUrl}) and on to your self-hosted model — it stays on infrastructure you control, never a third-party cloud.`;
-    }
-    return "Your document stays on your machine.";
+  const { host, scope, mode } = providerDestination(config);
+  if (mode === "proxy") {
+    return host
+      ? `Document context is sent to proxy ${host}, then to its configured model upstream. The proxy determines the final destination; verify its operator and configuration.`
+      : "Document context will be sent through a proxy, but its destination could not be identified. Check the proxy URL before sending.";
   }
-  if (config.transport.mode === "proxy") {
-    return `Your document context goes to your proxy (${config.transport.proxyUrl}), then to the provider — run the proxy yourself to keep the first hop private. The provider still sees the context.`;
-  }
-  return `Your document context is sent directly to ${config.baseUrl}. Your API key is stored in this browser.`;
+  if (!host)
+    return "The document destination could not be identified. Check the endpoint URL before sending.";
+  const destination =
+    scope === "loopback"
+      ? "device-local endpoint"
+      : scope === "lan"
+        ? "LAN endpoint"
+        : "remote endpoint";
+  return (
+    `Document context is sent directly to ${destination} ${host}. ` +
+    (scope === "loopback"
+      ? "That service may forward data elsewhere; check its configuration."
+      : "It leaves this device. Check the service’s data policy.")
+  );
 }
 
 /** A copy of the config safe to log: the API key is redacted (never logged). */
 export function redactedConfig(config: ProviderConfig): ProviderConfig {
   if (config.transport.mode === "direct" && config.transport.apiKey) {
-    return { ...config, transport: { ...config.transport, apiKey: "[redacted]" } };
+    return {
+      ...config,
+      transport: { ...config.transport, apiKey: "[redacted]" },
+    };
   }
   return config;
 }

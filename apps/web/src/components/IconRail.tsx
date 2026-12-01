@@ -1,25 +1,10 @@
+import { useState } from "react";
 import type { DockId } from "./dock-state.js";
 import type { ThemeMode } from "../theme.js";
 import { RailIcon, type RailIconName } from "./rail-icons.js";
 import "./rail-and-pills.css";
 
-/**
- * `IconRail` — the floating left-edge icon rail of the "Rail & Islands" shell
- * (#19.2, spec §1). A pill-shaped, vertically centred card split into three
- * affinity runs: the dockable PANELS (Navigate: Files / Search / Outline →
- * Versioning: History / Git → Author/Assist: Insert / Agent), then the layout
- * VIEW-MODES (Focus / Agent mode — one mutually-exclusive axis), then the app
- * CHROME (theme, shortcuts, and the Settings gear) at its foot. The Outline icon
- * docks the document heading navigator (relocated out of the center stats block).
- *
- * PRESENTATIONAL + CONTROLLED: the host owns the dock state and every handler;
- * this renders buttons. The moved topbar controls KEEP their data-testids and
- * accessible names (history-button, git-sync-button, theme-toggle,
- * shortcuts-button, focus-mode-toggle) so the existing e2e suite drives the
- * same affordances in their new home. #19.7 retired the rail-foot "Aa" prefs
- * dock (editor-prefs-button); a small gear in its slot opens the unified
- * `/settings` surface, preferences' new home.
- */
+/** Labeled, collapsible workspace navigation. The host retains dock ownership. */
 export interface IconRailProps {
   /** The currently docked panel (drives the active icon), or null. */
   dock: DockId | null;
@@ -54,6 +39,7 @@ function RailButton({
   title,
   testId,
   active,
+  displayLabel,
   onClick,
 }: {
   icon: RailIconName;
@@ -61,6 +47,7 @@ function RailButton({
   title: string;
   testId: string;
   active?: boolean;
+  displayLabel?: string;
   onClick: () => void;
 }) {
   return (
@@ -74,6 +61,9 @@ function RailButton({
       onClick={onClick}
     >
       <RailIcon name={icon} />
+      <span className="rail-label" aria-hidden="true">
+        {displayLabel ?? label}
+      </span>
       {/* Visible-on-hover/focus label flyout. aria-hidden: the button already
           carries the accessible name via aria-label, so this is purely visual
           and must not be announced twice. */}
@@ -86,19 +76,47 @@ function RailButton({
 
 export function IconRail({
   dock,
-  agentOpen,
   themeMode,
   focusMode,
   agentMode,
   onToggleDock,
-  onToggleAgent,
   onToggleTheme,
   onToggleFocus,
   onToggleAgentMode,
   onShowShortcuts,
 }: IconRailProps) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("galley.navigator.collapsed") === "true";
+    } catch {
+      return false;
+    }
+  });
   return (
-    <nav className="icon-rail" data-testid="icon-rail" aria-label="Workspace panels">
+    <nav
+      className={`icon-rail${collapsed ? " is-collapsed" : ""}`}
+      data-testid="icon-rail"
+      aria-label="Workspace panels"
+    >
+      <button
+        type="button"
+        className="rail-btn navigator-toggle"
+        data-testid="navigator-toggle"
+        aria-label={collapsed ? "Expand navigator" : "Collapse navigator"}
+        aria-expanded={!collapsed}
+        onClick={() => {
+          const next = !collapsed;
+          setCollapsed(next);
+          try {
+            localStorage.setItem("galley.navigator.collapsed", String(next));
+          } catch {
+            /* unavailable */
+          }
+        }}
+      >
+        <span aria-hidden="true">{collapsed ? "»" : "«"}</span>
+        <span className="rail-label">Navigator</span>
+      </button>
       {/* Panels, ordered by affinity: NAVIGATE (move through the project + the
           document) → VERSIONING (snapshots + remote sync) → AUTHOR + ASSIST.
           Outline sits with its navigation siblings (Files / Search), not after
@@ -113,14 +131,6 @@ export function IconRail({
           onClick={() => onToggleDock("files")}
         />
         <RailButton
-          icon="search"
-          label="Search in files"
-          title="Search — find text across the open project (⌘⇧F)"
-          testId="rail-search"
-          active={dock === "search"}
-          onClick={() => onToggleDock("search")}
-        />
-        <RailButton
           icon="outline"
           label="Outline"
           title="Outline — jump to a heading"
@@ -131,10 +141,27 @@ export function IconRail({
         <RailButton
           icon="history"
           label="Version history"
+          displayLabel="History"
           title="Version history — save and restore snapshots"
           testId="history-button"
           active={dock === "history"}
           onClick={() => onToggleDock("history")}
+        />
+        <RailButton
+          icon="insert"
+          label="Document tools"
+          title="Document tools — workbench, layout, and before-send checks"
+          testId="document-tools-button"
+          active={dock === "tools"}
+          onClick={() => onToggleDock("tools")}
+        />
+        <RailButton
+          icon="search"
+          label="Search in files"
+          title="Search — find text across the open project (⌘⇧F)"
+          testId="rail-search"
+          active={dock === "search"}
+          onClick={() => onToggleDock("search")}
         />
         <RailButton
           icon="git"
@@ -151,14 +178,6 @@ export function IconRail({
           testId="insert-button"
           active={dock === "insert"}
           onClick={() => onToggleDock("insert")}
-        />
-        <RailButton
-          icon="agent"
-          label="Agent panel"
-          title="AI agent panel"
-          testId="rail-agent"
-          active={agentOpen}
-          onClick={onToggleAgent}
         />
       </div>
       <div className="rail-divider" aria-hidden="true" />

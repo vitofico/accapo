@@ -29,15 +29,17 @@ model choice as **config, not code**. Adding a provider should mean filling in a
 
 ## Provider kinds
 
-| `kind` | Transport | Notes |
-| --- | --- | --- |
-| `openai-compatible` | OpenAI Chat Completions API | Covers OpenAI itself and the many compatible servers; `baseUrl` is user-set. |
-| `anthropic` | Anthropic Messages API | Native tool-calling + streaming. |
-| `ollama` | OpenAI-compatible transport, **local** | `isLocal: true` drives the "stays on your machine" privacy state. |
+| `kind`              | Transport                   | Notes                                                                                |
+| ------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
+| `openai-compatible` | OpenAI Chat Completions API | Covers OpenAI itself and the many compatible servers; `baseUrl` is user-set.         |
+| `anthropic`         | Anthropic Messages API      | Native tool-calling + streaming.                                                     |
+| `ollama`            | OpenAI-compatible transport | May be device-local, LAN, remote, or proxied; the endpoint determines the first hop. |
 
 `ProviderConfig` (`@galley/shared/provider.ts`): `{ kind, label, baseUrl, model,
 isLocal, transport }`. The API key is not top-level — it lives in the `direct`
-branch of `transport` (see the transports section below).
+branch of `transport` (see the transports section below). `isLocal` is a legacy
+hint, not evidence of locality. The settings form derives it from a direct
+loopback endpoint; privacy disclosures independently classify the actual URL.
 
 ## Settings defaults and model selection
 
@@ -73,6 +75,28 @@ suggestions because the current proxy does not expose model discovery. Changing
 connection settings clears old discovery and connection-test results; late
 responses cannot overwrite the current provider's results.
 
+## Destination disclosure
+
+Settings and the in-browser agent’s Send area show the configured transport’s
+first destination, using only its host and port. URL credentials, paths, query
+strings, fragments, provider labels and keys never appear in that disclosure.
+`direct` uses `baseUrl`; `proxy` uses `proxyUrl`, regardless of provider kind or
+`isLocal`. Switching the session model keeps that transport destination.
+
+Exact `localhost`, IPv4 loopback and IPv6 loopback are labeled device-local
+endpoints. Private IPv4, link-local IPv4, and unique/link-local IPv6 addresses
+are labeled LAN endpoints. Other hosts are described as remote endpoints;
+there is no DNS lookup or inference that a hostname is on this device.
+Malformed or unsupported URLs show an unidentified-destination warning.
+Even a loopback endpoint may forward context to another service, so the UI
+never promises that a local-looking model keeps all data on the device.
+
+A proxy’s upstream URL is controlled by the proxy. The browser does not know
+its final destination or operator and makes no ownership or cloud-exclusion
+claim. Hosted runs use a separate same-origin execution service, disclosed
+next to their start action and confirmation; browser provider settings do not
+identify that service’s model upstream.
+
 ## Capability gating (don't assume — probe)
 
 BYO-model is **capability-gated, not just config-gated.** Endpoints differ in:
@@ -92,8 +116,8 @@ probe() → ProviderCapabilities {
 }
 ```
 
-The honest promise is *"any configured endpoint that supports the required
-capabilities (streaming + tool calls)."* If an endpoint lacks tool-calling, the
+The honest promise is _"any configured endpoint that supports the required
+capabilities (streaming + tool calls)."_ If an endpoint lacks tool-calling, the
 agent loop can't run against it — say so clearly rather than failing cryptically
 mid-run.
 
@@ -101,10 +125,10 @@ mid-run.
 
 `ProviderConfig.transport` is a discriminated union (`@galley/shared/provider.ts`):
 
-| Mode | Path | Key location | Use for |
-| --- | --- | --- | --- |
-| `direct` | browser → provider | client-side (`localStorage`) | local models (Ollama), and cloud endpoints that allow browser origins and where the user accepts key exposure |
-| `proxy` | browser → `@galley/proxy` → provider | **server-side** (proxy env) | cloud keys you don't want in the browser, and CORS-blocked endpoints |
+| Mode     | Path                                 | Key location                 | Use for                                                                                                       |
+| -------- | ------------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `direct` | browser → provider                   | client-side (`localStorage`) | local models (Ollama), and cloud endpoints that allow browser origins and where the user accepts key exposure |
+| `proxy`  | browser → `@galley/proxy` → provider | **server-side** (proxy env)  | cloud keys you don't want in the browser, and CORS-blocked endpoints                                          |
 
 The proxy is **thin, stateless, optional, and self-hostable** (ADR-0004). See
 [`@galley/proxy`](../apps/proxy) and
@@ -138,12 +162,12 @@ ollama pull gpt-oss:120b-cloud
 
 Configure a `direct` Ollama provider in the app:
 
-| Field | Value |
-| --- | --- |
-| `kind` | `ollama` |
-| `baseUrl` | `http://localhost:11434/v1` (OpenAI-compatible endpoint) |
-| `model` | `gpt-oss:120b-cloud` (or any pulled model that supports tool calls) |
-| `isLocal` | `true` |
+| Field     | Value                                                               |
+| --------- | ------------------------------------------------------------------- |
+| `kind`    | `ollama`                                                            |
+| `baseUrl` | `http://localhost:11434/v1` (OpenAI-compatible endpoint)            |
+| `model`   | `gpt-oss:120b-cloud` (or any pulled model that supports tool calls) |
+| `isLocal` | `true`                                                              |
 
 Two caveats that bite in the browser:
 
@@ -159,7 +183,8 @@ Two caveats that bite in the browser:
 >
 > - **`direct` (default, local-first).** Ollama on the **same machine** as the
 >   browser: point at `http://localhost:11434/v1` and set `OLLAMA_ORIGINS` on the
->   Ollama server for CORS. Keyless, nothing leaves the device. This is the
+>   Ollama server for CORS. The first hop is device-local; Ollama may still
+>   forward to a remote model, depending on its configuration. This is the
 >   zero-config path and stays the default when you select `ollama`.
 > - **`proxy` (self-hosted / in-cluster).** Ollama on a **server or cluster**,
 >   reached by a **deployed** (HTTPS) Galley. A direct browser call would fail on
@@ -170,9 +195,8 @@ Two caveats that bite in the browser:
 >   the cluster endpoint never needs public exposure.
 >
 > The settings UI offers both for `ollama` (it is **not** pinned to `direct`).
-> The privacy copy is honest about the difference: a proxied self-hosted model
-> stays on **infrastructure you control**, never a third-party cloud, but the
-> document does leave the browser to your proxy.
+> The privacy copy identifies the configured first hop. A proxy may send the
+> context elsewhere; verify its operator and upstream configuration.
 
 ## Security & privacy of keys
 

@@ -95,7 +95,7 @@
   border: 1px solid var(--accent);
 }
 .contrib-insert:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .contrib-cancel:focus-visible,

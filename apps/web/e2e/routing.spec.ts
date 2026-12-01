@@ -54,6 +54,7 @@ test("client-side navigation: brand pill → /library → open project → /p/<i
   // Create a project and open it → /p/<id>, still client-side. Scope to the
   // created card by name: the default boot project's library registration can
   // land at any moment on a slow machine, adding a second card.
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill("Routed Thesis");
   await page.getByTestId("create-project").click();

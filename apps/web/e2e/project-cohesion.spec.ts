@@ -60,10 +60,10 @@ test("#11.9 project shell: narrow viewport collapses the 4-pane grid into tabs",
   await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "files");
   await expect(page.getByTestId("project-files")).toBeVisible();
 
-  // Preview tab → the editor is unmounted, the preview pane shows.
+  // Preview tab → the editor stays mounted but hidden, preserving its state.
   await page.locator('[data-testid="tab"][data-tab="preview"]').click();
   await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "preview");
-  await expect(page.locator('[data-testid="editor"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="editor"]')).toBeHidden();
 
   // Agent tab → the agent panel shows.
   await page.locator('[data-testid="tab"][data-tab="agent"]').click();

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * M1 settings surface: configure a provider, see the honest privacy copy, and
@@ -225,6 +225,7 @@ test("a provider saved on /settings reaches the editor's agent panel (the headli
   // ?single=1 detour required anymore.
   await page.getByTestId("settings-back").click();
   await expectProjectShell(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("model-indicator")).toContainText("test-model");
   await expect(page.getByTestId("agent-provider-hint")).toHaveCount(0);
 
@@ -277,23 +278,23 @@ test("AI provider: Ollama offers BOTH direct (local) and proxy (server/cluster) 
   await page.getByTestId("provider-kind").selectOption("ollama");
 
   // It gets the SAME transport selector as every provider, defaulting to direct
-  // (the zero-config local-machine path) with the on-your-machine privacy copy.
+  // (the zero-config local first hop) with an endpoint disclosure.
   const mode = page.getByTestId("provider-mode");
   await expect(mode).toBeVisible();
   await expect(mode).toHaveValue("direct");
   await expect(page.getByTestId("provider-mode-hint")).toContainText(/OLLAMA_ORIGINS/);
-  await expect(page.getByTestId("provider-privacy")).toContainText(/stays on your machine/i);
+  await expect(page.getByTestId("provider-privacy")).toContainText(/device-local endpoint localhost:11434/i);
   await expect(page.getByTestId("provider-proxyurl")).toHaveCount(0);
 
   // Switch to proxy → the proxy URL + upstream fields appear, and the privacy
-  // copy is honest that the document leaves the browser to your own infra.
+  // copy identifies the proxy without claiming who owns it.
   await mode.selectOption("proxy");
   await page.getByTestId("provider-proxyurl").fill("https://galley.example/llm-token");
   await page.getByTestId("provider-upstream").fill("ollama");
-  await expect(page.getByTestId("provider-privacy")).not.toContainText(/stays on your machine/i);
-  await expect(page.getByTestId("provider-privacy")).toContainText(/infrastructure you control/i);
+  await expect(page.getByTestId("provider-privacy")).not.toContainText(/device-local endpoint localhost:11434/i);
+  await expect(page.getByTestId("provider-privacy")).toContainText(/proxy.*configured model upstream/i);
 
-  // Save it; the proxy transport persists on the Ollama (still local) provider.
+  // Save it; proxy transport persists without a device-local claim.
   await page.getByTestId("provider-model").fill("gpt-oss:120b-cloud");
   await page.getByTestId("provider-save").click();
   await expect(page.getByTestId("settings-provider-saved")).toBeVisible();
@@ -305,7 +306,7 @@ test("AI provider: Ollama offers BOTH direct (local) and proxy (server/cluster) 
     transport: { mode: string; proxyUrl?: string; upstreamId?: string };
   };
   expect(config.kind).toBe("ollama");
-  expect(config.isLocal).toBe(true);
+  expect(config.isLocal).toBe(false);
   expect(config.transport.mode).toBe("proxy");
   expect(config.transport.upstreamId).toBe("ollama");
 });
@@ -562,7 +563,25 @@ test("the model indicator uses the actual model even when a saved provider label
     transport: { mode: "proxy", proxyUrl: "https://galley.example/llm-token", upstreamId: "anthropic" },
   })));
   await page.goto("/p/model-label");
+  await openAgentPanel(page);
   await expect(page.getByTestId("model-indicator")).toHaveText("Model: Claude Haiku 5.5");
   await page.goto("/settings");
   await expect(page.getByTestId("settings-provider-current")).toHaveText("Claude Haiku 5.5");
+});
+
+test("provider disclosure follows the transport and hides URL secrets", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByTestId("provider-kind").selectOption("ollama");
+  const disclosure = page.getByTestId("provider-privacy");
+  await page.getByTestId("provider-baseurl").fill("http://192.168.1.8:11434/v1");
+  await expect(disclosure).toContainText("LAN endpoint 192.168.1.8:11434");
+  await page.getByTestId("provider-baseurl").fill("https://user:password@models.example/private-path?token=secret#fragment");
+  await expect(disclosure).toContainText("remote endpoint models.example");
+  await expect(disclosure).not.toContainText(/user|password|private-path|secret|fragment/);
+  await page.getByTestId("provider-mode").selectOption("proxy");
+  await page.getByTestId("provider-proxyurl").fill("https://user:password@proxy.example/private-path?token=secret");
+  await expect(disclosure).toContainText("proxy proxy.example");
+  await expect(disclosure).not.toContainText(/models.example|password|private-path|secret|infrastructure you control/);
+  await page.getByTestId("provider-proxyurl").fill("invalid endpoint");
+  await expect(disclosure).toContainText("could not be identified");
 });

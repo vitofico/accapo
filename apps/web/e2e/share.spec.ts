@@ -31,7 +31,21 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     // Click Share → the popover opens with a join link (#19.3: the share UI
     // lives in the Share button's popover; built internally, never hand-edited).
     // #19.4: the link is the clean `/join/<room>` path (spec §5).
+    const openedSockets: string[] = [];
+    a.on("websocket", (socket) => openedSockets.push(socket.url()));
     await a.getByTestId("share-button").click();
+    await expect(a.getByTestId("publish-share")).toBeVisible();
+    await expect(a.getByTestId("share-link")).toHaveCount(0);
+    await expect(a.getByTestId("collab-indicator")).toHaveCount(0);
+    await expect(a.getByTestId("share-disclosure")).toContainText("localhost:1234");
+    await expect(a.getByTestId("share-permission-note")).toContainText("not a server-enforced");
+    // Opening, changing recipient mode, and dismissing all remain local.
+    await a.getByTestId("share-role-viewer").check();
+    await a.getByTestId("share-role-editor").check();
+    await a.keyboard.press("Escape");
+    expect(openedSockets).toEqual([]);
+    await a.getByTestId("share-button").click();
+    await a.getByTestId("publish-share").click();
     const linkInput = a.getByTestId("share-link");
     await expect(linkInput).toBeVisible({ timeout: 30_000 });
     const shareUrl = await linkInput.inputValue();
@@ -154,8 +168,9 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     await expect(editorB).not.toContainText(drift);
 
     // Clicking Share again mints a BRAND-NEW room (a fresh capability), never the
-    // previous one — so the old link is dead and access is re-gated.
+    // previous one. This does not revoke the old room on an auth-off relay.
     await a.getByTestId("share-button").click();
+    await a.getByTestId("publish-share").click();
     const linkInput2 = a.getByTestId("share-link");
     await expect(linkInput2).toBeVisible({ timeout: 30_000 });
     const shareUrl2 = await linkInput2.inputValue();
@@ -187,7 +202,9 @@ test("Share roles: a viewer link is read-only, an editor link can edit", async (
     // Host shares; the popover exposes the role chooser. Pick "View only" → the
     // displayed link encodes ?role=viewer.
     await a.getByTestId("share-button").click();
+    await a.getByTestId("publish-share").click();
     await expect(a.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
+    await expect(a.getByTestId("share-disconnect-note")).toContainText("does not revoke room access");
     await a.getByTestId("share-role-viewer").check();
     const viewerUrl = await a.getByTestId("share-link").inputValue();
     expect(new URL(viewerUrl).searchParams.get("role")).toBe("viewer");
@@ -225,6 +242,7 @@ test("Share roles: a viewer link is read-only, an editor link can edit", async (
     // (which carries the Accept that lands an agent edit) is replaced by a
     // read-only note. Assert on COUNT (not visibility) so a collapsed sidebar
     // doesn't make this flaky: the hint is mounted, the agent panel is not.
+    await v.getByTestId("rail-agent").click();
     await expect(v.getByTestId("agent-readonly-hint")).toHaveCount(1, { timeout: 30_000 });
     await expect(v.getByTestId("agent-panel")).toHaveCount(0);
     // The editor refuses typed input (already read-only).
@@ -284,6 +302,7 @@ test("M6: cancelling the Stop-sharing confirm keeps the session live", async ({ 
 
   // Share, then wait for the link (past H8's Connecting… gate).
   await page.getByTestId("share-button").click();
+  await page.getByTestId("publish-share").click();
   await expect(page.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("share-button")).toHaveText("Shared");
 

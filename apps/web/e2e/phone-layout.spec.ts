@@ -4,7 +4,7 @@ import { gotoEditor } from "./app-helpers.js";
 /**
  * The tabbed layout on a PHONE: a 390px-wide touch screen. Below 820px the
  * three panes become four tabs; these tests pin what makes that layout usable
- * for its phone job, reading the typeset page and answering an agent proposal:
+ * for reading the typeset page and reviewing an agent proposal:
  *
  *   - it opens on the page, and the header/banners never overlap the tabs;
  *   - the controls are finger-sized;
@@ -69,32 +69,33 @@ test("phone: a proposal survives a tab switch and Accept is reachable", async ({
 
   await tab(page, "agent").click();
   await page.getByTestId("agent-send").click();
-  const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
+  const entry = page.getByTestId("proposal-review-open");
+  await expect(entry).toBeVisible({ timeout: 90_000 });
 
   // Flip to the page to look at it, and come back: the agent pane stays mounted,
   // so the unanswered proposal is still there (it used to be discarded).
   await tab(page, "preview").click();
   await expect(page.locator('[data-testid="preview"] svg').first()).toBeVisible();
-  await expect(diff).toBeHidden();
+  await expect(entry).toBeVisible();
   await tab(page, "agent").click();
-  await expect(diff).toBeVisible();
+  await expect(entry).toBeVisible();
 
-  // The chat owns a real share of the screen (it was squeezed to one line, with
-  // Accept/Reject clipped out of it) and the buttons are finger-sized.
-  const accept = page.getByTestId("accept");
+  const transcript = await page.locator(".agent-transcript").boundingBox();
+  expect(transcript?.height ?? 0).toBeGreaterThan(200);
+  await entry.click();
+  const review = page.getByTestId("proposal-review-workspace");
+  const accept = review.getByTestId("accept");
+  await expect(accept).toBeEnabled({ timeout: 60_000 });
   await accept.scrollIntoViewIfNeeded();
   const sizes = await page.evaluate(() => ({
-    transcript: document.querySelector(".agent-transcript")!.getBoundingClientRect().height,
     accept: document.querySelector('[data-testid="accept"]')!.getBoundingClientRect().height,
     reject: document.querySelector('[data-testid="reject"]')!.getBoundingClientRect().height,
   }));
-  expect(sizes.transcript).toBeGreaterThan(200);
   expect(sizes.accept).toBeGreaterThanOrEqual(44);
   expect(sizes.reject).toBeGreaterThanOrEqual(44);
 
   await accept.click();
-  await expect(diff).toHaveCount(0);
+  await expect(review).toHaveCount(0);
   await tab(page, "editor").click();
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText(
     "Inserted by the Galley demo agent.",

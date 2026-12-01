@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * Mount e2e for the 14-D authoring surface: the `.galley/instructions` editor.
@@ -61,6 +61,7 @@ test("14-D: create/edit project instructions; reserved file hidden; export unbro
   ).toHaveCount(0);
 
   // The AgentPanel surfaces that instructions are now active.
+  await openAgentPanel(page);
   await expect(page.getByTestId("agent-instructions-active")).toBeVisible();
 
   // Reopen → the text persisted (round-tripped through the CRDT).

@@ -38,6 +38,14 @@
   cursor: not-allowed;
 }
 
+.agent-destination {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 /* #15 @-mention: a compact file picker floating just above the composer while the
    author is typing an `@<path>` token. Anchors the input so it can overlay. */
 .agent-input {

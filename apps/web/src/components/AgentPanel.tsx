@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   AgentInstructions,
   LanguageModelClient,
@@ -6,9 +7,17 @@ import type {
   RetrievalContextOptions,
   ListModelsResult,
 } from "@galley/agent";
+import type { ProviderConfig } from "@galley/shared";
 import { useAgent, type BuildCheckInput } from "../useAgent.js";
 import { buildRefineRun } from "../refine-run.js";
-import { DiffReview } from "./DiffReview.js";
+import { ProposalReview } from "./ProposalReview.js";
+import {
+  planProposalReview,
+  sameProposalProject,
+  type ProposalProject,
+  type ProposalReviewPlan,
+  type ProposalRun,
+} from "../proposal-review.js";
 import { adviceOnlyModel } from "./explain-error.js";
 import { coalesce } from "./agent-trace.js";
 import { useAgentSessions } from "./useAgentSessions.js";
@@ -76,6 +85,102 @@ interface AppliedSummary {
   undone: boolean;
 }
 
+interface ReviewWorkspace {
+  entry: HTMLElement | null;
+  surface: HTMLElement | null;
+  projectRevision: number;
+  assetRevision: number;
+  readProject: () => ProposalProject | null;
+  accept: (run: ProposalRun, plan: ProposalReviewPlan) => boolean;
+  restoreFocus: () => void;
+}
+
+function PendingProposal({
+  workspace,
+  run,
+  request,
+  outcome,
+  onAccept,
+  onReject,
+  onRefine,
+}: {
+  workspace: ReviewWorkspace;
+  run: ProposalRun;
+  request: string;
+  outcome: string;
+  onAccept: () => void;
+  onReject: () => void;
+  onRefine: (instruction: string) => void;
+}) {
+  const [comparison, setComparison] = useState<{ plan: ProposalReviewPlan; generation: number } | null>(null);
+  const entryRef = useRef<HTMLButtonElement>(null);
+  const { readProject, projectRevision, assetRevision } = workspace;
+  const latest = useMemo(
+    () => comparison ? readProject() : null,
+    // The project getter reads the CRDT and the resolved binary cache.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [comparison, readProject, projectRevision, assetRevision],
+  );
+  const refresh = () => {
+    const plan = planProposalReview(readProject(), run);
+    setComparison((previous) => ({ plan, generation: (previous?.generation ?? 0) + 1 }));
+  };
+  const close = () => {
+    setComparison(null);
+    window.requestAnimationFrame(() => entryRef.current?.focus());
+  };
+
+  return (
+    <>
+      {workspace.entry && createPortal(
+        <div className="workspace-proposal-entry" hidden={comparison !== null}>
+          <span role="status">Agent proposal ready</span>
+          <button
+            ref={entryRef}
+            type="button"
+            data-testid="proposal-review-open"
+            aria-expanded={comparison !== null}
+            onClick={refresh}
+          >
+            Review changes
+          </button>
+        </div>,
+        workspace.entry,
+      )}
+      {comparison && workspace.surface && createPortal(
+        <ProposalReview
+          key={comparison.generation}
+          currentInput={comparison.plan.project?.input ?? null}
+          proposedInput={comparison.plan.proposedInput}
+          base={comparison.plan.base}
+          next={comparison.plan.next}
+          filePath={comparison.plan.project?.path ?? ""}
+          request={request}
+          outcome={outcome}
+          stale={!sameProposalProject(comparison.plan.project, latest)}
+          conflict={comparison.plan.conflict}
+          onRefresh={refresh}
+          onAccept={() => {
+            if (!workspace.accept(run, comparison.plan)) return;
+            onAccept();
+            workspace.restoreFocus();
+          }}
+          onReject={() => {
+            onReject();
+            workspace.restoreFocus();
+          }}
+          onRefine={(instruction) => {
+            onRefine(instruction);
+            workspace.restoreFocus();
+          }}
+          onClose={close}
+        />,
+        workspace.surface,
+      )}
+    </>
+  );
+}
+
 /** A transient notification shown inside the agent section. */
 interface Toast {
   id: number;
@@ -108,8 +213,9 @@ function runIdFromEvents(
 
 export function AgentPanel({
   model,
+  provider,
   source,
-  onAccept,
+  reviewWorkspace,
   buildCheckInput,
   showCostMeter = false,
   tokenBudget,
@@ -125,13 +231,9 @@ export function AgentPanel({
   autoAccept,
 }: {
   model: LanguageModelClient;
+  provider?: ProviderConfig | null;
   source: string;
-  /** Apply the run's edits to the live document (conflict-aware). Returns true if applied. */
-  onAccept: (result: {
-    baseSource: string;
-    finalSource: string;
-    blocks: { search: string; replace: string }[];
-  }) => boolean;
+  reviewWorkspace: ReviewWorkspace;
   /**
    * Optional: transform the scratch into a whole-project compile input for the
    * agent's self-correction (multi-file projects). Omit for single-file.
@@ -294,11 +396,7 @@ export function AgentPanel({
   // LATEST final source against the chain's ORIGINAL base as one whole-source
   // block; a plain proposal uses the run's own base + blocks. Returns null when
   // there is no held result/base to apply.
-  const buildAcceptRun = (): {
-    baseSource: string;
-    finalSource: string;
-    blocks: { search: string; replace: string }[];
-  } | null => {
+  const buildAcceptRun = (): ProposalRun | null => {
     if (!agent.result || agent.baseSource === null) return null;
     const chainBase = chainBaseRef.current;
     const finalSource = agent.result.finalSource;
@@ -604,34 +702,24 @@ export function AgentPanel({
       ? { running: agent.running, events: agent.events }
       : null;
 
-  // The DiffReview is gated the same way as `live`: a held result is only offered
-  // for review when it belongs to the active session (and isn't an advice-only
-  // run, which changes nothing). The Accept/Reject/Refine handlers are verbatim.
-  // ADR-0025 §4: while an in-app auto-apply is in flight (`autoApplyPending`) the
-  // Ask gate is suppressed so it never flashes before the apply lands; on a
-  // fallback the flag clears and the gate is revealed.
-  const diff =
+  // A pending proposal belongs to the active session. Auto keeps it out of the
+  // Ask review until it has applied or falls back to manual review.
+  const reviewRun =
     !autoApplyPending &&
-    agent.result &&
-    agent.baseSource !== null &&
     !adviceRun &&
-    runningSessionId.current === sx.activeId ? (
-      <DiffReview
-        base={chainBaseRef.current ?? agent.baseSource}
-        next={agent.result.finalSource}
+    runningSessionId.current === sx.activeId
+      ? buildAcceptRun()
+      : null;
+  const pendingProposal = reviewRun && agent.result ? (
+      <PendingProposal
+        key={runIdFromEvents(agent.events) ?? autoApplyGeneration.current}
+        workspace={reviewWorkspace}
+        run={reviewRun}
+        request={runRequestRef.current}
         outcome={agent.result.outcome}
         onAccept={() => {
-          // Resolve against the run's own base + blocks for a plain proposal, or
-          // the chain's ORIGINAL base for a REFINED one — byte-for-byte the shipped
-          // path (see buildAcceptRun). resolveAccept stays conflict-aware (a
-          // divergent live doc → a conflict notice, never a clobber).
-          const run = buildAcceptRun();
-          if (!run) return;
-          const applied = onAccept(run);
-          if (applied) {
-            chainBaseRef.current = null;
-            agent.clear();
-          }
+          chainBaseRef.current = null;
+          agent.clear();
         }}
         onReject={() => {
           chainBaseRef.current = null;
@@ -708,6 +796,7 @@ export function AgentPanel({
 
   return (
     <section className="agent" data-testid="agent-panel">
+      {pendingProposal}
       <SessionBar
         sessions={sx.sessions}
         active={sx.active}
@@ -723,11 +812,12 @@ export function AgentPanel({
       <AgentTranscript
         messages={sx.active.messages}
         live={live}
-        diff={diff ?? appliedNode}
+        diff={appliedNode}
       />
 
       <AgentComposer
         request={request}
+        {...(provider !== undefined ? { provider } : {})}
         onRequestChange={setRequest}
         onFocus={onComposerFocus}
         onSend={onSend}

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * M16 — the agent sidebar collapses to `0fr` (stays in the DOM) on a wide layout.
@@ -12,12 +12,13 @@ const hasInert = (page: import("@playwright/test").Page, sel: string) =>
 
 test("M16: the agent sidebar is inert only while collapsed (wide layout)", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const sel = 'aside[aria-label="AI agent"]';
   await expect(page.locator(sel)).toBeVisible();
 
-  // Open by default → NOT inert (its controls are reachable).
+  // Explicitly opened → NOT inert (its controls are reachable).
   expect(await hasInert(page, sel)).toBe(false);
   await expect(page.getByTestId("collapse-sidebar")).toBeVisible();
 

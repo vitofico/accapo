@@ -85,7 +85,7 @@
     transform 80ms ease;
 }
 .auth-signin-btn:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 .auth-signin-btn:active {
   transform: translateY(1px);

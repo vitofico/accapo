@@ -87,14 +87,19 @@ export function sanitize(layout: Layout, raw: unknown): PanesState {
 }
 
 /** Read + sanitize persisted state (try/catch like the `galley.provider` usage). */
-export function loadState(layout: Layout): PanesState {
+export function loadState(layout: Layout, initiallyCollapsed: readonly ColName[] = []): PanesState {
+  const fallback = defaultState(layout);
+  for (const col of initiallyCollapsed) {
+    if (COLLAPSIBLE[layout].includes(col)) fallback.collapsed[col] = true;
+  }
   try {
     const raw = localStorage.getItem(PANES_KEY);
-    if (!raw) return defaultState(layout);
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || !parsed[layout]) return fallback;
     return sanitize(layout, parsed[layout]);
   } catch {
-    return defaultState(layout);
+    return fallback;
   }
 }
 
@@ -187,8 +192,8 @@ export type UsePanes = {
   reset: () => void;
 };
 
-export function usePanes(layout: Layout): UsePanes {
-  const [state, setState] = useState<PanesState>(() => loadState(layout));
+export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] = []): UsePanes {
+  const [state, setState] = useState<PanesState>(() => loadState(layout, initiallyCollapsed));
   const drag = useRef<{ index: number; startX: number; startSizes: Record<string, number> } | null>(
     null,
   );

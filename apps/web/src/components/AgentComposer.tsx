@@ -1,3 +1,5 @@
+import { useId } from "react";
+import type { ProviderConfig } from "@galley/shared";
 import {
   formatUsage,
   checkBudget,
@@ -14,9 +16,11 @@ import {
   expandSlash,
   SLASH_ACTIONS,
 } from "./agent-slash.js";
+import { ProviderDestination } from "./ProviderDestination.js";
 
 export function AgentComposer(props: {
   request: string;
+  provider?: ProviderConfig | null;
   onRequestChange(v: string): void;
   onFocus?(): void;
   onSend(): void;
@@ -29,6 +33,7 @@ export function AgentComposer(props: {
 }): JSX.Element {
   const {
     request,
+    provider,
     onRequestChange,
     onFocus,
     onSend,
@@ -39,6 +44,8 @@ export function AgentComposer(props: {
     showCost,
     tokenBudget,
   } = props;
+  const destinationId = useId();
+  const destinationDescription = provider === undefined ? undefined : destinationId;
 
   // Only compute mention state when a mentionFiles seam is wired AND the textarea
   // tail is an open `@…` token.
@@ -113,6 +120,7 @@ export function AgentComposer(props: {
             }
           }}
           placeholder="Ask the agent to edit the document…"
+          aria-describedby={destinationDescription}
           data-testid="agent-request"
           rows={2}
         />
@@ -164,9 +172,15 @@ export function AgentComposer(props: {
             ))}
           </ul>
         )}
+        {provider !== undefined && (
+          <div id={destinationId}>
+            <ProviderDestination config={provider} />
+          </div>
+        )}
         <button
           onClick={onSend}
           disabled={running || !request.trim()}
+          aria-describedby={destinationDescription}
           data-testid="agent-send"
           // B13(2): name WHY the disabled button is inert (empty request /
           // in-flight run) so it isn't a dead, unexplained control.

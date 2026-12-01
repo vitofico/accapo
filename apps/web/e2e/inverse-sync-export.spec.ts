@@ -1,3 +1,4 @@
+import { openAgentPanel } from "./app-helpers.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -70,6 +71,7 @@ test("clicking the preview moves the editor cursor — inverse sync (#11.3)", as
   // maps to nothing.)
   await openFilesDock(page);
   await page.locator('[data-testid="project-file"][data-path="/photoelectric.typ"]').click();
+  await openAgentPanel(page);
   await expect(page.getByTestId("agent-target")).toContainText("/photoelectric.typ");
 
   // Inverse sync only activates when the forward source map is present, so the page
@@ -147,6 +149,7 @@ test("reverse navigation switches to the right file across a multi-file project 
   // deterministic, and the click coords still hit-test to that run's source. We pick
   // body prose, NOT a heading: the table of contents repeats every heading's text,
   // so a heading string would also match the (main-sourced) TOC entry.
+  await openAgentPanel(page);
   await expect(page.getByTestId("agent-target")).toContainText("/main.typ");
 
   const photoelectricBody = page

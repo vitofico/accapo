@@ -131,7 +131,10 @@ export function presenceSummary(
  * state shape, so it unit-tests without a connection.
  */
 export function peerDisplayName(
-  presence: { author?: { kind: string; name?: string } } & Record<string, unknown>,
+  presence: { author?: { kind: string; name?: string } } & Record<
+    string,
+    unknown
+  >,
 ): string {
   // The presence `user` field is editor-owned (opaque on the Presence type) —
   // narrow it safely rather than trusting the shape.
@@ -156,3 +159,13 @@ export function peerRoleLabel(
 ): string | null {
   return presence.role === "viewer" ? "Viewer" : null;
 }
+
+/** Disconnect is local; server revocation is best-effort and never evicts active peers. */
+export function shareDisconnectCopy(authenticated: boolean): string {
+  return authenticated
+    ? "Disconnect this device? A server revocation will also be requested to block future joins and reconnects, but it may fail. Already connected collaborators may remain connected. Copies already shared cannot be recalled."
+    : "Disconnect this device? Other collaborators may remain connected and this link may still work. This deployment does not revoke room access. Copies already shared cannot be recalled.";
+}
+
+export const SHARE_PERMISSION_COPY =
+  "Viewing mode disables editing in the recipient’s Galley interface. It is not a server-enforced read-only permission. Only share with people you trust.";

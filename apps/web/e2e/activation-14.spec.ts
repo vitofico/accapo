@@ -60,6 +60,7 @@ test("library dashboard creates and opens a project (#12.3)", async ({ page }) =
   await expect(page.getByTestId("library-empty")).toBeVisible();
 
   // Create one — expand the "+" tile, name it; a card appears.
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill("My Thesis");
   await page.getByTestId("create-project").click();

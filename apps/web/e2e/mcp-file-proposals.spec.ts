@@ -62,6 +62,7 @@ async function shareFromUi(page: Page): Promise<{ syncUrl: string; room: string 
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await page.getByTestId("share-button").click();
+  await page.getByTestId("publish-share").click();
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
   const shareUrl = new URL(await linkInput.inputValue());

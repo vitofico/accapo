@@ -60,10 +60,10 @@ test("#11.9 narrow viewport collapses the single-file grid into tabs", async ({ 
   await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "editor");
   await expect(page.locator('[data-testid="editor"]')).toBeVisible();
 
-  // Switch to Preview → the editor is no longer mounted, the preview pane shows.
+  // Switch to Preview → the editor stays mounted but hidden, retaining its state.
   await page.locator('[data-testid="tab"][data-tab="preview"]').click();
   await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "preview");
-  await expect(page.locator('[data-testid="editor"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="editor"]')).toBeHidden();
 
   // Switch to Agent → the agent panel shows.
   await page.locator('[data-testid="tab"][data-tab="agent"]').click();

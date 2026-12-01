@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import "./rail-and-pills.css";
 
 /**
@@ -14,13 +14,32 @@ import "./rail-and-pills.css";
  */
 export interface DockedPanelProps {
   title: string;
+  /** A retained hidden panel does not handle workspace Escape. */
+  active?: boolean;
   onClose: () => void;
   children: ReactNode;
   /** Optional testid for the card (e.g. the history card keeps "history-overlay"). */
   testId?: string;
 }
 
-export function DockedPanel({ title, onClose, children, testId }: DockedPanelProps) {
+export function DockedPanel({
+  title,
+  onClose,
+  children,
+  testId,
+  active = true,
+}: DockedPanelProps) {
+  const openerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (active)
+      openerRef.current = document.activeElement as HTMLElement | null;
+  }, [active]);
+  const closeAndRestoreFocus = () => {
+    onClose();
+    requestAnimationFrame(() => {
+      if (openerRef.current?.isConnected) openerRef.current.focus();
+    });
+  };
   // M15: Escape closes the docked panel (Files / Search / History / Outline) —
   // previously the ✕ was reachable only by tabbing. Non-modal: a global keydown
   // (matching the Insert panels' Escape and `use-dismissable.ts`) that does NOT
@@ -33,6 +52,7 @@ export function DockedPanel({ title, onClose, children, testId }: DockedPanelPro
   // an editable control or inside an open menu — let that inner control take the
   // Escape; the dock only closes when nothing inner claims it.
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // Use the event TARGET (fixed at dispatch), not `document.activeElement`:
@@ -51,11 +71,11 @@ export function DockedPanel({ title, onClose, children, testId }: DockedPanelPro
         return;
       }
       e.preventDefault();
-      onClose();
+      closeAndRestoreFocus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, active]);
 
   return (
     <section
@@ -70,7 +90,7 @@ export function DockedPanel({ title, onClose, children, testId }: DockedPanelPro
           className="docked-panel-close"
           aria-label="Close"
           title="Close"
-          onClick={onClose}
+          onClick={closeAndRestoreFocus}
         >
           ✕
         </button>

@@ -107,7 +107,15 @@ describe("AgentPanel checkpoint lifetime", () => {
         const tree = AgentPanel({
           model: {} as never,
           source: "Original",
-          onAccept: () => true,
+          reviewWorkspace: {
+            entry: null,
+            surface: null,
+            projectRevision: 0,
+            assetRevision: 0,
+            readProject: () => null,
+            accept: () => true,
+            restoreFocus: vi.fn(),
+          },
           autoAccept: seam,
         });
         for (const effect of harness.effects.splice(0)) {

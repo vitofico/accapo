@@ -22,7 +22,7 @@
   color-scheme: dark;
   --paper: #101113; --paper-raised: #17181b; --paper-sunk: #0b0c0d; --paper-hi: #1f2024;
   --preview-gutter: #050506;
-  --ink: #ededf0; --ink-soft: #b6bac0; --ink-faint: #9aa0a6;
+  --ink: #ededf0; --ink-soft: #b6bac0; --ink-faint: #9da3a9;
   --line: #26282d; --line-strong: #34373d;
   --brand: #ff6a3d; --accent: #ff6a3d; --accent-deep: #ff9170; --accent-soft: #33211a;
   --on-accent: #1a0f08;
@@ -95,7 +95,7 @@
   /* Foreground ink — warm off-white down to faint. */
   --ink: #ece7dc;
   --ink-soft: #a8a496;
-  --ink-faint: #8a8880; /* lightened from brief's #6f6d63: opaque AA on #14171e + 3:1 on glass/doc-paper */
+  --ink-faint: #9e9b91; /* AA for normal-size hints, including glass over document paper */
 
   /* Hairlines on the dark press ground. */
   --line: #262b37;

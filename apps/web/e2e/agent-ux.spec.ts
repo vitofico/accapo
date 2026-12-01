@@ -1,5 +1,6 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * Roadmap #11.8 — Agent UX polish, driven by the offline Demo model:
@@ -13,6 +14,7 @@ test("streams assistant text incrementally and toasts on finish", async ({ page 
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
+  await openAgentPanel(page);
   await page.getByTestId("agent-send").click();
 
   // The live streaming block appears and is marked as actively streaming.
@@ -26,8 +28,10 @@ test("streams assistant text incrementally and toasts on finish", async ({ page 
 
   // The run completes with a reviewable diff and a "finished" toast inside the panel.
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
-  await expect(diff).toContainText(/compiled_clean/);
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
+  await expect(diff).toHaveAttribute("data-outcome", "compiled_clean");
+  await page.getByTestId("proposal-review-close").click();
   await expect(page.getByTestId("agent-toast-finished")).toBeVisible();
   // No error UI on a clean run.
   await expect(page.getByTestId("agent-toast-error")).toHaveCount(0);
@@ -37,6 +41,7 @@ test("Stop ends the run cleanly: stopped toast, no error, partial trace kept", a
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
+  await openAgentPanel(page);
   await page.getByTestId("agent-send").click();
 
   // The Stop button is offered while running; the stream has begun.
@@ -71,6 +76,7 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
+  await openAgentPanel(page);
   await page.getByTestId("agent-send").click();
 
   // The Live indicator shows while the run is in flight…
@@ -78,7 +84,9 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
   await expect(page.getByTestId("agent-live")).toContainText("Live");
 
   // …and drops out once the run completes (diff offered, run idle).
-  await expect(page.getByTestId("diff-review")).toBeVisible({ timeout: 90_000 });
+  await openProposalReview(page);
+  await expect(page.getByTestId("diff-review")).toBeVisible();
+  await page.getByTestId("proposal-review-close").click();
   await expect(page.getByTestId("agent-live")).toHaveCount(0);
 
   // The persistent error block is gone for good — even on a clean run it must
@@ -91,6 +99,7 @@ test("B13: the disabled Send button explains why it is inert", async ({ page }) 
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Empty the request: Send disables and its title says to enter a request.
+  await openAgentPanel(page);
   const request = page.getByTestId("agent-request");
   await request.fill("");
   const send = page.getByTestId("agent-send");
@@ -113,10 +122,11 @@ test("#15: the tool-step trace collapses/expands and the choice persists", async
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
+  await openAgentPanel(page);
   await page.getByTestId("agent-send").click();
 
-  // Run to completion so the trace holds real tool steps + a diff.
-  await expect(page.getByTestId("diff-review")).toBeVisible({ timeout: 90_000 });
+  // Run to completion so the trace holds real tool steps and a pending proposal.
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 90_000 });
 
   const toggle = page.getByTestId("agent-steps-toggle");
   const trace = page.getByTestId("agent-trace");
@@ -135,11 +145,15 @@ test("#15: the tool-step trace collapses/expands and the choice persists", async
   await expect(toggle).toContainText(/Hide steps/);
   await expect(trace.locator(".trace-step").first()).toBeVisible();
   await expect(page.getByTestId("agent-stream").first()).toBeVisible();
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible();
+  await openProposalReview(page);
   await expect(page.getByTestId("diff-review")).toBeVisible();
+  await page.getByTestId("proposal-review-close").click();
 
   // The EXPANDED choice persists across a reload (localStorage), proven on the next run.
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openAgentPanel(page);
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("agent-trace")).toHaveAttribute("data-steps", "shown");
@@ -159,6 +173,7 @@ test("B10: rail icons reveal a visible label matching their accessible name", as
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await expect(page.locator(".icon-rail")).toBeVisible();
 
+  await page.getByTestId("navigator-toggle").click();
   const filesBtn = page.getByTestId("rail-files");
   const tip = filesBtn.locator(".rail-tip");
 
@@ -171,9 +186,14 @@ test("B10: rail icons reveal a visible label matching their accessible name", as
   await filesBtn.hover();
   await expect(tip).toHaveCSS("opacity", "1");
 
-  // Keyboard focus also reveals it (focus-visible), proving non-pointer access.
-  await page.getByTestId("history-button").focus();
-  const histTip = page.getByTestId("history-button").locator(".rail-tip");
+  // Enter keyboard modality with a real Tab traversal. Programmatic focus
+  // after a pointer hover deliberately need not match :focus-visible.
+  await page.mouse.move(0, 0);
+  await page.getByTestId("rail-outline").focus();
+  await page.keyboard.press("Tab");
+  const historyBtn = page.getByTestId("history-button");
+  await expect(historyBtn).toBeFocused();
+  const histTip = historyBtn.locator(".rail-tip");
   await expect(histTip).toHaveText("Version history");
   await expect(histTip).toHaveCSS("opacity", "1");
 });

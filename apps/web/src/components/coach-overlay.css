@@ -133,7 +133,7 @@
 }
 
 .coach-dismiss:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .coach-dismiss:focus-visible {

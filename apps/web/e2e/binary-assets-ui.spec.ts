@@ -147,6 +147,7 @@ test("late verified image bytes recompile a joined document without another edit
       owner.locator('[data-testid="preview"] image').first(),
     ).toBeVisible();
     await owner.getByTestId("share-button").click();
+    await owner.getByTestId("publish-share").click();
     const shareUrl = await owner.getByTestId("share-link").inputValue();
 
     const joined = await joinedContext.newPage();
@@ -405,6 +406,7 @@ test("a viewer sees a synced row but no ops, receives the image bytes over D1 bl
     await expect(binaryRow(host, "/logo.png")).toBeVisible({ timeout: 30_000 });
 
     await host.getByTestId("share-button").click();
+    await host.getByTestId("publish-share").click();
     await expect(host.getByTestId("share-link")).toBeVisible({
       timeout: 30_000,
     });

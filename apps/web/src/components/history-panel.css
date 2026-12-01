@@ -252,7 +252,10 @@
   flex-shrink: 0;
 }
 .vcompare-badge-added { background: var(--ok, #1f7a4d); }
-.vcompare-badge-removed { background: var(--accent-deep); }
+.vcompare-badge-removed {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
 .vcompare-badge-modified { background: var(--warn, #8a5a0a); }
 .vcompare-badge-unchanged { background: var(--ink-faint, #6b675f); }
 .vcompare-path {

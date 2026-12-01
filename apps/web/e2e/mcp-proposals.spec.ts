@@ -1,3 +1,4 @@
+import { openAgentPanel } from "./app-helpers.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +66,7 @@ async function shareFromUi(page: Page): Promise<{ syncUrl: string; room: string 
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await page.getByTestId("share-button").click();
+  await page.getByTestId("publish-share").click();
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
   // #19.4: the link is `/join/<room>` (no ?sync= — a joiner derives the relay
@@ -180,6 +182,7 @@ test("ADR-0024 §4: the global pending-review badge stays visible with the agent
 
     // Collapse the agent sidebar — historically this hid (made `inert`) the only
     // proposal-review surface, so a pending change became invisible.
+    await openAgentPanel(page);
     await page.getByTestId("collapse-sidebar").click();
 
     // A pending proposal arrives from the kernel-shaped peer.
@@ -245,6 +248,7 @@ test("ADR-0024 §4: a viewer SEES the pending-review count but gets no Accept (a
     await host.goto("/?seed=einstein");
     await expect(host.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
     await host.getByTestId("share-button").click();
+    await host.getByTestId("publish-share").click();
     await expect(host.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
     await host.getByTestId("share-role-viewer").check();
     const viewerUrl = await host.getByTestId("share-link").inputValue();

@@ -91,14 +91,20 @@ color-scheme
 ### Guards
 
 1. **Four-palette AA contrast matrix** (`theme.test.ts`) — every foreground/background
-   pair across all four token sets must pass WCAG AA (or a documented brand exception).
+   pair across all four token sets must pass the normal-text WCAG AA floor (4.5:1).
    Explicit pins cover: `--accent-deep` on `--paper`/`--paper-raised`, `--ink-soft`
    on `--paper`, `--on-accent` on `--accent`, and status colors on their surfaces.
-   `--doc-paper` must be identical across all four (asserted).
+   `--doc-paper` must be identical across all four (asserted). Studio keeps its vivid
+   `--brand: #f0510e` signature while action fills use `--accent: #ab411c` so even
+   small white button labels clear AA. Shared `--accent-hover` mixes the active
+   action fill with 8% black; the text-oriented `--accent-deep` must not fill
+   buttons because Press-light uses dark labels. Both action states clear AA. Syntax colors, including comments, are checked
+   on every skin's raised editor surface and its actual active-line overlay. Tertiary
+   hint text also clears AA on translucent chrome over the rendered page.
 2. **Brand-literal discipline** (`skin-discipline.test.ts`) — a static guard asserts
    that no brand-fill hex literal from EITHER skin remains in component CSS, so a
    hardcoded color cannot survive a skin swap in either direction: Studio
-   (`#f0510e`, `#ad4b00`, `#ff6a3d`, `#ff9170`, `#fdeae0`) and Press (`#e8b04b`,
+   (`#f0510e`, `#ab411c`, `#ad4b00`, `#ff6a3d`, `#ff9170`, `#fdeae0`) and Press (`#e8b04b`,
    `#c9912f`, `#8a5a12`, `#f6ead0`). A future leak fails CI.
 
 ## Consequences

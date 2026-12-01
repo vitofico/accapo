@@ -23,6 +23,7 @@ async function pickTemplateFromLibrary(
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
 
@@ -67,6 +68,7 @@ test("templates: the Einstein 1905 flagship entry creates a new project with the
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
   // The flagship card leads the catalog; pick it.
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
   const flagship = page.locator('[data-testid="template-card"][data-template-id="einstein-1905"]');
@@ -117,6 +119,7 @@ test("templates: pick the problem-set template → new project with its files co
   // The catalog picker shows "Universe packages" badge for none of the bundled templates.
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
   await expect(page.getByTestId("template-requires-packages")).toHaveCount(0);
@@ -136,6 +139,7 @@ test("templates: pick the blank template → new project on the blank starter", 
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
 

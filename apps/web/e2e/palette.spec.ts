@@ -68,18 +68,15 @@ test("palette: New file… reveals + focuses the new-file input (wide)", async (
   await expect(page.getByTestId("new-file-path")).toBeFocused();
 });
 
-test("C4 narrow: TAPPING ⌘K reaches Outline (the rail is hidden, so touch users need the palette)", async ({
+test("C4 narrow: Menu opens the Outline panel", async ({
   page,
 }) => {
-  // Below 820px the icon rail is display:none, so a touch user (no keyboard)
-  // reaches the rail's panels only by TAPPING the ⌘K pill — which must list every
-  // rail command. Outline was the one missing entry, so it was unreachable on
-  // mobile. Drive the touch path: tap the button (no keyboard), pick Outline.
+  // Phone layouts expose the desktop navigator's panel commands in Menu.
   await page.setViewportSize({ width: 600, height: 820 });
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  // The rail is gone on narrow; the ⌘K pill is the touch route in.
+  // Open via the visible Menu button.
   await expect(page.getByTestId("icon-rail")).toBeHidden();
   await page.getByTestId("palette-button").click();
   const input = page.getByTestId("command-palette-input");
@@ -106,7 +103,7 @@ test("CX-1 narrow: the palette pill reads as a ☰ 'Menu', not ⌘K jargon, and 
 
   const pill = page.getByTestId("palette-button");
   // No ⌘ keycap; the accessible name + tooltip read as "Menu".
-  await expect(pill).toHaveText("☰");
+  await expect(pill).toHaveText("☰ Menu");
   await expect(pill).toHaveAttribute("aria-label", "Menu");
   await expect(pill).toHaveAttribute("title", "Menu");
 
@@ -115,12 +112,12 @@ test("CX-1 narrow: the palette pill reads as a ☰ 'Menu', not ⌘K jargon, and 
   await expect(page.getByTestId("command-palette-input")).toBeVisible();
 });
 
-test("CX-1 wide: the palette pill keeps the ⌘K keycap + shortcut tooltip", async ({ page }) => {
+test("CX-1 wide: Search actions labels the command and shows the shortcut", async ({ page }) => {
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const pill = page.getByTestId("palette-button");
-  await expect(pill).toHaveText("⌘K");
+  await expect(pill).toHaveText("Search actions ⌘K");
   await expect(pill).toHaveAttribute("aria-label", "Command palette");
   await expect(pill).toHaveAttribute("title", "Command palette (⌘K)");
 });
@@ -134,8 +131,8 @@ test("palette: New file… switches to the Files tab + focuses the input (narrow
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  // Default tab is the editor: the new-file input is not in the DOM yet.
-  await expect(page.getByTestId("new-file-path")).toHaveCount(0);
+  // The editor is active. The Files tab keeps its input hidden until selected.
+  await expect(page.getByTestId("new-file-path")).toBeHidden();
 
   await page.keyboard.press("ControlOrMeta+k");
   const input = page.getByTestId("command-palette-input");
