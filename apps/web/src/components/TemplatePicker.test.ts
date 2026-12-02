@@ -35,9 +35,10 @@ describe("PROJECT_TEMPLATES catalog (#2)", () => {
 
   it("exposes the bundled showcases with stable ids in catalog order", () => {
     // The flagship "Annus Mirabilis" encore (#20.3) leads the catalog — it is
-    // the picker's default highlight — followed by the original six.
+    // the picker's default highlight — followed by the journal demo and base templates.
     expect(PROJECT_TEMPLATES.map((t) => t.id)).toEqual([
       "einstein-1905",
+      "journal-layouts",
       "article",
       "letter",
       "report",

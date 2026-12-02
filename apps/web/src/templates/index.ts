@@ -46,6 +46,7 @@ import meetingNotesMain from "./meeting-notes/main.typ?raw";
 // additive CRDT transaction (project-template.ts) and NEVER seeds version history
 // — `DEMO_HISTORY` belongs exclusively to the first-boot seed path (#20.2).
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
+import { JOURNAL_DEMO_FILES, JOURNAL_DEMO_ID, JOURNAL_DEMO_MAIN } from "../demo/journal-layouts.js";
 
 /** One file in a template's virtual project (absolute `/`-rooted path + source). */
 export interface TemplateFile {
@@ -79,6 +80,13 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     // The demo module's live tree, by reference — instantiation seeds these
     // files additively; it does NOT recreate the pre-dated 1905 history.
     files: DEMO_FILES,
+  },
+  {
+    id: JOURNAL_DEMO_ID,
+    name: "Journal layouts — demo workspace",
+    description: "Switch an original heat pump study between four journal layouts from the live preview.",
+    main: JOURNAL_DEMO_MAIN,
+    files: JOURNAL_DEMO_FILES,
   },
   {
     id: "article",

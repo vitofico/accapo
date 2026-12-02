@@ -19,6 +19,7 @@ import {
   normalizeImportedBinaries,
   takeImportedBinaries,
   setPendingBinarySeed,
+  type ImportedBinary,
   type PendingBinaryPointer,
 } from "./binary-files.js";
 import {
@@ -26,7 +27,7 @@ import {
   IndexeddbBlobBackend,
   blobDbName,
 } from "./idb-blob-store.js";
-import { createProject, projectNameFromZipFilename } from "./project-create.js";
+import { createProject, projectNameFromZipFilename, type CreateProjectSeed } from "./project-create.js";
 import { navigate } from "./router.js";
 
 /** Mint a `proj-…` id (pre-minted for the binary path so bytes land in its DB). */
@@ -71,16 +72,27 @@ export async function importProjectFromZip(
   // predicate the text path uses; an empty set is the default-safe text-only path.
   const importedBinaries = normalizeImportedBinaries(takeImportedBinaries());
 
-  if (importedBinaries.length === 0) {
-    // Text-only import — byte-for-byte the existing path.
-    await createProject({
+  await createProjectWithBinaries(
+    {
       kind: "import",
       files: kept.map((f) => ({ path: f.path, text: f.text })),
       mainPath: preferredMain,
       demoHistory: false,
       name: projectNameFromZipFilename(filename),
-    });
-    return true;
+    },
+    importedBinaries,
+  );
+  return true;
+}
+
+/** Stage project assets before navigation, so first boot can attach them. */
+export async function createProjectWithBinaries(
+  seed: CreateProjectSeed,
+  binaries: ImportedBinary[],
+): Promise<void> {
+  if (binaries.length === 0) {
+    await createProject(seed);
+    return;
   }
 
   // Binary import: persist the bytes into the NEW project's BlobStore and stash
@@ -101,7 +113,7 @@ export async function importProjectFromZip(
   })();
   const pointers: PendingBinaryPointer[] = [];
   if (newBlobStore) {
-    for (const b of importedBinaries) {
+    for (const b of binaries) {
       try {
         // `put` is content-addressed (dedup) + infers the mime from bytes/path.
         // Servable-provenance: this staging `put` is deliberately NEUTRAL — the
@@ -118,17 +130,7 @@ export async function importProjectFromZip(
     }
   }
 
-  await createProject(
-    {
-      kind: "import",
-      files: kept.map((f) => ({ path: f.path, text: f.text })),
-      mainPath: preferredMain,
-      demoHistory: false,
-      name: projectNameFromZipFilename(filename),
-    },
-    { newId: () => newId, navigate: () => undefined },
-  );
+  await createProject(seed, { newId: () => newId, navigate: () => undefined });
   if (pointers.length > 0) setPendingBinarySeed(newId, pointers);
   navigate(`/p/${encodeURIComponent(newId)}`);
-  return true;
 }

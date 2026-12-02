@@ -159,3 +159,40 @@ test("templates: pick the blank template → new project on the blank starter", 
   await expect(page.getByTestId("project-file")).toHaveCount(1, { timeout: 30_000 });
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText("Untitled");
 });
+
+test("journal demo switches layouts, exports, and remembers the style without editing the manuscript", async ({
+  page,
+}) => {
+  await pickTemplateFromLibrary(page, "journal-layouts");
+  await expect(page).toHaveURL(/\/p\//);
+  const picker = page.getByRole("combobox", { name: "Journal style" });
+  const preview = page.locator('[data-testid="preview"] svg').first();
+  const manuscript = page.locator('[data-testid="editor"] .cm-content');
+  await expect(picker).toHaveValue("ieee-access");
+  await expect(preview).toHaveAttribute("viewBox", /^0 0 576(?:\.\d+)? /, { timeout: 60_000 });
+  const original = await manuscript.textContent();
+
+  for (const [style, layout] of [
+    ["sensors", /^0 0 596(?:\.\d+)? 1684(?:\.\d+)?$/],
+    ["applied-energy", /^0 0 596(?:\.\d+)? 1588(?:\.\d+)?$/],
+    ["scientific-reports", /^0 0 596(?:\.\d+)? 1566(?:\.\d+)?$/],
+  ] as const) {
+    await picker.selectOption(style);
+    await expect(preview).toHaveAttribute("viewBox", layout, { timeout: 60_000 });
+    expect(await manuscript.textContent()).toBe(original);
+  }
+
+  const downloaded = page.waitForEvent("download");
+  await page.getByTestId("export-menu-button").click();
+  await page.getByTestId("export-pdf").click();
+  expect((await downloaded).suggestedFilename()).toMatch(/\.pdf$/);
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+  await page.reload();
+  await expect(picker).toHaveValue("scientific-reports");
+  await expect(preview).toHaveAttribute("viewBox", /^0 0 596(?:\.\d+)? 1566(?:\.\d+)?$/);
+
+  await pickTemplateFromLibrary(page, "article");
+  await expect(page).toHaveURL(/\/p\//);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(picker).toHaveCount(0);
+});

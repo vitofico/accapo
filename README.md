@@ -36,6 +36,12 @@ Open **Files** in the workspace navigator and choose **Write**, **Split**, or
 this device. Use **Export** for the finished document or **⌘K / Ctrl+K** to find
 an action. On a phone, use the bottom tabs and **Menu**.
 
+To try the journal formats, open **Projects → New from template → Journal layouts
+— demo workspace**. Use **Journal style** above the preview to switch the same heat
+pump study between IEEE Access, Sensors, Applied Energy, and Scientific Reports
+layouts. The project saves the selection in `/journal-format.typ`, and PDF export
+uses the selected layout.
+
 <details>
 <summary>See an agent proposal and a different desk theme</summary>
 
