@@ -125,11 +125,22 @@ describe("connectProjectSession — auth ON (#1 slice 2)", () => {
     const probe = probeSocketFactory();
     const conn = connectProjectSession(session, "ws://localhost:1234", ROOM, {
       socketFactory: probe.factory,
+      projectId: "project-with-agent-access",
     });
     expect(conn).toBeDefined();
     expect(session.connection).toBe(conn); // the upgrade is in place immediately
     await flush();
     expect(fetchSpy).toHaveBeenCalledTimes(1); // the registration POST went out…
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/auth/capability-rooms",
+      expect.objectContaining({
+        body: JSON.stringify({
+          roomId: ROOM,
+          kind: "share",
+          projectId: "project-with-agent-access",
+        }),
+      }),
+    );
     expect(probe.calls).toHaveLength(0); // …and the socket has NOT opened yet
 
     release({ ok: true, status: 200, json: async () => ({ ok: true }) });

@@ -119,10 +119,12 @@ test("a read-only viewer gets no new-folder affordance", async ({ browser }) => 
     await gotoEditor(a);
     await expect(a.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
     await a.getByTestId("share-button").click();
-    await a.getByTestId("publish-share").click();
+    await a.getByTestId("start-share").click();
     await expect(a.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
-    await a.getByTestId("share-role-viewer").check();
-    const viewerUrl = await a.getByTestId("share-link").inputValue();
+    // The local stack exercises the legacy viewer UI; hosted invites are tested in share.spec.ts.
+    const legacyLink = new URL(await a.getByTestId("share-link").inputValue());
+    legacyLink.searchParams.set("role", "viewer");
+    const viewerUrl = legacyLink.toString();
     expect(new URL(viewerUrl).searchParams.get("role")).toBe("viewer");
 
     const v = await ctxV.newPage();

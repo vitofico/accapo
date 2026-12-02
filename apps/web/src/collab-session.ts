@@ -21,7 +21,7 @@ import type { Author } from "@galley/shared";
 import type * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import { authorColor, authorLabel } from "./attribution-style.js";
-import { parseShareRole, type ShareRole } from "./share.js";
+import { joinShareRole, type ShareRole } from "./share.js";
 
 export interface CollabConfig {
   enabled: boolean;
@@ -35,13 +35,12 @@ export interface CollabConfig {
   /** room / document id. */
   room: string | undefined;
   /**
-   * The access level this boot joins at (B19-sharing-roles). Decoded from the
-   * join link's untrusted `?role=` and FAILS CLOSED: only an explicit
-   * `role=editor` grants write; `viewer`, an absent role, or a forged value all
-   * resolve to read-only `viewer` (see {@link parseShareRole}). OPTIONAL +
-   * additive: a config literal that omits it is treated as no decoded role.
+   * The browser UI mode for this boot. Managed viewer invitations are separately
+   * enforced by the relay, and legacy role hints cannot change those invites.
    */
   role?: ShareRole;
+  /** Pause on an explicit access denial for account-managed human invitations. */
+  stopOnPolicyViolation?: boolean;
   /**
    * Set when this session is the signed-in owner's connector room, opened on a
    * device that does not hold the project (ADR-0034). `room` is then a secret
@@ -53,16 +52,13 @@ export interface CollabConfig {
 
 export function readCollabConfig(search: string = window.location.search): CollabConfig {
   const params = new URLSearchParams(search);
+  const room = params.get("room") ?? undefined;
   return {
     enabled: params.get("collab") === "1",
     project: params.get("project") === "1",
     syncUrl: params.get("sync") ?? undefined,
-    room: params.get("room") ?? undefined,
-    // Narrowed through `parseShareRole`, which FAILS CLOSED: a malformed/forged/
-    // absent `?role=` resolves to the least-privilege `viewer`, and only an
-    // explicit `role=editor` grants write (the local owner's editor session is
-    // sourced separately, never from this untrusted URL parse).
-    role: parseShareRole(params.get("role")),
+    room,
+    role: joinShareRole(room, params.get("role")),
   };
 }
 

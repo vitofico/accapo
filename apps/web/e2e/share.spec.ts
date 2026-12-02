@@ -1,6 +1,16 @@
-import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { test, expect, type Page } from "@playwright/test";
+import { gotoEditor, skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
+
+const managedWeb = "http://localhost:4179";
+
+async function signIn(page: Page) {
+  await skipDemoSeed(page);
+  await suppressCoachOverlay(page);
+  await page.goto(managedWeb);
+  await page.getByTestId("auth-signin-button").click();
+  await expect(page.getByTestId("library-controls")).toBeVisible();
+}
 
 /**
  * #14-C acceptance e2e — the last #14 exit criterion (#4): a user opens a
@@ -28,24 +38,21 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     await expect(a.getByTestId("presence")).toHaveCount(0);
     await expect(a.getByTestId("collab-indicator")).toHaveCount(0);
 
-    // Click Share → the popover opens with a join link (#19.3: the share UI
-    // lives in the Share button's popover; built internally, never hand-edited).
-    // #19.4: the link is the clean `/join/<room>` path (spec §5).
+    // Opening and dismissing the share controls leaves the project local.
     const openedSockets: string[] = [];
     a.on("websocket", (socket) => openedSockets.push(socket.url()));
     await a.getByTestId("share-button").click();
-    await expect(a.getByTestId("publish-share")).toBeVisible();
-    await expect(a.getByTestId("share-link")).toHaveCount(0);
+    await expect(a.getByTestId("start-share")).toBeVisible();
+    await expect(a.getByTestId("share-disclosure")).toContainText(/recoverable deleted files/);
+    await expect(a.getByTestId("share-disclosure")).toContainText(/localhost:\d+/);
+    await expect(a.getByTestId("share-permission-note")).toContainText("can edit");
+    await expect(a.getByTestId("share-role-viewer")).toHaveCount(0);
     await expect(a.getByTestId("collab-indicator")).toHaveCount(0);
-    await expect(a.getByTestId("share-disclosure")).toContainText("localhost:1234");
-    await expect(a.getByTestId("share-permission-note")).toContainText("not a server-enforced");
-    // Opening, changing recipient mode, and dismissing all remain local.
-    await a.getByTestId("share-role-viewer").check();
-    await a.getByTestId("share-role-editor").check();
+    await expect(a.getByTestId("share-link")).toHaveCount(0);
     await a.keyboard.press("Escape");
     expect(openedSockets).toEqual([]);
     await a.getByTestId("share-button").click();
-    await a.getByTestId("publish-share").click();
+    await a.getByTestId("start-share").click();
     const linkInput = a.getByTestId("share-link");
     await expect(linkInput).toBeVisible({ timeout: 30_000 });
     const shareUrl = await linkInput.inputValue();
@@ -151,6 +158,7 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     // button closes the live connection and reverts A to LOCAL-only editing.
     // M6: the action is now confirm-guarded — accept the dialog to proceed.
     await a.getByTestId("share-button").click();
+    await expect(a.getByTestId("unshare-button")).toHaveText("Leave live session");
     a.once("dialog", (d) => void d.accept());
     await a.getByTestId("unshare-button").click();
     // The trigger reverts to "Share" and the collab chip disappears: A is local again.
@@ -167,10 +175,9 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     await b.waitForTimeout(2_000);
     await expect(editorB).not.toContainText(drift);
 
-    // Clicking Share again mints a BRAND-NEW room (a fresh capability), never the
-    // previous one. This does not revoke the old room on an auth-off relay.
+    // A new session gets a fresh local capability.
     await a.getByTestId("share-button").click();
-    await a.getByTestId("publish-share").click();
+    await a.getByTestId("start-share").click();
     const linkInput2 = a.getByTestId("share-link");
     await expect(linkInput2).toBeVisible({ timeout: 30_000 });
     const shareUrl2 = await linkInput2.inputValue();
@@ -185,42 +192,32 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
 /**
  * B19-sharing-roles — a viewer link is read-only, an editor link is full-access.
  *
- * The host (A) builds a VIEWER link and an EDITOR link from the same room (the
- * role chooser only changes the encoded `?role=`). A viewer browser joins the
- * viewer link → its file-ops UI is gone and it cannot create files. An editor
- * browser joins the editor link → full file-ops work. Both appear in presence.
+ * The real authenticated relay serves distinct credentials for the same project.
  */
-test("Share roles: a viewer link is read-only, an editor link can edit", async ({ browser }) => {
-  const ctxA = await browser.newContext();
-  const ctxV = await browser.newContext();
-  const ctxE = await browser.newContext();
+test("Hosted Share opens distinct viewer and editor links, survives reload, and confirms revocation", async ({ browser }) => {
+  const ctxA = await browser.newContext({ baseURL: managedWeb });
+  const ctxV = await browser.newContext({ baseURL: managedWeb });
+  const ctxE = await browser.newContext({ baseURL: managedWeb });
   try {
     const a = await ctxA.newPage();
-    await gotoEditor(a);
+    await signIn(a);
+    await gotoEditor(a, { id: `managed-sharing-${Date.now()}` });
     await expect(a.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-    // Host shares; the popover exposes the role chooser. Pick "View only" → the
-    // displayed link encodes ?role=viewer.
     await a.getByTestId("share-button").click();
-    await a.getByTestId("publish-share").click();
+    await expect(a.getByTestId("share-role-viewer")).toBeChecked();
+    await a.getByTestId("start-share").click();
     await expect(a.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
-    await expect(a.getByTestId("share-disconnect-note")).toContainText("does not revoke room access");
-    await a.getByTestId("share-role-viewer").check();
     const viewerUrl = await a.getByTestId("share-link").inputValue();
-    expect(new URL(viewerUrl).searchParams.get("role")).toBe("viewer");
+    expect(new URL(viewerUrl).pathname).toMatch(/^\/join\/view-/);
 
-    // Switch back to "Edit" → the same room, but the link now carries an EXPLICIT
-    // `role=editor`. (SEC fix: the join parser fails closed to `viewer` on an
-    // absent role, so an editor invite must say so — an implicit/no-role link
-    // would be downgraded to read-only.)
     await a.getByTestId("share-role-editor").check();
     const editorUrl = await a.getByTestId("share-link").inputValue();
-    expect(new URL(editorUrl).searchParams.get("role")).toBe("editor");
-    // Same room — only the role differs.
-    expect(new URL(viewerUrl).pathname).toEqual(new URL(editorUrl).pathname);
+    expect(new URL(editorUrl).pathname).toMatch(/^\/join\/share-/);
 
     // A VIEWER joins the viewer link: it sees the project but has NO file-ops.
     const v = await ctxV.newPage();
+    await signIn(v);
     await v.goto(viewerUrl);
     // A fresh context always gets the one-time name prompt (JoinRoot decides this
     // synchronously from the empty local profile). AWAIT it rather than snapshot
@@ -269,6 +266,7 @@ test("Share roles: a viewer link is read-only, an editor link can edit", async (
 
     // An EDITOR joins the editor link: full file-ops are present.
     const e = await ctxE.newPage();
+    await signIn(e);
     await e.goto(editorUrl);
     // Same fresh-context name prompt — await it (see the viewer note above).
     await expect(e.getByTestId("join-name-prompt")).toBeVisible({ timeout: 30_000 });
@@ -277,6 +275,42 @@ test("Share roles: a viewer link is read-only, an editor link can edit", async (
     await openFilesDock(e);
     await expect(e.getByTestId("new-file-path")).toBeVisible({ timeout: 30_000 });
     await expect(e.getByTestId("add-file")).toBeVisible();
+    const editorMarker = `SHARED_WITH_VIEWER_${Date.now()}`;
+    const eEditor = e.locator('[data-testid="editor"] .cm-content');
+    await eEditor.click();
+    await e.keyboard.press("ControlOrMeta+End");
+    await e.keyboard.insertText(`\n// ${editorMarker}`);
+    await expect(vEditor).toContainText(editorMarker);
+
+    await a.reload();
+    await a.getByTestId("share-button").click();
+    await expect(a.getByTestId("share-link")).toHaveValue(viewerUrl);
+
+    const revoke = "**/auth/capability-rooms/shares/revoke";
+    await a.route(revoke, (route) => route.fulfill({ status: 503 }));
+    a.once("dialog", (dialog) => void dialog.accept());
+    await a.getByTestId("unshare-button").click();
+    await expect(a.getByTestId("share-error")).toContainText(/couldn’t confirm/i);
+    await expect(a.getByTestId("share-link")).toHaveValue(viewerUrl);
+    await a.unroute(revoke);
+
+    a.once("dialog", (dialog) => void dialog.accept());
+    await a.getByTestId("unshare-button").click();
+    await expect(a.getByTestId("share-button")).toHaveText("Share");
+    await expect(v.getByTestId("share-link-unavailable")).toContainText(/no longer available/i);
+    await expect(e.getByTestId("share-link-unavailable")).toContainText(/no longer available/i);
+    await expect(eEditor).toHaveAttribute("contenteditable", "false");
+    await expect(e.getByTestId("new-file-path")).toHaveCount(0);
+    await expect(vEditor).toContainText(editorMarker);
+
+    await a.reload();
+    await a.getByTestId("share-button").click();
+    await expect(a.getByTestId("start-share")).toBeVisible();
+    await expect(a.getByTestId("share-link")).toHaveCount(0);
+    await a.getByTestId("start-share").click();
+    await expect(a.getByTestId("share-link")).toBeVisible();
+    const newViewerUrl = await a.getByTestId("share-link").inputValue();
+    expect(newViewerUrl).not.toEqual(viewerUrl);
   } finally {
     await ctxA.close();
     await ctxV.close();
@@ -302,7 +336,7 @@ test("M6: cancelling the Stop-sharing confirm keeps the session live", async ({ 
 
   // Share, then wait for the link (past H8's Connecting… gate).
   await page.getByTestId("share-button").click();
-  await page.getByTestId("publish-share").click();
+  await page.getByTestId("start-share").click();
   await expect(page.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("share-button")).toHaveText("Shared");
 

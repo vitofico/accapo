@@ -31,6 +31,8 @@ export interface Transport {
    * (e.g. `InMemoryNetwork`) omits it and behaves byte-for-byte as before.
    */
   onStatus?(handler: (status: TransportStatus) => void): () => void;
+  /** Observe a policy denial on transports that stop automatic retry for it. */
+  onPolicyDenied?(handler: () => void): () => void;
   /**
    * OPTIONAL (corrections L6): force an immediate reconnect, resetting the
    * backoff — a user-initiated "Retry now" while the link is down and waiting on

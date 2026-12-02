@@ -16,7 +16,8 @@
  * ~20-line pushState/popstate wrapper.
  */
 
-import { parseShareRole, type ShareRole } from "./share.js";
+import { isShareViewerRoomId } from "@galley/shared";
+import { joinShareRole, type ShareRole } from "./share.js";
 import { stripBase, withBase } from "./base.js";
 
 export type Route =
@@ -46,15 +47,15 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (segments.length === 2 && segments[0] === "join" && segments[1]) {
     const params = new URLSearchParams(search);
     const sync = params.get("sync");
-    // Carry the join role into the route (and thus presence) ONLY when the link
-    // supplies it — `buildShareLink` always encodes one. Decoded fail-closed
-    // (unknown/forged ⇒ viewer) so a tampered link can never escalate.
     const rawRole = params.get("role");
+    const room = decodeSegment(segments[1]!);
     return {
       kind: "join",
-      room: decodeSegment(segments[1]!),
+      room,
       ...(sync ? { sync } : {}),
-      ...(rawRole !== null ? { role: parseShareRole(rawRole) } : {}),
+      ...(rawRole !== null || isShareViewerRoomId(room)
+        ? { role: joinShareRole(room, rawRole) }
+        : {}),
     };
   }
   return { kind: "home" };

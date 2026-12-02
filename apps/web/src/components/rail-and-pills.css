@@ -772,16 +772,14 @@ button.brand:hover {
   border-radius: var(--radius-pill);
   padding: 0.3rem 0.45rem 0.3rem 0.9rem;
   min-width: 0;
-  /* B19-sharing-roles: with the role chooser present the bar gains a second row;
-     let it wrap so the chooser sits above the link + Copy (same wrap pattern as
-     `.share-popover-room`). The editor-only bar has no `.share-role` and stays a
-     single centered row, byte-for-byte as before. */
   flex-wrap: wrap;
 }
-/* B19-sharing-roles: the "Anyone with this link can: Edit / View only" chooser.
-   Breaks onto its own full-width row above the link (the `.share-peer-list`
-   flex-basis trick), radios laid out inline. The legend reuses `.share-bar-label`
-   (styled in styles.css); reset the fieldset's UA chrome. */
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .share-role {
   flex-basis: 100%;
   display: flex;

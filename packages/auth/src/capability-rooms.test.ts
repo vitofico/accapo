@@ -10,10 +10,11 @@
  */
 import { describe, it, expect } from "vitest";
 import type { CapabilityRoomRecord, CapabilityRoomStore } from "@galley/shared";
-import { isCapabilityRoomId } from "@galley/shared";
 import {
   registerCapabilityRoom,
   revokeCapabilityRoom,
+  revokeProjectHumanShares,
+  listHumanShares,
   listConnectedProjects,
   listProjectReplicas,
   setConnectorReviewMode,
@@ -27,28 +28,11 @@ import {
   TOMBSTONE_CAP_PER_USER,
 } from "./capability-rooms.js";
 import { authorizeCapabilityRoomUpgrade } from "./upgrade.js";
+import { InMemoryCapabilityRoomStore as MemStore } from "./test-support.js";
 
 const NOW = 1_700_000_000_000;
 const SESSION_EXP = NOW + 8 * 60 * 60 * 1000;
 const ROOM = "share-0123456789abcdef0123456789abcdef";
-
-class MemStore implements CapabilityRoomStore {
-  readonly map = new Map<string, CapabilityRoomRecord>();
-  async get(roomId: string): Promise<CapabilityRoomRecord | null> {
-    if (!isCapabilityRoomId(roomId)) return null;
-    return this.map.get(roomId) ?? null;
-  }
-  async put(record: CapabilityRoomRecord): Promise<void> {
-    if (!isCapabilityRoomId(record.roomId)) throw new Error("invalid roomId");
-    this.map.set(record.roomId, record);
-  }
-  async list(): Promise<CapabilityRoomRecord[]> {
-    return [...this.map.values()];
-  }
-  async remove(roomId: string): Promise<void> {
-    this.map.delete(roomId);
-  }
-}
 
 const register = (
   store: CapabilityRoomStore,
@@ -59,6 +43,7 @@ const register = (
     nowMs: number;
     allowConnector: boolean;
     allowCopy: boolean;
+    allowHumanShare: boolean;
   }> = {},
 ) =>
   registerCapabilityRoom(store, {
@@ -70,6 +55,7 @@ const register = (
       ? { allowConnector: over.allowConnector }
       : {}),
     ...(over.allowCopy !== undefined ? { allowCopy: over.allowCopy } : {}),
+    ...(over.allowHumanShare === true ? { allowHumanShare: true } : {}),
   });
 
 describe("registerCapabilityRoom — validation", () => {
@@ -127,6 +113,145 @@ describe("registerCapabilityRoom — validation", () => {
 });
 
 describe("registerCapabilityRoom — idempotency, conflicts, resurrection", () => {
+  it("concurrent starts for one owner and project return one pair of invitations", async () => {
+    const store = new MemStore();
+    const humanShare = { kind: "share", projectId: "project-a", humanShare: true };
+    const results = await Promise.all([
+      register(store, { ...humanShare, roomId: ROOM }, { allowHumanShare: true }),
+      register(store, { ...humanShare, roomId: "share-other00000000000000000000000" }, { allowHumanShare: true }),
+    ]);
+    expect(results[0]).toEqual(results[1]);
+    const [share] = await listHumanShares(store, "alice", "project-a", NOW);
+    expect(share).toEqual({ roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/) });
+    expect(results[0]?.body).toEqual({ ok: true, ...share });
+    expect(store.map.size).toBe(2);
+    expect(await listHumanShares(store, "bob", "project-a", NOW)).toEqual([]);
+  });
+
+  it("promotes an existing own share and retires its independent viewer invitation", async () => {
+    const store = new MemStore();
+    await register(store, { roomId: ROOM, kind: "share", projectId: "project-a" });
+    const promotion = await register(store, {
+      roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true,
+    }, { allowHumanShare: true });
+    expect(promotion.body).toMatchObject({
+      ok: true, roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/),
+    });
+    const viewer = promotion.status === 200 ? promotion.body.viewerRoomId! : "";
+    expect(store.map.get(viewer)).toMatchObject({ kind: "share-viewer", viewerForRoomId: ROOM });
+    await revokeCapabilityRoom(store, { userId: "alice", roomId: ROOM, nowMs: NOW + 1 });
+    expect(store.map.has(viewer)).toBe(false);
+    expect(await listHumanShares(store, "alice", "project-a", NOW + 1)).toEqual([]);
+  });
+
+  it("requires a fresh credential after Stop and permanently fences the deleted project", async () => {
+    const owner = new MemStore();
+    const otherWebServer = new MemStore(owner.state);
+    const replacement = "share-replacement00000000000000000000";
+    const projectId = "project-a";
+    const request = { kind: "share", projectId, humanShare: true };
+    const first = await register(owner, { ...request, roomId: ROOM }, { allowHumanShare: true });
+    expect(first.status).toBe(200);
+    const stop = await revokeProjectHumanShares(otherWebServer, {
+      userId: "alice", projectId, nowMs: NOW + 1, deleteProject: false,
+    });
+    expect(stop.body).toEqual({ ok: true, roomIds: [ROOM] });
+    expect((await register(owner, { ...request, roomId: ROOM }, { allowHumanShare: true })).status).toBe(409);
+    expect((await register(owner, { ...request, roomId: replacement }, { allowHumanShare: true })).body)
+      .toMatchObject({ ok: true, roomId: replacement });
+    await revokeProjectHumanShares(otherWebServer, {
+      userId: "alice", projectId, nowMs: NOW + 2, deleteProject: true,
+    });
+    expect(await listHumanShares(owner, "alice", projectId, NOW + 2)).toEqual([]);
+    expect(await register(owner, { ...request, roomId: ROOM }, { allowHumanShare: true }))
+      .toEqual({ status: 410, body: { ok: false, code: "project-deleted" } });
+    expect((await register(owner, { ...request, roomId: "share-bob000000000000000000000" }, {
+      userId: "bob", allowHumanShare: true,
+    })).status).toBe(200);
+  });
+
+  it("uses the bound project's current writer for ordinary registration", async () => {
+    const store = new MemStore();
+    const projectId = "project-a";
+    const ordinary = { roomId: ROOM, kind: "share" };
+    await register(store, ordinary);
+    const promoted = await register(store, {
+      ...ordinary, projectId, humanShare: true,
+    }, { allowHumanShare: true });
+    expect(promoted.status).toBe(200);
+    expect(store.map.get(ROOM)?.projectId).toBeUndefined();
+    expect((await register(store, { ...ordinary, projectId })).status).toBe(200);
+    expect((await register(store, { ...ordinary, projectId: "other-project" })).status).toBe(403);
+
+    // Simulate the interval between committing Stop/Delete and cleaning up the row.
+    await store.appendProjectShare("alice", projectId, { revision: 2, kind: "stopped" });
+    expect(store.map.get(ROOM)?.revokedAtMs).toBeUndefined();
+    expect((await register(store, ordinary)).status).toBe(403);
+    const replacement = "share-replacement00000000000000000000";
+    expect((await register(store, {
+      roomId: replacement, kind: "share", projectId, humanShare: true,
+    }, { allowHumanShare: true })).status).toBe(200);
+    expect((await register(store, { ...ordinary, projectId })).status).toBe(403);
+    await store.appendProjectShare("alice", projectId, { revision: 4, kind: "deleted" });
+    expect(await register(store, ordinary))
+      .toEqual({ status: 410, body: { ok: false, code: "project-deleted" } });
+  });
+
+  it("keeps the shared editor row when a same-room contender publishes first", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const writingViewer = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    class DelayedViewer extends MemStore {
+      override async put(record: CapabilityRoomRecord): Promise<void> {
+        if (record.kind === "share-viewer") {
+          entered();
+          await gate;
+        }
+        await super.put(record);
+      }
+    }
+    const first = new DelayedViewer();
+    const second = new MemStore(first.state);
+    const request = { roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true };
+    const delayed = register(first, request, { allowHumanShare: true });
+    await writingViewer;
+    const winner = await register(second, request, { allowHumanShare: true });
+    release();
+    expect(winner.status).toBe(200);
+    expect(await delayed).toEqual(winner);
+    expect(first.map.has(ROOM)).toBe(true);
+    expect(first.map.size).toBe(2);
+  });
+
+  it("promotion never overwrites a revocation from another web process", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const writingAlias = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    class PausedPromotion extends MemStore {
+      override async put(record: CapabilityRoomRecord): Promise<void> {
+        if (record.kind === "share-viewer") {
+          entered();
+          await gate;
+        }
+        await super.put(record);
+      }
+    }
+    const first = new PausedPromotion();
+    const second = new MemStore(first.state);
+    await register(first, { roomId: ROOM, kind: "share" });
+    const promotion = register(first, {
+      roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true,
+    }, { allowHumanShare: true });
+    await writingAlias;
+    await revokeCapabilityRoom(second, { userId: "alice", roomId: ROOM, nowMs: NOW + 1 });
+    release();
+    expect(await promotion).toEqual({ status: 403, body: { ok: false, code: "forbidden" } });
+    expect(await listHumanShares(first, "alice", "project-a", NOW + 1)).toEqual([]);
+    expect(first.map.get(ROOM)?.revokedAtMs).toBe(NOW + 1);
+  });
+
   it("re-POST of the same active registration (same user+kind) is idempotent", async () => {
     const store = new MemStore();
     await register(store, { roomId: ROOM, kind: "share" });

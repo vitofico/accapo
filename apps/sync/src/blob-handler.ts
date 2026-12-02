@@ -145,7 +145,7 @@ export class BlobRelay implements BlobRelayHandle {
    * have passed the sync server's room auth. Returns false (and closes the
    * socket) if the room cap or per-room peer cap is hit.
    */
-  handleConnection(ws: WebSocket, room: string): boolean {
+  handleConnection(ws: WebSocket, room: string, writable = true): boolean {
     let blobRoom = this.rooms.get(room);
     if (blobRoom === undefined) {
       if (this.rooms.size >= MAX_BLOB_ROOMS) {
@@ -186,7 +186,7 @@ export class BlobRelay implements BlobRelayHandle {
     let windowBytes = 0;
 
     ws.addEventListener("message", (event: unknown) => {
-      if (dropped) return;
+      if (dropped || ws.readyState !== 1 /* OPEN */) return;
       const now = Date.now();
       if (now - windowStart >= RATE_WINDOW_MS) {
         windowStart = now;
@@ -229,6 +229,9 @@ export class BlobRelay implements BlobRelayHandle {
       } catch {
         return; // not a valid blob frame: drop silently
       }
+
+      // A viewer can acknowledge the bytes it receives, never originate a send.
+      if (!writable && (tag === FrameType.Header || tag === FrameType.Data)) return;
 
       if (tag === FrameType.Header) {
         // The HEADER establishes (or refreshes) the transfer's SENDER. A second

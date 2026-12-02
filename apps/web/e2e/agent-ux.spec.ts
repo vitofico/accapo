@@ -78,11 +78,23 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   await openAgentPanel(page);
+
+  // Observe from inside the page before Send so a short-lived pulse can
+  // finish between Playwright commands without being lost to the assertion.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const pulse = document.querySelector('[data-testid="agent-live"]');
+      if (pulse?.textContent?.trim() === "Live" && pulse.getClientRects().length) {
+        document.body.dataset.agentLiveObserved = "true";
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByTestId("agent-send").click();
 
   // The Live indicator shows while the run is in flight…
-  await expect(page.getByTestId("agent-live")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("agent-live")).toContainText("Live");
+  await expect(page.locator("body")).toHaveAttribute("data-agent-live-observed", "true");
 
   // …and drops out once the run completes (diff offered, run idle).
   await openProposalReview(page);

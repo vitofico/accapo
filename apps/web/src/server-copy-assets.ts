@@ -14,25 +14,21 @@ import {
   PersistentBlobStore,
 } from "./idb-blob-store.js";
 
-/** Transfer a single referenced asset through the hosted, quota-enforced channel.
- * Received bytes stay ungranted for peer sharing. Only locally granted bytes
- * may be pushed based on a pointer in a collaboratively editable document. */
-async function transferAsset(
+const ASSET_TRANSFER_TIMEOUT_MS = 30_000;
+const SHARE_ASSET_TIMEOUT_MS = 8_000;
+
+/** Transfer verified bytes through the hosted, quota-enforced channel. */
+async function transferHostedAsset(
   url: string,
   file: BinaryFileSnapshot,
   store: PersistentBlobStore,
-  restore: boolean,
   signal: AbortSignal,
+  uploadBytes?: Uint8Array,
+  timeoutMs = ASSET_TRANSFER_TIMEOUT_MS,
 ) {
-  const bytes = await store.get(file.hash);
-  if (restore && bytes?.length === file.size) return;
-  const upload =
-    !restore &&
-    bytes?.length === file.size &&
-    (await store.isServable(file.hash));
   signal.throwIfAborted();
-  let received!: () => void;
-  const stored = new Promise<void>((resolve) => {
+  let received!: (bytes: Uint8Array) => void;
+  const stored = new Promise<Uint8Array>((resolve) => {
     received = resolve;
   });
   const transport = new BlobTransport(
@@ -42,8 +38,9 @@ async function transferAsset(
       reconnect: false,
       requestRetryMs: 500,
       onBlob: async (blob) => {
+        signal.throwIfAborted();
         await store.put(blob.bytes, { mime: file.mime });
-        received();
+        received(blob.bytes);
       },
     },
   );
@@ -51,21 +48,80 @@ async function transferAsset(
   const cancelled = new Promise<never>((_, reject) => {
     cancel = () => reject(new Error("Server copy asset transfer interrupted"));
   });
-  const timer = setTimeout(cancel, 30_000);
+  const timer = setTimeout(cancel, timeoutMs);
   signal.addEventListener("abort", cancel, { once: true });
   try {
     transport.connect();
-    if (!upload && !transport.request(file.hash, file.size))
+    if (uploadBytes === undefined && !transport.request(file.hash, file.size))
       throw new Error("Invalid server copy asset");
-    await Promise.race([
+    return await Promise.race([
       cancelled,
-      upload ? transport.send(bytes!, file.hash, file.mime).done : stored,
+      uploadBytes === undefined
+        ? stored
+        : transport.send(uploadBytes, file.hash, file.mime).done,
     ]);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
     transport.disconnect();
   }
+}
+
+/** Back up locally granted bytes or bytes fetched independently from hosted storage. */
+async function syncAsset(
+  relay: string,
+  roomId: string,
+  file: BinaryFileSnapshot,
+  store: PersistentBlobStore,
+  restore: boolean,
+  signal: AbortSignal,
+  getShareRoom?: () => string | undefined,
+) {
+  const roomUrl = (id: string) => `${relay}/${encodeURIComponent(id)}`;
+  const target = roomUrl(roomId);
+  const bytes = await store.get(file.hash);
+  signal.throwIfAborted();
+  if (restore) {
+    if (bytes?.length !== file.size)
+      await transferHostedAsset(target, file, store, signal);
+    return;
+  }
+  if (bytes?.length === file.size && (await store.isServable(file.hash))) {
+    await transferHostedAsset(target, file, store, signal, bytes);
+    return;
+  }
+
+  const shareRoom = getShareRoom?.();
+  if (shareRoom !== undefined && shareRoom !== roomId) {
+    const published = await transferHostedAsset(
+      roomUrl(shareRoom),
+      file,
+      store,
+      signal,
+      undefined,
+      SHARE_ASSET_TIMEOUT_MS,
+    ).catch(() => undefined);
+    // These bytes came from the relay's storage for this share. Keep the browser
+    // cache neutral and use this proof only for this upload into the owner's copy.
+    if (published && getShareRoom?.() === shareRoom) {
+      await transferHostedAsset(target, file, store, signal, published);
+      return;
+    }
+  }
+  await transferHostedAsset(target, file, store, signal);
+}
+
+const assetKey = (file: BinaryFileSnapshot): string =>
+  `${file.hash}:${file.size}`;
+
+/** A deleted pointer still owns its bytes so the project can restore the file. */
+function pendingCopyAssets(
+  project: CollabProject,
+  completed: ReadonlySet<string>,
+) {
+  return project
+    .allBinaryFiles()
+    .filter((file) => !completed.has(assetKey(file)));
 }
 
 export async function syncCopyAssets(
@@ -76,24 +132,35 @@ export async function syncCopyAssets(
   restore = false,
   signal = new AbortController().signal,
   completed = new Set<string>(),
+  getShareRoom?: () => string | undefined,
 ) {
   if (!hostedStorageEnabled()) return;
-  const files = project
-    .allBinaryFiles()
-    .filter((f) => !f.deleted && !completed.has(f.hash));
+  signal.throwIfAborted();
+  const files = pendingCopyAssets(project, completed);
   if (!files.length) return;
   const backend = new IndexeddbBlobBackend(blobDbName(projectId));
   const store = new PersistentBlobStore(backend);
-  const url = `${syncUrl.replace(/\/+$/, "")}/${encodeURIComponent(roomId)}`;
+  const relay = syncUrl.replace(/\/+$/, "");
   let incomplete = false;
   try {
     for (const file of files) {
-      if (completed.has(file.hash)) continue;
+      const key = assetKey(file);
+      if (completed.has(key)) continue;
       signal.throwIfAborted();
       try {
-        await transferAsset(url, file, store, restore, signal);
-        completed.add(file.hash);
+        await syncAsset(
+          relay,
+          roomId,
+          file,
+          store,
+          restore,
+          signal,
+          getShareRoom,
+        );
+        signal.throwIfAborted();
+        completed.add(key);
       } catch {
+        signal.throwIfAborted();
         incomplete = true;
       }
     }
@@ -110,6 +177,7 @@ export function watchCopyAssets(
   syncUrl: string,
   roomId: string,
   status: (state: "server" | "assets") => void,
+  getShareRoom?: () => string | undefined,
 ) {
   const controller = new AbortController();
   const completed = new Set<string>();
@@ -119,15 +187,14 @@ export function watchCopyAssets(
   const update = async () => {
     pending = true;
     if (running) return;
+    clearTimeout(retry);
     running = true;
     try {
       while (pending && !controller.signal.aborted) {
         pending = false;
         if (
           hostedStorageEnabled() &&
-          project
-            .allBinaryFiles()
-            .some((f) => !f.deleted && !completed.has(f.hash))
+          pendingCopyAssets(project, completed).length
         )
           status("assets");
         await syncCopyAssets(
@@ -138,13 +205,13 @@ export function watchCopyAssets(
           false,
           controller.signal,
           completed,
+          getShareRoom,
         );
       }
       if (!controller.signal.aborted) status("server");
     } catch {
       if (!controller.signal.aborted) {
         status("assets");
-        clearTimeout(retry);
         retry = setTimeout(() => void update(), 30_000);
       }
     } finally {

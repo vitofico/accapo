@@ -44,6 +44,8 @@ patches:
                 env:
                   - name: GALLEY_AUTH_MODE
                     value: "oidc"
+                  - name: GALLEY_SYNC_AUTH
+                    value: "required"
                   - name: GALLEY_PUBLIC_BASE_URL
                     value: "https://galley.example.com"   # <-- your external origin
                   - name: GALLEY_SESSION_DIR

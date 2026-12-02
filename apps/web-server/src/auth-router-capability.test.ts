@@ -10,16 +10,14 @@
 import { describe, it, expect } from "vitest";
 import type { Hono } from "hono";
 import type {
-  CapabilityRoomRecord,
-  CapabilityRoomStore,
   ConnectorActivityEntry,
   ConnectorTokenRecord,
   ConnectorTokenStore,
   OidcProviderConfig,
 } from "@galley/shared";
-import { isCapabilityRoomId } from "@galley/shared";
 import type { JwksGetter } from "@galley/auth";
 import {
+  InMemoryCapabilityRoomStore as MemStore,
   InMemorySessionStore,
   InMemoryOidcLoginStateStore,
 } from "@galley/auth/test-support";
@@ -43,23 +41,6 @@ const config: OidcProviderConfig = {
   redirectUri: `${ORIGIN}/auth/callback`,
 };
 
-class MemStore implements CapabilityRoomStore {
-  readonly map = new Map<string, CapabilityRoomRecord>();
-  async get(roomId: string): Promise<CapabilityRoomRecord | null> {
-    if (!isCapabilityRoomId(roomId)) return null;
-    return this.map.get(roomId) ?? null;
-  }
-  async put(record: CapabilityRoomRecord): Promise<void> {
-    this.map.set(record.roomId, record);
-  }
-  async list(): Promise<CapabilityRoomRecord[]> {
-    return [...this.map.values()];
-  }
-  async remove(roomId: string): Promise<void> {
-    this.map.delete(roomId);
-  }
-}
-
 class MemTokens implements ConnectorTokenStore {
   readonly map = new Map<string, ConnectorTokenRecord>();
   async get(hash: string) {
@@ -81,6 +62,7 @@ async function setup(
   hostedConnector = false,
   history?: ConnectorHistoryReader,
   serverCopy = false,
+  managedSharing = false,
 ) {
   const sessionStore = new InMemorySessionStore(
     () => `sid${Math.random().toString(36).slice(2)}`,
@@ -99,6 +81,7 @@ async function setup(
       ? {
           capabilityRooms: {
             store,
+            ...(managedSharing ? { managedSharing: true as const } : {}),
             ...(serverCopy ? { serverCopy: true as const } : {}),
             ...(hostedConnector
               ? {
@@ -347,6 +330,53 @@ describe("POST /capability-rooms/:roomId/revoke", () => {
     const noSession = await post(app, `/capability-rooms/${ROOM}/revoke`, {});
     expect(noSession.status).toBe(401);
   });
+});
+
+it("keeps human share management scoped to the signed-in owner and project", async () => {
+  const { app, sid, sessionStore } = await setup(true, false, undefined, false, true);
+  const ownerCookie = cookieFor(sid);
+  const created = await post(app, "/capability-rooms", {
+    cookie: ownerCookie,
+    body: JSON.stringify({ roomId: ROOM, kind: "share", projectId: "draft", humanShare: true }),
+  });
+  expect(created.status).toBe(200);
+  const invite = await created.json() as { viewerRoomId: string };
+  expect(invite).toEqual({ ok: true, roomId: ROOM, viewerRoomId: expect.stringMatching(/^view-/) });
+
+  const path = "/capability-rooms/shares?projectId=draft";
+  const own = await app.request(path, { headers: { cookie: ownerCookie } });
+  expect(own.headers.get("cache-control")).toBe("no-store");
+  expect(await own.json()).toEqual({
+    ok: true, shares: [{ roomId: ROOM, viewerRoomId: invite.viewerRoomId }],
+  });
+  expect((await app.request(path)).status).toBe(401);
+  const other = await sessionStore.create({
+    userId: "bob", createdAtMs: NOW, expiresAtMs: NOW + SESSION_TTL,
+  });
+  const foreign = await app.request(path, { headers: { cookie: cookieFor(other.id) } });
+  expect(await foreign.json()).toEqual({ ok: true, shares: [] });
+});
+
+it("uses the regular origin and JSON guards before permanently deleting a shared project", async () => {
+  const { app, sid } = await setup(true, false, undefined, true, true);
+  const path = "/capability-rooms/shares/revoke";
+  const cookie = cookieFor(sid);
+  const body = JSON.stringify({ projectId: "draft", deleteProject: true });
+  expect((await post(app, path, { cookie, body, origin: "https://elsewhere.example" })).status).toBe(403);
+  expect((await post(app, path, { body })).status).toBe(401);
+  expect((await post(app, path, { cookie, body, contentLength: null })).status).toBe(411);
+  expect((await post(app, path, { cookie, body: JSON.stringify({ projectId: "draft" }) })).status).toBe(400);
+  const deleted = await post(app, path, { cookie, body });
+  expect(deleted.headers.get("cache-control")).toBe("no-store");
+  expect(await deleted.json()).toEqual({ ok: true, roomIds: [] });
+  for (const kind of ["share", "copy"] as const) {
+    const fresh = await post(app, "/capability-rooms", {
+      cookie,
+      body: JSON.stringify({ roomId: ROOM, kind, projectId: "draft" }),
+    });
+    expect(fresh.status).toBe(410);
+    expect(await fresh.json()).toEqual({ ok: false, code: "project-deleted" });
+  }
 });
 
 describe("router without a registry store", () => {

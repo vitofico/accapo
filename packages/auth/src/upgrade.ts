@@ -44,9 +44,8 @@ export async function authorizeSyncUpgrade(opts: AuthorizeSyncUpgradeOptions): P
  * consulted: the joiner side of a share link and the cookie-less Node MCP
  * kernel both hold only the room capability. A non-namespace room, a registry
  * miss, a tombstone, an expired control record, and a registry ERROR all fail
- * closed (false). Authorization happens at the upgrade only — never per
- * message — so revocation denies future joins/reconnects while connections
- * already inside a room persist until they disconnect.
+ * closed (false). The relay uses its richer capability decision for viewer
+ * aliases and to revalidate live shares.
  */
 export async function authorizeCapabilityRoomUpgrade(opts: {
   room: string;

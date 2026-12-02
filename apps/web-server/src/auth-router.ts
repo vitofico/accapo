@@ -37,6 +37,9 @@ import {
   userIdFromOidc,
   registerCapabilityRoom,
   revokeCapabilityRoom,
+  revokeProjectHumanShares,
+  listHumanShares,
+  isShareProjectId,
   listConnectedProjects,
   setConnectorReviewMode,
   listProjectReplicas,
@@ -74,6 +77,8 @@ export interface AuthRouterDeps {
    */
   capabilityRooms?: {
     store: CapabilityRoomStore;
+    /** The operator enabled the managed sharing contract on web and relay. */
+    managedSharing?: true;
     /**
      * This deployment keeps server copies (ADR-0035). Set → `copy` rooms may
      * be registered, `GET /project-replicas` lists the caller's own and
@@ -373,8 +378,8 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     };
     const constJson = (
       c: Context,
-      status: 200 | 400 | 401 | 403 | 404 | 409 | 411 | 413,
-      body: { ok: boolean; code?: string },
+      status: 200 | 400 | 401 | 403 | 404 | 409 | 410 | 411 | 413,
+      body: { ok: boolean; code?: string; roomId?: string; viewerRoomId?: string; roomIds?: string[] },
     ) => {
       c.header("cache-control", "no-store");
       return c.json(body, status);
@@ -448,6 +453,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
           nowMs: now(),
           allowConnector: deps.capabilityRooms?.hostedConnector !== undefined,
           allowCopy: deps.capabilityRooms?.serverCopy === true,
+          allowHumanShare: deps.capabilityRooms?.managedSharing === true,
         });
       } catch (error) {
         if (error instanceof OwnedProjectLimitError)
@@ -456,6 +462,22 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       }
       return constJson(c, result.status, result.body);
     });
+
+    if (deps.capabilityRooms.managedSharing === true) {
+      app.post("/capability-rooms/shares/revoke", async (c) => {
+        const post = await readJsonPost(c);
+        if ("refusal" in post) return post.refusal;
+        if (typeof post.body !== "object" || post.body === null || Array.isArray(post.body))
+          return constJson(c, 400, { ok: false, code: "invalid" });
+        const { projectId, deleteProject } = post.body as Record<string, unknown>;
+        if (!isShareProjectId(projectId) || typeof deleteProject !== "boolean")
+          return constJson(c, 400, { ok: false, code: "invalid" });
+        const result = await revokeProjectHumanShares(store, {
+          userId: post.session.userId, projectId, deleteProject, nowMs: now(),
+        });
+        return constJson(c, result.status, result.body);
+      });
+    }
 
     app.post("/capability-rooms/:roomId/revoke", async (c) => {
       if (c.req.header("origin") !== expectedOrigin) {
@@ -471,6 +493,20 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       });
       return constJson(c, result.status, result.body);
     });
+
+    if (deps.capabilityRooms.managedSharing === true) {
+      app.get("/capability-rooms/shares", async (c) => {
+        c.header("cache-control", "no-store");
+        const session = await sessionOf(c);
+        if (!session)
+          return c.json({ ok: false, code: "unauthenticated" }, 401);
+        const projectId = c.req.query("projectId");
+        if (!isShareProjectId(projectId))
+          return c.json({ ok: false, code: "invalid" }, 400);
+        const shares = await listHumanShares(store, session.userId, projectId, now());
+        return c.json({ ok: true, shares });
+      });
+    }
 
     // Server copies (ADR-0035). The list returns room ids for the same reason
     // the connected-project list below does: they are the caller's OWN

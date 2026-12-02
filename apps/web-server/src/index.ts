@@ -92,6 +92,8 @@ export interface WebServerAppOptions {
   hostedConnector?: boolean;
   /** Signed-in people's projects are kept on the server (ADR-0035). */
   serverCopy?: boolean;
+  /** The auth-required relay supports revocable human edit and view links. */
+  managedSharing?: boolean;
   /**
    * Service-authenticated internal membership-read wiring (Wave 13 cloud enabler).
    * When present, a `/internal/projects/:projectId/membership/:userId` route is
@@ -238,6 +240,7 @@ export interface RuntimeConfigValues {
   hostedConnector?: true;
   /** Every project is kept on the server unless opted out (ADR-0035). */
   serverCopy?: true;
+  managedSharing?: true;
 }
 
 export function renderRuntimeConfigScript(values: RuntimeConfigValues): string {
@@ -253,6 +256,7 @@ export function renderRuntimeConfigScript(values: RuntimeConfigValues): string {
   if (values.hostedStorage === true) config["hostedStorage"] = true;
   if (values.hostedConnector === true) config["hostedConnector"] = true;
   if (values.serverCopy === true) config["serverCopy"] = true;
+  if (values.managedSharing === true) config["managedSharing"] = true;
   const json = JSON.stringify(config)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
@@ -342,6 +346,9 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
             ? { hostedConnector: true as const }
             : {}),
           ...(options.serverCopy === true ? { serverCopy: true as const } : {}),
+          ...(authEnabled && options.managedSharing === true
+            ? { managedSharing: true as const }
+            : {}),
         }
       : null;
   const app = new Hono();

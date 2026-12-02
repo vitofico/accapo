@@ -44,8 +44,10 @@ export const CAPABILITY_ROOM_PREFIX = "share-";
  *    the hosted connector cannot see it. Connecting the project turns its
  *    copy room into a connector room in place, and disconnecting turns it
  *    back.
+ *  - `"share-viewer"` — a read-only credential resolving to an active human
+ *    share. It carries no document or storage of its own.
  */
-export type CapabilityRoomKind = "share" | "control" | "connector" | "copy";
+export type CapabilityRoomKind = "share" | "share-viewer" | "control" | "connector" | "copy";
 
 /** The kinds that name a project and that the relay keeps on disk. */
 export const isProjectReplicaKind = (
@@ -55,6 +57,7 @@ export const isProjectReplicaKind = (
 /** The set of known kinds, exported so validators never drift from the type. */
 export const CAPABILITY_ROOM_KINDS: readonly CapabilityRoomKind[] = [
   "share",
+  "share-viewer",
   "control",
   "connector",
   "copy",
@@ -93,6 +96,10 @@ export interface CapabilityRoomRecord {
    * where it names the project the replica belongs to.
    */
   projectId?: string;
+  /** Newly staged managed invitations require a durable project-room binding. */
+  managedShare?: true;
+  /** Viewer invitation only: the canonical room, used exclusively on the server. */
+  viewerForRoomId?: string;
   /** Connector rooms only: the grant's review mode. Absent reads as `"ask"`. */
   reviewMode?: ConnectorReviewMode;
   /**
@@ -128,6 +135,14 @@ export function isCapabilityRoomId(value: unknown): value is string {
   );
 }
 
+export function isShareViewerRoomId(value: unknown): value is string {
+  return typeof value === "string" && /^view-[A-Za-z0-9_-]{16,64}$/.test(value);
+}
+
+export function isRegisteredRoomId(value: unknown): value is string {
+  return isCapabilityRoomId(value) || isShareViewerRoomId(value);
+}
+
 /**
  * Whether a registry record is ACTIVE at `nowMs`: a structurally valid record
  * (valid id, known kind, sane timestamps — a malformed/garbage file on the
@@ -139,7 +154,10 @@ export function isActiveCapabilityRoom(
   nowMs: number,
 ): boolean {
   if (record.version !== 1) return false;
-  if (!isCapabilityRoomId(record.roomId)) return false;
+  if (record.kind === "share-viewer") {
+    if (!isShareViewerRoomId(record.roomId) || !isCapabilityRoomId(record.viewerForRoomId))
+      return false;
+  } else if (!isCapabilityRoomId(record.roomId)) return false;
   if (!CAPABILITY_ROOM_KINDS.includes(record.kind)) return false;
   if (typeof record.createdBy !== "string" || record.createdBy.length === 0)
     return false;
@@ -161,19 +179,39 @@ export function isActiveCapabilityRoom(
   return true;
 }
 
+/** Immutable versions of a managed project's sharing authority on the shared volume. */
+export type ProjectShareState =
+  | { kind: "active"; revision: number; roomId: string; viewerRoomId: string }
+  | { kind: "stopped" | "deleted"; revision: number };
+
+export interface ProjectShareRoomBinding {
+  userId: string;
+  projectId: string;
+}
+
 /**
  * The durable registry seam (`@galley/persistence` implements it on the shared
  * data volume; tests use in-memory fakes). Implementations MUST validate every
- * externally-supplied roomId with {@link isCapabilityRoomId} before any storage
+ * externally-supplied roomId with {@link isRegisteredRoomId} before any storage
  * access (the id is an UNTRUSTED filename).
  */
 export interface CapabilityRoomStore {
-  /** The record for `roomId` (active or not), or null (invalid id / absent / unreadable). */
+  /** The record or null for an invalid ID, absent file or malformed content. Storage errors throw. */
   get(roomId: string): Promise<CapabilityRoomRecord | null>;
   /** Create/replace the record. Throws on an invalid `record.roomId`. */
   put(record: CapabilityRoomRecord): Promise<void>;
+  /** Atomically create a fresh record, returning false when any record already exists. */
+  create?(record: CapabilityRoomRecord): Promise<boolean>;
   /** Every parseable record (malformed files are skipped, never returned). */
   list(): Promise<CapabilityRoomRecord[]>;
   /** Remove a record outright (registration-time GC only — revoke uses `put`). */
   remove(roomId: string): Promise<void>;
+  /** The latest committed sharing state for an account's project. */
+  readProjectShare?(userId: string, projectId: string): Promise<ProjectShareState | null>;
+  /** Publish the next exact revision only if another writer has not claimed its slot. */
+  appendProjectShare?(userId: string, projectId: string, state: ProjectShareState): Promise<boolean>;
+  /** Permanently associates a room credential with its managed project. */
+  bindProjectShareRoom?(roomId: string, userId: string, projectId: string): Promise<boolean>;
+  /** A bound credential must be authorized through the current project state. */
+  readProjectShareRoom?(roomId: string): Promise<ProjectShareRoomBinding | null>;
 }

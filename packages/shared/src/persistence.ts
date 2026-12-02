@@ -219,8 +219,10 @@ export interface CrdtStore {
   appendUpdate(projectId: ProjectId, update: Uint8Array): Promise<void>;
   loadUpdates(projectId: ProjectId): Promise<Uint8Array[]>;
   compact(projectId: ProjectId): Promise<void>;
-  /** Optional drain + software fsync barrier. Rejects rather than acknowledging unavailable durability. */
-  flush?(projectId: ProjectId): Promise<void>;
+  /** Optional drain and fsync barrier. A relay can indicate that the same
+   * loaded room already passed a barrier, so durable adapters need not resync
+   * existing files. Rejects if durability cannot be confirmed. */
+  flush?(projectId: ProjectId, previouslyFlushed?: boolean): Promise<void>;
   /** Optional irreversible retirement: deny later loads/writes and erase this room's persisted state. */
   retire?(projectId: ProjectId): Promise<void>;
 }

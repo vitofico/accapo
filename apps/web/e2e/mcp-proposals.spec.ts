@@ -66,7 +66,7 @@ async function shareFromUi(page: Page): Promise<{ syncUrl: string; room: string 
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await page.getByTestId("share-button").click();
-  await page.getByTestId("publish-share").click();
+  await page.getByTestId("start-share").click();
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
   // #19.4: the link is `/join/<room>` (no ?sync= — a joiner derives the relay
@@ -248,10 +248,12 @@ test("ADR-0024 §4: a viewer SEES the pending-review count but gets no Accept (a
     await host.goto("/?seed=einstein");
     await expect(host.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
     await host.getByTestId("share-button").click();
-    await host.getByTestId("publish-share").click();
+    await host.getByTestId("start-share").click();
     await expect(host.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
-    await host.getByTestId("share-role-viewer").check();
-    const viewerUrl = await host.getByTestId("share-link").inputValue();
+    // The local stack exercises the legacy viewer UI; hosted invites are tested in share.spec.ts.
+    const legacyLink = new URL(await host.getByTestId("share-link").inputValue());
+    legacyLink.searchParams.set("role", "viewer");
+    const viewerUrl = legacyLink.toString();
     const shareUrl = new URL(viewerUrl);
     expect(shareUrl.searchParams.get("role")).toBe("viewer");
     const room = decodeURIComponent(shareUrl.pathname.split("/").pop() ?? "");

@@ -362,6 +362,19 @@ describe("runtime config: the auth flag (14-E)", () => {
     expect(evalConfig(body)).toEqual({ compileUrl: URL_OK, auth: true });
   });
 
+  it("advertises managed sharing only when the server mounts auth", async () => {
+    const managed = createWebServerApp({
+      files: fakeFiles(TREE),
+      authRouter: new Hono(),
+      managedSharing: true,
+    });
+    const config = await (await managed.request("/config.js")).text();
+    expect(evalConfig(config)).toEqual({ auth: true, managedSharing: true });
+
+    const open = createWebServerApp({ files: fakeFiles(TREE), managedSharing: true });
+    expect((await open.request("/config.js")).status).toBe(404);
+  });
+
   it("compile URL only: the auth key is NEVER emitted (no false advertising)", async () => {
     const body = await (await appWith(URL_OK).request("/config.js")).text();
     expect(body).not.toContain("auth");

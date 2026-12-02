@@ -65,12 +65,19 @@ export interface LibraryAppProps {
    * it keeps none: the page then says projects live in this browser only.
    */
   serverCopies?: LibraryServerCopies;
+  /** Confirm project access has been revoked before removing its local entry. */
+  beforeDelete?: (projectId: ProjectId) => Promise<string | null>;
   /** Called after a project was deleted, to drop what this browser held for it. */
   onDeleted?: (projectId: ProjectId) => void;
 }
 
 /** Where a held project's content is, as its card says it. */
-export type ServerCopyState = "server" | "uploading" | "assets" | "local";
+export type ServerCopyState =
+  | "server"
+  | "uploading"
+  | "unconfirmed"
+  | "assets"
+  | "local";
 
 /**
  * The library's view of the account's server copies. Each action resolves to
@@ -94,10 +101,9 @@ export interface LibraryServerCopies {
     localOnly: boolean,
   ) => Promise<string | null>;
   /** Write a project this browser does not hold into it, from the server copy. */
-  restore: (copy: {
-    projectId: string;
-    name?: string;
-  }) => Promise<string | null>;
+  restore: (copy: { projectId: string; name?: string }) => Promise<
+    { status: "restored" | "incomplete" } | { status: "failed"; error: string }
+  >;
   /** Erase a project's server copy, ahead of deleting the project. */
   erase: (projectId: string) => Promise<string | null>;
 }
@@ -105,6 +111,7 @@ export interface LibraryServerCopies {
 const SERVER_COPY_LABELS: Record<ServerCopyState, string> = {
   server: "Saved on this server",
   uploading: "Uploading",
+  unconfirmed: "Server copy unconfirmed",
   assets: "Asset copy incomplete",
   local: "Only in this browser",
 };
@@ -254,6 +261,7 @@ export function LibraryApp({
   connected = [],
   onOpenConnected,
   serverCopies,
+  beforeDelete,
   onDeleted,
 }: LibraryAppProps) {
   // What a server-copy action or a refused delete has to tell the person.
@@ -397,6 +405,11 @@ export function LibraryApp({
     async (id: ProjectId) => {
       setConfirmingDeleteId(null);
       setNotice(null);
+      const shareError = (await beforeDelete?.(id)) ?? null;
+      if (shareError !== null) {
+        setNotice(shareError);
+        return;
+      }
       // The server copy goes first: a project deleted here while the server
       // still held it would come back in "On the server".
       const refused = (await serverCopies?.erase(id)) ?? null;
@@ -408,17 +421,22 @@ export function LibraryApp({
       onDeleted?.(id);
       await reload();
     },
-    [store, reload, serverCopies, onDeleted],
+    [beforeDelete, onDeleted, reload, serverCopies, store],
   );
 
   const handleRestore = async (copy: { projectId: string; name?: string }) => {
     if (serverCopies === undefined || restoringId !== null) return;
     setNotice(null);
     setRestoringId(copy.projectId);
-    const refused = await serverCopies.restore(copy);
+    const result = await serverCopies.restore(copy);
     setRestoringId(null);
-    if (refused !== null) setNotice(refused);
-    else onOpen(copy.projectId);
+    if (result.status === "failed") setNotice(result.error);
+    else if (result.status === "incomplete") {
+      await reload();
+      setNotice(
+        "Text restored. Some images or fonts are missing. Open the project to retry.",
+      );
+    } else onOpen(copy.projectId);
   };
 
   const handleSetLocalOnly = async (project: Project, localOnly: boolean) => {

@@ -89,6 +89,31 @@ async function createProject(page: Page, name: string): Promise<string> {
 const card = (page: Page, projectId: string) =>
   page.locator(`[data-testid="project-card"][data-project-id="${projectId}"]`);
 
+async function localProjectSnapshot(page: Page, projectId: string) {
+  const updates = await page.evaluate(async (id) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open("galley-local-project-v1-" + id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      return await new Promise<number[][]>((resolve, reject) => {
+        const req = db.transaction("updates").objectStore("updates").getAll();
+        req.onsuccess = () => resolve(req.result.map((update) => Array.from(new Uint8Array(update))));
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, projectId);
+  const project = new CollabProject(restoreDoc(updates.map((update) => Uint8Array.from(update))));
+  try {
+    return project.snapshot();
+  } finally {
+    project.destroy();
+  }
+}
+
 async function openAndType(page: Page, projectId: string, text: string) {
   await card(page, projectId).getByTestId("open-project").click();
   const editor = page.locator('[data-testid="editor"] .cm-content');
@@ -99,30 +124,11 @@ async function openAndType(page: Page, projectId: string, text: string) {
   await expect(editor).toContainText(text);
   // Navigating away can abort queued IndexedDB writes. Establish that the
   // browser actually holds the whole source before testing copy or recovery.
-  await expect.poll(async () => {
-    const updates = await page.evaluate(async id => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open("galley-local-project-v1-" + id);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      try {
-        return await new Promise<number[][]>((resolve, reject) => {
-          const req = db.transaction("updates").objectStore("updates").getAll();
-          req.onsuccess = () => resolve(req.result.map(update => Array.from(new Uint8Array(update))));
-          req.onerror = () => reject(req.error);
-        });
-      } finally {
-        db.close();
-      }
-    }, projectId);
-    const project = new CollabProject(restoreDoc(updates.map(update => Uint8Array.from(update))));
-    try {
-      return project.snapshot().files.map(f => f.text).join("\n");
-    } finally {
-      project.destroy();
-    }
-  }).toContain(text);
+  await expect
+    .poll(async () =>
+      (await localProjectSnapshot(page, projectId)).files.map((file) => file.text).join("\n"),
+    )
+    .toContain(text);
 }
 
 test("a signed-in person's project survives a wiped browser", async ({
@@ -143,26 +149,8 @@ test("a signed-in person's project survives a wiped browser", async ({
   expect(room?.kind).toBe("copy");
   await expect.poll(() => storedText(room!.roomId)).toContain(marker);
 
-  await openFilesDock(first.page);
-  const bytes = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  const hash = createHash("sha256").update(bytes).digest("hex");
-  await first.page.getByTestId("upload-binary-input").setInputFiles({
-    name: "figure.png",
-    mimeType: "image/png",
-    buffer: bytes,
-  });
-  await expect
-    .poll(async () =>
-      (
-        await readFile(
-          join(CRDT_DIR, "assets", room!.roomId, hash + ".bin"),
-        ).catch(() => Buffer.alloc(0))
-      ).toString("hex"),
-    )
-    .toBe(bytes.toString("hex"));
+  await uploadFigure(first.page);
+  await expectHostedFigure(room!.roomId);
 
   // The browser's data is gone: a new profile has no IndexedDB, no
   // localStorage and no cookie. Only the account is the same.
@@ -180,7 +168,35 @@ test("a signed-in person's project survives a wiped browser", async ({
   await expect(
     second.page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText(marker);
-  const restoredBytes = await second.page.evaluate(
+  expect(await readBrowserFigure(second.page, projectId)).toEqual([...figureBytes]);
+  await second.page.goto("/");
+  await expect(card(second.page, projectId)).toContainText("Thesis");
+  await second.context.close();
+});
+
+const figureBytes = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const figureHash = createHash("sha256").update(figureBytes).digest("hex");
+
+async function uploadFigure(page: Page) {
+  await openFilesDock(page);
+  await page.getByTestId("upload-binary-input").setInputFiles({
+    name: "figure.png",
+    mimeType: "image/png",
+    buffer: figureBytes,
+  });
+}
+
+async function expectHostedFigure(roomId: string) {
+  await expect
+    .poll(() => readFile(join(CRDT_DIR, "assets", roomId, figureHash + ".bin")).catch(() => null))
+    .toEqual(figureBytes);
+}
+
+async function readBrowserFigure(page: Page, projectId: string) {
+  return page.evaluate(
     async ({ projectId, hash }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open("galley.blobs." + projectId);
@@ -201,13 +217,9 @@ test("a signed-in person's project survives a wiped browser", async ({
         db.close();
       }
     },
-    { projectId, hash },
+    { projectId, hash: figureHash },
   );
-  expect(restoredBytes).toEqual([...bytes]);
-  await second.page.goto("/");
-  await expect(card(second.page, projectId)).toContainText("Thesis");
-  await second.context.close();
-});
+}
 
 test("a project kept only in this browser is never written to the server", async ({
   browser,
@@ -265,7 +277,7 @@ test("a project kept only in this browser is never written to the server", async
   await context.close();
 });
 
-test("a project that was never opened since is uploaded from the library", async ({
+test("the first library backup preserves an already deleted asset for recovery", async ({
   browser,
 }) => {
   const marker = `backlog-${Date.now()}`;
@@ -282,8 +294,16 @@ test("a project that was never opened since is uploaded from the library", async
   await openAndType(first.page, projectId, marker);
   await expect(first.page.getByTestId("server-copy-status")).toHaveAttribute(
     "data-state",
-    "local",
+    "unconfirmed",
   );
+  await uploadFigure(first.page);
+  const binary = first.page.locator('[data-testid="project-binary-file"][data-path="/figure.png"]');
+  await expect(binary).toBeVisible();
+  await first.page.locator('[data-testid="delete-binary"][data-path="/figure.png"]').click();
+  await expect(binary).toHaveCount(0);
+  await expect
+    .poll(async () => (await localProjectSnapshot(first.page, projectId)).binaryFiles)
+    .toEqual([expect.objectContaining({ hash: figureHash, deleted: true })]);
   expect(await liveRoomsOf(projectId)).toEqual([]);
   await first.context.unroute("**/auth/project-replicas");
   await first.context.unroute("**/auth/capability-rooms");
@@ -296,7 +316,21 @@ test("a project that was never opened since is uploaded from the library", async
   const [room] = await liveRoomsOf(projectId);
   expect(room?.kind).toBe("copy");
   await expect.poll(() => storedText(room!.roomId)).toContain(marker);
+  await expectHostedFigure(room!.roomId);
   await first.context.close();
+
+  const second = await signedIn(browser);
+  const kept = second.page.locator(
+    `[data-testid="connected-project-card"][data-project-id="${projectId}"]`,
+  );
+  await expect(kept).toContainText("Old paper");
+  await kept.getByTestId("open-connected-project").click();
+  await expect(second.page).toHaveURL(new RegExp(`/p/${projectId}$`));
+  await expect
+    .poll(async () => (await localProjectSnapshot(second.page, projectId)).binaryFiles)
+    .toEqual([expect.objectContaining({ hash: figureHash, deleted: true })]);
+  expect(await readBrowserFigure(second.page, projectId)).toEqual([...figureBytes]);
+  await second.context.close();
 });
 
 test("a changed profile can recover a surviving project locally", async ({
@@ -311,7 +345,7 @@ test("a changed profile can recover a surviving project locally", async ({
   await openAndType(page, id, marker);
   await expect(page.getByTestId("server-copy-status")).toHaveAttribute(
     "data-state",
-    "local",
+    "unconfirmed",
   );
   await page.evaluate(() => localStorage.removeItem("galley.localProfile"));
   await context.unroute("**/auth/project-replicas");

@@ -176,6 +176,9 @@ const hostedAccountPath = process.env.GALLEY_HOSTED_ACCOUNT_PATH ?? null;
 const hostedConnector = isHostedConnectorEnabled(process.env);
 // Server copies (ADR-0035, on wherever sign-in and a persisting relay exist).
 const serverCopy = isServerCopyEnabled(process.env);
+const managedSharing = process.env.GALLEY_SYNC_AUTH?.trim() === "required";
+if (managedSharing && (!isOidcEnabled(process.env) || !process.env.GALLEY_DATA_DIR?.trim()))
+  throw new Error("Managed sharing requires OIDC and the shared GALLEY_DATA_DIR");
 
 /**
  * Build the OIDC auth router from env, or null when auth is OFF (the default).
@@ -264,6 +267,7 @@ async function buildAuthRouter(): Promise<Hono | null> {
                 : undefined,
             ),
             ...(serverCopy ? { serverCopy: true as const } : {}),
+            ...(managedSharing ? { managedSharing: true as const } : {}),
             ...(hostedConnector
               ? {
                   hostedConnector: {
@@ -400,6 +404,7 @@ Promise.all(
       hostedStorage: process.env.GALLEY_SYNC_HOSTED_BLOBS === "1",
       hostedConnector,
       serverCopy,
+      managedSharing,
       ...(authRouter ? { authRouter } : {}),
       ...(internalMembership ? { internalMembership } : {}),
       ...(accountLifecycleRouter ? { accountLifecycleRouter } : {}),

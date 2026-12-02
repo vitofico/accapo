@@ -364,9 +364,12 @@ export class FsCrdtStore implements CrdtStore {
       await rm(tmp, { force: true });
     }
   }
-  flush(projectId: ProjectId): Promise<void> {
+  flush(projectId: ProjectId, previouslyFlushed = false): Promise<void> {
     return this.lock.run(projectId, async () => {
       await this.assertLive(projectId);
+      // Appends and compactions sync the new file and its parent directories
+      // before they finish. Only the first barrier needs to audit older writes.
+      if (previouslyFlushed) return;
       const dir = this.dir(projectId);
       await mkdir(dir, { recursive: true });
       // Include logs written by older adapters before this stronger barrier existed.

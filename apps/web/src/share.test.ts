@@ -7,6 +7,7 @@ import {
   buildShareLink,
   roomFromShareLink,
   parseShareRole,
+  joinShareRole,
   resolveSessionRole,
   DEFAULT_SHARE_ROLE,
   SYNC_PORT,
@@ -164,6 +165,13 @@ describe("parseShareRole (B19-sharing-roles — fail closed for URL-supplied rol
     // The owner default is a separate constant the owner/host paths read directly.
     expect(DEFAULT_SHARE_ROLE).toBe("editor");
   });
+});
+
+it("uses the viewer invitation credential to set the viewer UI", () => {
+  const viewerRoom = "view-0123456789abcdef0123456789abcdef";
+  expect(joinShareRole(viewerRoom, null)).toBe("viewer");
+  expect(joinShareRole(viewerRoom, "viewer")).toBe("viewer");
+  expect(joinShareRole("share-0123456789abcdef0123456789abcdef", "editor")).toBe("editor");
 });
 
 describe("resolveSessionRole (B19 — the CONNECTION is the source of truth for the role)", () => {

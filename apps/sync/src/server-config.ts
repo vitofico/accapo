@@ -50,10 +50,15 @@ import {
 } from "@galley/persistence";
 import {
   authorizeSyncUpgrade,
-  authorizeCapabilityRoomUpgrade,
   createAccountResourcePolicyReader,
+  isLiveViewerParent,
 } from "@galley/auth";
-import { isCapabilityRoomId, isProjectReplicaKind } from "@galley/shared";
+import {
+  isActiveCapabilityRoom,
+  isCapabilityRoomId,
+  isProjectReplicaKind,
+  isRegisteredRoomId,
+} from "@galley/shared";
 import { readFileSync, lstatSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { compactUpdates } from "@galley/collab";
@@ -276,7 +281,7 @@ export function buildSyncOptions(
       crdtStore: {
         appendUpdate: (room, bytes) => store.appendUpdate(room, bytes),
         loadUpdates: (room) => store.loadUpdates(room),
-        flush: (room) => store.flush!(room),
+        flush: (room, previouslyFlushed) => store.flush!(room, previouslyFlushed),
         retire: (room) => store.retire!(room),
         compact: async (room) => {
           await store.compact(room);
@@ -378,20 +383,24 @@ export function buildSyncOptions(
   const replicaRooms = new Set<string>();
   const connectorOpt: SyncServerOptions = persistOpt.crdtStore
     ? {
-        ...(persistOpt.hostedStorage
-          ? { durableReplica: (room: string) => replicaRooms.has(room) }
-          : {}),
+        durableReplica: (room: string) => replicaRooms.has(room),
         ...(connectorRoomsOnly
           ? { persistRoom: (room) => replicaRooms.has(room) }
           : {}),
         // A project whose room was revoked (disconnected, opted out or
         // deleted) keeps no server copy.
-        roomsToRetire: async () =>
-          (await capabilityRegistry.list())
-            .filter(
-              (r) => isProjectReplicaKind(r.kind) && r.revokedAtMs !== undefined,
-            )
-            .map((r) => r.roomId),
+        roomsToRetire: async () => {
+          const replicas = (await capabilityRegistry.list()).filter((record) =>
+            isProjectReplicaKind(record.kind),
+          );
+          const retired = await Promise.all(replicas.map(async (record) => {
+            if (record.revokedAtMs !== undefined) return record.roomId;
+            if (record.projectId === undefined) return null;
+            const state = await capabilityRegistry.readProjectShare(record.createdBy, record.projectId);
+            return state?.kind === "deleted" ? record.roomId : null;
+          }));
+          return retired.filter((roomId): roomId is string => roomId !== null);
+        },
       }
     : {};
   return {
@@ -401,20 +410,56 @@ export function buildSyncOptions(
     ...lifecycleOpt,
     ...connectorOpt,
     capabilityRooms: {
-      isCapabilityRoom: isCapabilityRoomId,
+      isCapabilityRoom: isRegisteredRoomId,
       authorize: async (room) => {
+        const now = Date.now();
         const record = await capabilityRegistry.get(room);
-        if (record && (await sessionStore.isUserClosed(record.createdBy)))
+        if (
+          !record ||
+          !isActiveCapabilityRoom(record, now) ||
+          (await sessionStore.isUserClosed(record.createdBy))
+        ) {
+          replicaRooms.delete(room);
           return false;
-        const allowed = await authorizeCapabilityRoomUpgrade({
-          room,
-          registry: capabilityRegistry,
-          nowMs: Date.now(),
-        });
-        if (allowed && isProjectReplicaKind(record?.kind))
-          replicaRooms.add(room);
+        }
+        const binding = record.kind === "share" || record.kind === "share-viewer"
+          ? await capabilityRegistry.readProjectShareRoom(room)
+          : null;
+        if (record.managedShare && binding === null) return false;
+        const projectId = binding?.projectId ?? record.projectId;
+        // Historical unscoped writer links cannot be tied to a project's
+        // deletion authority. Ask their owner to issue a fresh scoped link.
+        if (record.kind === "share" && projectId === undefined) return false;
+        const sharing = projectId === undefined
+          ? null
+          : await capabilityRegistry.readProjectShare(record.createdBy, projectId);
+        if (sharing?.kind === "deleted") {
+          replicaRooms.delete(room);
+          return false;
+        }
+        if (binding !== null && (
+          binding.userId !== record.createdBy ||
+          (record.projectId !== undefined && binding.projectId !== record.projectId) ||
+          sharing?.kind !== "active" ||
+          (record.kind === "share" ? sharing.roomId : sharing.viewerRoomId) !== room ||
+          (record.kind === "share-viewer" && sharing.roomId !== record.viewerForRoomId)
+        )) return false;
+        // Historical viewer aliases were linked through room records alone.
+        // Once project authority exists, every admitted alias must be bound.
+        if (record.kind === "share-viewer" && sharing !== null && binding === null)
+          return false;
+        if (record.kind === "share-viewer") {
+          if (!isCapabilityRoomId(record.viewerForRoomId)) return false;
+          const parent = await capabilityRegistry.get(record.viewerForRoomId);
+          return isLiveViewerParent(parent, record, now)
+            ? { room: parent.roomId, writable: false, revalidate: true }
+            : false;
+        }
+        if (record.kind === "share")
+          return { room, writable: true, revalidate: true };
+        if (isProjectReplicaKind(record.kind)) replicaRooms.add(room);
         else replicaRooms.delete(room);
-        return allowed;
+        return true;
       },
     },
     authorizeUpgrade: ({ room, req }) =>

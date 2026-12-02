@@ -32,6 +32,7 @@ export class HostedBlobHandler {
     ws: WebSocket,
     room: string,
     authorize: () => Promise<boolean> = async () => true,
+    writable = true,
   ): void {
     if (this.connections >= 128 || (this.rooms.get(room)?.size ?? 0) >= 16) {
       ws.close(1013, "Hosted storage busy");
@@ -79,7 +80,7 @@ export class HostedBlobHandler {
           return;
         }
         const wrapped = (e: unknown): void => {
-          if (closed) return;
+          if (closed || ws.readyState !== 1 /* OPEN */) return;
           const raw = (e as { data: unknown }).data;
           if (!(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) {
             ws.terminate();
@@ -106,6 +107,15 @@ export class HostedBlobHandler {
             frame = decodeFrame(data);
           } catch {
             ws.terminate();
+            return;
+          }
+          if (!writable && (frame.kind === "header" || frame.kind === "data")) {
+            if (frame.kind === "header")
+              ws.send(encodeFrame({
+                kind: "abort",
+                transferId: frame.transferId,
+                reason: "Room is read-only",
+              }));
             return;
           }
           // Async verification/storage owns the completed id until its terminal frame.
@@ -168,8 +178,10 @@ export class HostedBlobHandler {
       maxInflightReceives: 2,
       maxExpectedBytes: MAX_BUFFERED,
       onBlob: async (blob) => {
+        if (!writable) throw new Error("Room is read-only");
         const allowed = await authorize();
-        if (closed || !allowed) throw new Error("Room access revoked");
+        if (closed || ws.readyState !== 1 /* OPEN */ || !allowed)
+          throw new Error("Room access revoked");
         await this.store.putAsset(room, blob.hash, blob.bytes);
       },
       onRequest: (request) => {
@@ -186,9 +198,9 @@ export class HostedBlobHandler {
         this.transfers++;
         void (async () => {
           const allowed = await authorize();
-          if (closed || !allowed) return;
+          if (closed || ws.readyState !== 1 /* OPEN */ || !allowed) return;
           const data = await this.store.getAsset(room, request.hash);
-          if (!closed && data && data.byteLength === request.size)
+          if (!closed && ws.readyState === 1 /* OPEN */ && data && data.byteLength === request.size)
             await transport.send(
               data,
               request.hash,

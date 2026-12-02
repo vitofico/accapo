@@ -32,9 +32,21 @@ The collaboration core is `packages/collab` (framework-agnostic; Yjs only):
   (`CollabProject`, ADR-0013) so create/rename/delete/set-main stay atomic and
   a single sync connection + IndexedDB store carry the whole project. Edits
   from multiple peers — humans and the agent — merge conflict-free.
-- **Sharing is explicit.** Collaboration is never on by default. The Share
-  action mints a fresh, unguessable room id (deliberately _not_ the stable
-  local project id) and produces a `/join/<room>` link.
+- **Sharing is explicit.** Open **Share**, choose **View only** or **Edit**, then
+  create the links. Live sharing sends the project, including comments and
+  recoverable deleted files, to the relay. Export a PDF to share just the
+  rendered pages. On a deployment with required sync auth, the links carry
+  separate credentials for the same document. The relay only accepts document
+  or asset uploads from editors. The owner can reopen Share to manage or revoke
+  the links. Revocation prevents new joins and the relay closes active
+  connections when it rechecks access. A disconnected collaborator can export
+  the previously downloaded copy from their browser. Editing resumes only if
+  a new or retried link is authorized.
+  Managed deployments share one live room per account and project, even when
+  link requests reach different web replicas. **Stop sharing** allows the
+  owner to create fresh links. Deleting a project confirms revocation before
+  removing it and closes its ID to new invitations from older tabs.
+  An open relay offers trusted edit links.
 - **Presence.** `CollabConnection` speaks the standard `y-protocols` sync +
   awareness messages; awareness carries each peer's `Presence` state (at
   minimum its `Author`) for cursors and who's-here UI (ADR-0010).
@@ -79,8 +91,9 @@ A thin, doc-holding y-websocket relay (ADR-0008). Per room (the websocket URL
 path) it keeps a `Y.Doc` + `Awareness`, speaks the standard y-protocols sync +
 awareness messages, and broadcasts each peer's updates to the others. By
 default it has **no durable persistence**: room state lives in memory and is
-rebuilt from peers' local replicas after a restart — clients persist locally via
-`y-indexeddb`.
+rebuilt from editing peers' local replicas after a restart. Clients persist
+locally via `y-indexeddb`. A fresh viewer may have to wait for an editor to
+reconnect before the document appears.
 
 Persistence is opt-in. `GALLEY_SYNC_PERSIST_DIR` makes the relay keep every
 room's CRDT state on that volume, so a restart loses nothing.
@@ -93,6 +106,13 @@ tab is open, and every other room (Share, Agent Access) stays in memory only.
 When a project is opted out, deleted or, on a deployment without server
 copies, disconnected, the relay erases its stored state within about half a
 minute.
+
+The editor waits for a durable server acknowledgement of the latest project
+text, including delete-only edits. A disconnected or unconfirmed copy has its
+own status. Where the deployment stores binary assets, Galley also checks that
+referenced bytes are available before reporting the copy saved. A partial
+restore keeps the text and identifies the missing files as an incomplete asset
+copy so the owner can retry from the editor.
 
 Built-in abuse bounds: a ws frame-size cap, a cap on concurrent rooms (empty
 rooms are reaped), per-frame and per-connection awareness client-id caps, and a
@@ -135,15 +155,16 @@ data the user already has.
   (quota-unavailable), never "you are out of storage"; a transient flap resolves
   on its own and writes resume.
 
-Scope: "content" is CRDT bytes only. Binary assets/blobs are **not** counted —
-they never persist server-side (a separate ws subprotocol forwards them
-peer-to-peer). Self-hosters set flat per-deployment caps via
+The flat per-room content cap applies to CRDT bytes. Hosted asset storage,
+when enabled, accounts for binary assets under its separate policy.
+Self-hosters set flat per-deployment caps via
 `GALLEY_SYNC_MAX_CONTENT_BYTES`, `GALLEY_SYNC_MAX_LOG_BYTES`, and
 `GALLEY_SYNC_COMPACT_FLOOR_BYTES`; an invalid value fails loud at startup.
 
-**Binary blobs (local store: quota + GC).** Blob bytes never persist
-server-side — a separate `galley-blob-v1` websocket subprotocol forwards them
-peer-to-peer. Each project's client-side blob store enforces a byte cap (default
+**Binary blobs (local store: quota + GC).** The standard `galley-blob-v1`
+websocket subprotocol forwards bytes peer-to-peer. Hosted storage can also
+keep verified room assets on the relay. Each project's client-side blob store
+enforces a byte cap (default
 512 MiB; a `put` past it fails closed with a typed quota error, checked
 atomically so concurrent puts can't race past the cap) and, for LOCAL/offline
 (solo) projects only, runs a one-shot orphan sweep once the store has hydrated —

@@ -104,6 +104,7 @@ All opt-in via the URL (or the in-app settings):
 | web | `GALLEY_AUTH_MODE=oidc`, plus the OIDC issuer/client env | enable OIDC (Auth Code + PKCE). Any non-empty value other than `oidc`/`off` **throws at startup** (no silent disable). Requires `GALLEY_SESSION_DIR` (below). |
 | web + sync | `GALLEY_SESSION_DIR`, `GALLEY_DATA_DIR` | durable, **shared** session + data dirs. Mount the SAME volume into both containers — a session minted by `web` is validated by `sync` by reading these dirs. Under OIDC, `GALLEY_DATA_DIR` on `web` additionally hosts the **capability-room registry** (`capability-rooms/`): Share/Agent-Access rooms are registered there by `web` and authorized from it by `sync`. `web` without it logs a startup warning and Share/Agent Access fail closed against an auth-required relay. |
 | sync | `GALLEY_SYNC_AUTH=required` | gate the ws upgrade on session + project membership; reserved `share-…` capability rooms (Share / Agent Access) are instead gated on an **active registration** in the shared registry (see "Capability rooms" below). Any non-empty value other than `required`/`off` **throws at startup**. Requires the shared `GALLEY_SESSION_DIR` + `GALLEY_DATA_DIR` **and** `GALLEY_SYNC_ALLOWED_ORIGINS` or the service **refuses to start** (fail-closed — see Security notes). |
+| web | `GALLEY_SYNC_AUTH=required` | Advertise and register managed human editor and viewer links. Enable this on both web and the relay. The web service requires OIDC and the shared `GALLEY_DATA_DIR`. |
 | sync | `GALLEY_SYNC_ALLOWED_ORIGINS` | comma-separated exact browser Origins allowed to open a ws upgrade (CSWSH defense). Optional with auth off (unset = no Origin check, unchanged). **REQUIRED under `GALLEY_SYNC_AUTH=required`** — capability rooms are authorized by registration, not cookies, so the Origin wall is what stops a hostile page from driving a leaked room id; an auth-required relay without it refuses to start. Native (non-browser) clients send no Origin and pass only for an active registered capability room. |
 | sync | `GALLEY_SYNC_PERSIST_DIR`, `GALLEY_SYNC_PERSIST_ROOMS` | optional durable volume for room state. Unset = the relay keeps nothing on disk (default). `GALLEY_SYNC_PERSIST_ROOMS` chooses what is kept: `all` (default) or `connector`, only project replicas: server copies and projects connected to the hosted connector (needs `GALLEY_SYNC_AUTH=required`). Any other value **throws at startup**. |
 | web | `GALLEY_SYNC_PERSIST_DIR`, `GALLEY_SERVER_COPY` | **server copies** (see "Server copies" below). With `GALLEY_AUTH_MODE=oidc`, `GALLEY_DATA_DIR` and `GALLEY_SYNC_PERSIST_DIR` set on web, every signed-in person's projects are kept on the server **by default**. Web does not open the persist dir for this: the variable tells it the relay keeps rooms. `GALLEY_SERVER_COPY=0` turns copies off; `=1` **refuses to start** where a prerequisite is missing; any other value throws. |
@@ -149,6 +150,8 @@ enable OIDC for a networked deploy you must configure auth on **both** `web` and
 `sync` **and** give them a shared durable session volume:
 
 - `web`: `GALLEY_AUTH_MODE=oidc` + the OIDC issuer/client config + `GALLEY_SESSION_DIR`.
+- Set `GALLEY_SYNC_AUTH=required` on `web` and mount the same `GALLEY_DATA_DIR`
+  to offer managed human share links.
 - `sync`: `GALLEY_SYNC_AUTH=required` + the **same** `GALLEY_SESSION_DIR` and `GALLEY_DATA_DIR`,
   **plus** `GALLEY_SYNC_ALLOWED_ORIGINS` pinned to your browser origin(s) (e.g.
   `https://galley.example.com`) — an auth-required relay refuses to start without it.
@@ -182,9 +185,10 @@ and **Agent Access** must be **registered** before the relay admits anyone:
 - Per-user limits: at most **128 active capability rooms** and **8 active Agent
   Access (control) rooms**. Control rooms expire with the login session; share
   rooms live until revoked.
-- **"Stop sharing" / Revoke** also revoke the room server-side. Revocation
-  **closes the door, not active sessions**: new joins and reconnects are denied
-  immediately, while peers already connected stay until they disconnect.
+- A managed human share has distinct editor and read-only viewing links.
+  **Stop sharing** revokes both links. The relay denies new connects and
+  disconnects active document and asset sessions after its next authorization check.
+  Downloaded or browser-cached copies remain with collaborators.
 - **The Origin allowlist is mandatory under sync auth.** Capability rooms are
   authorized by registration, not cookies, so `GALLEY_SYNC_ALLOWED_ORIGINS` is
   what stops a hostile web page from driving a leaked room id from a visitor's
@@ -196,8 +200,21 @@ and **Agent Access** must be **registered** before the relay admits anyone:
   rooms were never registered). Re-click Share / re-enable Agent Access to mint
   and register fresh ones.
 
-With auth **off** (the default), none of this machinery runs: Share and Agent
-Access behave exactly as in the zero-config local mode.
+With relay auth off, live sharing uses trusted editor links. Managed access
+and live revocation require the paired auth configuration above.
+
+Managed sharing serializes link creation, revocation, and deletion for each
+account and project across web replicas. Every web and relay replica must
+mount the same coherent shared `GALLEY_DATA_DIR` on a filesystem that supports
+atomic hard-link creation. Concurrent creation uses one live room.
+**Stop sharing** withdraws the live links and allows the owner to share again.
+Deleting the project permanently closes that project ID to new links.
+
+Update every authenticated relay before rolling out the web server that
+confirms project-wide revocation. Reissue links for older authenticated share
+rooms that were registered without a project ID. For a saved Agent Access
+grant to such a room, reopen the project from the agent to create a scoped
+room. The existing Agent Access pairing can be reused.
 
 #### Server copies (on by default with sign-in)
 

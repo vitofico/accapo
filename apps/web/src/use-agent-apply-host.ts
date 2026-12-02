@@ -47,6 +47,7 @@ import {
   type BinaryAsset,
 } from "@galley/collab";
 import { createProjectSession, connectProjectSession } from "./project-session.js";
+import { shareRegistrationHandoffGate } from "./capability-rooms-client.js";
 import { PersistentBlobStore, IndexeddbBlobBackend, blobDbName } from "./idb-blob-store.js";
 import { IdbVersionStore } from "./idb-version-store.js";
 import { getControlResponderManager } from "./control-responder-mount.js";
@@ -139,8 +140,10 @@ export function useAgentApplyHost(opts: {
 
     const teardown: Array<() => void> = [];
 
-    void session.whenReady.then(() => {
+    void session.whenReady.then(async () => {
       if (torn) return;
+      const registered = await shareRegistrationHandoffGate(grant.shareRoom, grant.projectId);
+      if (torn || !registered.ok) return;
       // CONNECT the already-consented share room as an editor, with the export blob
       // channel when this project has a store. The grant is already live in the
       // manager, so the blob-terminal auth is built from the active grant.
@@ -154,7 +157,14 @@ export function useAgentApplyHost(opts: {
             : { store: blobStore, terminalSigner: auth.terminalSigner, terminalVerifier: auth.terminalVerifier };
       let conn;
       try {
-        conn = connectProjectSession(session, grant.syncUrl, grant.shareRoom, {}, "editor", blobOpts);
+        conn = connectProjectSession(
+          session,
+          grant.syncUrl,
+          grant.shareRoom,
+          { projectId: grant.projectId },
+          "editor",
+          blobOpts,
+        );
       } catch {
         return; // could not connect — the host simply applies nothing
       }

@@ -14,7 +14,7 @@
  *       cookie path unchanged;
  *   (d) revoked/unregistered → 1008 before any doc data (fail closed).
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,15 @@ import {
   authorizeCapabilityRoomUpgrade,
 } from "@galley/auth";
 import { isCapabilityRoomId } from "@galley/shared";
+import {
+  BlobTransport,
+  CollabConnection,
+  CollabDocument,
+  WebSocketTransport,
+  sha256Hex,
+  type WebSocketLike,
+} from "@galley/collab";
+import { BLOB_SUBPROTOCOL } from "./blob-handler.js";
 import { startSyncServer, type SyncServerHandle } from "./sync-server.js";
 import { buildSyncOptions } from "./server-config.js";
 
@@ -155,6 +164,16 @@ describe("relay upgrade — capability rooms under auth=required", () => {
     expect(res.code).toBe(1008);
   });
 
+  it("distinguishes an unavailable registry from a denied invitation", async () => {
+    server = await startSyncServer(0, {
+      capabilityRooms: {
+        isCapabilityRoom: isCapabilityRoomId,
+        authorize: () => { throw new Error("registry temporarily unavailable"); },
+      },
+    });
+    expect(await connectOutcome(server.port, ROOM)).toEqual({ opened: false, code: 1013 });
+  });
+
   it("NON-capability rooms keep the existing cookie→membership path unchanged", async () => {
     server = await startSyncServer(0, {
       capabilityRooms: capabilityOptions(),
@@ -260,11 +279,107 @@ describe("buildSyncOptions — capability wiring", () => {
       GALLEY_SYNC_ALLOWED_ORIGINS: "https://app.test", // HIGH-1: required under auth
     });
     await registerAsWeb(ROOM);
-    expect(await opts.capabilityRooms!.authorize(ROOM)).toBe(true);
+    expect(await opts.capabilityRooms!.authorize(ROOM)).toBe(false);
+    const unscoped = await webRegistry.get(ROOM);
+    expect(unscoped).not.toBeNull();
+    await webRegistry.put({ ...unscoped!, projectId: "test-project" });
+    expect(await opts.capabilityRooms!.authorize(ROOM)).toEqual({
+      room: ROOM, writable: true, revalidate: true,
+    });
     expect(
       await opts.capabilityRooms!.authorize(
         "share-unregistered000000000000000000",
       ),
     ).toBe(false);
   });
+});
+
+it("a human share syncs read-only text and assets and revokes every live connection", async () => {
+  const registered = await registerCapabilityRoom(webRegistry, {
+    body: { roomId: ROOM, kind: "share", projectId: "draft", humanShare: true },
+    userId: "alice",
+    sessionExpiresAtMs: NOW() + 60_000,
+    nowMs: NOW(),
+    allowHumanShare: true,
+  });
+  if (registered.status !== 200 || !registered.body.viewerRoomId)
+    throw new Error("Viewer invitation was not created");
+  const viewerRoom = registered.body.viewerRoomId;
+  server = await startSyncServer(0, buildSyncOptions({
+    GALLEY_SYNC_AUTH: "required",
+    GALLEY_SESSION_DIR: join(dataDir, "sessions"),
+    GALLEY_DATA_DIR: dataDir,
+    GALLEY_SYNC_ALLOWED_ORIGINS: "https://app.test",
+  }));
+  const port = server.port;
+  const wsUrl = (room: string) => `ws://127.0.0.1:${port}/${room}`;
+  const closeCodes = new Map<string, number>();
+  const socket = (room: string, protocol?: string): WebSocketLike => {
+    const ws = new WS(wsUrl(room), protocol);
+    const key = `${room}:${protocol ?? "document"}`;
+    ws.on("close", (code) => {
+      if (!closeCodes.has(key)) closeCodes.set(key, code);
+    });
+    return ws as unknown as WebSocketLike;
+  };
+  const client = (room: string, doc: CollabDocument) =>
+    new CollabConnection(doc, new WebSocketTransport(
+      () => socket(room),
+    ));
+  const ownerDoc = new CollabDocument("Shared document");
+  const viewerDoc = new CollabDocument("Only in the viewer's local cache");
+  const owner = client(ROOM, ownerDoc);
+  const viewer = client(viewerRoom, viewerDoc);
+  const assets: Uint8Array[] = [];
+  const ownerBlobs = new BlobTransport(
+    () => socket(ROOM, BLOB_SUBPROTOCOL),
+  );
+  const viewerBlobs = new BlobTransport(
+    () => socket(viewerRoom, BLOB_SUBPROTOCOL),
+    { onBlob: (blob) => { assets.push(blob.bytes); } },
+  );
+  const settle = { timeout: 4000, interval: 20 };
+  try {
+    owner.connect();
+    viewer.connect();
+    ownerBlobs.connect();
+    viewerBlobs.connect();
+    await vi.waitFor(() => {
+      expect(viewerDoc.getSource()).toContain("Shared document");
+      expect(server!.roomCount()).toBe(1);
+      expect(server!.blobConnCount(ROOM)).toBe(2);
+    }, settle);
+
+    // The reader's local replica must never fan out to other peers.
+    viewerDoc.source.insert(viewerDoc.source.length, " Local annotation");
+    ownerDoc.source.insert(ownerDoc.source.length, " revised");
+    await vi.waitFor(() => expect(viewerDoc.getSource()).toContain(" revised"), settle);
+    expect(viewerDoc.getSource()).toContain(" Local annotation");
+    expect(ownerDoc.getSource()).toBe("Shared document revised");
+
+    const asset = Uint8Array.of(1, 2, 3);
+    const hash = await sha256Hex(asset);
+    viewerBlobs.expect(hash, asset.length);
+    await ownerBlobs.send(asset, hash, "application/octet-stream").done;
+    expect(assets).toEqual([asset]);
+
+    const revoked = await revokeCapabilityRoom(webRegistry, {
+      roomId: ROOM, userId: "alice", nowMs: NOW(),
+    });
+    expect(revoked.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(server!.roomCount()).toBe(0);
+      expect(server!.blobConnCount(ROOM)).toBe(0);
+      expect([...closeCodes.values()]).toEqual([1008, 1008, 1008, 1008]);
+    }, settle);
+    expect(await connectOutcome(port, ROOM)).toMatchObject({ opened: false, code: 1008 });
+    expect(await connectOutcome(port, viewerRoom)).toMatchObject({ opened: false, code: 1008 });
+  } finally {
+    owner.destroy();
+    viewer.destroy();
+    ownerBlobs.disconnect();
+    viewerBlobs.disconnect();
+    ownerDoc.destroy();
+    viewerDoc.destroy();
+  }
 });

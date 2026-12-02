@@ -7,31 +7,38 @@
  *
  * SECURITY: `roomId` is UNTRUSTED everywhere it arrives (a request body, a URL
  * param, a ws room path) and it becomes a FILENAME here. Every entry point
- * validates it with the shared `isCapabilityRoomId` namespace gate (no `.`,
+ * validates it with the shared `isRegisteredRoomId` namespace gate (no `.`,
  * `/`, `\`, `%`, NUL; bounded length) BEFORE any path is built — reads of an
  * invalid id resolve null, writes throw. Malformed/garbage files on the volume
  * parse to null/are skipped, so they can never authorize anything.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdir,
   readFile,
-  writeFile,
   rm,
   readdir,
   rename,
+  link,
+  open,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   isCapabilityRoomId,
+  isRegisteredRoomId,
+  isShareViewerRoomId,
   type CapabilityRoomRecord,
   type CapabilityRoomStore,
+  type ProjectShareRoomBinding,
+  type ProjectShareState,
 } from "@galley/shared";
 import { KeyedMutex } from "./keyed-mutex.js";
 import { FsProjectStore } from "./fs.js";
 import { FsSessionStore } from "./fs-auth-stores.js";
 
 const SUBDIR = "capability-rooms";
+const PROJECT_SHARES = "project-shares";
+const SHARE_BINDINGS = "project-share-rooms";
 export class OwnedProjectLimitError extends Error {}
 
 export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
@@ -54,7 +61,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async get(roomId: string): Promise<CapabilityRoomRecord | null> {
-    if (!isCapabilityRoomId(roomId)) return null; // untrusted → reject before any fs access
+    if (!isRegisteredRoomId(roomId)) return null; // untrusted → reject before any fs access
     const record = await readRecord(this.file(roomId));
     // Filename↔record binding (security round, LOW): a record whose embedded
     // roomId disagrees with the file it was read from is foreign/corrupt — it
@@ -64,6 +71,76 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async put(record: CapabilityRoomRecord): Promise<void> {
+    await this.write(record, false);
+  }
+
+  async create(record: CapabilityRoomRecord): Promise<boolean> {
+    return this.write(record, true);
+  }
+
+  private projectShareDir(userId: string, projectId: string): string {
+    const scope = createHash("sha256").update(JSON.stringify([userId, projectId])).digest("hex");
+    return join(this.root, PROJECT_SHARES, scope);
+  }
+
+  async readProjectShare(userId: string, projectId: string): Promise<ProjectShareState | null> {
+    const dir = this.projectShareDir(userId, projectId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error("Project sharing registry unavailable");
+    }
+    let newest = 0;
+    for (const name of names) {
+      if (!/^[1-9][0-9]*\.json$/.test(name)) continue;
+      const revision = Number(name.slice(0, -5));
+      if (!Number.isSafeInteger(revision)) throw new Error("Invalid project sharing state");
+      newest = Math.max(newest, revision);
+    }
+    if (newest === 0) return null;
+    const state = await readShareAuthority(join(dir, `${newest}.json`));
+    if (!validProjectShareState(state) || state.revision !== newest)
+      throw new Error("Invalid project sharing state");
+    return state;
+  }
+
+  async appendProjectShare(userId: string, projectId: string, state: ProjectShareState): Promise<boolean> {
+    if (!validProjectShareState(state)) throw new Error("Invalid project sharing state");
+    const dir = this.projectShareDir(userId, projectId);
+    const file = join(dir, `${state.revision}.json`);
+    // A terminal revision is permanent. Duplicated writes may still be used
+    // as a durability barrier by a replica that observed the winning entry.
+    const current = await this.readProjectShare(userId, projectId);
+    if (state.revision <= (current?.revision ?? 0)) {
+      await syncShareDirectories(dir, this.root);
+      return false;
+    }
+    if (current?.kind === "deleted" || state.revision !== (current?.revision ?? 0) + 1)
+      return false;
+    return publishShareAuthority(file, state, this.root);
+  }
+
+  async readProjectShareRoom(roomId: string): Promise<ProjectShareRoomBinding | null> {
+    if (!isRegisteredRoomId(roomId)) return null;
+    const value = await readShareAuthority(join(this.root, SHARE_BINDINGS, `${roomId}.json`));
+    if (value === null) return null;
+    if (typeof value.userId !== "string" || !value.userId ||
+        typeof value.projectId !== "string" || !value.projectId)
+      throw new Error("Invalid project sharing room binding");
+    return { userId: value.userId, projectId: value.projectId };
+  }
+
+  async bindProjectShareRoom(roomId: string, userId: string, projectId: string): Promise<boolean> {
+    if (!isRegisteredRoomId(roomId)) throw new Error("Invalid project sharing room");
+    const file = join(this.root, SHARE_BINDINGS, `${roomId}.json`);
+    if (await publishShareAuthority(file, { userId, projectId }, this.root)) return true;
+    const current = await this.readProjectShareRoom(roomId);
+    return current?.userId === userId && current.projectId === projectId;
+  }
+
+  private write(record: CapabilityRoomRecord, ifMissing: boolean): Promise<boolean> {
     return FsCapabilityRoomRegistry.ownerLock.run(
       record.createdBy,
       async () => {
@@ -74,7 +151,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           throw new Error("Account is closed");
         if (await this.isUserClosed?.(record.createdBy))
           throw new Error("Account is closed");
-        if (!isCapabilityRoomId(record.roomId)) {
+        if (!isRegisteredRoomId(record.roomId)) {
           // A write with a hostile id is a caller bug — loud, never a silent file.
           throw new Error("capability-room registry: invalid roomId");
         }
@@ -107,10 +184,10 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           if (limit !== null && ids.size > limit)
             throw new OwnedProjectLimitError("Owned project limit");
         }
-        await mkdir(this.dir(), { recursive: true });
-        await this.lock.run(record.roomId, () =>
-          writeJsonAtomic(this.file(record.roomId), record),
+        const written = await this.lock.run(record.roomId, () =>
+          publishRegistryFile(this.file(record.roomId), record, this.root, ifMissing),
         );
+        if (!written) return false;
         if (await this.isUserClosed?.(record.createdBy)) {
           await this.remove(record.roomId);
           throw new Error("Account is closed");
@@ -122,6 +199,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
           await this.remove(record.roomId);
           throw new Error("Account is closed");
         }
+        return true;
       },
     );
   }
@@ -138,7 +216,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
       const roomId = name.slice(0, -5);
-      if (!isCapabilityRoomId(roomId)) continue; // a foreign file is not a record
+      if (!isRegisteredRoomId(roomId)) continue; // a foreign file is not a record
       const rec = await readRecord(this.file(roomId));
       // Same filename↔record binding as get(): skip mismatched records so a
       // mis-filed payload can't ride into cap counts or the GC sweep.
@@ -148,18 +226,95 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
   }
 
   async remove(roomId: string): Promise<void> {
-    if (!isCapabilityRoomId(roomId)) return;
+    if (!isRegisteredRoomId(roomId)) return;
     await this.lock.run(roomId, () => rm(this.file(roomId), { force: true }));
   }
 }
 
-/** Parse one record file; null for missing/unreadable/malformed (fail closed). */
+function validProjectShareState(state: unknown): state is ProjectShareState {
+  if (state === null || typeof state !== "object") return false;
+  const value = state as Record<string, unknown>;
+  if (typeof value.revision !== "number" || !Number.isSafeInteger(value.revision) || value.revision < 1)
+    return false;
+  if (value.kind === "stopped" || value.kind === "deleted") return true;
+  return value.kind === "active" &&
+    isCapabilityRoomId(value.roomId) && isShareViewerRoomId(value.viewerRoomId);
+}
+
+/** A missing authority file is expected. An unreadable or invalid one fails closed. */
+async function readShareAuthority(file: string): Promise<Record<string, unknown> | null> {
+  try {
+    const value: unknown = JSON.parse(await readFile(file, "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Invalid project sharing registry");
+    return value as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error("Project sharing registry unavailable");
+  }
+}
+
+async function syncShareDirectories(dir: string, root: string): Promise<void> {
+  dir = resolve(dir);
+  root = resolve(root);
+  for (;;) {
+    const handle = await open(dir, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (dir === root) return;
+    const parent = dirname(dir);
+    if (parent === dir) throw new Error("Project sharing directory outside registry");
+    dir = parent;
+  }
+}
+
+/** Atomically publish a complete, durable file. An existing winner is never replaced. */
+const publishShareAuthority = (file: string, value: unknown, root: string): Promise<boolean> =>
+  publishRegistryFile(file, value, root, true);
+
+async function publishRegistryFile(file: string, value: unknown, root: string, ifMissing: boolean): Promise<boolean> {
+  const dir = dirname(file);
+  const tmp = `${file}.tmp-${randomBytes(12).toString("hex")}`;
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const handle = await open(tmp, "wx", 0o600);
+    try {
+      await handle.writeFile(JSON.stringify(value));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (ifMissing) {
+      try {
+        await link(tmp, file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        await syncShareDirectories(dir, root);
+        return false;
+      }
+    } else {
+      await rename(tmp, file);
+    }
+    await syncShareDirectories(dir, root);
+    return true;
+  } catch {
+    throw new Error("Project sharing registry unavailable");
+  } finally {
+    await rm(tmp, { force: true }).catch(() => undefined);
+  }
+}
+
+/** Parse one record file; storage failure and missing/corrupt records have distinct outcomes. */
 async function readRecord(path: string): Promise<CapabilityRoomRecord | null> {
   let raw: string;
   try {
     raw = await readFile(path, "utf8");
-  } catch {
-    return null; // ENOENT or unreadable — either way, no record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new Error("Capability registry unavailable");
   }
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -169,10 +324,4 @@ async function readRecord(path: string): Promise<CapabilityRoomRecord | null> {
   } catch {
     return null; // a truncated/garbage file is NOT a record (and never authorizes)
   }
-}
-
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
-  await writeFile(tmp, JSON.stringify(value));
-  await rename(tmp, path);
 }

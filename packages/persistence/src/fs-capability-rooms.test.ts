@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { FsCapabilityRoomRegistry } from "./fs-capability-rooms.js";
+import { FsSessionStore } from "./fs-auth-stores.js";
 import type { CapabilityRoomRecord } from "@galley/shared";
 
 const ROOM = "share-0123456789abcdef0123456789abcdef";
@@ -71,6 +72,57 @@ describe("FsCapabilityRoomRegistry", () => {
     const back = await reg.get(ROOM);
     expect(back?.revokedAtMs).toBe(2000);
     expect((await reg.list()).map((r) => r.roomId)).toEqual([ROOM]);
+  });
+
+  it("create never overwrites an existing record, including a tombstone", async () => {
+    const web = new FsCapabilityRoomRegistry(dir);
+    const retryingWeb = new FsCapabilityRoomRegistry(dir);
+    expect(await web.create(record())).toBe(true);
+    await web.put(record({ revokedAtMs: 2000, revokedBy: "user-1" }));
+    expect(await retryingWeb.create(record())).toBe(false);
+    expect(await retryingWeb.get(ROOM)).toEqual(record({
+      revokedAtMs: 2000, revokedBy: "user-1",
+    }));
+  });
+
+  it("withdraws an invitation when account closure races registration", async () => {
+    const sessions = new FsSessionStore(dir);
+    const registry = new FsCapabilityRoomRegistry(dir, undefined, async (userId) => {
+      await sessions.closeUser(userId, { operationId: "test-closure" });
+      return null;
+    });
+    await expect(registry.create(record())).rejects.toThrow("Account is closed");
+    await expect(registry.get(ROOM)).resolves.toBeNull();
+  });
+
+  it("chooses one immutable revision across registries and preserves a terminal deletion", async () => {
+    const a = new FsCapabilityRoomRegistry(dir);
+    const b = new FsCapabilityRoomRegistry(dir);
+    const active = {
+      kind: "active",
+      revision: 1,
+      roomId: ROOM,
+      viewerRoomId: "view-0123456789abcdef",
+    } as const;
+    const other = { ...active, roomId: "share-0123456789fortest" };
+    const results = await Promise.all([
+      a.appendProjectShare("owner", "project", active),
+      b.appendProjectShare("owner", "project", other),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await b.readProjectShare("owner", "project")).toEqual(results[0] ? active : other);
+    const deleted = { kind: "deleted", revision: 2 } as const;
+    expect(await b.appendProjectShare("owner", "project", deleted)).toBe(true);
+    expect(await a.appendProjectShare("owner", "project", deleted)).toBe(false);
+    expect(await a.appendProjectShare("owner", "project", { ...active, revision: 3 })).toBe(false);
+    expect(await new FsCapabilityRoomRegistry(dir).readProjectShare("owner", "project")).toEqual(deleted);
+    expect(await a.readProjectShare("another-owner", "project")).toBeNull();
+  });
+
+  it("reports an unavailable record without logging its credential path", async () => {
+    const registry = new FsCapabilityRoomRegistry(dir);
+    await mkdir(join(dir, "capability-rooms", `${ROOM}.json`), { recursive: true });
+    await expect(registry.get(ROOM)).rejects.toThrow(/^Capability registry unavailable$/);
   });
 
   it("list() skips malformed files and foreign filenames (they never become records)", async () => {
