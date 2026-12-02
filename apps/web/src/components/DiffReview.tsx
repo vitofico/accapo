@@ -75,7 +75,7 @@ export function DiffReview({
 
   const sourceBody = (
     <>
-      <details data-testid="meaning-changes">
+      {(changes.length > 0 || !renderBody) && <details data-testid="meaning-changes">
         <summary>
           Meaning changes to check ({changes.length} categories)
         </summary>
@@ -90,7 +90,7 @@ export function DiffReview({
             <p>Added: {change.added.join(", ") || "None"}</p>
           </div>
         ))}
-      </details>
+      </details>}
       <DiffBody base={base} next={next} {...(renderBody ? { context: 3 } : {})} />
     </>
   );

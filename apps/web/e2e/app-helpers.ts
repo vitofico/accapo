@@ -72,3 +72,14 @@ export async function openAgentPanel(page: Page): Promise<void> {
   }
   await expect(page.getByTestId("agent-panel")).toBeVisible();
 }
+
+/** Create directly into the editor, name the draft there, then return to its library row. */
+export async function createNamedLibraryProject(page: Page, name: string): Promise<void> {
+  await page.getByTestId("library-new-project").click();
+  await page.getByRole("button", { name: "Untitled project", exact: true }).click();
+  await page.getByTestId("project-name-input").fill(name);
+  await page.getByTestId("project-name-input").press("Enter");
+  await expect(page.getByTestId("project-name")).toHaveText(name);
+  await page.getByTestId("open-library").click();
+  await expect(page.getByTestId("project-card").filter({ hasText: name })).toBeVisible();
+}

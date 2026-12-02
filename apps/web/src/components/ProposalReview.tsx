@@ -1,17 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import type { Compiler } from "@galley/compiler";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { parseSvgTextRuns, type Compiler } from "@galley/compiler";
 import type { ProjectInput, RenderResult } from "@galley/shared";
 import { initCompiler } from "../compiler-assets.js";
+import {
+  firstChangePassages,
+  indexProofText,
+  locateProofPassage,
+  type ReviewSide,
+} from "../proposal-change-location.js";
 import { DiffReview } from "./DiffReview.js";
 import { Preview } from "./Preview.js";
 import "./proposal-review.css";
 
 type RenderState =
   | { status: "pending" }
-  | { status: "done"; result: RenderResult }
+  | {
+      status: "done";
+      result: RenderResult;
+      proof: ReturnType<typeof indexProofText>;
+    }
   | { status: "unavailable"; message: string };
-
-type ReviewSide = "current" | "proposed";
 
 function renderSummary(state: RenderState): string {
   if (state.status === "pending") return "Compiling locally…";
@@ -76,7 +84,9 @@ export function ProposalReview({
   const [side, setSide] = useState<ReviewSide>(
     proposedInput ? "proposed" : "current",
   );
-  const [mobileView, setMobileView] = useState<"preview" | "source">("preview");
+  const [viewOverride, setViewOverride] = useState<"preview" | "source" | null>(
+    null,
+  );
   const [current, setCurrent] = useState<RenderState>({ status: "pending" });
   const [proposed, setProposed] = useState<RenderState>({ status: "pending" });
 
@@ -142,7 +152,14 @@ export function ProposalReview({
             if (!input || disposed) return;
             try {
               const result = await local.render(input);
-              if (!disposed) setState({ status: "done", result });
+              if (disposed) return;
+              // The local renderer returns one SVG for the complete page stack.
+              const svg = result.pages.length === 1 ? result.pages[0]!.svg : "";
+              setState({
+                status: "done",
+                result,
+                proof: indexProofText(parseSvgTextRuns(svg)),
+              });
             } catch (error) {
               if (!disposed)
                 setState({
@@ -181,6 +198,28 @@ export function ProposalReview({
           ? "Preparing the frozen review previews…"
           : undefined);
   const selected = side === "current" ? current : proposed;
+  const other = side === "current" ? proposed : current;
+  const selectedInput = side === "current" ? currentInput : proposedInput;
+  const passages = useMemo(() => firstChangePassages(base, next), [base, next]);
+  const location = useMemo(() => {
+    if (
+      pending ||
+      conflict ||
+      !selectedInput ||
+      selected.status !== "done" ||
+      !hasPreview(selected)
+    )
+      return undefined;
+    return locateProofPassage(
+      passages[side],
+      passages[side === "current" ? "proposed" : "current"],
+      selected.proof,
+      other.status === "done" && hasPreview(other) ? other.proof : undefined,
+      selectedInput,
+    );
+  }, [pending, conflict, selectedInput, selected, other, passages, side]);
+  const fallback = !pending && !location;
+  const mobileView = viewOverride ?? (fallback ? "source" : "preview");
   const svg =
     selected.status === "done" && hasPreview(selected)
       ? selected.result.pages.map((page) => page.svg).join("\n") || null
@@ -251,7 +290,11 @@ export function ProposalReview({
             : "Accept applies these changes to your document.")
         }
         renderBody={(source) => (
-          <div className="proposal-review-body" data-mobile-view={mobileView}>
+          <div
+            className="proposal-review-body"
+            data-mobile-view={mobileView}
+            data-source-first={fallback}
+          >
             <div className="proposal-review-toolbar">
               <div
                 role="group"
@@ -266,7 +309,7 @@ export function ProposalReview({
                     aria-pressed={side === version}
                     onClick={() => {
                       setSide(version);
-                      setMobileView("preview");
+                      setViewOverride(null);
                     }}
                   >
                     {version === "current" ? "Current" : "Proposed"}
@@ -274,7 +317,9 @@ export function ProposalReview({
                 ))}
               </div>
               <span className="proposal-review-compile" role="status">
-                {renderSummary(selected)}
+                {location
+                  ? `${passages[side].lines.length ? "Change" : "Adjacent passage"} on page ${location.page + 1}`
+                  : renderSummary(selected)}
               </span>
               <button
                 type="button"
@@ -282,8 +327,8 @@ export function ProposalReview({
                 data-testid="proposal-review-source"
                 aria-pressed={mobileView === "source"}
                 onClick={() =>
-                  setMobileView((view) =>
-                    view === "source" ? "preview" : "source",
+                  setViewOverride(
+                    mobileView === "source" ? "preview" : "source",
                   )
                 }
               >
@@ -295,9 +340,10 @@ export function ProposalReview({
               aria-label={`${side === "current" ? "Current" : "Proposed"} rendered document`}
             >
               <Preview
-                key={side}
+                key={side + mobileView}
                 testId="proposal-review-preview"
                 svg={svg}
+                {...(location ? { proofHighlight: location.rect } : {})}
                 placeholder={
                   selected.status === "pending"
                     ? "Compiling this snapshot locally…"
@@ -309,35 +355,17 @@ export function ProposalReview({
               className="proposal-review-inspector"
               aria-label="Proposal source and diagnostics"
             >
-              <span className="proposal-review-badge">
-                {blocked
-                  ? "Needs attention"
-                  : pending
-                    ? "Preparing review"
-                    : "Ready to review"}
-              </span>
               <h3>Source changes</h3>
               <p className="proposal-review-file" title={filePath}>
-                {filePath}
+                {filePath} · line {passages[side].line}
               </p>
-              <dl className="proposal-review-summary">
-                <div>
-                  <dt>Changed files</dt>
-                  <dd>1</dd>
-                </div>
-                <div>
-                  <dt>Current</dt>
-                  <dd>{renderSummary(current)}</dd>
-                </div>
-                <div>
-                  <dt>Proposed</dt>
-                  <dd>{renderSummary(proposed)}</dd>
-                </div>
-                <div>
-                  <dt>Compilation</dt>
-                  <dd>On this device</dd>
-                </div>
-              </dl>
+              {fallback && (
+                <p className="proposal-review-diagnostic">
+                  {passages[side].lines.length
+                    ? "This change could not be located in the rendered page."
+                    : "The changed passage is absent from this version."}
+                </p>
+              )}
               {(
                 [
                   ["Current", current],
@@ -374,6 +402,9 @@ export function ProposalReview({
               <details className="proposal-review-run-details">
                 <summary>Run details</summary>
                 <p>Outcome: {outcome}</p>
+                <p>Current: {renderSummary(current)}</p>
+                <p>Proposed: {renderSummary(proposed)}</p>
+                <p>Compiled on this device</p>
               </details>
             </aside>
           </div>

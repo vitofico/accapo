@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -26,7 +27,7 @@ test("#12.6/#20.2 version history lists the four 1905 entries, saves, and restor
   await expect(page.getByTestId("project-file").first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  await page.getByTestId("history-button").click();
+  await chooseWorkspaceAction(page, "version-history");
   await expect(page.getByTestId("history-overlay")).toBeVisible();
   await expect(page.getByTestId("history-panel")).toBeVisible();
 

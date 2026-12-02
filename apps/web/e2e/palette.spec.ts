@@ -77,7 +77,7 @@ test("C4 narrow: Menu opens the Outline panel", async ({
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Open via the visible Menu button.
-  await expect(page.getByTestId("icon-rail")).toBeHidden();
+  await expect(page.getByTestId("workspace-view-switch")).toBeHidden();
   await page.getByTestId("palette-button").click();
   const input = page.getByTestId("command-palette-input");
   await expect(input).toBeVisible();
@@ -122,7 +122,7 @@ test("CX-1 wide: Search actions labels the command and shows the shortcut", asyn
   await expect(pill).toHaveAttribute("title", "Command palette (⌘K)");
 });
 
-test("palette: New file… switches to the Files tab + focuses the input (narrow)", async ({
+test("palette: New file… opens Contents and focuses the input (narrow)", async ({
   page,
 }) => {
   // The narrow morph puts the Files pane in the bottom tab stack, NOT the dock,
@@ -131,7 +131,7 @@ test("palette: New file… switches to the Files tab + focuses the input (narrow
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  // The editor is active. The Files tab keeps its input hidden until selected.
+  // The editor is active. Contents opens on demand.
   await expect(page.getByTestId("new-file-path")).toBeHidden();
 
   await page.keyboard.press("ControlOrMeta+k");
@@ -144,8 +144,8 @@ test("palette: New file… switches to the Files tab + focuses the input (narrow
     .first()
     .click();
   await expect(page.getByTestId("command-palette")).toHaveCount(0);
-  // The Files tab is now active and its create input is focused.
-  await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "files");
+  // The Files drawer is now open and its create input is focused.
+  await expect(page.getByTestId("phone-contents")).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("new-file-path")).toBeFocused();
 });
 

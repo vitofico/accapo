@@ -25,18 +25,19 @@
 <p align="center">
   <a href="https://vitofico.github.io/galley/">
     <img src="docs/assets/galley-editor.png" width="900"
-      alt="The current Galley workspace: multi-file Typst source, the compiled Annus Mirabilis manuscript and the offline Demo agent in Studio light." />
+      alt="The current Galley workspace: multi-file Typst source and the compiled Annus Mirabilis manuscript in Studio light." />
   </a>
 </p>
 
 The workspace above is the bundled **Annus Mirabilis** demo: multiple Typst
 files, a real nine-page compile, source editing and the offline Demo agent.
-Open **Files** in the workspace navigator and choose **Write**, **Split**, or
-**Preview**. The header shows which project is open and whether it is saved on
+Open **Contents** for **Files** and **Outline**. Pin it to keep it open while
+working. Choose **Write**, **Split**, or **Page**. The header shows which project is open and whether it is saved on
 this device. Use **Export** for the finished document or **⌘K / Ctrl+K** to find
-an action. On a phone, use the bottom tabs and **Menu**.
+an action. On a phone, **Write**, **Page** and **Agent** are in the bottom bar,
+with files and headings under **Contents**.
 
-To try the journal formats, open **Projects → New from template → Journal layouts
+To try the journal formats, open **Projects → Templates → Journal layouts
 — demo workspace**. Use **Journal style** above the preview to switch the same heat
 pump study between IEEE Access, Sensors, Applied Energy, and Scientific Reports
 layouts. The project saves the selection in `/journal-format.typ`, and PDF export
@@ -51,7 +52,8 @@ uses the selected layout.
 
 Open **Agent** to try the offline Demo model with a sample section. In **Ask**
 mode, open **Review changes** when the proposal is ready. Compare the **Current**
-and **Proposed** pages and inspect the source diff before choosing **Accept
+and **Proposed** at the changed passage. If Galley cannot locate it on the page,
+the review opens at its source diff. Finish with **Accept
 changes**, **Reject**, or **Refine**.
 
 <p align="center">
@@ -106,7 +108,7 @@ the [CHANGELOG](CHANGELOG.md) for the full feature inventory and the
 
 ### Review the document before sharing
 
-Open **Document tools** in the workspace navigator for deterministic, offline
+Use **Search actions** (⌘K / Ctrl+K) to open **Document tools** for deterministic, offline
 review tools. On a phone, find **Document tools** in **Menu**.
 
 | Open                                              | What you can review                                                                                                                                                                                                      |

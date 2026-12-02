@@ -12,7 +12,7 @@ import {
 import { CollabProject, restoreDoc } from "@galley/collab";
 import { FsCrdtStore } from "@galley/persistence";
 import type { CapabilityRoomRecord } from "@galley/shared";
-import { skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
+import { createNamedLibraryProject, skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
 
 /**
  * Server copies by default (ADR-0035), through the real doors: the real
@@ -78,12 +78,9 @@ async function signedIn(
   return { context, page };
 }
 
-/** Create a blank project from the library; returns its id. Does not open it. */
+/** Create a blank project from the library; return to the library and return its id. */
 async function createProject(page: Page, name: string): Promise<string> {
-  await page.getByTestId("library-new-project").click();
-  await page.getByTestId("new-project-tile").click();
-  await page.getByTestId("new-project-name").fill(name);
-  await page.getByTestId("create-project").click();
+  await createNamedLibraryProject(page, name);
   const card = page.getByTestId("project-card").filter({ hasText: name });
   await expect(card).toBeVisible();
   return (await card.getAttribute("data-project-id"))!;
@@ -273,7 +270,6 @@ test("a project that was never opened since is uploaded from the library", async
 }) => {
   const marker = `backlog-${Date.now()}`;
   const first = await signedIn(browser);
-  const projectId = await createProject(first.page, "Old paper");
 
   // A project from before the server kept copies: it has text in this browser
   // and nothing on the server. The server refuses to list or register copies
@@ -282,6 +278,7 @@ test("a project that was never opened since is uploaded from the library", async
     route.fulfill({ status: 503, json: { ok: false } });
   await first.context.route("**/auth/project-replicas", offline);
   await first.context.route("**/auth/capability-rooms", offline);
+  const projectId = await createProject(first.page, "Old paper");
   await openAndType(first.page, projectId, marker);
   await expect(first.page.getByTestId("server-copy-status")).toHaveAttribute(
     "data-state",
@@ -306,11 +303,11 @@ test("a changed profile can recover a surviving project locally", async ({
   browser,
 }) => {
   const { context, page } = await signedIn(browser);
-  const id = await createProject(page, "Earlier profile");
   await context.route("**/auth/project-replicas", (route) =>
     route.fulfill({ status: 503 }),
   );
   const marker = "surviving-local-document";
+  const id = await createProject(page, "Earlier profile");
   await openAndType(page, id, marker);
   await expect(page.getByTestId("server-copy-status")).toHaveAttribute(
     "data-state",

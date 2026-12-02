@@ -203,7 +203,7 @@ const PAGE_GROUP_RE =
  * its root viewBox — so the export still produces one honest PNG of the document
  * rather than nothing.
  */
-export function splitSvgPages(svg: string): RasterPage[] {
+export function splitSvgPages(svg: string, limit = Infinity): RasterPage[] {
   const openAttrs = svgOpenAttrs(svg);
   if (openAttrs === null) return [];
 
@@ -223,6 +223,7 @@ export function splitSvgPages(svg: string): RasterPage[] {
     // in m[5] omits the `</g>`s; we re-extract from the match start to its end).
     const markup = m[0];
     groups.push({ markup, x, y, widthPt, heightPt });
+    if (groups.length >= limit) break;
   }
 
   // Fail-soft fallback: no recognizable page groups → one PNG of the whole doc.

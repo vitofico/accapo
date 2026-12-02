@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { skipDemoSeed } from "./app-helpers.js";
+import { createNamedLibraryProject, skipDemoSeed } from "./app-helpers.js";
 
 /**
  * #12.4 library organize: tags + search + archive (soft-delete). Drives the real
@@ -17,15 +17,9 @@ test("tags, search, and archive organize the library (#12.4)", async ({
   await expect(page.getByTestId("library-empty")).toBeVisible();
 
   // Create two projects (each via the "+" tile).
-  await page.getByTestId("library-new-project").click();
-  await page.getByTestId("new-project-tile").click();
-  await page.getByTestId("new-project-name").fill("Relativity");
-  await page.getByTestId("create-project").click();
+  await createNamedLibraryProject(page, "Relativity");
   await expect(page.getByTestId("project-card")).toHaveCount(1);
-  await page.getByTestId("library-new-project").click();
-  await page.getByTestId("new-project-tile").click();
-  await page.getByTestId("new-project-name").fill("Chemistry");
-  await page.getByTestId("create-project").click();
+  await createNamedLibraryProject(page, "Chemistry");
   await expect(page.getByTestId("project-card")).toHaveCount(2);
 
   // Tag the Relativity card with "physics".

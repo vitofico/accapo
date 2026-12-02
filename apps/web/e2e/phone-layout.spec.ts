@@ -3,7 +3,7 @@ import { gotoEditor } from "./app-helpers.js";
 
 /**
  * The tabbed layout on a PHONE: a 390px-wide touch screen. Below 820px the
- * three panes become four tabs; these tests pin what makes that layout usable
+ * three panes become three tabs with a separate Contents button; these tests pin what makes that layout usable
  * for reading the typeset page and reviewing an agent proposal:
  *
  *   - it opens on the page, and the header/banners never overlap the tabs;
@@ -49,7 +49,7 @@ test("phone: opens on the page, with finger-sized tabs and no overlapping chrome
       panelTop: panel.top,
       panelH: panel.height,
       chromeBottom: Math.max(...above),
-      tabHeights: [...document.querySelectorAll('[data-testid="tab"]')].map(
+      tabHeights: [...document.querySelectorAll('[data-testid="tab"], [data-testid="phone-contents"]')].map(
         (el) => rect(el).height,
       ),
       pageOverflowsSideways:
@@ -82,8 +82,14 @@ test("phone: a proposal survives a tab switch and Accept is reachable", async ({
 
   const transcript = await page.locator(".agent-transcript").boundingBox();
   expect(transcript?.height ?? 0).toBeGreaterThan(200);
+  await page.getByTestId("phone-contents").click();
+  const drawer = page.getByTestId("contents-drawer");
+  await expect(drawer).toBeVisible();
   await entry.click();
   const review = page.getByTestId("proposal-review-workspace");
+  await expect(drawer).toBeHidden();
+  await review.getByTestId("proposal-review-current").click();
+  await review.getByTestId("proposal-review-proposed").click();
   const accept = review.getByTestId("accept");
   await expect(accept).toBeEnabled({ timeout: 60_000 });
   await accept.scrollIntoViewIfNeeded();

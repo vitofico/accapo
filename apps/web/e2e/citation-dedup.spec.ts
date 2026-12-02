@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -41,7 +42,7 @@ async function seedAndDedup(page: import("@playwright/test").Page) {
   await expect(editor).toContainText("10.1234/shared");
 
   // Open the Add-citation panel and switch to the Deduplicate tab.
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
   await page.getByTestId("citation-mode-dedup").click();
@@ -71,7 +72,7 @@ test("#6 dedup: result is still BibTeX and the cite-key readers stay intact", as
   // still offers the surviving key. The rail dock shows ONE panel at a time, so
   // switching the dock to Files closes the Insert/citation panel — then switch to
   // main.typ and start an `@`-cite.
-  await page.getByTestId("rail-files").click();
+  await page.getByTestId("contents-toggle").click();
   await expect(page.getByTestId("citation-panel")).toHaveCount(0);
   await page.locator('[data-testid="project-file"][data-path="/main.typ"]').click();
   await editor.click();

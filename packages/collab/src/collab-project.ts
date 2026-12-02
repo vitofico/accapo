@@ -253,6 +253,26 @@ export class CollabProject {
     };
   }
 
+  /** Local edits to a file, its metadata, or the chosen main. Ignores presence and history. */
+  onLocalFilesChanged(listener: () => void): () => void {
+    const changed = (_events: unknown, transaction: Y.Transaction) => {
+      if (transaction.local) listener();
+    };
+    const mainChanged = (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => {
+      if (transaction.local && event.keysChanged.has(MAIN_FILE_ID)) listener();
+    };
+    this.fileTexts.observeDeep(changed);
+    this.fileMeta.observeDeep(changed);
+    this.binaryMeta.observeDeep(changed);
+    this.projectMeta.observe(mainChanged);
+    return () => {
+      this.fileTexts.unobserveDeep(changed);
+      this.fileMeta.unobserveDeep(changed);
+      this.binaryMeta.unobserveDeep(changed);
+      this.projectMeta.unobserve(mainChanged);
+    };
+  }
+
   onBinaryFilesChanged(listener: () => void): () => void {
     this.binaryMeta.observeDeep(listener);
     return () => this.binaryMeta.unobserveDeep(listener);

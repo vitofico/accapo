@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -41,7 +42,7 @@ test("search source selector routes to OpenAlex and inserts a result", async ({ 
   await gotoEditor(page);
   await waitReady(page);
 
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 
@@ -77,7 +78,7 @@ test("switching the search source clears the previous source's results", async (
 
   await gotoEditor(page);
   await waitReady(page);
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await page.getByTestId("citation-mode-search").click();
 
@@ -100,7 +101,7 @@ test("a failed search surfaces a source-aware error (OpenAlex rate limit)", asyn
 
   await gotoEditor(page);
   await waitReady(page);
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await page.getByTestId("citation-mode-search").click();
 

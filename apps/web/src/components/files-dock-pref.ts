@@ -1,21 +1,7 @@
-/**
- * Persistence for the user's EXPLICIT Files-dock open/closed choice.
- *
- * The Files dock auto-collapses on a first laptop-width run so the preview can
- * render near physical size (see `shouldBootFilesClosed` in dock-state.ts). Once
- * the user toggles the dock — opening OR closing it from the rail — that choice
- * becomes sticky and overrides the auto-collapse on every later boot, at any
- * width. This module stores that single tri-state bit:
- *
- *   `true`  → user explicitly CLOSED Files (stay closed everywhere)
- *   `false` → user explicitly OPENED Files (stay open everywhere)
- *   `null`  → no explicit choice yet (let the width-based default decide)
- *
- * Kept separate from the panes-collapse flag (which can't tell "default open"
- * from "user reopened it") and guarded like the other localStorage seams so a
- * missing/locked store degrades to "no explicit choice".
+/** Restore the pinned Contents drawer using the existing explicit Files preference.
+ * "open" includes users who chose a persistent Files dock in an older release.
+ * Without a saved choice the new workspace starts with its drawer closed.
  */
-
 export const FILES_DOCK_PREF_KEY = "galley.filesDock.explicit";
 
 /** Read the explicit choice, or `null` when none has been recorded. */

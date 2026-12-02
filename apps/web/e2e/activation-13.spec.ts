@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -22,11 +23,11 @@ test("dark theme toggle flips data-theme and is reversible (#11.6)", async ({ pa
   await expect(html).not.toHaveAttribute("data-theme", "dark");
 
   // Toggling sets the dark attribute that theme.css keys off of.
-  await page.getByTestId("theme-toggle").click();
+  await chooseWorkspaceAction(page, "toggle-theme");
   await expect(html).toHaveAttribute("data-theme", "dark");
 
   // Toggling again removes it (back to the default light theme).
-  await page.getByTestId("theme-toggle").click();
+  await chooseWorkspaceAction(page, "toggle-theme");
   await expect(html).not.toHaveAttribute("data-theme", "dark");
 });
 
@@ -39,7 +40,7 @@ test("command sheet opens from the topbar and lists shortcuts, closes on Escape 
   // Hidden until invoked.
   await expect(page.getByTestId("command-sheet")).toHaveCount(0);
 
-  await page.getByTestId("shortcuts-button").click();
+  await chooseWorkspaceAction(page, "keyboard-shortcuts");
   const sheet = page.getByTestId("command-sheet");
   await expect(sheet).toBeVisible();
   // It lists real bindings (Export PDF among them).

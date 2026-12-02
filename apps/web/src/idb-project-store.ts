@@ -183,7 +183,7 @@ export class IndexeddbKeyValueBackend implements KeyValueBackend {
     return this.tx<T[]>(store, "readonly", (s) => s.getAll());
   }
 
-  async delete(store: string, key: string): Promise<void> {
+  async delete(store: string, key: string | IDBKeyRange): Promise<void> {
     await this.tx(store, "readwrite", (s) => s.delete(key));
   }
 }

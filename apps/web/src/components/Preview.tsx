@@ -18,7 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PreviewSourceMap, SourceLineCol } from "@galley/shared";
+import type { PreviewSourceMap, PreviewRect, SourceLineCol } from "@galley/shared";
 import { lookupPreviewRegion } from "@galley/compiler";
 // Inverse sync (#11.3): preview pixel point -> source line/col (click-to-jump).
 import { lookupSourceAtPoint } from "@galley/compiler";
@@ -48,6 +48,7 @@ export function Preview({
   staleNotice,
   sourceMap,
   activeSourcePos,
+  proofHighlight,
   activeFilePath,
   onSourceClick,
   testId = "preview",
@@ -72,6 +73,8 @@ export function Preview({
   sourceMap?: PreviewSourceMap;
   /** OPTIONAL editor cursor position (1-based line, 0-based column). */
   activeSourcePos?: SourceLineCol;
+  /** Exact visual change location in a frozen proposal proof. */
+  proofHighlight?: PreviewRect;
   /**
    * OPTIONAL path of the file the cursor (`activeSourcePos`) belongs to (B14).
    * For a multi-file source map (whose entries carry `filePath`), FORWARD sync
@@ -244,6 +247,7 @@ export function Preview({
   // compat). When nothing is tagged, or no active path is known, the map is used
   // as-is — byte-for-byte the prior behavior.
   const region = useMemo(() => {
+    if (proofHighlight) return { rect: proofHighlight };
     if (!sourceMap || !activeSourcePos) return undefined;
     const scoped =
       activeFilePath && sourceMap.entries.some((e) => e.filePath !== undefined)
@@ -255,7 +259,7 @@ export function Preview({
           }
         : sourceMap;
     return lookupPreviewRegion(scoped, activeSourcePos);
-  }, [sourceMap, activeSourcePos, activeFilePath]);
+  }, [sourceMap, activeSourcePos, activeFilePath, proofHighlight]);
 
   // Scroll the highlighted region into view when it changes. The region rect is in
   // Typst POINTS; rather than reconstruct its on-screen position from points (which
@@ -288,7 +292,8 @@ export function Preview({
       viewStart: container.scrollTop,
       viewLength: container.clientHeight,
     });
-    if (top !== null) container.scrollTo({ top, behavior: "smooth" });
+    const behavior = proofHighlight ? "instant" : "smooth";
+    if (top !== null) container.scrollTo({ top, behavior });
     // Horizontal nudge only if the region sits outside the current view.
     const regionLeft =
       fRect.left -
@@ -300,10 +305,10 @@ export function Preview({
     if (regionLeft < viewLeft || regionLeft > viewRight) {
       container.scrollTo({
         left: Math.max(0, regionLeft - 24),
-        behavior: "smooth",
+        behavior,
       });
     }
-  }, [region, docSize]);
+  }, [region, docSize, proofHighlight]);
 
   // B16 — auto re-fit on pane resize. The "Fit" button computes a zoom from the
   // container width; when the splitter resizes the preview pane (SplitPanes only

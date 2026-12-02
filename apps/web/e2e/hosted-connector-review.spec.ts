@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -263,7 +264,7 @@ test("a change the connector applied is undone from History, with the server's c
     await expect(page.getByTestId("mcp-proposal")).toHaveCount(0);
 
     // History lists the server's checkpoint; Restore goes back to it.
-    await page.getByTestId("history-button").click();
+    await chooseWorkspaceAction(page, "version-history");
     const version = page
       .getByTestId("history-version")
       .filter({ hasText: "Before the connector's change: Add a closing line" });

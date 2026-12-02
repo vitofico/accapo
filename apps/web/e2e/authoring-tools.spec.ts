@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -18,7 +19,7 @@ test("#15 import: Markdown → Typst → reviewable diff → insert", async ({ p
   await gotoEditor(page);
   await waitReady(page);
 
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
   await expect(page.getByTestId("import-panel")).toBeVisible();
 
@@ -61,7 +62,7 @@ test("#8 figure: describe → generate a CeTZ draft → reviewable diff", async 
   await gotoEditor(page);
   await waitReady(page);
 
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 

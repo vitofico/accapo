@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -35,17 +36,13 @@ test("#23.5 skip link: first Tab reaches it and it jumps focus to the editor", a
   // Activating it moves focus into the editor (CodeMirror's contenteditable),
   // past the rail/topbar — exactly what a keyboard user needs.
   await page.keyboard.press("Enter");
-  const editorFocused = await page.evaluate(() => {
-    const el = document.activeElement;
-    return !!el?.closest(".cm-editor");
-  });
-  expect(editorFocused).toBe(true);
+  await expect(page.locator('[data-testid="editor"] .cm-content')).toBeFocused();
 });
 
 test("#23.5 landmarks: the shell exposes main + nav regions", async ({ page }) => {
   await ready(page);
-  // The rail is a labelled nav; the editor/preview area is the main landmark.
-  await expect(page.locator('nav[aria-label="Workspace panels"]')).toBeVisible();
+  // The view bar is a labelled nav; the editor/preview area is the main landmark.
+  await expect(page.locator('nav[aria-label="Workspace"]')).toBeVisible();
   await expect(page.locator('[role="main"]')).toBeVisible();
 });
 
@@ -84,9 +81,9 @@ test("#23.5 shortcuts sheet: opening moves focus in; Escape restores it to the t
 }) => {
   await ready(page);
 
-  // Open the shortcuts sheet from its rail button (the trigger).
-  const trigger = page.getByTestId("shortcuts-button");
-  await trigger.click();
+  // Open the shortcuts sheet from the workspace menu.
+  const trigger = page.getByTestId("palette-button");
+  await chooseWorkspaceAction(page, "keyboard-shortcuts");
   const sheet = page.getByTestId("command-sheet");
   await expect(sheet).toBeVisible();
 
@@ -110,13 +107,8 @@ test("#23.5 template picker: focus is trapped inside the dialog (Tab cycles, nev
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
   // Open the template picker from its Projects-page trigger.
-  const trigger = page.getByTestId("library-new-project");
+  const trigger = page.getByTestId("library-new-from-template");
   await trigger.focus();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("new-project-tile")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByTestId("library-new-from-template")).toBeFocused();
   await page.keyboard.press("Enter");
   const dialog = page.getByTestId("template-picker");
   await expect(dialog).toBeVisible();

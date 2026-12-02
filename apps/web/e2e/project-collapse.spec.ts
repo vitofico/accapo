@@ -25,7 +25,7 @@ test("project: closing the files dock keeps the editor visible", async ({ page }
   expect(filesBefore).toBeGreaterThan(50); // baseline: the files dock is open
 
   // Close the file dock from the rail.
-  await page.getByTestId("rail-files").click();
+  await page.getByTestId("contents-toggle").click();
   await expect(page.getByTestId("project-files")).toHaveCount(0);
 
   // The files card is gone, but the editor still occupies a real column.
@@ -33,6 +33,6 @@ test("project: closing the files dock keeps the editor visible", async ({ page }
   expect(editorAfter).toBeGreaterThan(50);
 
   // Reopening restores the file list.
-  await page.getByTestId("rail-files").click();
+  await page.getByTestId("contents-toggle").click();
   await expect(page.getByTestId("project-files")).toBeVisible();
 });
