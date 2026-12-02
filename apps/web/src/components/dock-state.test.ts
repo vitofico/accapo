@@ -2,11 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   DOCK_IDS,
   DOCK_TITLES,
-  FILES_AUTO_COLLAPSE_MORPH_WIDTH,
-  FILES_AUTO_COLLAPSE_WIDE_WIDTH,
   initialDockState,
-  shouldBootFilesClosed,
-  toggleDock,
   openDock,
   closeDock,
   closeDockIf,
@@ -15,63 +11,12 @@ import {
 } from "./dock-state.js";
 
 describe("initialDockState", () => {
-  it("boots with the Files panel docked by default", () => {
+  it("restores the Files panel when pinned", () => {
     expect(initialDockState(false)).toEqual({ open: "files", insertTab: "figure" });
   });
 
   it("respects an explicit prior files-closed choice", () => {
     expect(initialDockState(true).open).toBeNull();
-  });
-});
-
-describe("shouldBootFilesClosed", () => {
-  const mid = (FILES_AUTO_COLLAPSE_MORPH_WIDTH + FILES_AUTO_COLLAPSE_WIDE_WIDTH) / 2;
-
-  it("auto-collapses in the laptop band when no explicit choice exists", () => {
-    expect(shouldBootFilesClosed(null, 1280)).toBe(true);
-    expect(shouldBootFilesClosed(undefined, 1440)).toBe(true);
-    expect(shouldBootFilesClosed(null, mid)).toBe(true);
-  });
-
-  it("keeps Files open below the morph width and at/above the wide width", () => {
-    // Below the morph breakpoint the shell is a tabbed stack (dock isn't a tile).
-    expect(shouldBootFilesClosed(null, FILES_AUTO_COLLAPSE_MORPH_WIDTH - 1)).toBe(false);
-    // The band is half-open [morph, wide): the wide bound itself stays open.
-    expect(shouldBootFilesClosed(null, FILES_AUTO_COLLAPSE_WIDE_WIDTH)).toBe(false);
-    expect(shouldBootFilesClosed(null, 1920)).toBe(false);
-  });
-
-  it("honors an explicit choice at any width, overriding the auto-collapse", () => {
-    // Explicit OPEN beats the laptop auto-collapse…
-    expect(shouldBootFilesClosed(false, 1280)).toBe(false);
-    // …and explicit CLOSED sticks even on a wide screen.
-    expect(shouldBootFilesClosed(true, 1920)).toBe(true);
-  });
-
-  it("never auto-collapses on a non-finite (pre-measure / SSR) width", () => {
-    expect(shouldBootFilesClosed(null, Number.NaN)).toBe(false);
-    expect(shouldBootFilesClosed(undefined, Number.POSITIVE_INFINITY)).toBe(false);
-  });
-});
-
-describe("toggleDock", () => {
-  const base: DockState = { open: null, insertTab: "figure" };
-
-  it("opens a closed panel", () => {
-    expect(toggleDock(base, "history").open).toBe("history");
-  });
-
-  it("closes the panel that is already docked", () => {
-    expect(toggleDock({ ...base, open: "git" }, "git").open).toBeNull();
-  });
-
-  it("is exclusive: docking one panel replaces another", () => {
-    expect(toggleDock({ ...base, open: "files" }, "history").open).toBe("history");
-  });
-
-  it("does not disturb the remembered insert tab", () => {
-    const s: DockState = { open: "insert", insertTab: "citation" };
-    expect(toggleDock(s, "insert")).toEqual({ open: null, insertTab: "citation" });
   });
 });
 
@@ -90,6 +35,7 @@ describe("openDock / closeDock / closeDockIf", () => {
     const history: DockState = { open: "history", insertTab: "figure" };
     expect(closeDockIf(history, "git")).toEqual(history); // stale close → no-op
     expect(closeDockIf(history, "history").open).toBeNull();
+    expect(closeDockIf(history, "history", "files").open).toBe("files");
   });
 });
 

@@ -7,19 +7,10 @@ panel, diff review, multi-file projects, collaboration, settings). See [`docs/ro
 
 ## Workspace
 
-The desktop workspace has resizable editor, compiled preview and writing/agent
-panes, with Files and other tools on the left rail. Narrow screens use accessible
-tabs instead of squeezing three panes into one view; a touch device opens on the
-Preview tab, since a phone is for reading the page and answering proposals.
-
-```
-┌──────────────┬───────────────┬──────────────┐
-│  Editor      │   Preview     │   Agent      │
-│ (CodeMirror) │ (SVG, from    │  (chat +     │
-│              │  compiler     │   diff       │
-│              │  worker)      │   review)    │
-└──────────────┴───────────────┴──────────────┘
-```
+Choose **Write**, **Split** or **Page**. Open **Contents** for project files and
+the document outline, and pin it when working across files. The header opens
+**Agent** on demand. On touch phones the document opens on **Page**, with
+**Write** and **Agent** alongside it. **New project** opens a draft ready to type.
 
 ## Routes
 
@@ -57,7 +48,7 @@ bytes before applying; stale or failed scratch output cannot authorize a write.
 
 ## Document review tools
 
-Open **Agent panel** on the left rail to reveal the writing/agent pane:
+Choose **Document tools** in the command palette (⌘K / Ctrl+K) to open the document workbench. Agent proposals have their own **Review changes** view.
 
 - **Before you send** checks current SVG page count/paper geometry and source
   editorial markers, with passed/failed/unavailable states. PDF export compiles

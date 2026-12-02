@@ -46,10 +46,10 @@ test("narrow TabBar: arrow keys move focus across tabs; tabs control the tabpane
   expect(await focusedTab()).toBe("agent");
 
   await page.keyboard.press("ArrowRight"); // wraps past the end → first
-  expect(await focusedTab()).toBe("files");
+  expect(await focusedTab()).toBe("editor");
 
   await page.keyboard.press("Home");
-  expect(await focusedTab()).toBe("files");
+  expect(await focusedTab()).toBe("editor");
 
   await page.keyboard.press("ArrowLeft"); // wraps before the start → last
   expect(await focusedTab()).toBe("agent");

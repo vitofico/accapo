@@ -193,6 +193,8 @@ import {
 import { watchCopyAssets } from "./server-copy-assets.js";
 import { hostedStorageEnabled } from "./blob-session.js";
 import { ensureServerCopy, serverCopyEnabled } from "./server-copy.js";
+import { recordLibraryEdit, libraryOwnerScope } from "./library-activity.js";
+import { queueLibraryThumbnail } from "./library-thumbnail.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { FigurePanel } from "./components/FigurePanel.js";
@@ -284,7 +286,6 @@ import {
 } from "@galley/agent-apply";
 import { TabBar, TAB_PANEL_ID } from "./components/TabBar.js";
 import { tablistKeyTarget } from "./components/tablist-nav.js";
-import { IconRail } from "./components/IconRail.js";
 import { useFocusTrap } from "./components/use-focus-trap.js";
 import { DockedPanel } from "./components/DockedPanel.js";
 import { ExportMenu, type ExportMenuItem } from "./components/ExportMenu.js";
@@ -330,12 +331,11 @@ import {
 import {
   DOCK_TITLES,
   INSERT_TABS,
+  closeDock,
   closeDockIf,
   initialDockState,
   openDock,
   openInsertTab,
-  shouldBootFilesClosed,
-  toggleDock,
   type DockId,
   type DockState,
   type InsertTab,
@@ -623,7 +623,11 @@ export function ProjectApp({
   initialFiles,
   mainPath,
   demoHistory,
+  libraryProjectId,
+  focusEditorOnOpen = false,
 }: {
+  libraryProjectId?: string;
+  focusEditorOnOpen?: boolean;
   config: CollabConfig;
   projectName?: string;
   onOpenLibrary?: () => void;
@@ -1050,26 +1054,28 @@ export function ProjectApp({
     startLine: number;
     endLine: number;
   } | null>(null);
-  // Rail & Islands (#19.2): the tiled grid keeps editor/center/sidebar; the file
-  // list moved into the rail's dock. The "rail" layout still persists a `files`
-  // collapse flag — it now records the file dock's explicit open/closed choice.
+  // Keep the saved editor, preview and Agent pane widths.
   const panes = usePanes("rail", ["sidebar"]);
-  // The rail dock: at most ONE docked panel (Files / History / Git / Insert).
-  // Files defaults OPEN, but auto-collapses on a first laptop-width run so the
-  // preview can render its A5 page near physical size (the dock is a 304px tile
-  // that otherwise squeezes the page — and its text — into a cramped pane). An
-  // explicit prior choice (rail toggle) wins at any width; one click reopens it
-  // and is remembered. Computed once at mount from the persisted choice + the
-  // current viewport width; `window` is read lazily (SSR-safe via the guard).
-  const [dockState, setDockState] = useState<DockState>(() => {
-    const width =
-      typeof window === "undefined" ? Number.NaN : window.innerWidth;
-    const filesClosed =
-      panes.isCollapsed("files") ||
-      shouldBootFilesClosed(readFilesDockPref(), width);
-    return initialDockState(filesClosed);
-  });
+  const { narrow } = useResponsive();
+  // Existing explicit Files preferences carry forward as pinned Contents.
+  // An ordinary opening is temporary; pinning opts into restoring it on desktop.
+  const [contentsPinned, setContentsPinned] = useState(() => readFilesDockPref() === false);
+  const [dockState, setDockState] = useState<DockState>(() =>
+    initialDockState(!contentsPinned || narrow),
+  );
+  const previousNarrow = useRef(narrow);
+  useEffect(() => {
+    if (previousNarrow.current === narrow) return;
+    previousNarrow.current = narrow;
+    // Contents is a sheet on a phone. Do not cover the active tab on entry.
+    setDockState((s) => {
+      if (narrow && (s.open === "files" || s.open === "outline")) return closeDock(s);
+      if (!narrow && contentsPinned && s.open === null) return openDock(s, "files");
+      return s;
+    });
+  }, [contentsPinned, narrow]);
   const dock = dockState.open;
+  const contentsOpen = dock === "files" || dock === "outline";
   const insertTab = dockState.insertTab;
   // #H7: roving-focus refs for the Insert tablist (WAI-ARIA arrow-key nav).
   const insertTabRefs = useRef<
@@ -1077,8 +1083,8 @@ export function ProjectApp({
   >({});
   /** Close `id` if (and only if) it is the docked panel — panels' onClose. */
   const closePanel = useCallback(
-    (id: DockId) => setDockState((s) => closeDockIf(s, id)),
-    [],
+    (id: DockId) => setDockState((s) => closeDockIf(s, id, contentsPinned && !narrow ? "files" : null)),
+    [contentsPinned, narrow],
   );
   /** Dock a panel (palette commands / programmatic opens). */
   const openPanel = useCallback(
@@ -1096,20 +1102,18 @@ export function ProjectApp({
     // Focus AFTER the panel commits (it mounts when the dock opens).
     requestAnimationFrame(() => searchPanelRef.current?.focus());
   }, []);
-  /** Rail-icon click. An EXPLICIT files toggle also persists the choice. */
-  const onRailToggle = (id: DockId) => {
-    const next = toggleDock(dockState, id);
-    if (id === "files") {
-      const filesClosed = next.open !== "files";
-      // Record the explicit choice so it wins over the width-based auto-collapse
-      // on every later boot, and keep the panes collapse flag in lockstep with
-      // the dock so the two layout models never disagree.
-      writeFilesDockPref(filesClosed);
-      if (panes.isCollapsed("files") !== filesClosed)
-        panes.toggleCollapse("files");
-    }
-    setDockState(next);
-  };
+  function setContentsPin(pinned: boolean) {
+    setContentsPinned(pinned);
+    writeFilesDockPref(!pinned);
+  }
+  function closeContents() {
+    if (!narrow && contentsPinned) setContentsPin(false);
+    setDockState((s) => s.open === "files" || s.open === "outline" ? closeDock(s) : s);
+  }
+  function toggleContents() {
+    if (contentsOpen) closeContents();
+    else openPanel("files");
+  }
   // The active-file editor view, for click-a-diagnostic-to-jump.
   const editorViewRef = useRef<EditorView | null>(null);
   // Tier E #2 in-doc search: the imperative focus handle for the docked panel's
@@ -1221,7 +1225,6 @@ export function ProjectApp({
   // Theme + command-surface state (mirrors App's chrome). Editor preferences
   // moved to the /settings route (#19.7): the editors read them at mount, and
   // returning from /settings remounts this shell, so no prefs state lives here.
-  const [themeMode, setThemeMode] = useState<ThemeMode>("light");
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Version history (#12.6): a local IndexedDB VersionStore keyed by this
   // project's id (the room). The panel remounts on `historyEpoch` to re-list.
@@ -1473,7 +1476,7 @@ export function ProjectApp({
   const [focusMode, setFocusMode] = useState<boolean>(() => loadFocusMode());
   // Agent mode (#14): the MIRROR of focus mode — hides the EDITOR AND the file
   // pane for an agent+preview view. Mutually exclusive with focus mode.
-  const [agentMode, setAgentMode] = useState<boolean>(() => loadAgentMode());
+  const [agentMode, setAgentMode] = useState<boolean>(() => !focusEditorOnOpen && loadAgentMode());
   // Automatic versioning (#10): an opt-in, default-OFF policy that drives the
   // EXISTING snapshot path on an elapsed-time / edit-count cadence (coalesced).
   // Lazy-read the persisted choice once; default is `{enabled:false}` so nothing
@@ -1488,16 +1491,19 @@ export function ProjectApp({
   // Responsive collapse (#11.9): below the breakpoint the 4-column project grid
   // becomes a tabbed files/editor/preview/agent stack. At/above it the layout is
   // byte-for-byte the wide SplitPanes (existing e2e run wide, so unaffected).
-  const { narrow } = useResponsive();
   const compileDestination = useMemo(() => {
     const url = resolveServerCompileUrl(readServerUrlInputs());
     return url ? new URL(url).host : null;
   }, []);
-  const [activeTab, setActiveTab] = useState<PaneTab>(initialPaneTab);
+  const focusNewDraft = useRef(focusEditorOnOpen);
+  const [activeTab, setActiveTab] = useState<PaneTab>(() => focusEditorOnOpen ? "editor" : initialPaneTab());
   const [reviewEntry, setReviewEntry] = useState<HTMLDivElement | null>(null);
   const [reviewSurface, setReviewSurface] = useState<HTMLDivElement | null>(null);
   const agentToggleRef = useRef<HTMLButtonElement>(null);
-  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(loadWorkspaceView);
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(() => {
+    const saved = loadWorkspaceView();
+    return focusEditorOnOpen && saved === "preview" ? "write" : saved;
+  });
   const selectWorkspaceView = (view: WorkspaceView) => {
     setWorkspaceView(view);
     saveWorkspaceView(view);
@@ -1506,6 +1512,10 @@ export function ProjectApp({
     if (agentMode) {
       setAgentMode(false);
       saveAgentMode(false);
+    }
+    if (focusMode) {
+      setFocusMode(false);
+      saveFocusMode(false);
     }
   };
   const paneHidden = (col: "editor" | "center" | "sidebar") => {
@@ -3368,13 +3378,21 @@ export function ProjectApp({
   // viewer — a defense-in-depth guard behind the disabled UI controls, so even a
   // stale handler reference or a keyboard path can't write. The owner/editor path
   // is byte-for-byte unchanged (`isViewer` is false).
+  const openTreeFile = (fileId: string) => {
+    setActiveFileId(fileId);
+    if (narrow) {
+      closeContents();
+      setActiveTab("editor");
+      requestAnimationFrame(() => editorViewRef.current?.focus());
+    }
+  };
   const addFile = () => {
     if (isViewer) return;
     const path = newFilePath.trim();
     if (path === "") return;
     const id = project.create(path, "", HUMAN); // duplicate paths are allowed by the
     setNewFilePath(""); // core and surfaced via duplicatePaths() / status — never silently merged
-    setActiveFileId(id);
+    openTreeFile(id);
   };
 
   // Create a NEW FOLDER. Folders are derived from paths (ADR-0013), so an EMPTY
@@ -5492,6 +5510,39 @@ export function ProjectApp({
     packagesUnavailableReason,
   } = useCompiler(projectInput ?? "", { mode: compileMode });
 
+  const libraryScope = useMemo(() => libraryProjectId ? libraryOwnerScope() : null, [libraryProjectId]);
+  useEffect(() => {
+    if (libraryProjectId && libraryScope && renderFresh && svg && !serverActive && !packagesOnServer) {
+      queueLibraryThumbnail(libraryProjectId, libraryScope, svg);
+    }
+  }, [libraryProjectId, libraryScope, renderFresh, svg, serverActive, packagesOnServer]);
+
+  // Subscribe after IndexedDB replay and first-boot seeding. Opening an existing
+  // document must never promote it above a project whose contents were edited.
+  useEffect(() => {
+    if (!libraryProjectId || !libraryScope) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    let timer: number | undefined;
+    const flush = () => {
+      recordLibraryEdit(libraryProjectId, libraryScope);
+      timer = undefined;
+    };
+    void session.whenReady.then(() => {
+      if (!cancelled) unsubscribe = project.onLocalFilesChanged(() => {
+        if (timer === undefined) timer = window.setTimeout(flush, 250);
+      });
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        flush();
+      }
+    };
+  }, [libraryProjectId, libraryScope, session, project]);
+
   /**
    * Export the rendered document as PNG(s) (#17.5 raster off-ramp). One page →
    * a single `document.png`; multi-page → a `document-pages.tar` of
@@ -5703,7 +5754,6 @@ export function ProjectApp({
         : false;
     const initial = resolveInitialTheme({ stored, prefersDark });
     applyTheme(initial);
-    setThemeMode(initial);
     let storedSkin: string | null = null;
     try {
       storedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
@@ -5720,7 +5770,7 @@ export function ProjectApp({
       document.documentElement.getAttribute("data-theme") === "dark"
         ? "dark"
         : "light";
-    setThemeMode(toggleTheme(current));
+    toggleTheme(current);
   }, []);
 
   // Unified settings (#19.7): every preference lives on the /settings route.
@@ -5931,13 +5981,9 @@ export function ProjectApp({
       group: "File",
       // B19-sharing-roles: a mutating action — hidden/un-runnable for a viewer.
       available: () => canMutate,
-      // Reveal the Files pane and focus its new-file input — the create
-      // affordance was previously reachable ONLY via that footer field (not the
-      // palette). In the narrow morph the Files pane is a bottom TAB (not the
-      // dock), so switch the tab there; otherwise open the dock.
+      // Reveal Files inside Contents before focusing its new-file input.
       run: () => {
-        if (narrow) setActiveTab("files");
-        else openPanel("files");
+        openPanel("files");
         requestAnimationFrame(() =>
           (
             document.querySelector(
@@ -6149,7 +6195,7 @@ export function ProjectApp({
       title: "Toggle the file list",
       keywords: ["files", "tree", "rail", "dock"],
       group: "View",
-      run: () => onRailToggle("files"),
+      run: () => contentsOpen && dock === "files" ? closeContents() : openPanel("files"),
     },
     {
       id: "toggle-agent",
@@ -6389,7 +6435,7 @@ export function ProjectApp({
             data-testid="project-file"
             data-path={node.path}
             aria-current={node.fileId === activeFileId}
-            onClick={() => setActiveFileId(node.fileId)}
+            onClick={() => openTreeFile(node.fileId)}
             onDoubleClick={() => beginRename(node.fileId, node.path)}
           >
             {node.name}
@@ -6662,7 +6708,17 @@ export function ProjectApp({
       awareness={activeAwareness}
       project={project}
       diagnostics={shownDiagnostics}
-      onView={(v) => (editorViewRef.current = v)}
+      onView={(view) => {
+        editorViewRef.current = view;
+        if (view && focusNewDraft.current) {
+          requestAnimationFrame(() => {
+            if (editorViewRef.current === view && focusNewDraft.current) {
+              focusNewDraft.current = false;
+              view.focus();
+            }
+          });
+        }
+      }}
       onOpenThread={onOpenThread}
       onComment={onComment}
       onCursorChange={setCursorPos}
@@ -6758,11 +6814,6 @@ export function ProjectApp({
         onQuickFix={onQuickFix}
         onExplain={onExplain}
       />
-      {/* B15 — the outline is opened from the IconRail (testId="rail-outline") in
-          this multi-file shell. Omit onShowOutline/outlineOpen so DocStatusBar
-          hides its redundant outline toggle (the props are optional; absent →
-          no button). App.tsx (the single-file shell, no rail) still passes them,
-          keeping its one outline control. */}
       <DocStatusBar
         source={activeFile?.text ?? ""}
         {...(pageCount != null ? { pageCount } : {})}
@@ -7151,9 +7202,8 @@ export function ProjectApp({
     </aside>
   );
   const tabs: { id: PaneTab; label: string }[] = [
-    { id: "files", label: "Files" },
     { id: "editor", label: "Write" },
-    { id: "preview", label: "Preview" },
+    { id: "preview", label: "Page" },
     { id: "agent", label: "Agent" },
   ];
 
@@ -7213,14 +7263,42 @@ export function ProjectApp({
   );
   const dockNode = (
     <aside
+      id="workspace-dock"
       className="shell-dock"
       {...(dock
         ? { "data-dock": dock, "aria-label": DOCK_TITLES[dock] }
         : { hidden: true })}
     >
-      {dock === "files" && !narrow && (
-        <DockedPanel title="Files" onClose={() => onRailToggle("files")}>
-          {filesNode}
+      {contentsOpen && (
+        <DockedPanel title="Contents" testId="contents-drawer" onClose={closeContents}>
+          <div className="contents-actions">
+            <div className="workspace-view-switch" role="group" aria-label="Contents view">
+              <button type="button" aria-pressed={dock === "files"} onClick={() => openPanel("files")}>Files</button>
+              <button type="button" aria-pressed={dock === "outline"} onClick={() => openPanel("outline")}>Outline</button>
+            </div>
+            {!narrow && (
+              <button type="button" className="pill-btn" data-testid="contents-pin"
+                aria-label="Pin contents" aria-pressed={contentsPinned}
+                title="Keep Contents open when you return"
+                onClick={() => setContentsPin(!contentsPinned)}>
+                {contentsPinned ? "Pinned" : "Pin"}
+              </button>
+            )}
+          </div>
+          {dock === "files" ? filesNode : (
+            <DocOutline
+              source={activeFile?.text ?? ""}
+              onJump={(offset) => {
+                if (narrow) {
+                  setActiveTab("editor");
+                  closeContents();
+                } else if (workspaceView === "preview") {
+                  selectWorkspaceView("write");
+                }
+                requestAnimationFrame(() => jumpToOffset(editorViewRef.current, offset));
+              }}
+            />
+          )}
         </DockedPanel>
       )}
       {dock === "search" && (
@@ -7253,14 +7331,6 @@ export function ProjectApp({
             onSaveVersion={onSaveVersion}
             autoSnapshotEnabled={autoSnapshotPolicy.enabled}
             {...(canMutate ? { onToggleAutoSnapshot } : {})}
-          />
-        </DockedPanel>
-      )}
-      {dock === "outline" && (
-        <DockedPanel title="Outline" onClose={() => closePanel("outline")}>
-          <DocOutline
-            source={activeFile?.text ?? ""}
-            onJump={(offset) => jumpToOffset(editorViewRef.current, offset)}
           />
         </DockedPanel>
       )}
@@ -7371,8 +7441,8 @@ export function ProjectApp({
       className="app shell-rail shell-workspace"
       data-workspace-view={workspaceView}
       data-active-pane={narrow ? activeTab : undefined}
-      {...(focusMode ? { "data-focus": "true" } : {})}
-      {...(agentMode ? { "data-agent": "true" } : {})}
+      {...(!narrow && focusMode ? { "data-focus": "true" } : {})}
+      {...(!narrow && agentMode ? { "data-agent": "true" } : {})}
     >
       {/* #16.3: the blocking agent open-project consent modal. Renders absent
           until a paired agent asks (and Agent Access is on) — shipped path
@@ -7580,113 +7650,118 @@ export function ProjectApp({
             ))}
           {!projectName && <span className="pill-project-name" data-testid="project-name">Untitled project</span>}
           <span className="pill-sep" aria-hidden="true" />
-          <StatusChip
-            localSaveLabel={narrow ? "Saved locally" : "Saved on this device"}
-            status={status}
-            saveState={saveState}
-            onBackup={onExportBundle}
-            transient={persistState === "transient"}
-            glyphInputs={{
-              ready,
-              busy,
-              hasInput: projectInput !== null,
-              errorCount: errors.length,
-              packagesUnavailable,
-              packagesOnServer,
-              serverActive,
-            }}
-          >
-            {packagesUnavailable && (
+          <div className="workspace-storage">
+            <StatusChip
+              localSaveLabel={narrow
+                ? (serverCopy === "local" ? "Saved only in this browser" : "Saved in this browser")
+                : "Saved on this device"}
+              status={status}
+              saveState={saveState}
+              onBackup={onExportBundle}
+              transient={persistState === "transient"}
+              glyphInputs={{
+                ready,
+                busy,
+                hasInput: projectInput !== null,
+                errorCount: errors.length,
+                packagesUnavailable,
+                packagesOnServer,
+                serverActive,
+              }}
+            >
+              {packagesUnavailable && (
+                <span
+                  className="compile-notice compile-notice--blocked"
+                  data-testid="packages-unavailable"
+                  role="status"
+                  title={packagesUnavailableReason ?? undefined}
+                >
+                  ⚠{" "}
+                  {packagesUnavailableReason ??
+                    "This document imports @preview packages, which can't be compiled here."}
+                </span>
+              )}
+              {packagesOnServer && (
+                <span
+                  className="compile-notice compile-notice--egress"
+                  data-testid="packages-on-server"
+                  role="status"
+                  title={`${packagesOnServerReason ?? "Uses @preview packages — compiling on the server."} The document is sent to the configured compile service.`}
+                >
+                  ↗ Compiling on the server — this document is sent to the
+                  configured compile service.
+                </span>
+              )}
+              <div className="status-popover-compiler">
+                <span
+                  className="status-popover-compiler-label"
+                  id="preview-compiler-label"
+                >
+                  Preview compiler
+                </span>
+                <p className="workspace-compile-destination">
+                  {compileDestination
+                    ? `Server and Auto can send the document and its assets to ${compileDestination}.`
+                    : "This deployment compiles previews on this device."}
+                </p>
+                <CompilerModeToggle
+                  onModeChange={setCompileMode}
+                  serverActive={serverActive}
+                  fallbackActive={fallbackActive}
+                  fallbackReason={fallbackReason}
+                  serverUnavailable={serverUnavailable}
+                  serverUnavailableReason={serverUnavailableReason}
+                />
+                <button
+                  type="button"
+                  className="status-popover-link"
+                  data-testid="settings-compile-link"
+                  onClick={() => gotoSettings("compile")}
+                >
+                  All compile settings…
+                </button>
+              </div>
+            </StatusChip>
+            {connection && (
               <span
-                className="compile-notice compile-notice--blocked"
-                data-testid="packages-unavailable"
-                role="status"
-                title={packagesUnavailableReason ?? undefined}
+                className="collab-chip"
+                data-testid="collab-indicator"
+                {...(config.connectedProjectId !== undefined
+                  ? {
+                      title:
+                        "You are working on this project's server copy. Changes reach the browser that holds it the next time it opens the project.",
+                    }
+                  : {})}
               >
-                ⚠{" "}
-                {packagesUnavailableReason ??
-                  "This document imports @preview packages, which can't be compiled here."}
+                {config.connectedProjectId !== undefined
+                  ? "Server copy"
+                  : "Collaborative"}
               </span>
             )}
-            {packagesOnServer && (
+            {config.syncUrl === undefined && serverCopy !== null &&
+              !(narrow && serverCopy === "local" && saveState === "saved") && (
               <span
-                className="compile-notice compile-notice--egress"
-                data-testid="packages-on-server"
-                role="status"
-                title={`${packagesOnServerReason ?? "Uses @preview packages — compiling on the server."} The document is sent to the configured compile service.`}
+                className="collab-chip"
+                data-testid="server-copy-status"
+                data-state={serverCopy}
+                title={
+                  serverCopy === "assets"
+                    ? "The text is synced. Some project assets still need to finish copying."
+                    : serverCopy === "server"
+                      ? hostedStorageEnabled() && serverCopyEnabled()
+                        ? "This server keeps the project text and referenced assets."
+                        : "This server keeps a copy of this project's text. Images and fonts stay in this browser."
+                      : "This project exists only in this browser. Clearing the browser's data deletes it."
+                }
               >
-                ↗ Compiling on the server — this document is sent to the
-                configured compile service.
+                {serverCopy === "server"
+                  ? "Saved on this server"
+                  : serverCopy === "assets"
+                    ? "Asset copy incomplete"
+                    : "Only in this browser"}
               </span>
             )}
-            <div className="status-popover-compiler">
-              <span
-                className="status-popover-compiler-label"
-                id="preview-compiler-label"
-              >
-                Preview compiler
-              </span>
-              <p className="workspace-compile-destination">
-                {compileDestination
-                  ? `Server and Auto can send the document and its assets to ${compileDestination}.`
-                  : "This deployment compiles previews on this device."}
-              </p>
-              <CompilerModeToggle
-                onModeChange={setCompileMode}
-                serverActive={serverActive}
-                fallbackActive={fallbackActive}
-                fallbackReason={fallbackReason}
-                serverUnavailable={serverUnavailable}
-                serverUnavailableReason={serverUnavailableReason}
-              />
-              <button
-                type="button"
-                className="status-popover-link"
-                data-testid="settings-compile-link"
-                onClick={() => gotoSettings("compile")}
-              >
-                All compile settings…
-              </button>
-            </div>
-          </StatusChip>
-          {connection && (
-            <span
-              className="collab-chip"
-              data-testid="collab-indicator"
-              {...(config.connectedProjectId !== undefined
-                ? {
-                    title:
-                      "You are working on this project's server copy. Changes reach the browser that holds it the next time it opens the project.",
-                  }
-                : {})}
-            >
-              {config.connectedProjectId !== undefined
-                ? "Server copy"
-                : "Collaborative"}
-            </span>
-          )}
-          {config.syncUrl === undefined && serverCopy !== null && (
-            <span
-              className="collab-chip"
-              data-testid="server-copy-status"
-              data-state={serverCopy}
-              title={
-                serverCopy === "assets"
-                  ? "The text is synced. Some project assets still need to finish copying."
-                  : serverCopy === "server"
-                    ? hostedStorageEnabled() && serverCopyEnabled()
-                      ? "This server keeps the project text and referenced assets."
-                      : "This server keeps a copy of this project's text. Images and fonts stay in this browser."
-                    : "This project exists only in this browser. Clearing the browser's data deletes it."
-              }
-            >
-              {serverCopy === "server"
-                ? "Saved on this server"
-                : serverCopy === "assets"
-                  ? "Asset copy incomplete"
-                  : "Only in this browser"}
-            </span>
-          )}
+          </div>
         </div>
         <div className="actions-cluster">
           <div className="pill actions-pill">
@@ -8049,13 +8124,24 @@ export function ProjectApp({
           </div>
         )}
       <div className="workspace-review-entry-host" ref={setReviewEntry} />
-      <div className="workspace-viewbar">
+      <nav className="workspace-viewbar" aria-label="Workspace">
+        {focusMode || agentMode ? (
+          <button className="pill-btn" type="button"
+            onClick={focusMode ? toggleFocusMode : toggleAgentMode}>
+            {focusMode ? "Exit focus mode" : "Exit agent mode"}
+          </button>
+        ) : (
+          <button className="pill-btn contents-toggle" type="button" data-testid="contents-toggle"
+            aria-expanded={contentsOpen} aria-controls="workspace-dock" onClick={toggleContents}>
+            Contents
+          </button>
+        )}
         <div role="group" aria-label="Writing view" className="workspace-view-switch" data-testid="workspace-view-switch">
           {(["write", "split", "preview"] as const).map((view) => (
             <button type="button" key={view} data-testid={`view-${view}`}
               aria-pressed={!agentMode && workspaceView === view}
               onClick={() => selectWorkspaceView(view)}>
-              {view === "write" ? "Write" : view === "split" ? "Split" : "Preview"}
+              {view === "write" ? "Write" : view === "split" ? "Split" : "Page"}
             </button>
           ))}
         </div>
@@ -8099,27 +8185,12 @@ export function ProjectApp({
           )
         )}
         <span className="workspace-compile-cue" data-testid="workspace-compile-cue" role="status">
-          {status}{renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable
-            ? (serverActive || packagesOnServer ? " · Server compiler" : " · Compiled locally") : ""}
+          {renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable
+            ? (serverActive || packagesOnServer ? "Compiled on server" : "Compiled locally")
+            : status}
         </span>
-      </div>
+      </nav>
       <div className="shell-main" role="main" aria-label="Editor and preview">
-        <IconRail
-          dock={dock}
-          agentOpen={!paneHidden("sidebar")}
-          themeMode={themeMode}
-          focusMode={focusMode}
-          agentMode={agentMode}
-          onToggleDock={onRailToggle}
-          onToggleAgent={toggleAgentPanel}
-          onToggleTheme={toggleThemeNow}
-          onToggleFocus={toggleFocusMode}
-          onToggleAgentMode={toggleAgentMode}
-          onShowShortcuts={() => setShowShortcuts(true)}
-        />
-        {/* In the narrow morph the Files pane lives in the bottom tabs, so the
-            files dock must not render a second copy; transient panels (palette-
-            opened history/git/insert) still dock as an overlay sheet. */}
         {dockNode}
         {/* One stable pane tree owns CodeMirror and the agent across breakpoint
             changes. Phone tabs change geometry and inertness, never ownership. */}
@@ -8127,8 +8198,31 @@ export function ProjectApp({
           className={`workspace-pane-layout${narrow ? " tabbed" : ""}`}
           data-testid={narrow ? "tabbed-layout" : undefined}
         >
-          <TabBar tabs={tabs} active={activeTab} onSelect={setActiveTab} />
+          {narrow && (
+            <nav className="phone-workspace-nav" aria-label="Workspace">
+              <button
+                type="button"
+                className="phone-contents-toggle"
+                data-testid="phone-contents"
+                aria-expanded={contentsOpen}
+                aria-controls="workspace-dock"
+                onClick={() => {
+                  toggleContents();
+                  if (!contentsOpen) requestAnimationFrame(() =>
+                    document.querySelector<HTMLButtonElement>('#workspace-dock button')?.focus(),
+                  );
+                }}
+              >
+                Contents
+              </button>
+              <TabBar tabs={tabs} active={activeTab} onSelect={(tab) => {
+                if (dock) closePanel(dock);
+                setActiveTab(tab);
+              }} />
+            </nav>
+          )}
           <div
+            ref={(element) => { if (element) element.inert = narrow && contentsOpen; }}
             className={`workspace-pane-content${narrow ? " tab-panel" : ""}`}
             data-testid={narrow ? "tab-panel" : undefined}
             data-active-tab={narrow ? activeTab : undefined}
@@ -8136,9 +8230,6 @@ export function ProjectApp({
             role={narrow ? "tabpanel" : undefined}
             aria-labelledby={narrow ? `tab-${activeTab}` : undefined}
           >
-            <div className="workspace-mobile-files" hidden={!narrow || activeTab !== "files"}>
-              {narrow ? filesNode : null}
-            </div>
             <SplitPanes
               className={`panes panes-rail${!narrow && paneHidden("sidebar") ? " is-sidebar-collapsed" : ""}`}
               controller={workspacePanes}

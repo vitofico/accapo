@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -22,7 +23,7 @@ test("#15/#8 project shell: import inserts into the active file; figure panel re
 
   // Import a Markdown snippet → reviewable diff → Accept into the active file.
   // (#19.2: Import is a tab of the rail's docked Insert panel.)
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
   await expect(page.getByTestId("import-panel")).toBeVisible();
   await page.getByTestId("import-input").fill("# Imported Heading\n\n- alpha\n- beta\n");
@@ -39,7 +40,7 @@ test("#15/#8 project shell: import inserts into the active file; figure panel re
 
   // The figure generator is also reachable in the project shell (Accept closed
   // the Insert dock, so reopen it at the Figure tab).
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 });
@@ -51,14 +52,20 @@ test("#11.9 project shell: narrow viewport collapses the 4-pane grid into tabs",
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("open-library")).toBeVisible({ timeout: 60_000 });
 
-  // The tab bar replaces the side-by-side grid; the project shell adds a Files tab.
-  await expect(page.getByTestId("tab-bar")).toBeVisible();
-  await expect(page.locator('[data-testid="tab"][data-tab="files"]')).toBeVisible();
-
-  // Files tab → the project file list is shown.
-  await page.locator('[data-testid="tab"][data-tab="files"]').click();
-  await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "files");
+  await expect(page.getByTestId("tab-bar").getByRole("tab")).toHaveText(["Write", "Page", "Agent"]);
+  const contents = page.getByTestId("phone-contents");
+  await contents.click();
+  await expect(contents).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByTestId("project-files")).toBeVisible();
+  const drawer = page.getByTestId("contents-drawer");
+  await drawer.getByRole("button", { name: "Outline" }).click();
+  await expect(page.getByTestId("doc-outline")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(contents).toBeFocused();
+  await contents.click();
+  await page.getByTestId("project-file").first().click();
+  await expect(contents).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("tab-panel")).toHaveAttribute("data-active-tab", "editor");
 
   // Preview tab → the editor stays mounted but hidden, preserving its state.
   await page.locator('[data-testid="tab"][data-tab="preview"]').click();
@@ -86,7 +93,7 @@ test("#12.6 project shell: comparing two saved versions shows a read-only diff",
   );
 
   const openHistory = async () => {
-    await page.getByTestId("history-button").click();
+    await chooseWorkspaceAction(page, "version-history");
     await expect(page.getByTestId("history-overlay")).toBeVisible();
   };
   const closeHistory = async () => {
@@ -105,7 +112,7 @@ test("#12.6 project shell: comparing two saved versions shows a read-only diff",
 
   // Change the active file via the import wedge so the next version differs
   // (#19.2: Import is a tab of the rail's docked Insert panel).
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
   await page.getByTestId("import-input").fill("# A New Section\n\nadded for compare\n");
   await page.getByTestId("import-convert").click();

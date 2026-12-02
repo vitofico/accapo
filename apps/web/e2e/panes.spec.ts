@@ -94,7 +94,7 @@ test("project shell: file dock closes + persists, with all panes present", async
   await expect(page.getByTestId("project-files")).toBeVisible();
 
   // Close the file dock from the rail.
-  await page.getByTestId("rail-files").click();
+  await page.getByTestId("contents-toggle").click();
   await expect(page.getByTestId("project-files")).toHaveCount(0);
 
   // The explicit close persists across reload (overriding any width default).
@@ -103,7 +103,7 @@ test("project shell: file dock closes + persists, with all panes present", async
   await expect(page.getByTestId("project-files")).toHaveCount(0);
 
   // Reopening from the rail restores it.
-  await page.getByTestId("rail-files").click();
+  await page.getByTestId("contents-toggle").click();
   await expect(page.getByTestId("project-files")).toBeVisible();
   expect(await paneWidth(page, ".project-files-pane")).toBeGreaterThan(20);
 });

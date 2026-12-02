@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -35,7 +36,7 @@ test("#14 agent mode: hides the editor, leaving agent + preview, then restores",
   const mountedEditor = await editor.elementHandle();
 
   // Toggle ON: the editor and file list are hidden; agent + preview remain.
-  await page.getByTestId("agent-mode-toggle").click();
+  await chooseWorkspaceAction(page, "agent-mode");
   await expect(editor).toBeHidden();
   await expect(filesPane).toBeHidden();
   await expect(agentPanel).toBeVisible();
@@ -51,7 +52,7 @@ test("#14 agent mode: hides the editor, leaving agent + preview, then restores",
   }
 
   // Toggle OFF: the editor and file list return.
-  await page.getByTestId("agent-mode-toggle").click();
+  await chooseWorkspaceAction(page, "agent-mode");
   await expect(editor).toBeVisible();
   await expect(filesPane).toBeVisible();
   await expect(agentPanel).toBeHidden(); // Temporary Agent mode preserves the prior panel preference.

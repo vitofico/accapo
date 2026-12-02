@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -28,12 +29,12 @@ test("#18.5 focus mode: hides the agent panel, then restores it", async ({
   await expect(filesPane).toBeVisible();
 
   // Toggle ON: both distraction panes are hidden.
-  await page.getByTestId("focus-mode-toggle").click();
+  await chooseWorkspaceAction(page, "focus-mode");
   await expect(agentPanel).toBeHidden();
   await expect(filesPane).toBeHidden();
 
   // Toggle OFF: the panes return.
-  await page.getByTestId("focus-mode-toggle").click();
+  await chooseWorkspaceAction(page, "focus-mode");
   await expect(agentPanel).toBeVisible();
   await expect(filesPane).toBeVisible();
 });

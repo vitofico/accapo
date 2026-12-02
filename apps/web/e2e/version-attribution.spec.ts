@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -34,7 +35,7 @@ test("#11 a manual snapshot in a solo project records the local author as a cont
   await page.keyboard.type(" attributed edit");
 
   // Open history and take a manual snapshot.
-  await page.getByTestId("history-button").click();
+  await chooseWorkspaceAction(page, "version-history");
   await expect(page.getByTestId("history-overlay")).toBeVisible();
   await page.getByTestId("save-version-name").fill("attributed v1");
   await page.getByTestId("save-version").click();

@@ -62,8 +62,12 @@ In Ask mode, a held in-app proposal adds **Review changes** to the workspace.
 Opening it captures the live project, including its main file and resolved
 assets. Current shows that input. Proposed substitutes the result of resolving
 the agent’s edits against the captured target file. A dedicated local worker
-renders both snapshots, with page counts and diagnostics alongside the source
-diff. The diff shows changes with nearby context and lets you expand unchanged
+renders both snapshots. Review opens at the first edit when a literal passage
+can be located uniquely in the frozen source and rendered pages. Switching
+versions locates the corresponding passage in each layout. For a pure insertion
+or deletion, the opposite version can show adjacent unchanged text. Ambiguous
+text, layout-only changes, and unavailable previews lead with the file, line,
+and source diff. The diff shows nearby context and lets you expand unchanged
 lines. A compile failure still allows source review when the edits resolve.
 
 **Accept changes** rechecks the target and the exact reviewed inputs before

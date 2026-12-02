@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -21,7 +22,7 @@ test("einstein showcase: fresh boot → four 1905 versions → June ↔ Septembe
 
   // Open History from the rail — the four pre-seeded 1905 entries are listed
   // (newest-first timeline; no other versions exist on a fresh boot).
-  await page.getByTestId("history-button").click();
+  await chooseWorkspaceAction(page, "version-history");
   await expect(page.getByTestId("history-overlay")).toBeVisible();
   await expect(page.getByTestId("history-version")).toHaveCount(4, { timeout: 30_000 });
   const versions = page.getByTestId("history-version");

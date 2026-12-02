@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
+  useMemo: (compute: () => unknown) => compute(),
   useRef: (initial: unknown) => {
     const index = hooks.cursor++;
     return (hooks.slots[index] ??= { current: initial });

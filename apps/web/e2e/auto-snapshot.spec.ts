@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -24,7 +25,7 @@ async function bootProject(page: import("@playwright/test").Page) {
 }
 
 async function openHistory(page: import("@playwright/test").Page) {
-  await page.getByTestId("history-button").click();
+  await chooseWorkspaceAction(page, "version-history");
   await expect(page.getByTestId("history-overlay")).toBeVisible();
 }
 

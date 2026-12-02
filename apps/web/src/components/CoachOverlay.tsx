@@ -62,7 +62,7 @@ export function CoachOverlay({ onDismiss }: CoachOverlayProps): JSX.Element {
               1
             </span>
             <span>
-              <strong>Write</strong> in the editor on the left — Typst markup, plain text, or
+              <strong>Write</strong> in the editor using Typst markup, plain text, or
               inline <code>$math$</code>.
             </span>
           </li>
@@ -71,7 +71,7 @@ export function CoachOverlay({ onDismiss }: CoachOverlayProps): JSX.Element {
               2
             </span>
             <span>
-              Watch the <strong>live preview</strong> in the middle typeset as you type.
+              Open <strong>Page</strong> to see a live preview as you type.
             </span>
           </li>
           <li className="coach-pane">
@@ -79,8 +79,8 @@ export function CoachOverlay({ onDismiss }: CoachOverlayProps): JSX.Element {
               3
             </span>
             <span>
-              Ask the <strong>agent</strong> on the right to draft, edit, or explain — it shows
-              every change before it lands.
+              Ask the <strong>Agent</strong> to draft, edit, or explain. Review
+              each proposed change before applying it.
             </span>
           </li>
         </ol>

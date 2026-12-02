@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
@@ -162,67 +163,28 @@ test("#15: the tool-step trace collapses/expands and the choice persists", async
   await page.getByTestId("agent-steps-toggle").click();
 });
 
-/**
- * B10 — rail navigation clarity. Each rail icon reveals a visible label flyout
- * on hover/focus whose text mirrors the button's accessible name (so the rail
- * is discoverable without relying on a native title that never shows on touch),
- * and keyboard focus paints a clear ring/wash.
- */
-test("B10: rail icons reveal a visible label matching their accessible name", async ({ page }) => {
+test("Contents can be opened with the keyboard and returns focus on dismissal", async ({ page }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await expect(page.locator(".icon-rail")).toBeVisible();
-
-  await page.getByTestId("navigator-toggle").click();
-  const filesBtn = page.getByTestId("rail-files");
-  const tip = filesBtn.locator(".rail-tip");
-
-  // The label is present in the DOM (mirrors aria-label) but hidden until hover.
-  await expect(filesBtn).toHaveAttribute("aria-label", "Files");
-  await expect(tip).toHaveText("Files");
-  await expect(tip).toHaveCSS("opacity", "0");
-
-  // Hovering reveals the flyout.
-  await filesBtn.hover();
-  await expect(tip).toHaveCSS("opacity", "1");
-
-  // Enter keyboard modality with a real Tab traversal. Programmatic focus
-  // after a pointer hover deliberately need not match :focus-visible.
-  await page.mouse.move(0, 0);
-  await page.getByTestId("rail-outline").focus();
-  await page.keyboard.press("Tab");
-  const historyBtn = page.getByTestId("history-button");
-  await expect(historyBtn).toBeFocused();
-  const histTip = historyBtn.locator(".rail-tip");
-  await expect(histTip).toHaveText("Version history");
-  await expect(histTip).toHaveCSS("opacity", "1");
+  const contents = page.getByRole("button", { name: "Contents", exact: true });
+  await contents.focus();
+  await page.keyboard.press("Enter");
+  const drawer = page.getByTestId("contents-drawer");
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "Outline" }).click();
+  await expect(page.getByTestId("doc-outline")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(contents).toBeFocused();
 });
 
-/**
- * B17 — focus mode hides the lateral rail chrome, leaving only the exit-focus
- * toggle. The other rail buttons collapse; toggling off restores the full rail.
- */
-test("B17: focus mode leaves only the exit-focus button on the rail, then restores", async ({
-  page,
-}) => {
+test("focus mode hides Contents and keeps a visible exit", async ({ page }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-
-  const focusToggle = page.getByTestId("focus-mode-toggle");
-  const filesBtn = page.getByTestId("rail-files");
-
-  // Default OFF: the full rail is shown.
-  await expect(filesBtn).toBeVisible();
-  await expect(focusToggle).toBeVisible();
-
-  // Toggle ON: the tool buttons collapse, only the focus toggle remains.
-  await focusToggle.click();
-  await expect(filesBtn).toBeHidden();
+  const contents = page.getByTestId("contents-toggle");
+  await expect(contents).toBeVisible();
+  await chooseWorkspaceAction(page, "focus-mode");
+  await expect(contents).toBeHidden();
   await expect(page.getByTestId("rail-agent")).toBeHidden();
-  await expect(focusToggle).toBeVisible();
-
-  // Toggle OFF (the one surviving control): the rail returns in full.
-  await focusToggle.click();
-  await expect(filesBtn).toBeVisible();
+  await page.getByRole("button", { name: "Exit focus mode" }).click();
+  await expect(contents).toBeVisible();
   await expect(page.getByTestId("rail-agent")).toBeVisible();
 });

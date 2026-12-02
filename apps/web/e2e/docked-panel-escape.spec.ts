@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -14,7 +15,7 @@ test("M15: a docked panel (History) closes on Escape", async ({ page }) => {
     timeout: 60_000,
   });
 
-  await page.getByTestId("history-button").click();
+  await chooseWorkspaceAction(page, "version-history");
   await expect(page.getByTestId("history-overlay")).toBeVisible();
 
   // Escape closes it — no ✕ click or tabbing needed.
@@ -30,7 +31,7 @@ test("M15: the Outline dock also closes on Escape (shared DockedPanel host)", as
     timeout: 60_000,
   });
 
-  await page.getByTestId("rail-outline").click();
+  await chooseWorkspaceAction(page, "outline");
   await expect(page.getByTestId("doc-outline")).toBeVisible();
 
   await page.keyboard.press("Escape");
@@ -44,7 +45,7 @@ test("Escape closes Share and keeps the underlying Outline dock open", async ({
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
-  await page.getByTestId("rail-outline").click();
+  await chooseWorkspaceAction(page, "outline");
   await expect(page.getByTestId("doc-outline")).toBeVisible();
   await page.getByTestId("share-button").click();
   await expect(page.getByTestId("share-popover")).toBeVisible();

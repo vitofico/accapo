@@ -5,13 +5,17 @@ import { ProjectImportPanel } from "./ProjectImportPanel.js";
 import { TemplatePicker } from "./TemplatePicker.js";
 import { EINSTEIN_TEMPLATE_ID, BLANK_TEMPLATE_ID } from "../templates/index.js";
 import { createProject, einsteinSeed, blankSeed } from "../project-create.js";
-import { JOURNAL_DEMO_ID, loadJournalDemoFonts } from "../demo/journal-layouts.js";
+import {
+  JOURNAL_DEMO_ID,
+  loadJournalDemoFonts,
+} from "../demo/journal-layouts.js";
 import { createProjectWithBinaries } from "../import-create.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { AccountChip } from "./AccountChip.js";
 import type { AuthUser } from "../auth-gate.js";
 import { connectedElsewhere } from "../hosted-connector.js";
-import { useDismissable, type DismissReason } from "./use-dismissable.js";
+import { libraryOwnerScope, localEditTime } from "../library-activity.js";
+import { loadLibraryThumbnail } from "../library-thumbnail.js";
 import "./library.css";
 
 /**
@@ -75,7 +79,11 @@ export type ServerCopyState = "server" | "uploading" | "assets" | "local";
 export interface LibraryServerCopies {
   /** The account's replicas on the server; null until the server answered. */
   copies:
-    | readonly { projectId: string; name?: string; kind: "copy" | "connector" }[]
+    | readonly {
+        projectId: string;
+        name?: string;
+        kind: "copy" | "connector";
+      }[]
     | null;
   /** Known states of the projects this browser holds. */
   states: ReadonlyMap<string, ServerCopyState>;
@@ -86,7 +94,10 @@ export interface LibraryServerCopies {
     localOnly: boolean,
   ) => Promise<string | null>;
   /** Write a project this browser does not hold into it, from the server copy. */
-  restore: (copy: { projectId: string; name?: string }) => Promise<string | null>;
+  restore: (copy: {
+    projectId: string;
+    name?: string;
+  }) => Promise<string | null>;
   /** Erase a project's server copy, ahead of deleting the project. */
   erase: (projectId: string) => Promise<string | null>;
 }
@@ -98,12 +109,18 @@ const SERVER_COPY_LABELS: Record<ServerCopyState, string> = {
   local: "Only in this browser",
 };
 
-/**
- * Sort projects for stable display: by name (case-insensitive), then id as a
- * tiebreaker so equal names render deterministically. Pure — covered by tests.
- */
-export function sortProjects(projects: readonly Project[]): Project[] {
+type ProjectOrder = "recent" | "name";
+
+export function sortProjects(
+  projects: readonly Project[],
+  order: ProjectOrder = "recent",
+): Project[] {
   return [...projects].sort((a, b) => {
+    if (order === "recent") {
+      const difference =
+        (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0);
+      if (difference) return difference;
+    }
     const an = a.name.toLocaleLowerCase();
     const bn = b.name.toLocaleLowerCase();
     if (an !== bn) return an < bn ? -1 : 1;
@@ -197,6 +214,36 @@ export function filterProjects(
   });
 }
 
+function ProjectThumbnail({ id, scope }: { id: string; scope: string }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let disposed = false;
+    let url: string | undefined;
+    void loadLibraryThumbnail(id, scope)
+      .then((png) => {
+        if (!disposed && png) {
+          url = URL.createObjectURL(png);
+          setSrc(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, scope]);
+  return src ? <img className="library-thumbnail" src={src} alt="" /> : null;
+}
+
+function withLocalEdits(list: Project[], scope: string | null): Project[] {
+  return list.map((project) => {
+    const edited = localEditTime(project.id, scope);
+    return edited > (project.updatedAt ?? 0)
+      ? { ...project, updatedAt: edited }
+      : project;
+  });
+}
+
 export function LibraryApp({
   store,
   userId,
@@ -210,26 +257,16 @@ export function LibraryApp({
   onDeleted,
 }: LibraryAppProps) {
   // What a server-copy action or a refused delete has to tell the person.
+  const scope = useMemo(() => libraryOwnerScope(), []);
   const [notice, setNotice] = useState<string | null>(null);
   const [recoverable, setRecoverable] = useState<Project[] | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [createOptionsOpen, setCreateOptionsOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const createOptionsRef = useRef<HTMLDivElement | null>(null);
-  const newProjectRef = useRef<HTMLButtonElement | null>(null);
-  const dismissCreateOptions = useCallback((reason: DismissReason) => {
-    setCreateOptionsOpen(false);
-    if (reason === "escape") newProjectRef.current?.focus();
-  }, []);
-  useDismissable(createOptionsOpen, createOptionsRef, dismissCreateOptions);
-  // Import-project modal (relocated from the document Insert menu).
+  const createInProgress = useRef(false);
+  const [order, setOrder] = useState<ProjectOrder>("recent");
   const [importing, setImporting] = useState(false);
-  // Focused when blank-project creation expands so the field is ready to type into.
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   // #12.4 organize controls.
   const [query, setQuery] = useState("");
@@ -307,8 +344,8 @@ export function LibraryApp({
 
   const reload = useCallback(async () => {
     const list = await store.listProjectsForUser(userId);
-    setProjects(sortProjects(list));
-  }, [store, userId]);
+    setProjects(withLocalEdits(list, scope));
+  }, [store, userId, scope]);
 
   useEffect(() => {
     let alive = true;
@@ -316,7 +353,7 @@ export function LibraryApp({
     void store
       .listProjectsForUser(userId)
       .then((list) => {
-        if (alive) setProjects(sortProjects(list));
+        if (alive) setProjects(withLocalEdits(list, scope));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -324,47 +361,32 @@ export function LibraryApp({
     return () => {
       alive = false;
     };
-  }, [store, userId]);
+  }, [store, userId, scope]);
 
-  const handleCreate = useCallback(
-    async (event: React.FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      const clean = normalizeProjectName(name);
-      if (clean === null || busy) return;
-      const form = event.currentTarget;
-      setBusy(true);
-      try {
-        const created = await store.createProject({
-          name: clean,
-          ownerId: userId,
-        });
-        // Stamp creation time so future "recent" sorts have data (additive metadata).
-        await store.updateProject(created.id, {
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
-        setName("");
-        setCreating(false);
-        if (form.contains(document.activeElement)) newProjectRef.current?.focus();
-        await reload();
-      } finally {
-        setBusy(false);
-      }
-    },
-    [name, busy, store, userId, reload],
-  );
-
-  // Close blank-project creation from its inline name field (Cancel / Escape).
-  const cancelCreate = useCallback(() => {
-    setCreating(false);
-    setName("");
-    newProjectRef.current?.focus();
-  }, []);
-
-  // Focus the name field when blank-project creation expands.
-  useEffect(() => {
-    if (creating) nameInputRef.current?.focus();
-  }, [creating]);
+  const handleCreate = async () => {
+    if (createInProgress.current) return;
+    createInProgress.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const seed = blankSeed("Untitled project");
+      await createProject(
+        {
+          ...seed,
+          files: [{ path: seed.mainPath, text: "" }],
+          focusEditor: true,
+        },
+        { store, ownerId: userId },
+      );
+    } catch {
+      setNotice(
+        "Could not create the project. Check this browser’s available storage and try again.",
+      );
+    } finally {
+      createInProgress.current = false;
+      setBusy(false);
+    }
+  };
 
   // Inline delete confirm — clicking "Delete" first enters a per-project confirm
   // state (no `window.confirm`). Confirming calls the store; Cancel/Escape aborts.
@@ -500,8 +522,12 @@ export function LibraryApp({
 
   const allTags = useMemo(() => collectTags(projects), [projects]);
   const visible = useMemo(
-    () => filterProjects(projects, { query, tag: activeTag, showArchived }),
-    [projects, query, activeTag, showArchived],
+    () =>
+      sortProjects(
+        filterProjects(projects, { query, tag: activeTag, showArchived }),
+        order,
+      ),
+    [projects, query, activeTag, showArchived, order],
   );
   const filtering = query.trim().length > 0 || activeTag !== null;
 
@@ -558,7 +584,6 @@ export function LibraryApp({
       <header className="library-header">
         <div className="library-header-text">
           <h1 className="library-title">Projects</h1>
-          <p className="library-subtitle">Open a project or start a new one.</p>
           {serverCopies === undefined && (
             <p className="library-subtitle" data-testid="library-local-only">
               Projects are stored only in this browser. Clearing its data
@@ -608,48 +633,23 @@ export function LibraryApp({
         </details>
       )}
       <div className="library-controls" data-testid="library-controls">
-        <div className="library-create" ref={createOptionsRef}>
-          <button
-            type="button"
-            className="library-action library-action-primary"
-            data-testid="library-new-project"
-            ref={newProjectRef}
-            aria-expanded={createOptionsOpen}
-            onClick={() => setCreateOptionsOpen((open) => !open)}
-          >
-            <span aria-hidden="true">＋</span> New project
-          </button>
-          {createOptionsOpen && (
-            <div
-              className="library-create-options"
-              role="group"
-              aria-label="Start a project"
-            >
-              <button
-                type="button"
-                data-testid="new-project-tile"
-                onClick={() => {
-                  setCreateOptionsOpen(false);
-                  setCreating(true);
-                  nameInputRef.current?.focus();
-                }}
-              >
-                Blank project
-              </button>
-              <button
-                type="button"
-                data-testid="library-new-from-template"
-                onClick={() => {
-                  setCreateOptionsOpen(false);
-                  newProjectRef.current?.focus();
-                  setTemplatesOpen(true);
-                }}
-              >
-                From a template
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className="library-action library-action-primary"
+          data-testid="library-new-project"
+          disabled={busy}
+          onClick={() => void handleCreate()}
+        >
+          <span aria-hidden="true">＋</span> New project
+        </button>
+        <button
+          type="button"
+          className="library-action"
+          data-testid="library-new-from-template"
+          onClick={() => setTemplatesOpen(true)}
+        >
+          Templates
+        </button>
         <button
           type="button"
           className="library-action"
@@ -694,48 +694,18 @@ export function LibraryApp({
         </label>
       </div>
       <div className="library-secondary-controls">
-        <div className="library-newcard" data-testid="new-project-cell">
-          {creating && (
-            <form
-              className="library-newcard-form"
-              data-testid="create-project-form"
-              onSubmit={handleCreate}
-            >
-              <input
-                ref={nameInputRef}
-                className="library-newcard-input"
-                data-testid="new-project-name"
-                type="text"
-                value={name}
-                placeholder="Project name"
-                aria-label="New project name"
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    cancelCreate();
-                  }
-                }}
-              />
-              <button
-                className="library-newcard-create"
-                data-testid="create-project"
-                type="submit"
-                disabled={busy || normalizeProjectName(name) === null}
-              >
-                Create
-              </button>
-              <button
-                className="library-newcard-cancel"
-                data-testid="create-project-cancel"
-                type="button"
-                onClick={cancelCreate}
-              >
-                Cancel
-              </button>
-            </form>
-          )}
-        </div>
+        <label className="library-order">
+          Sort by{" "}
+          <select
+            value={order}
+            onChange={(event) =>
+              setOrder(event.target.value === "name" ? "name" : "recent")
+            }
+          >
+            <option value="recent">Recently edited</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+        </label>
         <label className="library-archived-toggle">
           <input
             type="checkbox"
@@ -777,73 +747,70 @@ export function LibraryApp({
       ) : (
         <>
           {notice !== null && (
-            <p className="library-empty" role="alert" data-testid="library-notice">
+            <p
+              className="library-empty"
+              role="alert"
+              data-testid="library-notice"
+            >
               {notice}
             </p>
           )}
           {elsewhere.length > 0 && (
-              <section
-                className="library-connected"
-                data-testid="library-connected"
-                aria-labelledby="library-connected-title"
+            <section
+              className="library-connected"
+              data-testid="library-connected"
+              aria-labelledby="library-connected-title"
+            >
+              <h2
+                className="library-connected-title"
+                id="library-connected-title"
               >
-                <h2
-                  className="library-connected-title"
-                  id="library-connected-title"
-                >
-                  On the server
-                </h2>
-                <p className="library-connected-hint">
-                  {serverCopies !== undefined
-                    ? hostedStorageEnabled()
-                      ? "Open a project to restore its text, images and fonts in this browser."
-                      : "Projects this server keeps for your account that this browser does not hold. Opening one restores its text here; images and fonts are not in the server copy."
-                    : "Projects you connected from another device. They open from their server copy, to read and to review changes."}
-                </p>
-                <div className="library-grid">
-                  {elsewhere.map((c) => (
-                    <article
-                      key={c.projectId}
-                      className="library-card"
-                      data-testid="connected-project-card"
-                      data-project-id={c.projectId}
-                    >
-                      <div className="library-card-body">
-                        <span className="library-cover" aria-hidden="true">
-                          <span className="library-cover-title">
-                            {c.name ?? c.projectId}
-                          </span>
-                          <span className="library-cover-rule" />
-                          <span className="library-cover-lines" />
-                        </span>
-                        <div className="library-card-copy">
-                          <h3 className="library-card-name">
-                            {c.name ?? c.projectId}
-                          </h3>
-                          <p className="library-card-meta">
-                            {restoringId === c.projectId
-                              ? "Restoring…"
-                              : "Not on this device"}
-                          </p>
-                        </div>
+                On the server
+              </h2>
+              <p className="library-connected-hint">
+                {serverCopies !== undefined
+                  ? hostedStorageEnabled()
+                    ? "Open a project to restore its text, images and fonts in this browser."
+                    : "Projects this server keeps for your account that this browser does not hold. Opening one restores its text here; images and fonts are not in the server copy."
+                  : "Projects you connected from another device. They open from their server copy, to read and to review changes."}
+              </p>
+              <div className="library-grid">
+                {elsewhere.map((c) => (
+                  <article
+                    key={c.projectId}
+                    className="library-card"
+                    data-testid="connected-project-card"
+                    data-project-id={c.projectId}
+                  >
+                    <div className="library-card-body">
+                      <div className="library-card-copy">
+                        <h3 className="library-card-name">
+                          {c.name ?? c.projectId}
+                        </h3>
+                        <p className="library-card-meta">
+                          {restoringId === c.projectId
+                            ? "Restoring…"
+                            : "Not on this device"}
+                        </p>
                       </div>
-                      <button
-                        className="library-card-open"
-                        data-testid="open-connected-project"
-                        type="button"
-                        aria-label={`Open ${c.name ?? c.projectId}`}
-                        disabled={restoringId !== null}
-                        onClick={() =>
-                          serverCopies !== undefined
-                            ? void handleRestore(c)
-                            : onOpenConnected?.(c.projectId)
-                        }
-                      />
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
+                    </div>
+                    <button
+                      className="library-card-open"
+                      data-testid="open-connected-project"
+                      type="button"
+                      aria-label={`Open ${c.name ?? c.projectId}`}
+                      disabled={restoringId !== null}
+                      onClick={() =>
+                        serverCopies !== undefined
+                          ? void handleRestore(c)
+                          : onOpenConnected?.(c.projectId)
+                      }
+                    />
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
           {projects.length === 0 ? (
             <p className="library-empty" data-testid="library-empty">
               Your next document starts here. Choose a template or create a
@@ -866,11 +833,7 @@ export function LibraryApp({
                 data-archived={project.archived === true ? "true" : undefined}
               >
                 <div className="library-card-body">
-                  <span className="library-cover" aria-hidden="true">
-                    <span className="library-cover-title">{project.name}</span>
-                    <span className="library-cover-rule" />
-                    <span className="library-cover-lines" />
-                  </span>
+                  {scope && <ProjectThumbnail id={project.id} scope={scope} />}
                   <div className="library-card-copy">
                     {renamingId === project.id ? (
                       <input

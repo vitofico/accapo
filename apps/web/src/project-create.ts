@@ -11,6 +11,8 @@
  * Every create path routes through here: blank (the library / new-project
  * actions), Einstein (the template entry), and import (its own new project).
  */
+import { recordLibraryEdit, libraryOwnerScope } from "./library-activity.js";
+import type { ProjectStore } from "@galley/shared";
 import type { SeedFile } from "@galley/collab";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { loadLocalProfile } from "./local-profile.js";
@@ -63,6 +65,7 @@ export function projectNameFromZipFilename(
 /** A request to create a new project. `name` defaults per kind when omitted. */
 export interface CreateProjectSeed {
   kind: SeedKind;
+  focusEditor?: boolean;
   files: SeedFile[];
   mainPath: string;
   demoHistory: boolean;
@@ -110,7 +113,7 @@ export function lowrySeed(name?: string): CreateProjectSeed {
 
 /** Injectable seams for {@link createProject} (defaults wire the real browser). */
 export interface CreateProjectDeps {
-  store?: IdbProjectStore;
+  store?: ProjectStore;
   ownerId?: string;
   newId?: () => string;
   navigate?: (href: string) => void;
@@ -138,8 +141,10 @@ export async function createProject(
   // seed orphaned and never navigates to an unregistered project.
   await store.createProject({ id, name, ownerId });
 
+  if (typeof window !== "undefined") recordLibraryEdit(id, libraryOwnerScope());
   setPendingSeed(id, {
     kind: seed.kind,
+    ...(seed.focusEditor ? { focusEditor: true } : {}),
     files: seed.files,
     mainPath: seed.mainPath,
     demoHistory: seed.demoHistory,

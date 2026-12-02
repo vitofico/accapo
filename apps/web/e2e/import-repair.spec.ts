@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -14,7 +15,7 @@ test("#15.1 import-repair: convert → repair with agent surfaces a status", asy
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
   await expect(page.getByTestId("import-panel")).toBeVisible();
 

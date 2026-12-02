@@ -92,7 +92,7 @@ test("phone tab switching keeps a pending proposal available for dedicated revie
   const tab = (name: string) =>
     page.locator(`[data-testid="tab"][data-tab="${name}"]`);
   const entry = page.getByTestId("proposal-review-open");
-  for (const name of ["editor", "preview", "files"]) {
+  for (const name of ["editor", "preview", "agent"]) {
     await tab(name).click();
     await expect(entry).toBeVisible();
     await expect(page.getByTestId("diff-review")).toHaveCount(0);
@@ -159,4 +159,58 @@ test("phone tab switching keeps a pending proposal available for dedicated revie
     page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText("Inserted by the Galley demo agent.");
   await expect(entry).toHaveCount(0);
+});
+
+test("review opens the appended page and highlights its changed passage in the viewport", async ({
+  page,
+}) => {
+  await gotoEditor(page, { id: "review-appended-page" });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.fill(
+    "= Cover\n#pagebreak()\n= Chapter\nThe first chapter ends here.\n#pagebreak(weak: true)",
+  );
+  await expect(page.getByTestId("status")).toHaveText("2 page(s)", {
+    timeout: 60_000,
+  });
+  await openAgentPanel(page);
+  await page.getByTestId("agent-send").click();
+  await openProposalReview(page);
+  const review = page.getByTestId("proposal-review-workspace");
+  await expect(
+    review.getByText("Change on page 3", { exact: true }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(review.getByTestId("preview-source-highlight")).toBeInViewport();
+  await review.getByTestId("proposal-review-current").click();
+  await expect(
+    review.getByText("Adjacent passage on page 2", { exact: true }),
+  ).toBeVisible();
+  await expect(review.getByTestId("preview-source-highlight")).toBeInViewport();
+});
+
+test("an unmapped proposal leads with the exact source diff on a phone", async ({
+  page,
+}) => {
+  await gotoEditor(page, { id: "review-fixed-cover" });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.fill("#show: body => [Fixed cover.]\nThe source body.");
+  await expect(page.getByTestId("status")).toHaveText("1 page(s)", {
+    timeout: 60_000,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("tab-bar")).toBeVisible();
+  await openAgentPanel(page);
+  await page.getByTestId("agent-send").click();
+  await openProposalReview(page);
+  const review = page.getByTestId("proposal-review-workspace");
+  await expect(review.getByTestId("accept")).toBeEnabled({ timeout: 60_000 });
+  await expect(review.getByRole("complementary")).toBeVisible();
+  await expect(review.locator(".proposal-review-file")).toHaveText(
+    "/main.typ · line 3",
+  );
+  await expect(
+    review.locator(".diff-add").filter({ hasText: "Demo Section" }),
+  ).toBeVisible();
+  await expect(review.getByTestId("proposal-review-preview")).toBeHidden();
+  await review.getByTestId("proposal-review-source").click();
+  await expect(review.getByTestId("proposal-review-preview")).toBeVisible();
 });

@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -30,7 +31,7 @@ test("#8/#10 figure: the capability-gated vision section is reachable (Demo → 
 
   // Open the Figure panel via its existing control; this triggers the probe-on-open.
   // (#19.2: the control lives on a tab of the rail's docked Insert panel now.)
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 
@@ -47,7 +48,7 @@ test("#17.1/#17.4 citation: library-import and literature-search modes are reach
   await waitReady(page);
 
   // #19.2: the citation control is a tab of the rail's docked Insert panel.
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 

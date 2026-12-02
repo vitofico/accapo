@@ -67,6 +67,7 @@ function persistUnifiedId(id: string): void {
 
 /** The resolved first-boot seed for this project (project-model redesign §2). */
 interface ResolvedSeed {
+  focusEditor?: boolean;
   files: SeedFile[];
   mainPath: string;
   demoHistory: boolean;
@@ -86,6 +87,7 @@ function resolveBootSeed(projectId: string): ResolvedSeed {
   const pending = takePendingSeed(projectId);
   if (pending) {
     return {
+      ...(pending.focusEditor ? { focusEditor: true } : {}),
       files: pending.files,
       mainPath: pending.mainPath,
       demoHistory: pending.demoHistory,
@@ -255,7 +257,7 @@ function UnifiedProject({ projectId }: { projectId: string }) {
     const store = new IdbProjectStore();
     void (async () => {
       try {
-        await store.updateProject(projectId, { name });
+        await store.updateProject(projectId, { name, updatedAt: Date.now() });
         setProjectName(name);
       } catch {
         /* registry is best-effort */
@@ -266,6 +268,8 @@ function UnifiedProject({ projectId }: { projectId: string }) {
   return (
     <ProjectApp
       config={config}
+      libraryProjectId={projectId}
+      focusEditorOnOpen={seed.focusEditor === true}
       {...(projectName !== undefined ? { projectName } : {})}
       initialFiles={seed.files}
       mainPath={seed.mainPath}
