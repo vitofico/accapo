@@ -106,6 +106,7 @@ test("§2 creating a second project and switching swaps the visible file set", a
   // Create a SECOND project via the library.
   await page.getByTestId("open-library").click();
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill("Second Project");
   await page.getByTestId("create-project").click();

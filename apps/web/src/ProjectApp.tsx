@@ -151,6 +151,12 @@ import { Notice } from "./components/Notice.js";
 import { AccountChip } from "./components/AccountChip.js";
 import { getActiveAuthUser } from "./auth-gate.js";
 import { resolveAccept } from "@galley/agent-apply";
+import {
+  reviewedProposalSource,
+  type ProposalProject,
+  type ProposalReviewPlan,
+  type ProposalRun,
+} from "./proposal-review.js";
 import { passesInAppFinalGate } from "./in-app-auto.js";
 import {
   getProjectAcceptanceMode,
@@ -228,10 +234,15 @@ import {
   exportProjectAsGitRepo,
 } from "@galley/persistence/browser";
 import { CompilerModeToggle } from "./components/CompilerModeToggle.js";
-import { loadMode, type CompileMode } from "./components/compiler-mode.js";
+import {
+  loadMode,
+  resolveServerCompileUrl,
+  type CompileMode,
+} from "./components/compiler-mode.js";
 import {
   initCompiler,
   createVerifyCompiler,
+  readServerUrlInputs,
   serverCompileReachable,
 } from "./compiler-assets.js";
 import { loadFocusMode, saveFocusMode } from "./focus-mode.js";
@@ -407,6 +418,13 @@ import { HostedRunsPanel } from "./components/HostedRunsPanel.js";
 import { hostedRunsConfig } from "./hosted-runs-client.js";
 import { compileInputKey } from "./useCompiler.js";
 import { LayoutAuditions } from "./components/LayoutAuditions.js";
+import {
+  JOURNAL_FORMAT_PATH,
+  JOURNAL_STYLES,
+  journalFormatSource,
+  readJournalStyle,
+  type JournalStyle,
+} from "./demo/journal-format.js";
 import { BeforeSend } from "./components/BeforeSend.js";
 import { WritingGoals } from "./components/WritingGoals.js";
 import { DocumentWorkbench } from "./components/DocumentWorkbench.js";
@@ -435,6 +453,8 @@ import { DocOutline } from "./components/DocOutline.js";
 import { useCompiler } from "./useCompiler.js";
 import { createDemoModel } from "./demo-model.js";
 import { usePanes } from "./usePanes.js";
+import { loadWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./workspace-view.js";
+import "./components/workspace-shell.css";
 import { SplitPanes } from "./components/SplitPanes.js";
 import {
   jumpToDiagnostic,
@@ -1073,7 +1093,7 @@ export function ProjectApp({
   // Rail & Islands (#19.2): the tiled grid keeps editor/center/sidebar; the file
   // list moved into the rail's dock. The "rail" layout still persists a `files`
   // collapse flag — it now records the file dock's explicit open/closed choice.
-  const panes = usePanes("rail");
+  const panes = usePanes("rail", ["sidebar"]);
   // The rail dock: at most ONE docked panel (Files / History / Git / Insert).
   // Files defaults OPEN, but auto-collapses on a first laptop-width run so the
   // preview can render its A5 page near physical size (the dock is a 304px tile
@@ -1509,7 +1529,62 @@ export function ProjectApp({
   // becomes a tabbed files/editor/preview/agent stack. At/above it the layout is
   // byte-for-byte the wide SplitPanes (existing e2e run wide, so unaffected).
   const { narrow } = useResponsive();
+  const compileDestination = useMemo(() => {
+    const url = resolveServerCompileUrl(readServerUrlInputs());
+    return url ? new URL(url).host : null;
+  }, []);
   const [activeTab, setActiveTab] = useState<PaneTab>(initialPaneTab);
+  const [reviewEntry, setReviewEntry] = useState<HTMLDivElement | null>(null);
+  const [reviewSurface, setReviewSurface] = useState<HTMLDivElement | null>(null);
+  const agentToggleRef = useRef<HTMLButtonElement>(null);
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(loadWorkspaceView);
+  const selectWorkspaceView = (view: WorkspaceView) => {
+    setWorkspaceView(view);
+    saveWorkspaceView(view);
+    // Explicit writing navigation leaves the legacy Agent layout, keeping its
+    // independent panel preference and the editor's mounted state intact.
+    if (agentMode) {
+      setAgentMode(false);
+      saveAgentMode(false);
+    }
+  };
+  const paneHidden = (col: "editor" | "center" | "sidebar") => {
+    if (col === "editor") return agentMode || workspaceView === "preview";
+    if (col === "center") return !agentMode && workspaceView === "write";
+    return focusMode || (!agentMode && panes.isCollapsed("sidebar"));
+  };
+  // Visibility is a presentation over the existing pane model. Mode switches
+  // never unmount CodeMirror or rewrite saved splitter sizes.
+  const workspacePanes = {
+    ...panes,
+    vars: {
+      ...panes.vars,
+      ...Object.fromEntries((["editor", "center", "sidebar"] as const).map((col) =>
+        [`--col-${col}`, paneHidden(col) ? "0fr" : `${panes.state.sizes[col] ?? 1}fr`],
+      )),
+    },
+    isCollapsed: (col: import("./usePanes.js").ColName) =>
+      col === "files" ? panes.isCollapsed(col) : paneHidden(col),
+  };
+  const revealAgentPanel = () => {
+    if (narrow) setActiveTab("agent");
+    if (focusMode) { setFocusMode(false); saveFocusMode(false); }
+    if (panes.isCollapsed("sidebar")) panes.toggleCollapse("sidebar");
+  };
+  const toggleAgentPanel = () => {
+    if (narrow) {
+      setActiveTab(activeTab === "agent" ? "editor" : "agent");
+      return;
+    }
+    if (paneHidden("sidebar")) revealAgentPanel();
+    else {
+      if (agentMode) {
+        setAgentMode(false);
+        saveAgentMode(false);
+      }
+      if (!panes.isCollapsed("sidebar")) panes.toggleCollapse("sidebar");
+    }
+  };
 
   // The agent model: a configured provider or the offline Demo model. Read
   // through the SHARED provider-storage seam (#19.7): the /settings AI-provider
@@ -2418,7 +2493,8 @@ export function ProjectApp({
     // ALREADY shared: reuse the existing room (connectProjectSession is
     // idempotent — it returns the existing connection; we need its room id).
     if (session.connection) {
-      const room = activeShareRoom;
+      const liveConnection = session.connection;
+      const room = activeShareRoomRef.current;
       if (room === null) {
         // Connected but the room id was never tracked — fail closed rather than
         // guess a capability we cannot reconstruct.
@@ -2426,12 +2502,10 @@ export function ProjectApp({
           refused: "sharing is unavailable: the active share room is unknown",
         };
       }
-      // M2 (#1 slice 2): under auth the room is only a capability once the
-      // server REGISTERED it. The gate awaits the (memoized) registration —
-      // instant ok when auth is off or it already succeeded; a refusal when it
-      // failed — so the kernel is never handed a room the relay will refuse.
       const registered = await shareRegistrationHandoffGate(room, projectId);
       if (!registered.ok) return { refused: registered.refused };
+      if (!shareMounted.current || session.connection !== liveConnection)
+        return { refused: "the live share changed while opening the project" };
       recordGrant(room);
       // A1 §1: this share may have been opened by a PLAIN Share earlier, whose blob
       // channel carries no terminal auth. Guarantee an AUTHENTICATED channel for the
@@ -2455,6 +2529,10 @@ export function ProjectApp({
     } catch {
       return { refused: "sharing is unavailable: no secure random source" };
     }
+    const registered = await shareRegistrationHandoffGate(room, projectId);
+    if (!registered.ok) return { refused: registered.refused };
+    if (!shareMounted.current || session.connection)
+      return { refused: "the live share changed while opening the project" };
     // A1 export channel: open the galley-blob-v1 byte channel beside the sync
     // connection (when this project has a BlobStore) so the agent's export_compiled
     // can push the compiled PDF to the kernel over it. The grant is recorded only
@@ -2482,14 +2560,6 @@ export function ProjectApp({
     setConnection(conn);
     setActiveAwareness(conn.awareness);
     setActiveShareRoom(room);
-    // M2 (#1 slice 2): connectProjectSession kicked the registration and will
-    // only open the socket on success; AWAIT that same (memoized) outcome here
-    // so the handoff returns the room only once it is a registered, usable
-    // capability — never a room the relay will refuse or that failed to mint.
-    // Auth off: resolves ok on the spot (zero registry calls), so the Share
-    // button's behavior is unchanged.
-    const registered = await shareRegistrationHandoffGate(room, projectId);
-    if (!registered.ok) return { refused: registered.refused };
     recordGrant(room);
     return { room, syncUrl, mainFile: mainPath, grantId };
   };
@@ -2890,7 +2960,7 @@ export function ProjectApp({
 
     // Already attached on the SAME room → no-op success, return the live binding.
     if (session.connection) {
-      if (activeShareRoom !== grant.shareRoom) {
+      if (activeShareRoomRef.current !== grant.shareRoom) {
         // Connected to a DIFFERENT room than the grant points at — the live state
         // diverged from the grant; don't claim a reuse we can't honor. Fall
         // through to consent rather than hand back a mismatched binding.
@@ -3339,6 +3409,22 @@ export function ProjectApp({
     )
     .map((f) => project.getFile(f.fileId)?.text ?? "");
   const styleability = detectStyleability(styleMainText, styleOtherTexts);
+  const journalFormat = liveFiles.find((file) => file.path === JOURNAL_FORMAT_PATH);
+  const journalFormatText = journalFormat && project.getFile(journalFormat.fileId)?.text;
+  const journalStyle = journalFormatText && readJournalStyle(styleMainText, journalFormatText);
+  const selectJournalStyle = (style: JournalStyle) => {
+    if (!canMutate || !journalFormat || !journalStyle || style === journalStyle) return;
+    const file = project.getFile(journalFormat.fileId);
+    const liveMain = project.snapshot().mainFileId;
+    if (!file || file.deleted || file.path !== JOURNAL_FORMAT_PATH || liveMain == null) return;
+    if (!readJournalStyle(project.getFile(liveMain)?.text ?? "", journalFormatText)) return;
+    project.transactFile(journalFormat.fileId, (text) => {
+      if (text.toString() !== journalFormatText) return;
+      text.delete(0, text.length);
+      text.insert(0, journalFormatSource(style));
+    }, HUMAN);
+  };
+
   const doApplyStyle = (style: Style) => {
     applyStyle(project, style, styleability, HUMAN);
     setStyleTrial(null);
@@ -4324,6 +4410,44 @@ export function ProjectApp({
     };
   };
 
+  const readReviewProject = useCallback((): ProposalProject | null => {
+    const fileId = activeFileIdRef.current;
+    if (fileId === null || fileId !== activeFileId) return null;
+    const target = project.getFile(fileId);
+    const current = project.toProjectInput();
+    if (
+      !target ||
+      target.deleted ||
+      !current?.files.some((file) => file.path === target.path)
+    ) return null;
+    const pointers = project.snapshot().binaryFiles;
+    const binaries = buildBinaryFilesInput(pointers, binaryCacheRef.current);
+    const input = binaries.length ? { ...current, binaryFiles: binaries } : current;
+    const livePointers = (pointers ?? [])
+      .filter((file) => !file.deleted)
+      .map(({ path, hash }) => [path, hash]);
+    return {
+      fileId,
+      path: target.path,
+      input,
+      key: JSON.stringify([compileInputKey(input), livePointers]),
+    };
+  }, [activeFileId, project]);
+
+  const acceptReviewedProposal = (run: ProposalRun, plan: ProposalReviewPlan): boolean => {
+    if (!canMutateRef.current) return false;
+    const latest = readReviewProject();
+    if (!latest) return false;
+    const source = reviewedProposalSource(plan, latest, run);
+    if (source === null) {
+      setNotice(errorNotice("The project changed before applying. Refresh the comparison and review it again."));
+      return false;
+    }
+    setNotice(null);
+    applyAcceptedFileAsAgent(project, latest.fileId, source, AGENT_RUN_ID);
+    return true;
+  };
+
   // #3: the agent's read-only project tools (search_project / list_files /
   // read_file) read the LIVE project AT CALL TIME — a closure over the CRDT,
   // never a render-time copy — over the SAME visible set as the file tree and
@@ -5239,7 +5363,7 @@ export function ProjectApp({
   ) => {
     if (!canMutate || !activeFile) return; // SEC: a quick-fix run yields an Accept-gated doc edit
     const qf = quickFixForDiagnostic(diagnostic, activeFile.text);
-    if (panes.isCollapsed("sidebar")) panes.toggleCollapse("sidebar");
+    revealAgentPanel();
     setPendingRun((p) => ({ request: qf.request, nonce: (p?.nonce ?? 0) + 1 }));
   };
 
@@ -5252,7 +5376,7 @@ export function ProjectApp({
   ) => {
     if (!activeFile) return;
     const ex = explainForDiagnostic(diagnostic, activeFile.text);
-    if (panes.isCollapsed("sidebar")) panes.toggleCollapse("sidebar");
+    revealAgentPanel();
     setPendingRun((p) => ({
       request: ex.request,
       nonce: (p?.nonce ?? 0) + 1,
@@ -5334,7 +5458,7 @@ export function ProjectApp({
       endLine: snap.endLine,
       instruction,
     });
-    if (panes.isCollapsed("sidebar")) panes.toggleCollapse("sidebar");
+    revealAgentPanel();
     setPendingRun((p) => ({ request, nonce: (p?.nonce ?? 0) + 1 }));
   };
 
@@ -5485,17 +5609,14 @@ export function ProjectApp({
   // as bytes land); unresolved pointers are simply omitted until their fetch
   // completes. Default-safe: a project with no resolved binaries adds NO
   // `binaryFiles` key, leaving a text-only compile input byte-for-byte unchanged.
-  // M13: materializing every file's text (`toProjectInput`) ran on EVERY render —
-  // including a plain cursor move, which changes no content. Memoize it on the
-  // project's content `revision()` (the doc state vector — a superset of compile
-  // inputs, so it advances on any real edit but NOT on cursor/awareness moves),
-  // so a cursor move reuses the prior materialization instead of re-reading and
-  // re-serializing the whole project. The revision read itself is O(collaborators).
+  // The state vector catches seeding before the update listener attaches.
+  // refreshTick also covers deletion-only updates that leave that vector intact.
+  // Cursor and awareness changes leave both inputs intact.
   const projectRevision = project.revision();
   const baseProjectInput = useMemo(
     () => project.toProjectInput(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- projectRevision is the content key for `project`
-    [project, projectRevision],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- both keys follow Y.Doc content
+    [project, projectRevision, refreshTick],
   );
   // `binaryTick` participates so the build re-runs when new bytes resolve.
   void binaryTick;
@@ -5990,11 +6111,12 @@ export function ProjectApp({
       group: "Project",
       // An owner's connector room on another device has no Share (ADR-0034).
       available: () => config.connectedProjectId === undefined,
-      run: () => {
-        document
-          .querySelector<HTMLButtonElement>('[data-testid="share-button"][aria-expanded="false"]')
-          ?.click();
-      },
+      run: () =>
+        requestAnimationFrame(() => {
+          document
+            .querySelector<HTMLButtonElement>('[data-testid="share-button"][aria-expanded="false"]')
+            ?.click();
+        }),
     },
     {
       id: "open-library",
@@ -6194,7 +6316,14 @@ export function ProjectApp({
       title: "Toggle the agent panel",
       keywords: ["ai", "sidebar", "assistant"],
       group: "View",
-      run: () => panes.toggleCollapse("sidebar"),
+      run: toggleAgentPanel,
+    },
+    {
+      id: "document-tools",
+      title: "Document tools",
+      keywords: ["workbench", "checks", "layout", "evidence", "reviewer", "values"],
+      group: "Document",
+      run: () => openPanel("tools"),
     },
     {
       id: "keyboard-shortcuts",
@@ -6709,6 +6838,23 @@ export function ProjectApp({
   );
   const centerNode = (
     <div className="center" key="center" role="region" aria-label="Preview">
+      {journalStyle && (
+        <label className="journal-style-picker">
+          Journal style
+          <select
+            value={journalStyle}
+            disabled={!canMutate}
+            onChange={(event) => {
+              const choice = JOURNAL_STYLES.find(({ id }) => id === event.currentTarget.value);
+              if (choice) selectJournalStyle(choice.id);
+            }}
+          >
+            {JOURNAL_STYLES.map(({ id, label }) => (
+              <option key={id} value={id}>{label}</option>
+            ))}
+          </select>
+        </label>
+      )}
       <Preview
         svg={svg}
         placeholder={previewPlaceholder({
@@ -6783,145 +6929,18 @@ export function ProjectApp({
       />
     </div>
   );
-  // M16: when the agent sidebar is collapsed to `0fr` on a WIDE layout it stays
-  // in the DOM holding focusable controls — `aria-hidden` hides it from AT but
-  // does NOT block focus, so a keyboard user could Tab into the invisible pane.
-  // `inert` removes it from the a11y tree AND blocks focus/pointer. Toggled via a
-  // ref+effect because React 18 doesn't pass the `inert` JSX prop through reliably.
-  const sidebarCollapsed = !narrow && panes.isCollapsed("sidebar");
-  const sidebarRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const el = sidebarRef.current;
-    if (!el) return;
-    if (sidebarCollapsed) el.setAttribute("inert", "");
-    else el.removeAttribute("inert");
-  }, [sidebarCollapsed]);
-  const sidebarNode = (
-    <aside
-      ref={sidebarRef}
-      className="sidebar"
-      key="sidebar"
-      aria-label="AI agent"
-      aria-hidden={sidebarCollapsed}
-    >
-      <div className="model-bar">
-        <span data-testid="model-indicator">
-          Model: <strong>{provider ? modelDisplayName(selectedModel ?? provider.model) : "Demo (offline)"}</strong>
-        </span>
-        <button
-          className="pane-collapse"
-          title="Collapse the agent panel"
-          aria-label="Collapse the agent panel"
-          data-testid="collapse-sidebar"
-          onClick={() => panes.toggleCollapse("sidebar")}
-        >
-          ⇥
-        </button>
-      </div>
-      {!provider && (
-        <p className="agent-provider-hint" data-testid="agent-provider-hint">
-          The agent drafts sections, edits the current file, and explains
-          compile errors — right here in your document. It’s currently answering
-          from a canned offline demo;{" "}
-          <button
-            type="button"
-            className="agent-provider-hint-link"
-            data-testid="agent-provider-hint-link"
-            onClick={() => gotoSettings("ai")}
-          >
-            connect a model
-          </button>{" "}
-          to put a real one in the loop.
-        </p>
-      )}
-      {/* C3: `notice` no longer renders here — it is promoted to a shell-root
-          banner near the durability bar, so a failure (export/version/apply)
-          stays visible even when this sidebar is collapsed (`0fr`) or unmounted
-          on a narrow viewport. */}
-      {/* B19-sharing-roles: the agent-acceptance control is a shared write, so a
-          VIEWER never sees it (the handlers also fail closed). The proposal
-          REVIEW cards moved OUT of this collapsible/`inert` sidebar to the
-          shell-root pending-review surface (ADR-0024 §4) so they stay reachable
-          regardless of panel state.
-
-          ADR-0025 §1 (Task 8): the unified Agent access panel governs the ONE
-          per-project Ask/Auto choice for BOTH surfaces (the in-app agent + a
-          paired MCP agent) and folds in the kill-switch + merged audit. It is
-          gated on `canMutate` ALONE (not on a grant) so the in-app Auto control
-          is reachable even with no MCP pairing — discoverable right above the
-          in-app AgentPanel below. `grantActive` only adjusts the copy and which
-          stores `onSelectMode` writes (the MCP grant store needs a live grant). */}
-      {canMutate && (
-        <AgentAccessPanel
-          mode={effectiveMode}
-          canMutate={canMutate}
-          grantActive={agentGrantActive}
-          grantAuto={autoAccept}
-          onSelectMode={onSelectAgentMode}
-          audit={autoAcceptAudit}
-        />
-      )}
-      {canMutate &&
-        config.syncUrl === undefined &&
-        hostedRunsConfig() !== null && (
-          <HostedRunsPanel
-            key={projectId}
-            config={hostedRunsConfig()!}
-            projectId={projectId}
-            projectName={projectName ?? "this project"}
-            snapshot={() => {
-              const file = activeFileId
-                ? project.getFile(activeFileId)
-                : undefined;
-              return file && !file.deleted && !isReservedProjectPath(file.path)
-                ? { path: file.path, text: file.text }
-                : null;
-            }}
-            share={async () => {
-              const target = await ensureSharedForAgent(false);
-              const hosted = hostedRunsConfig();
-              if (
-                !("refused" in target) &&
-                hosted &&
-                !rememberHostedRunTarget(projectId, hosted.apiPath, target)
-              ) {
-                setNotice(
-                  infoNotice(
-                    "This browser cannot retain the draft mailbox. Keep this tab open until you review the hosted draft.",
-                  ),
-                );
-              }
-              return target;
-            }}
-            proposalStatus={(ref) => {
-              const proposalId = /^doc:[^:]+:(.+)$/.exec(ref)?.[1];
-              return proposalId
-                ? getFileProposal(project, proposalId)?.status
-                : undefined;
-            }}
-            onReview={() => {
-              setReviewPaneOpen(true);
-              requestAnimationFrame(() =>
-                document
-                  .querySelector('[data-testid="pending-review-pane"]')
-                  ?.scrollIntoView({ block: "nearest" }),
-              );
-            }}
-          />
-        )}
-      {activeFile && (
-        <p className="agent-target" data-testid="agent-target">
-          {canMutate ? (
-            <>
-              Editing <strong>{activeFile.path}</strong>
-            </>
-          ) : (
-            <>
-              Viewing <strong>{activeFile.path}</strong>
-            </>
-          )}
-        </p>
-      )}
+    for (const col of ["editor", "center"] as const) {
+      const el = document.querySelector<HTMLElement>(`.shell-workspace .panes > .${col}`);
+      if (!el) continue;
+      const tab = col === "center" ? "preview" : "editor";
+      const hidden = narrow ? activeTab !== tab : paneHidden(col);
+      el.toggleAttribute("inert", hidden);
+      el.setAttribute("aria-hidden", String(hidden));
+    }
+  }, [narrow, activeTab, workspaceView, agentMode, activeFileId]);
+  const documentToolsNode = (
+    <div className="workspace-document-tools">
       {activeFile && (
         <DocumentWorkbench
           key={`workbench:${activeFile.fileId}`}
@@ -7084,6 +7103,147 @@ export function ProjectApp({
           source={goalsText}
         />
       )}
+    </div>
+  );
+  // M16: when the agent sidebar is collapsed to `0fr` on a WIDE layout it stays
+  // in the DOM holding focusable controls — `aria-hidden` hides it from AT but
+  // does NOT block focus, so a keyboard user could Tab into the invisible pane.
+  // `inert` removes it from the a11y tree AND blocks focus/pointer. Toggled via a
+  // ref+effect because React 18 doesn't pass the `inert` JSX prop through reliably.
+  const sidebarCollapsed = narrow ? activeTab !== "agent" : paneHidden("sidebar");
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = sidebarRef.current;
+    if (!el) return;
+    if (sidebarCollapsed) el.setAttribute("inert", "");
+    else el.removeAttribute("inert");
+  }, [sidebarCollapsed]);
+  const sidebarNode = (
+    <aside
+      ref={sidebarRef}
+      className="sidebar"
+      key="sidebar"
+      aria-label="AI agent"
+      aria-hidden={sidebarCollapsed}
+    >
+      <div className="model-bar">
+        <span data-testid="model-indicator">
+          Model: <strong>{provider ? modelDisplayName(selectedModel ?? provider.model) : "Demo (offline)"}</strong>
+        </span>
+        <button
+          className="pane-collapse"
+          title="Collapse the agent panel"
+          aria-label="Collapse the agent panel"
+          data-testid="collapse-sidebar"
+          onClick={toggleAgentPanel}
+        >
+          ⇥
+        </button>
+      </div>
+      {!provider && (
+        <p className="agent-provider-hint" data-testid="agent-provider-hint">
+          The agent drafts sections, edits the current file, and explains
+          compile errors — right here in your document. It’s currently answering
+          from a canned offline demo;{" "}
+          <button
+            type="button"
+            className="agent-provider-hint-link"
+            data-testid="agent-provider-hint-link"
+            onClick={() => gotoSettings("ai")}
+          >
+            connect a model
+          </button>{" "}
+          to put a real one in the loop.
+        </p>
+      )}
+      {/* C3: `notice` no longer renders here — it is promoted to a shell-root
+          banner near the durability bar, so a failure (export/version/apply)
+          stays visible even when this sidebar is collapsed (`0fr`) or unmounted
+          on a narrow viewport. */}
+      {/* B19-sharing-roles: the agent-acceptance control is a shared write, so a
+          VIEWER never sees it (the handlers also fail closed). The proposal
+          REVIEW cards moved OUT of this collapsible/`inert` sidebar to the
+          shell-root pending-review surface (ADR-0024 §4) so they stay reachable
+          regardless of panel state.
+
+          ADR-0025 §1 (Task 8): the unified Agent access panel governs the ONE
+          per-project Ask/Auto choice for BOTH surfaces (the in-app agent + a
+          paired MCP agent) and folds in the kill-switch + merged audit. It is
+          gated on `canMutate` ALONE (not on a grant) so the in-app Auto control
+          is reachable even with no MCP pairing — discoverable right above the
+          in-app AgentPanel below. `grantActive` only adjusts the copy and which
+          stores `onSelectMode` writes (the MCP grant store needs a live grant). */}
+      {canMutate && (
+        <AgentAccessPanel
+          mode={effectiveMode}
+          canMutate={canMutate}
+          grantActive={agentGrantActive}
+          grantAuto={autoAccept}
+          onSelectMode={onSelectAgentMode}
+          audit={autoAcceptAudit}
+        />
+      )}
+      {canMutate &&
+        config.syncUrl === undefined &&
+        hostedRunsConfig() !== null && (
+          <HostedRunsPanel
+            key={projectId}
+            config={hostedRunsConfig()!}
+            projectId={projectId}
+            projectName={projectName ?? "this project"}
+            snapshot={() => {
+              const file = activeFileId
+                ? project.getFile(activeFileId)
+                : undefined;
+              return file && !file.deleted && !isReservedProjectPath(file.path)
+                ? { path: file.path, text: file.text }
+                : null;
+            }}
+            share={async () => {
+              const target = await ensureSharedForAgent(false);
+              const hosted = hostedRunsConfig();
+              if (
+                !("refused" in target) &&
+                hosted &&
+                !rememberHostedRunTarget(projectId, hosted.apiPath, target)
+              ) {
+                setNotice(
+                  infoNotice(
+                    "This browser cannot retain the draft mailbox. Keep this tab open until you review the hosted draft.",
+                  ),
+                );
+              }
+              return target;
+            }}
+            proposalStatus={(ref) => {
+              const proposalId = /^doc:[^:]+:(.+)$/.exec(ref)?.[1];
+              return proposalId
+                ? getFileProposal(project, proposalId)?.status
+                : undefined;
+            }}
+            onReview={() => {
+              setReviewPaneOpen(true);
+              requestAnimationFrame(() =>
+                document
+                  .querySelector('[data-testid="pending-review-pane"]')
+                  ?.scrollIntoView({ block: "nearest" }),
+              );
+            }}
+          />
+        )}
+      {activeFile && (
+        <p className="agent-target" data-testid="agent-target">
+          {canMutate ? (
+            <>
+              Editing <strong>{activeFile.path}</strong>
+            </>
+          ) : (
+            <>
+              Viewing <strong>{activeFile.path}</strong>
+            </>
+          )}
+        </p>
+      )}
       {/* B19-sharing-roles: the agent panel runs edits the viewer can't Accept
           (the write is gated), so a VIEWER sees a read-only note instead of the
           agent — mirroring how the file-ops affordances are hidden. */}
@@ -7091,9 +7251,23 @@ export function ProjectApp({
         <AgentPanel
           key={activeFileId}
           model={model}
+          provider={provider}
           source={activeFile?.text ?? ""}
           buildCheckInput={buildCheckInput}
-          onAccept={onAcceptActive}
+          reviewWorkspace={{
+            entry: reviewEntry,
+            surface: reviewSurface,
+            projectRevision: refreshTick,
+            assetRevision: binaryTick,
+            readProject: readReviewProject,
+            accept: acceptReviewedProposal,
+            restoreFocus: () => {
+              window.requestAnimationFrame(() => {
+                const tab = narrow ? document.getElementById(`tab-${activeTab}`) : null;
+                (tab ?? agentToggleRef.current)?.focus();
+              });
+            },
+          }}
           showCostMeter
           // #15: isolate the agent run-history per project (was a single shared
           // "default" thread). `projectId` (= the room id) keys each project's —
@@ -7138,7 +7312,7 @@ export function ProjectApp({
   );
   const tabs: { id: PaneTab; label: string }[] = [
     { id: "files", label: "Files" },
-    { id: "editor", label: "Editor" },
+    { id: "editor", label: "Write" },
     { id: "preview", label: "Preview" },
     { id: "agent", label: "Agent" },
   ];
@@ -7204,7 +7378,7 @@ export function ProjectApp({
         ? { "data-dock": dock, "aria-label": DOCK_TITLES[dock] }
         : { hidden: true })}
     >
-      {dock === "files" && (
+      {dock === "files" && !narrow && (
         <DockedPanel title="Files" onClose={() => onRailToggle("files")}>
           {filesNode}
         </DockedPanel>
@@ -7250,6 +7424,11 @@ export function ProjectApp({
           />
         </DockedPanel>
       )}
+      <div hidden={dock !== "tools"} className="workspace-tools-host">
+        <DockedPanel title="Document tools" active={dock === "tools"} onClose={() => closePanel("tools")}>
+          {documentToolsNode}
+        </DockedPanel>
+      </div>
       <GitSyncPanel
         docked
         open={dock === "git"}
@@ -7350,7 +7529,9 @@ export function ProjectApp({
 
   return (
     <div
-      className="app shell-rail"
+      className="app shell-rail shell-workspace"
+      data-workspace-view={workspaceView}
+      data-active-pane={narrow ? activeTab : undefined}
       {...(focusMode ? { "data-focus": "true" } : {})}
       {...(agentMode ? { "data-agent": "true" } : {})}
     >
@@ -7484,7 +7665,11 @@ export function ProjectApp({
         type="button"
         className="skip-link"
         data-testid="skip-link"
-        onClick={() => editorViewRef.current?.focus()}
+        onClick={() => {
+          selectWorkspaceView("write");
+          if (narrow) setActiveTab("editor");
+          requestAnimationFrame(() => editorViewRef.current?.focus());
+        }}
       >
         Skip to editor
       </button>
@@ -7500,9 +7685,9 @@ export function ProjectApp({
               onOpenLibrary ? onOpenLibrary() : navigate("/library")
             }
           >
-            <span className="brand-word">Galley</span>
+            <span className="brand-word">Projects</span>
             <span className="brand-caret" aria-hidden="true">
-              ▾
+              ›
             </span>
           </button>
           {projectName &&
@@ -7554,8 +7739,10 @@ export function ProjectApp({
                 {projectName}
               </span>
             ))}
+          {!projectName && <span className="pill-project-name" data-testid="project-name">Untitled project</span>}
           <span className="pill-sep" aria-hidden="true" />
           <StatusChip
+            localSaveLabel={narrow ? "Saved locally" : "Saved on this device"}
             status={status}
             saveState={saveState}
             onBackup={onExportBundle}
@@ -7600,6 +7787,11 @@ export function ProjectApp({
               >
                 Preview compiler
               </span>
+              <p className="workspace-compile-destination">
+                {compileDestination
+                  ? `Server and Auto can send the document and its assets to ${compileDestination}.`
+                  : "This deployment compiles previews on this device."}
+              </p>
               <CompilerModeToggle
                 onModeChange={setCompileMode}
                 serverActive={serverActive}
@@ -7665,12 +7857,24 @@ export function ProjectApp({
         </div>
         <div className="actions-cluster">
           <div className="pill actions-pill">
+            <button
+              type="button"
+              className="pill-btn workspace-agent-toggle"
+              ref={agentToggleRef}
+              data-testid="rail-agent"
+              aria-label="Agent panel"
+              aria-pressed={narrow ? activeTab === "agent" : !paneHidden("sidebar")}
+              onClick={toggleAgentPanel}
+            >
+              <span aria-hidden="true">✧</span> Agent
+            </button>
             {/* An owner's connector room on another device (ADR-0034) offers no
                 Share: its room is a secret, and sharing belongs to the browser
                 that holds the project. */}
             {config.connectedProjectId === undefined && (
               <>
                 <SharePopover
+                  relayUrl={config.syncUrl ?? resolveSyncUrl(configuredSyncUrlOverride(), window.location)}
                   connected={connection !== undefined || humanShare !== null}
                   shareLink={shareLink}
                   error={shareError}
@@ -7789,54 +7993,6 @@ export function ProjectApp({
               </>
             )}
           </div>
-          {/* H5: the one-time first-run cue. Rendered in the SAME header slot as
-              the ⌘K nudge (and INSTEAD of it while showing) — `.actions-cluster`
-              is a column, so an extra stacked pill would grow the topbar and
-              shrink the editor/agent panes. A single pill keeps the cluster at its
-              tolerated height. Surfaces the templates + 1905 demo a novice would
-              miss behind the unlabeled ⊞ glyph; ✕ ("just start writing") keeps the
-              starter. Local fresh boots only; dismissed permanently on any action.
-              Once dismissed, the ⌘K nudge takes the slot. */}
-          {showFirstRun && !narrow ? (
-            <div
-              className="nudge-pill first-run-pill"
-              data-testid="first-run-chooser"
-              role="status"
-            >
-              <span>New here?</span>
-              <button
-                type="button"
-                className="first-run-action"
-                data-testid="first-run-demo"
-                onClick={onFirstRunDemo}
-              >
-                1905 demo
-              </button>
-              <button
-                type="button"
-                className="first-run-dismiss"
-                data-testid="first-run-dismiss"
-                aria-label="Dismiss — just start writing"
-                title="Dismiss — just start writing"
-                onClick={dismissFirstRun}
-              >
-                ✕
-              </button>
-            </div>
-          ) : (
-            showNudge &&
-            !narrow && (
-              <button
-                type="button"
-                className="nudge-pill"
-                data-testid="palette-nudge"
-                title="Open the command palette"
-                onClick={() => setPaletteOpen(true)}
-              >
-                Press <kbd>⌘K</kbd> — every action, one search away
-              </button>
-            )
-          )}
         </div>
       </header>
       {/* Share-join readiness cue (#14-C): a CONNECTED joiner sees a calm,
@@ -8092,61 +8248,109 @@ export function ProjectApp({
             </button>
           </div>
         )}
-      <IconRail
-        dock={dock}
-        agentOpen={!panes.isCollapsed("sidebar")}
-        themeMode={themeMode}
-        focusMode={focusMode}
-        agentMode={agentMode}
-        onToggleDock={onRailToggle}
-        onToggleAgent={() => panes.toggleCollapse("sidebar")}
-        onToggleTheme={toggleThemeNow}
-        onToggleFocus={toggleFocusMode}
-        onToggleAgentMode={toggleAgentMode}
-        onShowShortcuts={() => setShowShortcuts(true)}
-      />
+      <div className="workspace-review-entry-host" ref={setReviewEntry} />
+      <div className="workspace-viewbar">
+        <div role="group" aria-label="Writing view" className="workspace-view-switch" data-testid="workspace-view-switch">
+          {(["write", "split", "preview"] as const).map((view) => (
+            <button type="button" key={view} data-testid={`view-${view}`}
+              aria-pressed={!agentMode && workspaceView === view}
+              onClick={() => selectWorkspaceView(view)}>
+              {view === "write" ? "Write" : view === "split" ? "Split" : "Preview"}
+            </button>
+          ))}
+        </div>
+        {showFirstRun && !narrow ? (
+          <div
+            className="nudge-pill first-run-pill"
+            data-testid="first-run-chooser"
+            role="status"
+          >
+            <span>New here?</span>
+            <button
+              type="button"
+              className="first-run-action"
+              data-testid="first-run-demo"
+              onClick={onFirstRunDemo}
+            >
+              1905 demo
+            </button>
+            <button
+              type="button"
+              className="first-run-dismiss"
+              data-testid="first-run-dismiss"
+              aria-label="Dismiss — just start writing"
+              title="Dismiss — just start writing"
+              onClick={dismissFirstRun}
+            >
+              ✕
+            </button>
+          </div>
+        ) : (
+          showNudge && !narrow && (
+            <button
+              type="button"
+              className="nudge-pill"
+              data-testid="palette-nudge"
+              title="Open the command palette"
+              onClick={() => setPaletteOpen(true)}
+            >
+              Press <kbd>⌘K</kbd> — every action, one search away
+            </button>
+          )
+        )}
+        <span className="workspace-compile-cue" data-testid="workspace-compile-cue" role="status">
+          {status}{renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable
+            ? (serverActive || packagesOnServer ? " · Server compiler" : " · Compiled locally") : ""}
+        </span>
+      </div>
       <div className="shell-main" role="main" aria-label="Editor and preview">
+        <IconRail
+          dock={dock}
+          agentOpen={!paneHidden("sidebar")}
+          themeMode={themeMode}
+          focusMode={focusMode}
+          agentMode={agentMode}
+          onToggleDock={onRailToggle}
+          onToggleAgent={toggleAgentPanel}
+          onToggleTheme={toggleThemeNow}
+          onToggleFocus={toggleFocusMode}
+          onToggleAgentMode={toggleAgentMode}
+          onShowShortcuts={() => setShowShortcuts(true)}
+        />
         {/* In the narrow morph the Files pane lives in the bottom tabs, so the
             files dock must not render a second copy; transient panels (palette-
             opened history/git/insert) still dock as an overlay sheet. */}
-        {!(narrow && dock === "files") && dockNode}
-        {narrow ? (
-          <div className="tabbed" data-testid="tabbed-layout">
-            <TabBar tabs={tabs} active={activeTab} onSelect={setActiveTab} />
-            <div
-              className="tab-panel"
-              data-testid="tab-panel"
-              data-active-tab={activeTab}
-              id={TAB_PANEL_ID}
-              role="tabpanel"
-              aria-labelledby={`tab-${activeTab}`}
-            >
-              {activeTab === "files"
-                ? filesNode
-                : activeTab === "editor"
-                  ? editorNode
-                  : activeTab === "preview"
-                    ? centerNode
-                    : null}
-              {/* The agent pane stays MOUNTED while another tab shows (as it is in
-                  the wide layout): unmounting it aborted a running request and
-                  dropped a proposal still waiting for Accept/Reject. */}
-              <div className="tab-pane-keep" hidden={activeTab !== "agent"}>
-                {sidebarNode}
-              </div>
+        {dockNode}
+        {/* One stable pane tree owns CodeMirror and the agent across breakpoint
+            changes. Phone tabs change geometry and inertness, never ownership. */}
+        <div
+          className={`workspace-pane-layout${narrow ? " tabbed" : ""}`}
+          data-testid={narrow ? "tabbed-layout" : undefined}
+        >
+          <TabBar tabs={tabs} active={activeTab} onSelect={setActiveTab} />
+          <div
+            className={`workspace-pane-content${narrow ? " tab-panel" : ""}`}
+            data-testid={narrow ? "tab-panel" : undefined}
+            data-active-tab={narrow ? activeTab : undefined}
+            id={narrow ? TAB_PANEL_ID : undefined}
+            role={narrow ? "tabpanel" : undefined}
+            aria-labelledby={narrow ? `tab-${activeTab}` : undefined}
+          >
+            <div className="workspace-mobile-files" hidden={!narrow || activeTab !== "files"}>
+              {narrow ? filesNode : null}
             </div>
+            <SplitPanes
+              className={`panes panes-rail${!narrow && paneHidden("sidebar") ? " is-sidebar-collapsed" : ""}`}
+              controller={workspacePanes}
+              panes={[
+                { col: "editor", node: editorNode },
+                { col: "center", node: centerNode },
+                { col: "sidebar", node: sidebarNode },
+              ]}
+            />
           </div>
-        ) : (
-          <SplitPanes
-            className={`panes panes-rail${panes.isCollapsed("sidebar") ? " is-sidebar-collapsed" : ""}`}
-            controller={panes}
-            panes={[
-              { col: "editor", node: editorNode },
-              { col: "center", node: centerNode },
-              { col: "sidebar", node: sidebarNode },
-            ]}
-          />
-        )}
+        </div>
+        <div className="workspace-review-host" ref={setReviewSurface} />
       </div>
       {treeMenu && (
         <FileTreeMenu

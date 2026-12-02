@@ -38,12 +38,20 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     await expect(a.getByTestId("presence")).toHaveCount(0);
     await expect(a.getByTestId("collab-indicator")).toHaveCount(0);
 
-    // Opening the share controls leaves the project local.
+    // Opening and dismissing the share controls leaves the project local.
+    const openedSockets: string[] = [];
+    a.on("websocket", (socket) => openedSockets.push(socket.url()));
     await a.getByTestId("share-button").click();
-    await expect(a.getByTestId("share-popover")).toContainText(/recoverable deleted files/);
+    await expect(a.getByTestId("start-share")).toBeVisible();
+    await expect(a.getByTestId("share-disclosure")).toContainText(/recoverable deleted files/);
+    await expect(a.getByTestId("share-disclosure")).toContainText(/localhost:\d+/);
+    await expect(a.getByTestId("share-permission-note")).toContainText("can edit");
     await expect(a.getByTestId("share-role-viewer")).toHaveCount(0);
     await expect(a.getByTestId("collab-indicator")).toHaveCount(0);
     await expect(a.getByTestId("share-link")).toHaveCount(0);
+    await a.keyboard.press("Escape");
+    expect(openedSockets).toEqual([]);
+    await a.getByTestId("share-button").click();
     await a.getByTestId("start-share").click();
     const linkInput = a.getByTestId("share-link");
     await expect(linkInput).toBeVisible({ timeout: 30_000 });
@@ -231,6 +239,7 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
     // (which carries the Accept that lands an agent edit) is replaced by a
     // read-only note. Assert on COUNT (not visibility) so a collapsed sidebar
     // doesn't make this flaky: the hint is mounted, the agent panel is not.
+    await v.getByTestId("rail-agent").click();
     await expect(v.getByTestId("agent-readonly-hint")).toHaveCount(1, { timeout: 30_000 });
     await expect(v.getByTestId("agent-panel")).toHaveCount(0);
     // The editor refuses typed input (already read-only).

@@ -15,6 +15,7 @@ test("a project stays in the library until its share revocation is confirmed", a
     await page.getByTestId("auth-signin-button").click();
     await expect(page.getByTestId("library-controls")).toBeVisible();
 
+    await page.getByTestId("library-new-project").click();
     await page.getByTestId("new-project-tile").click();
     await page.getByTestId("new-project-name").fill("Shared deletion test");
     await page.getByTestId("create-project").click();

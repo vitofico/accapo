@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * Agent sessions (redesign/agent-mode) — the session bar lets authors maintain
@@ -18,6 +18,7 @@ import { gotoEditor } from "./app-helpers.js";
 
 test("session bar: sending a prompt records it in the transcript", async ({ page }) => {
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // The session bar is visible and shows the default session.
@@ -47,6 +48,7 @@ test("session bar: sending a prompt records it in the transcript", async ({ page
 
 test("session isolation: new session hides the first session's prompt", async ({ page }) => {
   await gotoEditor(page, { id: "e2e-sessions" });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const transcript = page.getByTestId("agent-transcript");
@@ -84,6 +86,7 @@ test("session isolation: new session hides the first session's prompt", async ({
 
 test("session switcher: switching back to session 1 restores its transcript", async ({ page }) => {
   await gotoEditor(page, { id: "e2e-switcher" });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const transcript = page.getByTestId("agent-transcript");
@@ -146,6 +149,7 @@ test("session switcher: switching back to session 1 restores its transcript", as
 
 test("deleting a session always leaves at least one session in the bar", async ({ page }) => {
   await gotoEditor(page, { id: "e2e-delete" });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Start from a clean state: there is at least 1 session.

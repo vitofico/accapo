@@ -1,3 +1,4 @@
+import { openDocumentTools } from "./document-tools.js";
 import { expect, test, type Page } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -12,6 +13,7 @@ async function boot(page: Page, id: string) {
     timeout: 60_000,
   });
   await replaceSource(page, "Revenue was 12 million.");
+  await openDocumentTools(page);
   const panel = page.getByTestId("document-workbench");
   await panel.locator(":scope > summary").click();
   return panel;
@@ -49,6 +51,7 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
   await page
     .locator('[data-testid="project-file"][data-path="/main.typ"]')
     .click();
+  await openDocumentTools(page);
   await panel.locator(":scope > summary").click();
   await expect(numbers).toContainText("Source changed");
   await numbers
@@ -61,6 +64,8 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
   ).toContainText("Revenue was 24 million.");
   await expect(numbers).toContainText("Source version retained");
   await page.reload();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openDocumentTools(page);
   await page
     .getByTestId("document-workbench")
     .locator(":scope > summary")
@@ -170,6 +175,7 @@ test("native source export and reviewed import preserve reviewer records", async
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
+  await openDocumentTools(page);
   await page
     .getByTestId("document-workbench")
     .locator(":scope > summary")

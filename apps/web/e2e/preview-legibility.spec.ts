@@ -1,3 +1,4 @@
+import { openAgentPanel } from "./app-helpers.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -42,7 +43,8 @@ test("laptop fresh boot: Files dock auto-collapses so the page renders near phys
   // The page renders at (near) physical size — the bug shrank it to ~0.57.
   expect(await pageScale(page)).toBeGreaterThan(0.9);
 
-  // The agent panel is still present (its share was not stolen for the preview).
+  // The on-demand agent remains reachable after the preview gets its space.
+  await openAgentPanel(page);
   await expect(page.getByTestId("agent-send")).toBeVisible();
 });
 

@@ -50,7 +50,10 @@ export function Preview({
   activeSourcePos,
   activeFilePath,
   onSourceClick,
+  testId = "preview",
 }: {
+  /** Optional root selector for a separate, frozen proposal preview. */
+  testId?: string;
   svg: string | null;
   placeholder: string;
   /**
@@ -415,7 +418,7 @@ export function Preview({
       )}
       <div
         className="preview"
-        data-testid="preview"
+        data-testid={testId}
         ref={previewRef}
         onScroll={recordReadingAnchor}
       >

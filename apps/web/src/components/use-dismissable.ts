@@ -29,7 +29,9 @@ export function useDismissable(
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onDismiss("escape");
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      onDismiss("escape");
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);

@@ -17,10 +17,12 @@ test("tags, search, and archive organize the library (#12.4)", async ({
   await expect(page.getByTestId("library-empty")).toBeVisible();
 
   // Create two projects (each via the "+" tile).
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill("Relativity");
   await page.getByTestId("create-project").click();
   await expect(page.getByTestId("project-card")).toHaveCount(1);
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill("Chemistry");
   await page.getByTestId("create-project").click();

@@ -17,8 +17,13 @@
  * pointerdown closes without stealing focus.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { endpointDestination } from "@galley/agent";
 import type { Presence } from "@galley/collab";
-import type { ShareRole } from "../share.js";
+import {
+  configuredSyncUrlOverride,
+  resolveSyncUrl,
+  type ShareRole,
+} from "../share.js";
 import {
   peerDisplayName,
   peerRoleLabel,
@@ -40,6 +45,8 @@ function peerColor(presence: Presence): string {
 export interface SharePopoverProps {
   /** Whether the session is live-connected to a sync room. */
   connected: boolean;
+  /** Actual relay URL when supplied by the host; otherwise use the deployment default. */
+  relayUrl?: string;
   /**
    * H8: how far along the host's freshly minted room is. "connecting" presents a
    * calm progress line instead of a copyable link that points at a room nobody
@@ -101,6 +108,7 @@ export interface SharePopoverProps {
 
 export function SharePopover({
   connected,
+  relayUrl,
   connectPhase,
   shareLink,
   error,
@@ -172,6 +180,13 @@ export function SharePopover({
     shareLink && typeof window !== "undefined"
       ? new URL(shareLink, window.location.origin).toString()
       : shareLink;
+  const relay = endpointDestination(
+    relayUrl ??
+      (typeof window === "undefined"
+        ? ""
+        : resolveSyncUrl(configuredSyncUrlOverride(), window.location)),
+    ["ws:", "wss:"],
+  );
 
   return (
     <div className="share-popover-wrap" ref={rootRef}>
@@ -205,6 +220,21 @@ export function SharePopover({
           aria-label="Share"
           data-testid="share-popover"
         >
+          <p className="share-disclosure" data-testid="share-disclosure">
+            Live sharing sends the project’s source, assets, presence, comments,
+            instructions, and recoverable deleted files to the collaboration relay
+            {relay.host
+              ? ` (${relay.host})`
+              : " (destination unavailable, check the deployment settings)"}
+            . Collaborators can keep copies they already received.
+          </p>
+          {(onShare || onUnshare) && (
+            <p className="share-permission-note" data-testid="share-permission-note">
+              {managed
+                ? "Collaborators sign in to Galley before joining in their browser."
+                : "Anyone with a live link can edit."}
+            </p>
+          )}
           {/* Identity first: name yourself BEFORE handing out the link, so
               collaborators never see the generic "Editor" in the roster / on your
               cursor. Host-only (joiners were already prompted on the way in). */}
@@ -248,14 +278,6 @@ export function SharePopover({
           )}
           {error && (
             <Notice severity="error" testId="share-error" message={error} />
-          )}
-          {onShare && (
-            <p className="share-popover-pending">
-              Live sharing includes the whole project’s source, assets, comments, instructions, and recoverable deleted files.
-              {managed
-                ? " Collaborators sign in to Galley before joining in their browser."
-                : " Anyone with the live link can edit."}
-            </p>
           )}
           {role && onRoleChange && (
             <fieldset className="share-role" data-testid="share-role">
@@ -314,6 +336,9 @@ export function SharePopover({
             />
           ) : link ? (
             <div className="share-bar" data-testid="share-bar" role="status">
+              <span className="share-bar-label">
+                Anyone holding this link can join:
+              </span>
               <input
                 ref={linkInputRef}
                 className="share-bar-link"
@@ -359,14 +384,21 @@ export function SharePopover({
                         style={{ background: peerColor(p) }}
                         aria-hidden="true"
                       />
-                      <span className="share-peer-name">{peerDisplayName(p)}</span>
+                      <span className="share-peer-name">
+                        {peerDisplayName(p)}
+                      </span>
                       {p.isYou && (
-                        <span className="share-peer-you" data-testid="share-peer-you">
+                        <span
+                          className="share-peer-you"
+                          data-testid="share-peer-you"
+                        >
                           (you)
                         </span>
                       )}
                       {peerRoleLabel(p) && (
-                        <span className="share-peer-role">{peerRoleLabel(p)}</span>
+                        <span className="share-peer-role">
+                          {peerRoleLabel(p)}
+                        </span>
                       )}
                     </li>
                   ))}

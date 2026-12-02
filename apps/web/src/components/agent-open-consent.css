@@ -132,7 +132,7 @@
   transition: background 140ms ease;
 }
 .agent-consent-approve:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .agent-consent-deny:focus-visible,

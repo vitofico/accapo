@@ -80,6 +80,7 @@ async function signedIn(
 
 /** Create a blank project from the library; returns its id. Does not open it. */
 async function createProject(page: Page, name: string): Promise<string> {
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("new-project-tile").click();
   await page.getByTestId("new-project-name").fill(name);
   await page.getByTestId("create-project").click();

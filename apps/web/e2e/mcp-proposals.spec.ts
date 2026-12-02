@@ -1,3 +1,4 @@
+import { openAgentPanel } from "./app-helpers.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,6 +182,7 @@ test("ADR-0024 §4: the global pending-review badge stays visible with the agent
 
     // Collapse the agent sidebar — historically this hid (made `inert`) the only
     // proposal-review surface, so a pending change became invisible.
+    await openAgentPanel(page);
     await page.getByTestId("collapse-sidebar").click();
 
     // A pending proposal arrives from the kernel-shaped peer.

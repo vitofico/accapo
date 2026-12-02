@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * #15 model picker — the agent pane lets the author switch the run's model,
@@ -48,6 +48,7 @@ test("model picker lists the provider's models and switching updates the control
   );
 
   await gotoEditor(page);
+  await openAgentPanel(page);
   await waitReady(page);
 
   // The model button lives inside the overflow menu — open it first.
@@ -77,6 +78,7 @@ test("model picker under a proxy says listing isn't available (no models endpoin
   }, PROXY_PROVIDER);
 
   await gotoEditor(page);
+  await openAgentPanel(page);
   await waitReady(page);
 
   // The model button lives inside the overflow menu — open it first.

@@ -90,6 +90,7 @@ export type {
 
 // Provider transport resolution + honest privacy copy.
 export {
+  endpointDestination,
   privacyPosture,
   privacyStatement,
   redactedConfig,

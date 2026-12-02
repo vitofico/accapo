@@ -25,12 +25,13 @@
   --line: #ececef;
   --line-strong: #dcdde2;
 
-  /* Studio tangerine signature — the Galley logo color. White label on the fill. */
+  /* Preserve the vivid logo signature; deepen action fills for normal-size labels. */
   --brand: #f0510e;
-  --accent: #f0510e;
+  --accent: #ab411c;
+  --accent-hover: color-mix(in srgb, var(--accent) 92%, #000);
   --accent-deep: #ad4b00;   /* AA-legible burnt-orange for small text */
   --accent-soft: #fdeae0;
-  --on-accent: #ffffff;     /* white label on the vivid tangerine fill */
+  --on-accent: #ffffff;     /* AA white label on the functional tangerine fill */
 
   /* The AI peer — teal, same two-shade split. */
   --agent: #0c6a63;        /* deep fill, white-label safe */
@@ -43,18 +44,18 @@
    * `color: var(--syn-*)`, so these are the cool-white token colours; the dark
    * overrides live in theme.css.
    */
-  --syn-heading: #b35900;
-  --syn-keyword: #bd4f00;
+  --syn-heading: #a85000;
+  --syn-keyword: #b34700;
   --syn-function: #0c6a63;
   --syn-variable: #2f5a57;
   --syn-string: #5f6e2e;
   --syn-math: #0c6a63;
   --syn-raw: #7a5a2a;
   --syn-number: #8a5a1a;
-  --syn-comment: #8a8a86;
+  --syn-comment: #6b6b66;
   --syn-escape: #0c6a63;
   --syn-label: #6f4a9e;
-  --syn-list: #bd4f00;
+  --syn-list: #b34700;
   --ok: #1f7a4d;
   --warn: #8a5a0a;
   /* --err is a TRUE red, deliberately OUTSIDE the brand family, so "red"
@@ -651,26 +652,26 @@ body.panes-dragging {
    splitters are removed from flow with `display: none`; the floating
    expand-pane affordances are hidden too (their panes are intentionally gone).
    The narrow tabbed layout shows one pane at a time, so it is left untouched. */
-.app[data-focus="true"] .panes > .sidebar,
-.app[data-focus="true"] .panes-project > .project-files-pane {
+.app:not(.shell-workspace)[data-focus="true"] .panes > .sidebar,
+.app:not(.shell-workspace)[data-focus="true"] .panes-project > .project-files-pane {
   display: none;
 }
-.app[data-focus="true"] .panes .pane-splitter {
+.app:not(.shell-workspace)[data-focus="true"] .panes .pane-splitter {
   display: none;
 }
-.app[data-focus="true"] .panes:not(.panes-project) {
+.app:not(.shell-workspace)[data-focus="true"] .panes:not(.panes-project) {
   grid-template-columns: var(--col-editor) var(--col-center) !important;
 }
-.app[data-focus="true"] .panes-project {
+.app:not(.shell-workspace)[data-focus="true"] .panes-project {
   grid-template-columns: var(--col-editor) var(--col-center) !important;
 }
-.app[data-focus="true"] .pane-expand {
+.app:not(.shell-workspace)[data-focus="true"] .pane-expand {
   display: none;
 }
 /* Rail & Islands (#19.2): focus mode also clears the rail's docked card (the
    file list or any tool panel), keeping only editor + preview tiles. The rail
    itself stays — it carries the focus toggle (auto-hide chrome is 19.4). */
-.app[data-focus="true"] .shell-dock {
+.app:not(.shell-workspace)[data-focus="true"] .shell-dock {
   display: none;
 }
 
@@ -690,11 +691,11 @@ body.panes-dragging {
    the rail's docked card are cleared too. The narrow tabbed layout shows one
    pane at a time, so it is left untouched. Only the HIDDEN pane differs from
    the focus block: editor instead of sidebar. */
-.app[data-agent="true"] .panes > .editor,
-.app[data-agent="true"] .panes-project > .project-files-pane {
+.app:not(.shell-workspace)[data-agent="true"] .panes > .editor,
+.app:not(.shell-workspace)[data-agent="true"] .panes-project > .project-files-pane {
   display: none;
 }
-.app[data-agent="true"] .panes .pane-splitter {
+.app:not(.shell-workspace)[data-agent="true"] .panes .pane-splitter {
   display: none;
 }
 /* Side-by-side layout — preview LEFT, agent RIGHT in TWO COLUMNS. The editor
@@ -704,16 +705,16 @@ body.panes-dragging {
    because both columns fill the full height naturally. The `.center` right
    border is NOT overridden here so the default preview|agent vertical seam
    (`.center { border-right: 1px solid var(--line-strong) }`) returns. */
-.app[data-agent="true"] .panes:not(.panes-project),
-.app[data-agent="true"] .panes-project {
+.app:not(.shell-workspace)[data-agent="true"] .panes:not(.panes-project),
+.app:not(.shell-workspace)[data-agent="true"] .panes-project {
   grid-template-columns:
     minmax(0, var(--agent-preview-col, 1.4fr))
     minmax(0, var(--agent-panel-col, 1fr)) !important;
 }
-.app[data-agent="true"] .pane-expand {
+.app:not(.shell-workspace)[data-agent="true"] .pane-expand {
   display: none;
 }
-.app[data-agent="true"] .shell-dock {
+.app:not(.shell-workspace)[data-agent="true"] .shell-dock {
   display: none;
 }
 
@@ -729,6 +730,27 @@ body.panes-dragging {
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--line-strong);
+}
+
+.journal-style-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.35rem 0.7rem;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--paper-raised);
+  font-size: 0.8rem;
+}
+
+.journal-style-picker select {
+  max-width: 100%;
+  min-height: 2rem;
+  font: inherit;
+  color: inherit;
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
 }
 
 .sidebar {
@@ -973,7 +995,7 @@ body.panes-dragging {
   background: var(--accent);
 }
 [data-testid="provider-save"]:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 .settings-probe {
   font-size: 0.8rem;

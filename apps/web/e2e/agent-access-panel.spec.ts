@@ -1,5 +1,6 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect, type Page } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * ADR-0025 §1/§5 (Task 8) — the unified AGENT ACCESS PANEL drives the in-app
@@ -28,6 +29,7 @@ test("the panel's Auto control auto-applies a run; the kill-switch restores the 
 }) => {
   const projectId = "e2e-agent-access-panel";
   await gotoEditor(page, { id: projectId });
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // The unified panel is visible for an editor (no MCP pairing required).
@@ -62,6 +64,7 @@ test("the panel's Auto control auto-applies a run; the kill-switch restores the 
   // The NEXT run now shows the mandatory Accept gate again (Ask mode).
   await page.getByTestId("agent-send").click();
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
   await expect(page.getByTestId("accept")).toBeVisible();
 });

@@ -42,7 +42,10 @@ The collaboration core is `packages/collab` (framework-agnostic; Yjs only):
   connections when it rechecks access. A disconnected collaborator can export
   the previously downloaded copy from their browser. Editing resumes only if
   a new or retried link is authorized.
-  Deleting a project from the library confirms revocation before removing it.
+  Managed deployments share one live room per account and project, even when
+  link requests reach different web replicas. **Stop sharing** allows the
+  owner to create fresh links. Deleting a project confirms revocation before
+  removing it and closes its ID to new invitations from older tabs.
   An open relay offers trusted edit links.
 - **Presence.** `CollabConnection` speaks the standard `y-protocols` sync +
   awareness messages; awareness carries each peer's `Presence` state (at
@@ -59,6 +62,28 @@ The collaboration core is `packages/collab` (framework-agnostic; Yjs only):
   document, application is all-or-nothing, and a stale block is a surfaced
   conflict, never a clobber. The human Accept gate applies to every surface;
   see [`editing-and-diff.md`](editing-and-diff.md).
+
+## Sharing disclosure and publication
+
+Opening **Share** only opens a local dialog. The host chooses their display name
+and recipient interface mode, reviews the relay disclosure, then explicitly
+selects **Publish collaboration link** to connect and share project content.
+Copying remains unavailable until room registration and the first connection
+succeed. The dialog shows the relay host and port without URL credentials or
+sensitive URL components. Opening an existing room’s dialog does not publish a
+second room.
+
+**Viewing (interface only)** disables editing in the recipient’s Galley UI. It
+is not server-enforced read-only access. Both modes carry a room capability;
+only share with trusted recipients. This UI change does not add server write
+authorization.
+
+**Disconnect this device** closes the host’s local connection. With auth on,
+it also requests best-effort server revocation for future joins/reconnects;
+that request may fail and already-connected peers can remain connected. With
+auth off, there is no server revocation and the old link may still work. Neither
+mode recalls content already received by collaborators. Creating a fresh link
+after disconnecting does not revoke the previous room by itself.
 
 ## The sync relay (`apps/sync`)
 

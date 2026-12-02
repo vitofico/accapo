@@ -328,7 +328,7 @@
   transition: background 140ms ease;
 }
 .settings-primary:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 /* ---------- Narrow desks ----------------------------------------------------- */

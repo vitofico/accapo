@@ -298,10 +298,11 @@ export async function registerCapabilityRoom(
       }),
       ...(signal !== undefined ? { signal } : {}),
     });
-    if (res.ok) return { ok: true };
     let code: string | undefined;
     try {
-      code = ((await res.json()) as { code?: string }).code;
+      const body = (await res.json()) as { code?: string } | null;
+      if (res.ok && isConfirmed(body)) return { ok: true };
+      code = body?.code;
     } catch {
       // non-JSON failure body — fall through to status mapping
     }
@@ -380,6 +381,7 @@ export function ensureShareRoomRegistered(
   emit();
   const promise = registerCapabilityRoom(roomId, "share", opts).then(
     (result) => {
+      if (inflight.get(roomId) !== promise) return result;
       tracked.set(
         roomId,
         result.ok ? { status: "ok" } : { status: "error", error: result.error },
@@ -397,22 +399,28 @@ export function ensureShareRoomRegistered(
  * The agent-handoff registration gate (#1 slice 2 security round, M2): the
  * `open_project` handoff must NEVER hand the kernel a room the relay will
  * refuse — under auth the room is only a usable capability once REGISTERED.
- * Awaits the (memoized) share registration and maps failure to a STATIC
- * refusal (the kernel-facing string carries no server error detail; the Share
- * popover shows the precise error via the tracker). Auth OFF resolves ok
- * immediately with zero registry calls, exactly like the underlying ensure.
+ * Rechecks with the server even if the room connected successfully earlier.
+ * Failure maps to a static refusal without server detail. The successful
+ * authority check can still be reused by the subsequent socket connection.
  */
 export async function shareRegistrationHandoffGate(
   roomId: string,
   projectId?: string,
+  opts: { fetchImpl?: CapabilityFetch; timeoutMs?: number } = {},
 ): Promise<{ ok: true } | { ok: false; refused: string }> {
-  const result = await ensureShareRoomRegistered(
-    roomId,
-    projectId === undefined ? {} : { projectId },
-  );
+  if (!capabilityAuthActive()) return { ok: true };
+  const registration = registerCapabilityRoom(roomId, "share", {
+    ...opts,
+    ...(projectId !== undefined ? { projectId } : {}),
+  });
+  inflight.set(roomId, registration);
+  const result = await registration;
+  if (inflight.get(roomId) === registration) {
+    tracked.set(roomId, result.ok ? { status: "ok" } : { status: "error", error: result.error });
+    if (!result.ok) inflight.delete(roomId);
+    emit();
+  }
   if (result.ok) return { ok: true };
-  // No "sharing is unavailable:" prefix — ProjectApp's onShare wraps refusals
-  // in exactly that copy, and the kernel-facing refusal reads fine bare.
   return { ok: false, refused: "the share room could not be registered with the server" };
 }
 

@@ -29,7 +29,7 @@ Typst compiles in **milliseconds** (Rust + `comemo` incremental compilation) and
 emits **structured, machine-readable diagnostics** (message, span, severity).
 That makes the **edit → compile → read errors/output → self-correct** loop cheap
 enough to be the default interaction, not a luxury. The agent sees its own
-compile errors and fixes them *before the human ever sees a broken document.*
+compile errors and fixes them _before the human ever sees a broken document._
 
 **This loop is the product.** Everything else is in service of it.
 
@@ -61,10 +61,11 @@ Be honest about this in the product UI, not just the docs.
   self-hostable [model proxy](providers.md) (ADR-0004) so cloud API keys stay off
   the browser. In proxy mode your document context transits the proxy host (run it
   locally to keep that hop yours) and then the provider. The proxy protects the
-  *key*; it does not make a cloud model private.
+  _key_; it does not make a cloud model private.
 
 The app must show clear privacy copy reflecting where document context goes for
-the configured provider (local / cloud-direct / cloud-via-proxy). See
+the configured transport (device-local endpoint / LAN / remote / proxy).
+Even a device-local endpoint can forward to remote services. See
 [`providers.md`](providers.md).
 
 ## What "model-agnostic" means (and doesn't)
@@ -72,8 +73,8 @@ the configured provider (local / cloud-direct / cloud-via-proxy). See
 BYO-model is **capability-gated, not just config-gated.** Two endpoints with the
 same wire format can differ in whether they support streaming, tool calling, a
 given auth scheme, or strict JSON. Galley probes capabilities and degrades or
-warns; it does not assume them. The honest promise is *"any configured endpoint
-that supports the required capabilities."* See [`providers.md`](providers.md).
+warns; it does not assume them. The honest promise is _"any configured endpoint
+that supports the required capabilities."_ See [`providers.md`](providers.md).
 
 ## Design principles
 
@@ -120,7 +121,7 @@ checkpointed, and revertable, and drives that same gate.) See the
 
 ## Success criterion
 
-Galley is proven if this feels *magical*:
+Galley is proven if this feels _magical_:
 
 > A user types a request → the agent proposes an edit → the system applies it to
 > a scratch copy and compiles → the agent reads the diagnostics and self-corrects

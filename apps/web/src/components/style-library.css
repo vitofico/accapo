@@ -209,7 +209,7 @@
 }
 
 .style-primary:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 
 .style-primary:disabled {

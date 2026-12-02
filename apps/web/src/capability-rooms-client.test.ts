@@ -284,36 +284,39 @@ describe("ensureShareRoomRegistered — the host tracker", () => {
 describe("shareRegistrationHandoffGate — the open_project handoff gate (M2)", () => {
   it("AUTH OFF: resolves ok immediately with zero registry calls (handoff unchanged)", async () => {
     const { fetch, calls } = fakeFetch(200);
-    // The gate goes through ensureShareRoomRegistered, which is auth-gated; the
-    // global fetch is untouched here, so zero calls proves the no-op path.
-    void fetch;
-    const res = await shareRegistrationHandoffGate(ROOM);
+    const res = await shareRegistrationHandoffGate(ROOM, "p1", { fetchImpl: fetch });
     expect(res).toEqual({ ok: true });
     expect(calls).toHaveLength(0);
     expect(peekShareRegistration(ROOM)).toBeNull();
   });
 
-  it("AUTH ON: ok once the (memoized) registration succeeded — same single POST", async () => {
+  it("AUTH ON: an already registered room still gets fresh project-scoped confirmation", async () => {
     g.__GALLEY_CONFIG__ = { auth: true };
     const { fetch, calls } = fakeFetch(200);
-    // The share-upgrade path kicked the registration first…
     await ensureShareRoomRegistered(ROOM, { fetchImpl: fetch });
-    // …and the handoff gate consumes the SAME memoized outcome.
-    const res = await shareRegistrationHandoffGate(ROOM);
+    const res = await shareRegistrationHandoffGate(ROOM, "p1", { fetchImpl: fetch });
     expect(res).toEqual({ ok: true });
-    expect(calls).toHaveLength(1); // no second network call
+    expect(calls).toHaveLength(2);
+    expect(JSON.parse(calls[1]!.init?.body ?? "")).toEqual({
+      roomId: ROOM, kind: "share", projectId: "p1",
+    });
+    await ensureShareRoomRegistered(ROOM, { projectId: "p1", fetchImpl: fetch });
+    expect(calls).toHaveLength(2);
   });
 
-  it("AUTH ON: a failed registration becomes a STATIC refusal (no server detail leaks)", async () => {
+  it("AUTH ON: recent revocation, account deletion, or missing JSON invalidates a cached grant", async () => {
     g.__GALLEY_CONFIG__ = { auth: true };
-    await ensureShareRoomRegistered(ROOM, {
-      fetchImpl: fakeFetch(401, { ok: false, code: "unauthenticated" }).fetch,
-    });
-    const res = await shareRegistrationHandoffGate(ROOM);
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.refused).toBe("the share room could not be registered with the server");
-      expect(res.refused).not.toMatch(/signed in|cap|401/i); // kernel-facing: static, detail-free
+    const unavailable = [
+      fakeFetch(403, { ok: false, code: "forbidden" }).fetch,
+      fakeFetch(410, { ok: false, code: "project-deleted" }).fetch,
+      fakeFetch(200, null).fetch,
+    ];
+    for (const fetchImpl of unavailable) {
+      await ensureShareRoomRegistered(ROOM, { fetchImpl: fakeFetch(200).fetch });
+      expect(peekShareRegistration(ROOM)).toEqual({ status: "ok" });
+      await expect(shareRegistrationHandoffGate(ROOM, "p1", { fetchImpl }))
+        .resolves.toEqual({ ok: false, refused: "the share room could not be registered with the server" });
+      expect(peekShareRegistration(ROOM)?.status).toBe("error");
     }
   });
 });
@@ -341,7 +344,10 @@ describe("registry fetch timeout (verification round, LOW)", () => {
     expect(peekShareRegistration(ROOM)?.status).toBe("error");
     // …and the handoff gate still resolves (it would otherwise hang the
     // responder drain until the vitest timeout — the bug this pins).
-    const res = await shareRegistrationHandoffGate(ROOM);
+    const res = await shareRegistrationHandoffGate(ROOM, "p1", {
+      fetchImpl: hangingFetch,
+      timeoutMs: 25,
+    });
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.refused).toBe("the share room could not be registered with the server");

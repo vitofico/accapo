@@ -1,3 +1,4 @@
+import { openDocumentTools } from "./document-tools.js";
 import { test, expect } from "@playwright/test";
 
 /**
@@ -48,6 +49,7 @@ test("18.7: writing-goals card is opt-in and shows live unmet progress", async (
   await expect(page.getByTestId("instructions-panel")).toHaveCount(0);
 
   // The card now renders (the project has real constraints).
+  await openDocumentTools(page);
   const card = page.getByTestId("writing-goals");
   await expect(card).toBeVisible();
 

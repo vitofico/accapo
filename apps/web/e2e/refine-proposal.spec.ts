@@ -1,5 +1,6 @@
+import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * 11.8c — refine the pending proposal. The agent proposes a diff the human
@@ -35,14 +36,16 @@ async function reachProposal(page: import("@playwright/test").Page) {
     });
   });
   await gotoEditor(page);
+  await openAgentPanel(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
 
   await page.getByTestId("agent-send").click();
   const diff = page.getByTestId("diff-review");
-  await expect(diff).toBeVisible({ timeout: 90_000 });
-  await expect(diff).toContainText(/compiled_clean/);
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
+  await expect(diff).toHaveAttribute("data-outcome", "compiled_clean");
   return diff;
 }
 
@@ -76,8 +79,9 @@ test("11.8c: refine the pending proposal → a NEW proposal replaces it; Accept 
 
   // …and a FRESH proposal appears once the chained run completes (the run re-ran).
   // (The Demo model appends another section to the already-modified base.)
-  await expect(diff).toBeVisible({ timeout: 90_000 });
-  await expect(diff).toContainText(/compiled_clean/);
+  await openProposalReview(page);
+  await expect(diff).toBeVisible();
+  await expect(diff).toHaveAttribute("data-outcome", "compiled_clean");
   await expect(page.getByTestId("accept")).toBeVisible();
   await expect(page.getByTestId("reject")).toBeVisible();
   // Both demo runs add a paragraph. Review must show the complete net change

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  shareDisconnectCopy,
+  SHARE_PERMISSION_COPY,
   buildPresenceRoster,
   displayedShareLink,
   shareConnectPhase,
@@ -25,7 +27,12 @@ describe("shareConnectPhase (H8 + host-side unreachable timeout)", () => {
   it("is 'idle' once the socket has connected at least once, timed out or not", () => {
     // After the first "connected", linkStatus leaves "initial" for good, so a
     // late timer must never paint a live room as unreachable.
-    for (const status of ["online", "reconnecting", "reconnected", "stale"] as const) {
+    for (const status of [
+      "online",
+      "reconnecting",
+      "reconnected",
+      "stale",
+    ] as const) {
       expect(shareConnectPhase(true, status, false)).toBe("idle");
       expect(shareConnectPhase(true, status, true)).toBe("idle");
     }
@@ -45,14 +52,24 @@ describe("shareConnectPhase (H8 + host-side unreachable timeout)", () => {
 
 describe("displayedShareLink", () => {
   it("resolves a minted relative link against the page origin", () => {
-    expect(displayedShareLink("/?project=1&room=share-x", false, ORIGIN, `${ORIGIN}/`)).toBe(
-      "http://localhost:4173/?project=1&room=share-x",
-    );
+    expect(
+      displayedShareLink(
+        "/?project=1&room=share-x",
+        false,
+        ORIGIN,
+        `${ORIGIN}/`,
+      ),
+    ).toBe("http://localhost:4173/?project=1&room=share-x");
   });
 
   it("keeps an already-absolute minted link", () => {
     expect(
-      displayedShareLink("https://galley.example/?room=share-y", true, ORIGIN, `${ORIGIN}/`),
+      displayedShareLink(
+        "https://galley.example/?room=share-y",
+        true,
+        ORIGIN,
+        `${ORIGIN}/`,
+      ),
     ).toBe("https://galley.example/?room=share-y");
   });
 
@@ -71,22 +88,48 @@ describe("buildPresenceRoster (L7 '(you)' marker)", () => {
   const B = { author: { kind: "human" }, user: { name: "Bobbie" } };
 
   it("marks the row whose clientID matches the local client as 'you'", () => {
-    const roster = buildPresenceRoster([[1, A], [2, B]], 1);
+    const roster = buildPresenceRoster(
+      [
+        [1, A],
+        [2, B],
+      ],
+      1,
+    );
     expect(roster.map((r) => r.isYou)).toEqual([true, false]);
     // Carries the clientID and preserves the presence fields + order.
-    expect(roster[0]).toMatchObject({ clientID: 1, isYou: true, user: { name: "Ada" } });
-    expect(roster[1]).toMatchObject({ clientID: 2, isYou: false, user: { name: "Bobbie" } });
+    expect(roster[0]).toMatchObject({
+      clientID: 1,
+      isYou: true,
+      user: { name: "Ada" },
+    });
+    expect(roster[1]).toMatchObject({
+      clientID: 2,
+      isYou: false,
+      user: { name: "Bobbie" },
+    });
   });
 
   it("marks exactly one row even when two peers look identical (two tabs)", () => {
     // Same user, two tabs → two distinct clientIDs → two rows; only the local one is 'you'.
-    const roster = buildPresenceRoster([[7, A], [9, A]], 9);
+    const roster = buildPresenceRoster(
+      [
+        [7, A],
+        [9, A],
+      ],
+      9,
+    );
     expect(roster.filter((r) => r.isYou)).toHaveLength(1);
     expect(roster.find((r) => r.isYou)?.clientID).toBe(9);
   });
 
   it("marks nothing when there is no local client id (no live awareness)", () => {
-    const roster = buildPresenceRoster([[1, A], [2, B]], null);
+    const roster = buildPresenceRoster(
+      [
+        [1, A],
+        [2, B],
+      ],
+      null,
+    );
     expect(roster.some((r) => r.isYou)).toBe(false);
   });
 });
@@ -97,8 +140,12 @@ describe("presenceSummary", () => {
     expect(presenceSummary([{}])).toBe("1 editor(s)");
   });
   it("counts viewers separately when present", () => {
-    expect(presenceSummary([{}, { role: "viewer" }])).toBe("1 editor(s) · 1 viewer(s)");
-    expect(presenceSummary([{ role: "viewer" }, { role: "viewer" }])).toBe("2 viewer(s)");
+    expect(presenceSummary([{}, { role: "viewer" }])).toBe(
+      "1 editor(s) · 1 viewer(s)",
+    );
+    expect(presenceSummary([{ role: "viewer" }, { role: "viewer" }])).toBe(
+      "2 viewer(s)",
+    );
   });
 });
 
@@ -113,14 +160,18 @@ describe("peerDisplayName (#19.4)", () => {
   });
 
   it("falls back to the author's name, then the generic labels", () => {
-    expect(peerDisplayName({ author: { kind: "human", name: "Ada" } })).toBe("Ada");
+    expect(peerDisplayName({ author: { kind: "human", name: "Ada" } })).toBe(
+      "Ada",
+    );
     expect(peerDisplayName({ author: { kind: "human" } })).toBe("Editor");
     expect(peerDisplayName({ author: { kind: "agent" } })).toBe("Agent");
     expect(peerDisplayName({})).toBe("Editor");
   });
 
   it("treats blank names as absent", () => {
-    expect(peerDisplayName({ author: { kind: "human" }, user: { name: "   " } })).toBe("Editor");
+    expect(
+      peerDisplayName({ author: { kind: "human" }, user: { name: "   " } }),
+    ).toBe("Editor");
   });
 });
 
@@ -133,13 +184,36 @@ describe("peerRoleLabel (B19-sharing-roles)", () => {
 
   it("shows no badge for an editor, an agent, or a pre-role peer", () => {
     // The absence of a badge IS the editor case — the historical roster is unchanged.
-    expect(peerRoleLabel({ author: { kind: "human" }, role: "editor" })).toBeNull();
+    expect(
+      peerRoleLabel({ author: { kind: "human" }, role: "editor" }),
+    ).toBeNull();
     expect(peerRoleLabel({ author: { kind: "agent" } })).toBeNull();
-    expect(peerRoleLabel({ author: { kind: "human", name: "Ada" } })).toBeNull();
+    expect(
+      peerRoleLabel({ author: { kind: "human", name: "Ada" } }),
+    ).toBeNull();
   });
 
   it("ignores a malformed role value (never over-promotes)", () => {
     expect(peerRoleLabel({ role: "owner" })).toBeNull();
     expect(peerRoleLabel({ role: 42 })).toBeNull();
+  });
+});
+
+describe("honest sharing disclosures", () => {
+  it("makes viewing mode’s client-only boundary explicit", () => {
+    expect(SHARE_PERMISSION_COPY).toContain(
+      "not a server-enforced read-only permission",
+    );
+  });
+  it("does not promise revocation on an unauthenticated deployment", () => {
+    expect(shareDisconnectCopy(false)).toContain("does not revoke room access");
+    expect(shareDisconnectCopy(false)).toContain("link may still work");
+  });
+  it("describes authenticated revocation as a request that can fail", () => {
+    expect(shareDisconnectCopy(true)).toContain("may fail");
+    expect(shareDisconnectCopy(true)).toContain(
+      "Already connected collaborators may remain connected",
+    );
+    expect(shareDisconnectCopy(true)).toContain("cannot be recalled");
   });
 });

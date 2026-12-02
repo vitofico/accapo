@@ -79,12 +79,45 @@
   font-weight: 500;
 }
 .library-action-primary:hover {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
   color: var(--on-accent);
 }
 .library-action-primary > span {
   font-size: 1.15rem;
   line-height: 1;
+}
+.library-create {
+  position: relative;
+}
+.library-create > button {
+  width: 100%;
+}
+.library-create-options {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 0.4rem);
+  inset-inline-start: 0;
+  display: grid;
+  min-width: max(100%, 10rem);
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-1);
+}
+.library-create-options > button {
+  padding: 0.55rem 0.75rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.library-create-options > button:hover {
+  background: var(--paper-hi);
 }
 .library-settings,
 .library-back {
@@ -134,17 +167,6 @@
   max-width: 72rem;
   width: 100%;
   margin-top: -0.7rem;
-}
-.library-newcard-trigger {
-  border: 0;
-  background: var(--paper);
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: 0.75rem;
-  cursor: pointer;
-  padding: 0.3rem 0;
-  text-decoration: underline;
-  text-underline-offset: 0.2rem;
 }
 .library-archived-toggle {
   display: inline-flex;

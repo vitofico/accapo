@@ -31,8 +31,16 @@
 
 The workspace above is the bundled **Annus Mirabilis** demo: multiple Typst
 files, a real nine-page compile, source editing and the offline Demo agent.
-Open **Files** on the left rail to navigate the project; use **Export** for the
-finished document or **⌘K / Ctrl+K** to find an action.
+Open **Files** in the workspace navigator and choose **Write**, **Split**, or
+**Preview**. The header shows which project is open and whether it is saved on
+this device. Use **Export** for the finished document or **⌘K / Ctrl+K** to find
+an action. On a phone, use the bottom tabs and **Menu**.
+
+To try the journal formats, open **Projects → New from template → Journal layouts
+— demo workspace**. Use **Journal style** above the preview to switch the same heat
+pump study between IEEE Access, Sensors, Applied Energy, and Scientific Reports
+layouts. The project saves the selection in `/journal-format.typ`, and PDF export
+uses the selected layout.
 
 <details>
 <summary>See an agent proposal and a different desk theme</summary>
@@ -41,10 +49,10 @@ finished document or **⌘K / Ctrl+K** to find an action.
   <a href="docs/assets/readme-agent-review.png"><img src="docs/assets/readme-agent-review.png" width="100%" alt="Galley's offline Demo agent has compiled a proposed section and presents its diff with Accept and Reject controls, on the dark Press desk."></a>
 </p>
 
-The offline Demo model proposes a sample section without an API key. In **Ask**
-mode, inspect the compiled proposal and choose **Accept** or **Reject**. The
-screenshot was taken before Accept; the capture also verified that accepting
-updated the document, compiled cleanly and survived a reload.
+Open **Agent** to try the offline Demo model with a sample section. In **Ask**
+mode, open **Review changes** when the proposal is ready. Compare the **Current**
+and **Proposed** pages and inspect the source diff before choosing **Accept
+changes**, **Reject**, or **Refine**.
 
 <p align="center">
   <a href="docs/assets/readme-editor-press-dark.png"><img src="docs/assets/readme-editor-press-dark.png" width="100%" alt="The same Annus Mirabilis manuscript on Galley's dark Press desk; the typeset page retains its paper colours."></a>
@@ -86,7 +94,7 @@ SVG preview (typst.ts compiling in a Web Worker) and the human-in-the-loop
 agent loop — **request → self-correct → diff → Accept/Reject → re-render**.
 Bring your own model (any OpenAI-compatible endpoint, Anthropic, or a local
 Ollama) or use the built-in offline **Demo** agent. Real-time collaboration is
-opt-in — one-click **Share** upgrades a project to Yjs CRDT co-editing with the
+opt-in — open **Share** and confirm publication to enable Yjs CRDT co-editing with the
 **agent as a peer**, presence, and per-author attribution ([ADRs
 0005–0012](docs/decisions)). Multi-file projects and templates, named versions
 with visual compare, broad import/export (Markdown, LaTeX, Overleaf `.zip`,
@@ -98,8 +106,8 @@ the [CHANGELOG](CHANGELOG.md) for the full feature inventory and the
 
 ### Review the document before sharing
 
-The writing/agent pane has deterministic, offline review tools. Open **Agent
-panel** from the left rail if that pane is hidden.
+Open **Document tools** in the workspace navigator for deterministic, offline
+review tools. On a phone, find **Document tools** in **Menu**.
 
 | Open                                              | What you can review                                                                                                                                                                                                      |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

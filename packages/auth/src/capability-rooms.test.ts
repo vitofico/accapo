@@ -170,6 +170,60 @@ describe("registerCapabilityRoom — idempotency, conflicts, resurrection", () =
     })).status).toBe(200);
   });
 
+  it("uses the bound project's current writer for ordinary registration", async () => {
+    const store = new MemStore();
+    const projectId = "project-a";
+    const ordinary = { roomId: ROOM, kind: "share" };
+    await register(store, ordinary);
+    const promoted = await register(store, {
+      ...ordinary, projectId, humanShare: true,
+    }, { allowHumanShare: true });
+    expect(promoted.status).toBe(200);
+    expect(store.map.get(ROOM)?.projectId).toBeUndefined();
+    expect((await register(store, { ...ordinary, projectId })).status).toBe(200);
+    expect((await register(store, { ...ordinary, projectId: "other-project" })).status).toBe(403);
+
+    // Simulate the interval between committing Stop/Delete and cleaning up the row.
+    await store.appendProjectShare("alice", projectId, { revision: 2, kind: "stopped" });
+    expect(store.map.get(ROOM)?.revokedAtMs).toBeUndefined();
+    expect((await register(store, ordinary)).status).toBe(403);
+    const replacement = "share-replacement00000000000000000000";
+    expect((await register(store, {
+      roomId: replacement, kind: "share", projectId, humanShare: true,
+    }, { allowHumanShare: true })).status).toBe(200);
+    expect((await register(store, { ...ordinary, projectId })).status).toBe(403);
+    await store.appendProjectShare("alice", projectId, { revision: 4, kind: "deleted" });
+    expect(await register(store, ordinary))
+      .toEqual({ status: 410, body: { ok: false, code: "project-deleted" } });
+  });
+
+  it("keeps the shared editor row when a same-room contender publishes first", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const writingViewer = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    class DelayedViewer extends MemStore {
+      override async put(record: CapabilityRoomRecord): Promise<void> {
+        if (record.kind === "share-viewer") {
+          entered();
+          await gate;
+        }
+        await super.put(record);
+      }
+    }
+    const first = new DelayedViewer();
+    const second = new MemStore(first.state);
+    const request = { roomId: ROOM, kind: "share", projectId: "project-a", humanShare: true };
+    const delayed = register(first, request, { allowHumanShare: true });
+    await writingViewer;
+    const winner = await register(second, request, { allowHumanShare: true });
+    release();
+    expect(winner.status).toBe(200);
+    expect(await delayed).toEqual(winner);
+    expect(first.map.has(ROOM)).toBe(true);
+    expect(first.map.size).toBe(2);
+  });
+
   it("promotion never overwrites a revocation from another web process", async () => {
     let release!: () => void;
     let entered!: () => void;

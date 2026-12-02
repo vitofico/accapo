@@ -24,6 +24,7 @@ import "./rail-and-pills.css";
 export interface StatusChipProps {
   /** The compile status text (unchanged contract: "3 page(s)", "2 error(s)"…). */
   status: string;
+  localSaveLabel?: string;
   /** The calm three-way save status (#18.2). */
   saveState: SaveState;
   /** Inputs for the chip's severity glyph. */
@@ -65,6 +66,7 @@ function saveDetail(state: SaveState): string {
 
 export function StatusChip({
   status,
+  localSaveLabel,
   saveState,
   glyphInputs,
   onBackup,
@@ -82,6 +84,9 @@ export function StatusChip({
   useDismissable(open, rootRef, close);
 
   const { tone, glyph } = statusGlyph(glyphInputs);
+  const saveLabel = saveState === "saved" && localSaveLabel
+    ? localSaveLabel
+    : saveStateLabel(saveState);
 
   return (
     <div className="status-chip-wrap" ref={rootRef}>
@@ -109,9 +114,9 @@ export function StatusChip({
           data-testid="save-state"
           data-state={saveState}
           role="status"
-          aria-label={`Document ${saveStateLabel(saveState)}`}
+          aria-label={`Document ${saveLabel}`}
         >
-          {saveStateLabel(saveState)}
+          {saveLabel}
         </span>
         <span className="status-chip-caret" aria-hidden="true">
           ▾

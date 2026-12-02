@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { meaningChanges } from "../meaning-changes.js";
 import { DiffBody } from "./DiffBody.js";
 
@@ -23,6 +23,11 @@ export function DiffReview({
   onAccept,
   onReject,
   onRefine,
+  renderBody,
+  actionNote,
+  acceptDisabled = false,
+  acceptDisabledReason,
+  acceptLabel = "Accept",
 }: {
   base: string;
   next: string;
@@ -35,10 +40,18 @@ export function DiffReview({
    * Refine affordance.
    */
   onRefine?: (instruction: string) => void;
+  /** Dedicated review can arrange the shared source view beside its preview. */
+  renderBody?: (body: ReactNode) => ReactNode;
+  actionNote?: ReactNode;
+  acceptDisabled?: boolean;
+  acceptDisabledReason?: string;
+  acceptLabel?: string;
 }) {
+  const refineButtonRef = useRef<HTMLButtonElement>(null);
   const [refining, setRefining] = useState(false);
   const [instruction, setInstruction] = useState("");
   const trimmed = instruction.trim();
+  const changes = meaningChanges(base, next);
 
   const submitRefine = () => {
     if (!onRefine || trimmed === "") return;
@@ -49,21 +62,53 @@ export function DiffReview({
     setInstruction("");
   };
 
+  const acceptButton = (
+    <button
+      onClick={onAccept}
+      data-testid="accept"
+      disabled={acceptDisabled}
+      title={acceptDisabledReason ?? "Apply these changes to the document"}
+    >
+      {acceptLabel}
+    </button>
+  );
+
+  const sourceBody = (
+    <>
+      <details data-testid="meaning-changes">
+        <summary>
+          Meaning changes to check ({changes.length} categories)
+        </summary>
+        <p>
+          Deterministic token changes only; verify context in the diff. This
+          does not validate facts or catch every consequential edit.
+        </p>
+        {changes.map((change) => (
+          <div key={change.kind}>
+            <strong>{change.kind}</strong>
+            <p>Removed: {change.removed.join(", ") || "None"}</p>
+            <p>Added: {change.added.join(", ") || "None"}</p>
+          </div>
+        ))}
+      </details>
+      <DiffBody base={base} next={next} {...(renderBody ? { context: 3 } : {})} />
+    </>
+  );
+
   return (
-    <div className="diff-review" data-testid="diff-review">
+    <div
+      className="diff-review"
+      data-testid="diff-review"
+      data-outcome={outcome}
+    >
+      {renderBody?.(sourceBody)}
       <div className="diff-head">
-        <span>Proposed changes ({outcome})</span>
+        <span>{actionNote ?? `Proposed changes (${outcome})`}</span>
         <span className="diff-actions">
           {/* B13(8): Accept applies immediately (single-click contract kept — the
               edit is reversible via version history), but the title spells out
               that it writes the changes to the document so it isn't a surprise. */}
-          <button
-            onClick={onAccept}
-            data-testid="accept"
-            title="Apply these changes to the document"
-          >
-            Accept
-          </button>
+          {!renderBody && acceptButton}
           <button
             onClick={onReject}
             data-testid="reject"
@@ -74,6 +119,7 @@ export function DiffReview({
           {onRefine && (
             <button
               type="button"
+              ref={refineButtonRef}
               data-testid="refine-proposal"
               aria-expanded={refining}
               onClick={() => setRefining((r) => !r)}
@@ -83,12 +129,13 @@ export function DiffReview({
               Refine…
             </button>
           )}
+          {renderBody && acceptButton}
         </span>
       </div>
       {/* B13(9): a one-line discovery hint for the iterate-then-accept loop. Only
           rendered when refining is available, so the shipped (no-onRefine)
           DiffReview is byte-for-byte unchanged. */}
-      {onRefine && (
+      {onRefine && !renderBody && (
         <p className="diff-refine-hint" data-testid="refine-hint">
           Keep refining until the proposal is right, then Accept once.
         </p>
@@ -112,8 +159,10 @@ export function DiffReview({
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
+                e.stopPropagation();
                 setRefining(false);
                 setInstruction("");
+                refineButtonRef.current?.focus();
               }
             }}
             placeholder="Refine this proposal… (e.g. make it shorter)"
@@ -129,24 +178,7 @@ export function DiffReview({
           </button>
         </form>
       )}
-      <details data-testid="meaning-changes">
-        <summary>
-          Meaning changes to check ({meaningChanges(base, next).length}{" "}
-          categories)
-        </summary>
-        <p>
-          Deterministic token changes only; verify context in the diff. This
-          does not validate facts or catch every consequential edit.
-        </p>
-        {meaningChanges(base, next).map((change) => (
-          <div key={change.kind}>
-            <strong>{change.kind}</strong>
-            <p>Removed: {change.removed.join(", ") || "None"}</p>
-            <p>Added: {change.added.join(", ") || "None"}</p>
-          </div>
-        ))}
-      </details>
-      <DiffBody base={base} next={next} />
+      {!renderBody && sourceBody}
     </div>
   );
 }

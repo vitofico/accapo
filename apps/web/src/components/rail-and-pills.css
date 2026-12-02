@@ -1206,7 +1206,7 @@ button.brand:hover {
      the chat gets a full panel of height. In the three-pane layout `.agent`
      shrinks to whatever the helpers leave, which on a phone was 24px of
      transcript with the proposal's Accept/Reject clipped out of it. */
-  .tab-pane-keep > .sidebar > .agent {
+  .tabbed .sidebar > .agent {
     flex: none;
     height: 100%;
   }

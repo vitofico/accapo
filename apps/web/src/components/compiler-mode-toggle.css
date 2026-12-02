@@ -48,7 +48,7 @@
   margin-left: 0.35rem;
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-pill, 999px);
-  background: var(--accent-deep);
+  background: var(--accent-hover);
   color: var(--on-accent);
   font-size: 0.66rem;
   font-weight: 600;

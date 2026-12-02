@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor, suppressCoachOverlay } from "./app-helpers.js";
+import { gotoEditor, suppressCoachOverlay, openAgentPanel } from "./app-helpers.js";
 
 /**
  * Onboarding M1–M4 — a calm, one-time first-run layer over the editor.
@@ -70,6 +70,7 @@ test("M2: the agent-panel greeting leads with capability, then discloses the off
   await gotoEditor(page, { id: "onb-m2" });
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
+  await openAgentPanel(page);
   const hint = page.getByTestId("agent-provider-hint");
   // Leads with what the agent CAN do…
   await expect(hint).toContainText("drafts sections");

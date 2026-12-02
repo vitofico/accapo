@@ -7,11 +7,12 @@ from one source of truth: [`scripts/security-scan.sh`](../scripts/security-scan.
 Before submission, `scripts/check-ci` runs the dependency policy as well as the
 full Docker test gate; `scripts/check-ci audit` runs just the scanner entry point
 inside the pinned build environment. The lockfile includes patched MCP SDK and
-DOMPurify releases. Root overrides pin patched versions for transitive URI parsing, request parsing,
-proxy address handling, source maps and Vite. The current Zod and test-worker
-versions are covered by the same typecheck, unit and browser gate as production
-changes. Keep these pins until their parent packages require equally recent
-versions; do not add ignore entries for them.
+DOMPurify releases. The Git client and WebSocket dependencies also require patched
+versions. Root overrides pin patched versions for the MCP SDK's process launcher,
+URI parsing, request parsing, proxy address handling, source maps and Vite. The
+current Zod and test-worker versions are covered by the same typecheck, unit and
+browser gate as production changes. Keep these pins until their parent packages
+require equally recent versions; do not add ignore entries for them.
 
 - **CI:** [`.github/workflows/security.yml`](../.github/workflows/security.yml) — on every
   **pull request**, a **weekly schedule** (Mondays 07:17 UTC), and **manual dispatch**. It is

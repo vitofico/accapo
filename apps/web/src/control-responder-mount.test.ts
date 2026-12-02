@@ -2227,6 +2227,8 @@ describe("control-responder-mount — release_blob is consent-gated + wired (A2/
 });
 
 describe("control-responder-mount — F13 headless attach end-to-end (ADR-0024 §3.1)", () => {
+  const backgroundRoom = "share-bgbgbgbgbgbgbgbgbgbg00";
+
   /** Record a grant whose scope matches the manager's LIVE control room + relay. */
   function recordLiveGrant(
     mgr: ReturnType<typeof getControlResponderManager>,
@@ -2240,7 +2242,7 @@ describe("control-responder-mount — F13 headless attach end-to-end (ADR-0024 �
     mgr.recordGrant({
       controlRoom,
       projectId: over.projectId ?? "proj-bg",
-      shareRoom: over.shareRoom ?? "share-bgbgbgbgbgbgbgbgbgbg00",
+      shareRoom: over.shareRoom ?? backgroundRoom,
       syncUrl: "ws://127.0.0.1:1234",
       mainFile: "main.typ",
       grantId: "gHeadlessE2E_-ZyXwVuAbCd",
@@ -2274,10 +2276,85 @@ describe("control-responder-mount — F13 headless attach end-to-end (ADR-0024 �
     expect(resp?.ok).toBe(true);
     expect((resp as Extract<ControlResponse, { ok: true }>).result).toEqual({
       syncUrl: "ws://127.0.0.1:1234",
-      room: "share-bgbgbgbgbgbgbgbgbgbg00",
+      room: backgroundRoom,
       projectId: "proj-bg",
       mainFile: "main.typ",
       grantId: "gHeadlessE2E_-ZyXwVuAbCd",
+    });
+  });
+
+  it("rechecks the server before each authenticated headless handoff", async () => {
+    const { joinControlRoom, state } = makeFakeLinkFactory();
+    const confirmed: [string, string][] = [];
+    let allowed = true;
+    const mgr = getControlResponderManager(
+      baseDeps({
+        joinControlRoom,
+        authActive: () => true,
+        registerControlRoom: async () => ({ ok: true }),
+        confirmProjectShare: async (roomId, projectId) => {
+          confirmed.push([roomId, projectId]);
+          return allowed;
+        },
+        openProjectForControl: async () => ({ refused: NO_OPEN_HANDLER_REFUSAL }),
+      }),
+    );
+    mgr.enable();
+    await flush();
+    expect(mgr.isEnabled()).toBe(true);
+    recordLiveGrant(mgr, { persistentAccess: true, projectId: "proj-bg" });
+    const open = async () => {
+      const id = publishControlRequest(
+        state.kernelHost,
+        { op: "open_project", params: { projectId: "proj-bg" } },
+        REQUESTER,
+      );
+      await flush();
+      return getControlResponse(state.kernelHost, id);
+    };
+    expect(await open()).toMatchObject({ ok: true });
+    allowed = false;
+    expect(await open()).toMatchObject({ ok: false, error: NO_OPEN_HANDLER_REFUSAL });
+    expect(confirmed).toEqual([
+      [backgroundRoom, "proj-bg"],
+      [backgroundRoom, "proj-bg"],
+    ]);
+  });
+
+  it("drops a headless handoff if its local grant changes during confirmation", async () => {
+    const { joinControlRoom, state } = makeFakeLinkFactory();
+    let notify!: () => void;
+    let confirm!: (allowed: boolean) => void;
+    const checked = new Promise<void>((resolve) => { notify = resolve; });
+    const confirmation = new Promise<boolean>((resolve) => { confirm = resolve; });
+    const mgr = getControlResponderManager(
+      baseDeps({
+        joinControlRoom,
+        authActive: () => true,
+        registerControlRoom: async () => ({ ok: true }),
+        confirmProjectShare: () => {
+          notify();
+          return confirmation;
+        },
+        openProjectForControl: async () => ({ refused: NO_OPEN_HANDLER_REFUSAL }),
+      }),
+    );
+    mgr.enable();
+    await flush();
+    expect(mgr.isEnabled()).toBe(true);
+    recordLiveGrant(mgr, { persistentAccess: true, projectId: "proj-bg" });
+    const id = publishControlRequest(
+      state.kernelHost,
+      { op: "open_project", params: { projectId: "proj-bg" } },
+      REQUESTER,
+    );
+    await checked;
+    mgr.clearActiveGrant();
+    confirm(true);
+    await flush();
+    expect(getControlResponse(state.kernelHost, id)).toMatchObject({
+      ok: false,
+      error: NO_OPEN_HANDLER_REFUSAL,
     });
   });
 

@@ -4,32 +4,33 @@ import { test, expect } from "@playwright/test";
  * Skin switching + persistence — end-to-end gate.
  *
  * The skin system (skin.ts) is orthogonal to theme.ts's light/dark mode:
- *   "studio" = tangerine accent (#f0510e — the Galley logo color), default =
- *              ABSENCE of data-skin
+ *   "studio" = tangerine brand (#f0510e) with a darker action fill (#ab411c),
+ *              the default when data-skin is absent
  *   "press"  = gold accent (#e8b04b), data-skin="press" on :root
  *
  * Assertions:
- *   1. Fresh load (cleared storage) → no data-skin attribute; --accent is the
- *      Studio tangerine rgb(240, 81, 14).
+ *   1. Fresh load (cleared storage) → no data-skin attribute and Studio colors.
  *   2. Click Press in Settings → data-skin="press"; --accent gold
  *      rgb(232, 176, 75); choice persisted to localStorage.
  *   3. Reload → data-skin="press" still present (persistence round-trip).
- *   4. Click Studio → attribute removed; --accent back to tangerine.
+ *   4. Click Studio → attribute removed and its action fill restored.
  */
 
 /** Read the computed value of a CSS custom property on :root. */
-function accentHex(page: import("@playwright/test").Page) {
-  return page.evaluate(() => {
+function themeColor(page: import("@playwright/test").Page, property: string) {
+  return page.evaluate((name) => {
     const raw = getComputedStyle(document.documentElement)
-      .getPropertyValue("--accent")
+      .getPropertyValue(name)
       .trim();
     // May arrive as "#rrggbb" or "rgb(r, g, b)" depending on browser; normalise
     // to lowercase for comparison.
     return raw.toLowerCase();
-  });
+  }, property);
 }
 
-test("skins: fresh load defaults to Studio (no data-skin, tangerine accent)", async ({ page }) => {
+test.use({ colorScheme: "light" });
+
+test("skins: fresh load defaults to Studio brand and action colors", async ({ page }) => {
   // Clear any stored skin before the app boots.
   await page.addInitScript(() => {
     try {
@@ -49,10 +50,8 @@ test("skins: fresh load defaults to Studio (no data-skin, tangerine accent)", as
   await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "false");
 
-  // --accent resolves to Studio tangerine #f0510e = rgb(240, 81, 14).
-  const accent = await accentHex(page);
-  // Accept the hex literal or the rgb() form the browser may return.
-  expect(["#f0510e", "rgb(240, 81, 14)"]).toContain(accent);
+  expect(["#f0510e", "rgb(240, 81, 14)"]).toContain(await themeColor(page, "--brand"));
+  expect(["#ab411c", "rgb(171, 65, 28)"]).toContain(await themeColor(page, "--accent"));
 });
 
 test("skins: choosing Press sets data-skin, changes --accent, and persists to storage", async ({
@@ -81,7 +80,7 @@ test("skins: choosing Press sets data-skin, changes --accent, and persists to st
   await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "false");
 
   // --accent becomes Press gold #e8b04b = rgb(232, 176, 75).
-  const accent = await accentHex(page);
+  const accent = await themeColor(page, "--accent");
   expect(["#e8b04b", "rgb(232, 176, 75)"]).toContain(accent);
 
   // Persisted to localStorage.
@@ -111,7 +110,7 @@ test("skins: Press choice persists across a page reload", async ({ page }) => {
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
 });
 
-test("skins: switching back to Studio removes data-skin and restores tangerine accent", async ({
+test("skins: switching back to Studio removes data-skin and restores its action fill", async ({
   page,
 }) => {
   // Start from a persisted Press choice.
@@ -139,9 +138,7 @@ test("skins: switching back to Studio removes data-skin and restores tangerine a
   await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "false");
 
-  // --accent is Studio tangerine again.
-  const accent = await accentHex(page);
-  expect(["#f0510e", "rgb(240, 81, 14)"]).toContain(accent);
+  expect(["#ab411c", "rgb(171, 65, 28)"]).toContain(await themeColor(page, "--accent"));
 
   // Storage updated.
   const stored = await page.evaluate(() => localStorage.getItem("galley.skin"));

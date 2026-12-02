@@ -110,8 +110,14 @@ test("#23.5 template picker: focus is trapped inside the dialog (Tab cycles, nev
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
   // Open the template picker from its Projects-page trigger.
-  const trigger = page.getByTestId("library-new-from-template");
-  await trigger.click();
+  const trigger = page.getByTestId("library-new-project");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("new-project-tile")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("library-new-from-template")).toBeFocused();
+  await page.keyboard.press("Enter");
   const dialog = page.getByTestId("template-picker");
   await expect(dialog).toBeVisible();
 

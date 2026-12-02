@@ -164,6 +164,7 @@ import {
   capabilityAuthActive,
   registerCapabilityRoom,
   revokeCapabilityRoomBestEffort,
+  shareRegistrationHandoffGate,
   type RegisterCapabilityRoomResult,
 } from "./capability-rooms-client.js";
 import { loadLocalProfile } from "./local-profile.js";
@@ -548,6 +549,8 @@ export interface ControlResponderMountDeps {
    * fail closed (registration is unavailable, enable() errors out).
    */
   registerControlRoom?: (roomId: string) => Promise<RegisterCapabilityRoomResult>;
+  /** Confirm a persisted headless grant's room with the current server authority. */
+  confirmProjectShare?: (roomId: string, projectId: string) => Promise<boolean>;
   /**
    * Best-effort server-side revocation of a REGISTERED control room, fired on
    * disable() (#1 slice 2). Never awaited on the teardown path — local
@@ -1262,6 +1265,7 @@ class ControlResponderMountManager implements ControlResponderManager {
    *   - {@link grantAuthorizesHeadlessAttach}: exact canonical scope match against
    *     the LIVE coordinates AND not idle past the 7-day TTL (`lastActiveAt`, from
    *     the per-grant stamp, falling back to `grantedAt`);
+   *   - under auth, the server still authorizes the project room;
    *   - the request is still live (SEC-16.3a) — re-checked BEFORE returning the
    *     handoff so a withdrawn request never hands back a share capability.
    * Any miss/doubt → null (the caller falls through to the foreground gate). The
@@ -1297,9 +1301,14 @@ class ControlResponderMountManager implements ControlResponderManager {
       const stamp = readHeadlessStamp(this.deps.sessionStore, grant.grantId);
       const lastActiveAt = stamp ?? grant.grantedAt;
       if (!grantAuthorizesHeadlessAttach(grant, liveScope, lastActiveAt, Date.now())) return null;
-      // SEC-16.3a: a request the kernel already withdrew must NOT receive a share
-      // handoff — re-check liveness at the LAST step before returning the capability.
       if (!isRequestLive()) return null;
+      if (
+        this.authActive() &&
+        !(await this.deps.confirmProjectShare?.(grant.shareRoom, grant.projectId))
+      ) return null;
+      // SEC-16.3a: a request the kernel already withdrew must NOT receive a share
+      // handoff. Re-check both request and grant after consulting the server.
+      if (this.grant !== grant || !isRequestLive()) return null;
       return {
         room: grant.shareRoom,
         syncUrl: grant.syncUrl,
@@ -2640,6 +2649,8 @@ function defaultDeps(): ControlResponderMountDeps {
     // best-effort. Both are inert with auth off (authActive gates them).
     authActive: () => capabilityAuthActive(),
     registerControlRoom: (roomId) => registerCapabilityRoom(roomId, "control"),
+    confirmProjectShare: async (roomId, projectId) =>
+      (await shareRegistrationHandoffGate(roomId, projectId)).ok,
     revokeControlRoom: (roomId) => revokeCapabilityRoomBestEffort(roomId),
     // #1 slice 1: resolve a GRANTED project's visible files for the tool seams.
     // Called only after the consent gate. Membership-authorized (the same gate

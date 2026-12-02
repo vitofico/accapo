@@ -5,10 +5,13 @@ import { ProjectImportPanel } from "./ProjectImportPanel.js";
 import { TemplatePicker } from "./TemplatePicker.js";
 import { EINSTEIN_TEMPLATE_ID, BLANK_TEMPLATE_ID } from "../templates/index.js";
 import { createProject, einsteinSeed, blankSeed } from "../project-create.js";
+import { JOURNAL_DEMO_ID, loadJournalDemoFonts } from "../demo/journal-layouts.js";
+import { createProjectWithBinaries } from "../import-create.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { AccountChip } from "./AccountChip.js";
 import type { AuthUser } from "../auth-gate.js";
 import { connectedElsewhere } from "../hosted-connector.js";
+import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./library.css";
 
 /**
@@ -225,9 +228,15 @@ export function LibraryApp({
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  // The secondary blank-project action owns the create flow: expanded
-  // it's an inline name field. `creating` is which of the two it shows.
+  const [createOptionsOpen, setCreateOptionsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const createOptionsRef = useRef<HTMLDivElement | null>(null);
+  const newProjectRef = useRef<HTMLButtonElement | null>(null);
+  const dismissCreateOptions = useCallback((reason: DismissReason) => {
+    setCreateOptionsOpen(false);
+    if (reason === "escape") newProjectRef.current?.focus();
+  }, []);
+  useDismissable(createOptionsOpen, createOptionsRef, dismissCreateOptions);
   // Import-project modal (relocated from the document Insert menu).
   const [importing, setImporting] = useState(false);
   // Focused when blank-project creation expands so the field is ready to type into.
@@ -281,16 +290,21 @@ export function LibraryApp({
       void createProject(blankSeed());
       return;
     }
-    // The remaining (real, multi-file) templates: create a new project seeded
-    // with the template's files, then navigate. `createProject` stashes a
-    // pending seed consumed on first boot by the mounted ProjectApp.
-    void createProject({
-      kind: "blank",
+    const seed = {
+      kind: "blank" as const,
       files: template.files,
       mainPath: template.main,
       demoHistory: false,
       name: template.name,
-    });
+    };
+    if (template.id === JOURNAL_DEMO_ID) {
+      // An unavailable face can fall back to the built-in serif and leave the
+      // manuscript usable. The regular template path never fetches demo assets.
+      const fonts = await loadJournalDemoFonts().catch(() => []);
+      await createProjectWithBinaries(seed, fonts);
+    } else {
+      await createProject(seed);
+    }
   }, []);
 
   // B11 rename — click-to-edit the project name on its card. `renamingId` is the
@@ -324,10 +338,11 @@ export function LibraryApp({
   }, [store, userId]);
 
   const handleCreate = useCallback(
-    async (event: React.FormEvent) => {
+    async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const clean = normalizeProjectName(name);
       if (clean === null || busy) return;
+      const form = event.currentTarget;
       setBusy(true);
       try {
         const created = await store.createProject({
@@ -341,6 +356,7 @@ export function LibraryApp({
         });
         setName("");
         setCreating(false);
+        if (form.contains(document.activeElement)) newProjectRef.current?.focus();
         await reload();
       } finally {
         setBusy(false);
@@ -353,6 +369,7 @@ export function LibraryApp({
   const cancelCreate = useCallback(() => {
     setCreating(false);
     setName("");
+    newProjectRef.current?.focus();
   }, []);
 
   // Focus the name field when blank-project creation expands.
@@ -612,14 +629,48 @@ export function LibraryApp({
         </details>
       )}
       <div className="library-controls" data-testid="library-controls">
-        <button
-          type="button"
-          className="library-action library-action-primary"
-          data-testid="library-new-from-template"
-          onClick={() => setTemplatesOpen(true)}
-        >
-          <span aria-hidden="true">＋</span> New from template
-        </button>
+        <div className="library-create" ref={createOptionsRef}>
+          <button
+            type="button"
+            className="library-action library-action-primary"
+            data-testid="library-new-project"
+            ref={newProjectRef}
+            aria-expanded={createOptionsOpen}
+            onClick={() => setCreateOptionsOpen((open) => !open)}
+          >
+            <span aria-hidden="true">＋</span> New project
+          </button>
+          {createOptionsOpen && (
+            <div
+              className="library-create-options"
+              role="group"
+              aria-label="Start a project"
+            >
+              <button
+                type="button"
+                data-testid="new-project-tile"
+                onClick={() => {
+                  setCreateOptionsOpen(false);
+                  setCreating(true);
+                  nameInputRef.current?.focus();
+                }}
+              >
+                Blank project
+              </button>
+              <button
+                type="button"
+                data-testid="library-new-from-template"
+                onClick={() => {
+                  setCreateOptionsOpen(false);
+                  newProjectRef.current?.focus();
+                  setTemplatesOpen(true);
+                }}
+              >
+                From a template
+              </button>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className="library-action"
@@ -665,7 +716,7 @@ export function LibraryApp({
       </div>
       <div className="library-secondary-controls">
         <div className="library-newcard" data-testid="new-project-cell">
-          {creating ? (
+          {creating && (
             <form
               className="library-newcard-form"
               data-testid="create-project-form"
@@ -704,15 +755,6 @@ export function LibraryApp({
                 Cancel
               </button>
             </form>
-          ) : (
-            <button
-              className="library-newcard-trigger"
-              data-testid="new-project-tile"
-              type="button"
-              onClick={() => setCreating(true)}
-            >
-              New blank project
-            </button>
           )}
         </div>
         <label className="library-archived-toggle">

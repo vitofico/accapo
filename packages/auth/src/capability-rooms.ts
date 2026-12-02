@@ -255,8 +255,10 @@ export async function listHumanShares(
   const shares: HumanShare[] = [];
   for (const share of legacy) {
     // Pending registrations bind both credentials before staging room files.
-    // Those files can be visible here before their project revision commits.
+    // Those files can be visible before their project revision commits. Old
+    // unscoped writers also need an explicit Create to adopt their pair.
     if (
+      (await authority.get(share.roomId))?.projectId === projectId &&
       !(await authority.readProjectShareRoom(share.roomId)) &&
       !(await authority.readProjectShareRoom(share.viewerRoomId))
     ) shares.push(share);
@@ -574,6 +576,25 @@ export async function registerCapabilityRoom(
     // revoke vs GC re-read) so no interleaving can resurrect or double-write.
     return locks.run(`room:${roomId}`, async () => {
       const existing = await store.get(roomId);
+      if (!registration) {
+        const binding = await store.readProjectShareRoom?.(roomId);
+        if (binding) {
+          if (
+            kind !== "share" || binding.userId !== input.userId ||
+            (projectId !== undefined && projectId !== binding.projectId)
+          ) return fail(403, "forbidden");
+          const current = await store.readProjectShare?.(binding.userId, binding.projectId);
+          if (current?.kind === "deleted") return fail(410, "project-deleted");
+          if (
+            current?.kind !== "active" || current.roomId !== roomId ||
+            !existing || existing.kind !== "share" || existing.createdBy !== binding.userId ||
+            (existing.projectId !== undefined && existing.projectId !== binding.projectId) ||
+            !isActiveCapabilityRoom(existing, input.nowMs)
+          ) return fail(403, "forbidden");
+          return ok();
+        }
+        if (existing?.managedShare) return fail(403, "forbidden");
+      }
       if (registration && observed !== null &&
         (existing || await registration.authority.readProjectShareRoom(roomId))
       ) return fail(409, "share-changed");

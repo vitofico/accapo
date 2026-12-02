@@ -163,7 +163,7 @@
   transition: background 140ms ease;
 }
 .binary-preview-download:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 .binary-preview-download:disabled {
   opacity: 0.5;

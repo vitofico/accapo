@@ -10,7 +10,9 @@ import { gotoEditor } from "./app-helpers.js";
  */
 test("M15: a docked panel (History) closes on Escape", async ({ page }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
 
   await page.getByTestId("history-button").click();
   await expect(page.getByTestId("history-overlay")).toBeVisible();
@@ -20,13 +22,37 @@ test("M15: a docked panel (History) closes on Escape", async ({ page }) => {
   await expect(page.getByTestId("history-overlay")).toHaveCount(0);
 });
 
-test("M15: the Outline dock also closes on Escape (shared DockedPanel host)", async ({ page }) => {
+test("M15: the Outline dock also closes on Escape (shared DockedPanel host)", async ({
+  page,
+}) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
 
   await page.getByTestId("rail-outline").click();
   await expect(page.getByTestId("doc-outline")).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("doc-outline")).toHaveCount(0);
+});
+
+test("Escape closes Share and keeps the underlying Outline dock open", async ({
+  page,
+}) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await page.getByTestId("rail-outline").click();
+  await expect(page.getByTestId("doc-outline")).toBeVisible();
+  await page.getByTestId("share-button").click();
+  await expect(page.getByTestId("share-popover")).toBeVisible();
+  // Use the trigger rather than an input: an editable target already defers
+  // dock Escape, and would miss competing popover/dock dismissal listeners.
+  await page.getByTestId("share-button").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("share-popover")).toHaveCount(0);
+  await expect(page.getByTestId("doc-outline")).toBeVisible();
+  await expect(page.getByTestId("share-button")).toBeFocused();
 });

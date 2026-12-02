@@ -115,6 +115,6 @@ test("folder rows get their own menu (new file / rename), and outside click clos
 
   // Re-open, then an outside click dismisses without acting.
   await openContextMenu(page, folder);
-  await page.getByTestId("status").click();
+  await page.getByTestId("status-chip").click();
   await expect(menu).toHaveCount(0);
 });

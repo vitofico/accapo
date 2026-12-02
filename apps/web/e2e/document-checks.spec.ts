@@ -1,3 +1,4 @@
+import { openDocumentTools } from "./document-tools.js";
 import { expect, test, type Page } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 async function replaceSource(page: Page, source: string) {
@@ -12,6 +13,7 @@ test("before-send distinguishes fresh SVG checks from failed current source", as
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
+  await openDocumentTools(page);
   const panel = page.getByTestId("before-send");
   await panel.locator("summary").click();
   await panel.getByLabel("Maximum pages").fill("1");
@@ -34,6 +36,7 @@ test("layout auditions compile previews, enforce changed cap and reject stale ed
     page,
     "#set text(size: 12pt)\nFirst page.\n#pagebreak()\nSecond page.",
   );
+  await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
   await panel.locator("summary").click();
   await panel.getByLabel("Center margin (mm)").fill("22");
@@ -64,6 +67,7 @@ test("layout audition acceptance uses the normal reviewed source edit", async ({
     timeout: 60_000,
   });
   await replaceSource(page, "A statement of 12 kg.");
+  await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
   await panel.locator("summary").click();
   await panel
@@ -90,6 +94,7 @@ test("failed layout scratch compiles cannot be selected or accepted", async ({
     timeout: 60_000,
   });
   await replaceSource(page, "#missing-function()");
+  await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
   await panel.locator("summary").click();
   await panel

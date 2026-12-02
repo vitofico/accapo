@@ -16,19 +16,23 @@ test("#14 agent mode: hides the editor, leaving agent + preview, then restores",
   page,
 }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
   // The Files dock auto-collapses on a laptop boot; open it so this test can
   // verify agent mode HIDES it (and restores it) from a visible baseline.
   await openFilesDock(page);
 
-  const editor = page.locator(".panes > .editor");
+  const editor = page.getByTestId("editor");
   const filesPane = page.locator(".project-files-pane");
-  const agentPanel = page.locator(".panes > .sidebar");
-  const preview = page.locator(".panes > .center");
+  const agentPanel = page.locator('aside[aria-label="AI agent"]');
+  const preview = page.locator('[role="region"][aria-label="Preview"]');
 
   // Default OFF: the editor and file list are visible.
   await expect(editor).toBeVisible();
   await expect(filesPane).toBeVisible();
+  await expect(agentPanel).toBeHidden();
+  const mountedEditor = await editor.elementHandle();
 
   // Toggle ON: the editor and file list are hidden; agent + preview remain.
   await page.getByTestId("agent-mode-toggle").click();
@@ -50,6 +54,8 @@ test("#14 agent mode: hides the editor, leaving agent + preview, then restores",
   await page.getByTestId("agent-mode-toggle").click();
   await expect(editor).toBeVisible();
   await expect(filesPane).toBeVisible();
+  await expect(agentPanel).toBeHidden(); // Temporary Agent mode preserves the prior panel preference.
+  expect(await mountedEditor!.evaluate((el) => el.isConnected)).toBe(true);
 });
 
 /**
@@ -58,19 +64,28 @@ test("#14 agent mode: hides the editor, leaving agent + preview, then restores",
  * chrome rule), so the palette is the layout-independent path to flip the other
  * mode — exactly what we need to pin mutual exclusivity from either state.
  */
-async function runCommand(page: import("@playwright/test").Page, title: string) {
+async function runCommand(
+  page: import("@playwright/test").Page,
+  title: string,
+) {
   await page.keyboard.press("ControlOrMeta+k");
   const input = page.getByTestId("command-palette-input");
   await expect(input).toBeFocused();
   await input.fill(title);
-  await expect(page.getByTestId("command-palette-item").first()).toContainText(title);
+  await expect(page.getByTestId("command-palette-item").first()).toContainText(
+    title,
+  );
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("command-palette")).toHaveCount(0);
 }
 
-test("#14 agent mode is mutually exclusive with focus mode", async ({ page }) => {
+test("#14 agent mode is mutually exclusive with focus mode", async ({
+  page,
+}) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
 
   const root = page.locator(".app.shell-rail");
 

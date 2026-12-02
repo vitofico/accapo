@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 test("project import chooser works by keyboard and restores dialog focus", async ({
   page,
@@ -34,6 +34,7 @@ test("mention and slash suggestions activate by keyboard without sending", async
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
   });
+  await openAgentPanel(page);
   const request = page.getByTestId("agent-request");
   await request.fill("summarize @");
   await page.getByTestId("agent-mention-option-/main.typ").focus();

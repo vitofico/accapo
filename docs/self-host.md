@@ -203,11 +203,18 @@ and **Agent Access** must be **registered** before the relay admits anyone:
 With relay auth off, live sharing uses trusted editor links. Managed access
 and live revocation require the paired auth configuration above.
 
-On deployments with multiple web replicas, serialize share-management requests
-for each account and project through one writer. Simultaneous link creation can
-otherwise create separate live rooms, and a project deletion can race with
-creation of a new link. **Stop sharing** revokes every link the registry lists
-for the project.
+Managed sharing serializes link creation, revocation, and deletion for each
+account and project across web replicas. Every web and relay replica must
+mount the same coherent shared `GALLEY_DATA_DIR` on a filesystem that supports
+atomic hard-link creation. Concurrent creation uses one live room.
+**Stop sharing** withdraws the live links and allows the owner to share again.
+Deleting the project permanently closes that project ID to new links.
+
+Update every authenticated relay before rolling out the web server that
+confirms project-wide revocation. Reissue links for older authenticated share
+rooms that were registered without a project ID. For a saved Agent Access
+grant to such a room, reopen the project from the agent to create a scoped
+room. The existing Agent Access pairing can be reused.
 
 #### Server copies (on by default with sign-in)
 

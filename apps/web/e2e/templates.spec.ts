@@ -23,6 +23,7 @@ async function pickTemplateFromLibrary(
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
 
@@ -67,6 +68,7 @@ test("templates: the Einstein 1905 flagship entry creates a new project with the
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
   // The flagship card leads the catalog; pick it.
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
   const flagship = page.locator('[data-testid="template-card"][data-template-id="einstein-1905"]');
@@ -117,6 +119,7 @@ test("templates: pick the problem-set template → new project with its files co
   // The catalog picker shows "Universe packages" badge for none of the bundled templates.
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
   await expect(page.getByTestId("template-requires-packages")).toHaveCount(0);
@@ -136,6 +139,7 @@ test("templates: pick the blank template → new project on the blank starter", 
   await page.goto("/library");
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
 
+  await page.getByTestId("library-new-project").click();
   await page.getByTestId("library-new-from-template").click();
   await expect(page.getByTestId("template-picker")).toBeVisible();
 
@@ -154,4 +158,41 @@ test("templates: pick the blank template → new project on the blank starter", 
   // The blank starter is exactly one file — `/main.typ` with the Untitled stub.
   await expect(page.getByTestId("project-file")).toHaveCount(1, { timeout: 30_000 });
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText("Untitled");
+});
+
+test("journal demo switches layouts, exports, and remembers the style without editing the manuscript", async ({
+  page,
+}) => {
+  await pickTemplateFromLibrary(page, "journal-layouts");
+  await expect(page).toHaveURL(/\/p\//);
+  const picker = page.getByRole("combobox", { name: "Journal style" });
+  const preview = page.locator('[data-testid="preview"] svg').first();
+  const manuscript = page.locator('[data-testid="editor"] .cm-content');
+  await expect(picker).toHaveValue("ieee-access");
+  await expect(preview).toHaveAttribute("viewBox", /^0 0 576(?:\.\d+)? /, { timeout: 60_000 });
+  const original = await manuscript.textContent();
+
+  for (const [style, layout] of [
+    ["sensors", /^0 0 596(?:\.\d+)? 1684(?:\.\d+)?$/],
+    ["applied-energy", /^0 0 596(?:\.\d+)? 1588(?:\.\d+)?$/],
+    ["scientific-reports", /^0 0 596(?:\.\d+)? 1566(?:\.\d+)?$/],
+  ] as const) {
+    await picker.selectOption(style);
+    await expect(preview).toHaveAttribute("viewBox", layout, { timeout: 60_000 });
+    expect(await manuscript.textContent()).toBe(original);
+  }
+
+  const downloaded = page.waitForEvent("download");
+  await page.getByTestId("export-menu-button").click();
+  await page.getByTestId("export-pdf").click();
+  expect((await downloaded).suggestedFilename()).toMatch(/\.pdf$/);
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+  await page.reload();
+  await expect(picker).toHaveValue("scientific-reports");
+  await expect(preview).toHaveAttribute("viewBox", /^0 0 596(?:\.\d+)? 1566(?:\.\d+)?$/);
+
+  await pickTemplateFromLibrary(page, "article");
+  await expect(page).toHaveURL(/\/p\//);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(picker).toHaveCount(0);
 });

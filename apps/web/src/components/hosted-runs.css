@@ -80,8 +80,8 @@
   margin: 0.2rem 0;
 }
 .hosted-consent button:last-child {
-  background: var(--accent-deep);
-  color: var(--paper, #fff);
+  background: var(--accent-hover);
+  color: var(--on-accent);
 }
 .hosted-consent pre {
   white-space: pre-wrap;

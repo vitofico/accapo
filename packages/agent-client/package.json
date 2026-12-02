@@ -19,7 +19,7 @@
     "@galley/collab": "workspace:*",
     "@galley/shared": "workspace:*",
     "lib0": "^0.2.117",
-    "ws": "^8.18.0",
+    "ws": "^8.23.1",
     "y-protocols": "^1.0.6",
     "yjs": "^13.6.0"
   },

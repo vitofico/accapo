@@ -127,7 +127,7 @@
   transition: background 140ms ease;
 }
 .revise-selection-submit:hover:not(:disabled) {
-  background: var(--accent-deep);
+  background: var(--accent-hover);
 }
 .revise-selection-submit:disabled {
   opacity: 0.5;
