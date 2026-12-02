@@ -60,6 +60,16 @@ describe("sortProjects", () => {
     expect(sorted[1]?.id).toBe("p2");
   });
 
+  it("puts the last edit first, using creation time for older drafts and title for ties", () => {
+    const projects: Project[] = [
+      { id: "a", name: "A", ownerId: "u" },
+      { id: "b", name: "B", ownerId: "u", createdAt: 2 },
+      { id: "c", name: "C", ownerId: "u", createdAt: 1, updatedAt: 3 },
+    ];
+    expect(names(sortProjects(projects))).toEqual(["C", "B", "A"]);
+    expect(names(sortProjects(projects, "name"))).toEqual(["A", "B", "C"]);
+  });
+
   it("does not mutate its input", () => {
     const input: Project[] = [
       { id: "b", name: "b", ownerId: "u1" },

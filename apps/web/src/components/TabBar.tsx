@@ -6,8 +6,8 @@ import "./tab-bar.css";
 /**
  * Pane tab bar for the collapsed (narrow) layout (roadmap #11.9).
  *
- * Presentational + INJECTION-ONLY: it renders the editor/preview/agent (and, in
- * project mode, files) switch and reports selection via `onSelect`. It mounts
+ * Presentational + INJECTION-ONLY: it renders the editor/preview/agent
+ * switch and reports selection via `onSelect`. It mounts
  * nowhere itself and holds no state — the coordinator wires it into the editor
  * shells' grid→tabs collapse during the integration sweep. No module-scope side
  * effects; styling comes from design tokens in tab-bar.css.

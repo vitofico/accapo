@@ -202,38 +202,28 @@
   font-size: 0.83rem;
   overflow-wrap: anywhere;
 }
-.proposal-review-badge {
-  display: inline-block;
-  border-radius: var(--radius-pill);
-  padding: 0.3rem 0.6rem;
-  color: var(--agent);
-  background: var(--agent-soft);
-  font-weight: 600;
-}
 .proposal-review-inspector h3 {
-  margin: 1rem 0 0.35rem;
+  margin: 0 0 0.35rem;
   font-size: 1rem;
 }
 .proposal-review-file {
   margin: 0 0 1rem;
   font-family: var(--font-mono);
 }
-.proposal-review-summary {
-  padding: 0.7rem 0;
-  border-block: 1px solid var(--line);
-}
-.proposal-review-summary > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0.5rem 0;
-}
-.proposal-review-summary dt {
-  color: var(--ink-soft);
-}
-.proposal-review-summary dd {
-  margin: 0;
-  text-align: right;
+/* Put the exact source diff first when no unambiguous visual target exists. */
+@media (min-width: 761px) {
+  .proposal-review-body[data-source-first="true"] {
+    grid-template-columns: minmax(18rem, 1fr) minmax(0, 1fr);
+  }
+  .proposal-review-body[data-source-first="true"] .proposal-review-inspector {
+    grid-column: 1;
+    border-left: 0;
+    border-right: 1px solid var(--line);
+  }
+  .proposal-review-body[data-source-first="true"]
+    :is(.proposal-review-toolbar, .proposal-review-canvas) {
+    grid-column: 2;
+  }
 }
 .proposal-review-inspector details {
   margin: 0.85rem 0;

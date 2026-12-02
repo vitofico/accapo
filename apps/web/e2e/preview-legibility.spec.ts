@@ -48,7 +48,7 @@ test("laptop fresh boot: Files dock auto-collapses so the page renders near phys
   await expect(page.getByTestId("agent-send")).toBeVisible();
 });
 
-test("Files stays reachable and an explicit open is remembered across a reload", async ({
+test("Files stays reachable and pinning is remembered across a reload", async ({
   page,
 }) => {
   await page.goto("/?seed=einstein");
@@ -58,6 +58,7 @@ test("Files stays reachable and an explicit open is remembered across a reload",
   await openFilesDock(page);
   await expect(page.getByTestId("project-file").first()).toBeVisible();
 
+  await page.getByTestId("contents-pin").click();
   // The explicit choice survives a reload (overrides the laptop auto-collapse).
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });

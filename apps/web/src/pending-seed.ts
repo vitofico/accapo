@@ -26,6 +26,7 @@ export type SeedKind = "blank" | "einstein" | "lowry" | "import";
 /** A fully-resolved seed to write into a fresh project on its first boot. */
 export interface PendingSeed {
   kind: SeedKind;
+  focusEditor?: boolean;
   files: SeedFile[];
   mainPath: string;
   /** Seed the Einstein 1905 demo version history (Einstein path only). */

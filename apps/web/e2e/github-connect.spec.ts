@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -108,7 +109,7 @@ test("chooser always offers GitHub; with no connection, picking it shows the inl
 }) => {
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
 
   // Destination-first: the chooser offers both kinds regardless of connection.
@@ -130,7 +131,7 @@ test("inline connect → pick the per-project repo → land on the configured ca
 
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
 
   // Pick GitHub → inline connect → paste PAT → Connect.
@@ -154,7 +155,7 @@ test("inline connect → pick the per-project repo → land on the configured ca
 
   // The destination persists for THIS project across a reopen (per-project + kind).
   await page.getByTestId("git-sync-panel").getByRole("button", { name: "Close" }).click();
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-dest-configured")).toBeVisible();
   await expect(page.getByTestId("git-dest-summary-repo")).toContainText("octocat/paper");
 
@@ -169,7 +170,7 @@ test("pre-seeded connection: picking GitHub goes straight to the repo picker", a
 
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await page.getByTestId("git-dest-github").click();
 
   // Already connected → no inline connect; straight to the repo picker.
@@ -234,7 +235,7 @@ test("GitHub fetch round-trip: ref → commit → tree → blob surfaces an Acce
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Connect + target this project at octocat/paper, landing on the configured card.
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await page.getByTestId("git-dest-github").click();
   await page.getByTestId("github-token-input").fill(TOKEN);
   await page.getByTestId("github-validate").click();
@@ -272,7 +273,7 @@ test("bad token: inline connect surfaces the typed error and the PAT never reach
 
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await page.getByTestId("git-dest-github").click();
   await page.getByTestId("github-token-input").fill(TOKEN);
   await page.getByTestId("github-validate").click();

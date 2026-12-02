@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -51,7 +52,7 @@ test("ergonomics surfaces are live: zoom, stats+outline jump, cost meter, find",
   await expect(page.getByTestId("doc-stats-words")).toContainText(/\d/);
 
   // Reveal the outline from the status strip, then confirm it lists a heading.
-  await page.getByTestId("rail-outline").click();
+  await chooseWorkspaceAction(page, "outline");
   const outlineItems = page.getByTestId("doc-outline-item");
   await expect(outlineItems.first()).toBeVisible();
 

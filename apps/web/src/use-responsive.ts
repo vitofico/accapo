@@ -26,7 +26,7 @@ import { useEffect, useState } from "react";
 export const DEFAULT_BREAKPOINT = 820;
 
 /** The selectable panes in the collapsed (tabbed) layout. */
-export type PaneTab = "editor" | "preview" | "agent" | "files";
+export type PaneTab = "editor" | "preview" | "agent";
 
 /**
  * PURE: is `width` below `breakpoint`? The boundary is inclusive of the wide

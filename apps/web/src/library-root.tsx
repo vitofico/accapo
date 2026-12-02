@@ -9,6 +9,8 @@
  * the persistent `/p/<id>` route via the router — a History-API push, no full
  * reload (the project shell keys its CRDT doc by that id).
  */
+import { forgetLibraryThumbnail } from "./library-thumbnail.js";
+import { forgetLibraryEdits } from "./library-activity.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   LibraryApp,
@@ -355,6 +357,8 @@ export function LibraryRoot() {
         : {})}
       onDeleted={(id) => {
         deleteLocalProjectDb(id);
+        forgetLibraryEdits(id);
+        void forgetLibraryThumbnail(id).catch(() => {});
         try {
           setLocalOnly(id, false);
         } catch {

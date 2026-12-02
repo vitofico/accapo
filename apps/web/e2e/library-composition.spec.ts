@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { skipDemoSeed } from "./app-helpers.js";
+import { createNamedLibraryProject, skipDemoSeed } from "./app-helpers.js";
 
-test("project desk has cover cards and keyboard-safe actions without losing CRUD", async ({
+test("project list has recent-first sorting and keyboard-safe actions without losing CRUD", async ({
   page,
 }) => {
   await skipDemoSeed(page);
@@ -17,16 +17,16 @@ test("project desk has cover cards and keyboard-safe actions without losing CRUD
     "Research notes",
     "Quarterly report",
   ]) {
-    await page.getByTestId("library-new-project").click();
-    await page.getByTestId("new-project-tile").click();
-    await page.getByTestId("new-project-name").fill(name);
-    await page.getByTestId("create-project").click();
+    await createNamedLibraryProject(page, name);
     await expect(
       page.locator('[data-testid="project-card"]', { hasText: name }),
     ).toBeVisible();
   }
   await expect(page.getByTestId("project-card")).toHaveCount(3);
-  await expect(page.locator(".library-cover")).toHaveCount(3);
+  const titles = page.locator(".library-card-name");
+  await expect(titles.first()).toHaveText("Quarterly report");
+  await page.getByLabel("Sort by").selectOption("name");
+  await expect(titles.first()).toHaveText("Annus Mirabilis");
   await expect(page.locator(".library-card-meta").first()).toContainText(
     "Edited",
   );
@@ -36,7 +36,7 @@ test("project desk has cover cards and keyboard-safe actions without losing CRUD
   await expect(card.getByTestId("delete-project")).toHaveCount(0);
   await card.getByTestId("project-menu").click();
   await card.getByTestId("rename-project").click();
-  const rename = card.getByTestId("rename-project-input");
+  const rename = page.getByRole("textbox", { name: "Rename Research notes" });
   await rename.fill("Field notes");
   await rename.press("Enter");
   const renamed = page
@@ -67,4 +67,40 @@ test("project desk has cover cards and keyboard-safe actions without losing CRUD
   await expect(page.getByTestId("open-library")).toBeVisible({
     timeout: 60_000,
   });
+});
+
+test("a cold open keeps the edit time and the cached proof belongs to the signed-in account", async ({ page }) => {
+  await skipDemoSeed(page);
+  await page.addInitScript(() => {
+    (window as unknown as { __GALLEY_CONFIG__: { auth: boolean } }).__GALLEY_CONFIG__ = { auth: true };
+  });
+  let account = "oidc:alice";
+  await page.route("**/auth/me", (route) =>
+    route.fulfill({ json: { authenticated: true, userId: account, display: account } }),
+  );
+  await page.goto("/library");
+  await page.getByTestId("library-new-project").click();
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("Alice's draft");
+  await expect(page.getByTestId("preview").locator("svg").first()).toBeVisible({ timeout: 60_000 });
+  const projectPath = new URL(page.url()).pathname;
+  await page.getByTestId("open-library").click();
+  const row = page.getByTestId("project-card");
+  await expect(row.locator("img.library-thumbnail")).toBeVisible();
+  const edited = await row.locator("time").getAttribute("datetime");
+  expect(edited).toBeTruthy();
+
+  await page.goto(projectPath);
+  await expect(editor).toContainText("Alice's draft");
+  await page.getByTestId("open-library").click();
+  await expect(row.locator("time")).toHaveAttribute("datetime", edited!);
+
+  account = "oidc:bob";
+  await page.reload();
+  await expect(row).toHaveCount(1);
+  await expect(row.locator("img.library-thumbnail")).toHaveCount(0);
+  account = "oidc:alice";
+  await page.reload();
+  await expect(row.locator("img.library-thumbnail")).toBeVisible();
 });

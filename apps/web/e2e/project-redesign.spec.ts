@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { createNamedLibraryProject, gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 
 // ── Minimal stored-method zip builder (test-only, mirrors import-real-zip.test) ─
@@ -106,10 +106,7 @@ test("§2 creating a second project and switching swaps the visible file set", a
   // Create a SECOND project via the library.
   await page.getByTestId("open-library").click();
   await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId("library-new-project").click();
-  await page.getByTestId("new-project-tile").click();
-  await page.getByTestId("new-project-name").fill("Second Project");
-  await page.getByTestId("create-project").click();
+  await createNamedLibraryProject(page, "Second Project");
   const second = page.locator('[data-testid="project-card"]', { hasText: "Second Project" });
   await expect(second).toBeVisible({ timeout: 30_000 });
   await second.getByTestId("open-project").click();

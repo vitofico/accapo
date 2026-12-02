@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import {
@@ -52,7 +53,7 @@ test("#17.2 live probe: in-browser push reaches the receive-pack wire with a rea
 
   // Configure the intercepted remote through the real panel (no hand-poked
   // storage): destination chooser → "Other git host" → URL/branch/token form.
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
   await page.getByTestId("git-dest-generic").click();
   await page.getByTestId("git-sync-url").fill(FAKE_GIT_REPO_URL);
@@ -119,7 +120,7 @@ test("#17.2 live probe: in-browser fetch parses the advertisement (empty remote 
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
   await page.getByTestId("git-dest-generic").click();
   await page.getByTestId("git-sync-url").fill(FAKE_GIT_REPO_URL);

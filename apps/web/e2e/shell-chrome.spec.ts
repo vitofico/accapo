@@ -67,19 +67,19 @@ test("R7: pills and rail never occlude the rendered page (wide + mid widths)", a
     const previewBox = await boxOf(page, '[data-testid="preview"]');
     const pageBox = clipBox(rawPage, previewBox);
     if (!pageBox) throw new Error(`no visible page region at ${width}px`);
-    const rail = await boxOf(page, ".icon-rail");
+    const viewbar = await boxOf(page, ".workspace-viewbar");
     const brand = await boxOf(page, ".brand-pill");
     const actions = await boxOf(page, ".actions-pill");
 
     // Floating chrome never overlaps the rendered page…
-    expect(overlaps(rail, pageBox), `rail occludes the page at ${width}px`).toBe(false);
+    expect(overlaps(viewbar, pageBox), `view bar occludes the page at ${width}px`).toBe(false);
     expect(overlaps(brand, pageBox), `brand pill occludes the page at ${width}px`).toBe(false);
     expect(overlaps(actions, pageBox), `actions pill occludes the page at ${width}px`).toBe(false);
 
     // …and the islands never overlap each other.
     expect(overlaps(brand, actions), `pills overlap each other at ${width}px`).toBe(false);
-    expect(overlaps(rail, brand), `rail overlaps the brand pill at ${width}px`).toBe(false);
-    expect(overlaps(rail, actions), `rail overlaps the actions pill at ${width}px`).toBe(false);
+    expect(overlaps(viewbar, brand), `view bar overlaps the brand pill at ${width}px`).toBe(false);
+    expect(overlaps(viewbar, actions), `view bar overlaps the actions pill at ${width}px`).toBe(false);
   }
 });
 
@@ -90,7 +90,7 @@ test("R7 narrow: the bottom tab pill never occludes the preview page", async ({ 
 
   // The narrow morph replaces the rail with the floating bottom tab pill.
   await expect(page.getByTestId("tab-bar")).toBeVisible();
-  await expect(page.locator(".icon-rail")).toBeHidden();
+  await expect(page.locator(".workspace-viewbar")).toBeHidden();
 
   // Show the preview tab, then assert the tab pill sits clear of the page.
   await page.locator('[data-testid="tab"][data-tab="preview"]').click();

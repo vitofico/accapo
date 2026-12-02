@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -44,7 +45,7 @@ async function openSearchWithStubbedResult(page: import("@playwright/test").Page
   await gotoEditor(page);
   await waitReady(page);
 
-  await page.getByTestId("insert-button").click();
+  await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 

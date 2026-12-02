@@ -59,17 +59,16 @@ test("library dashboard creates and opens a project (#12.3)", async ({ page }) =
   // Fresh browser context (demo seed skipped) → no projects yet.
   await expect(page.getByTestId("library-empty")).toBeVisible();
 
-  // Create one — expand the "+" tile, name it; a card appears.
   await page.getByTestId("library-new-project").click();
-  await page.getByTestId("new-project-tile").click();
-  await page.getByTestId("new-project-name").fill("My Thesis");
-  await page.getByTestId("create-project").click();
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("First words");
+  await expect(editor).toHaveText("First words");
+  await page.getByTestId("open-library").click();
   await expect(page.getByTestId("project-card")).toHaveCount(1);
-  await expect(page.getByTestId("project-card")).toContainText("My Thesis");
-
-  // Opening it launches the unified project shell.
+  await expect(page.getByTestId("project-card")).toContainText("Untitled project");
   await page.getByTestId("open-project").click();
-  await expect(page.getByTestId("open-library")).toBeVisible({ timeout: 60_000 });
+  await expect(editor).toHaveText("First words");
 });
 
 test("editor preferences edit and persist a setting (#11.5-UI, on /settings since #19.7)", async ({

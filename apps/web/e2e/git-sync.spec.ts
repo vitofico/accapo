@@ -1,3 +1,4 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -28,7 +29,7 @@ test("git-sync panel: generic destination persists across reload, errors are red
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Open the panel from the topbar (no hand-edited URL) → the destination chooser.
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
   await expect(page.getByTestId("git-dest-chooser")).toBeVisible();
 
@@ -58,7 +59,7 @@ test("git-sync panel: generic destination persists across reload, errors are red
   // Reload → the panel reopens straight on the configured card (kind persisted).
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-dest-configured")).toBeVisible();
   await expect(page.getByTestId("git-dest-summary-repo")).toContainText(REMOTE_URL);
 
@@ -106,7 +107,7 @@ test("git-sync panel: a URL with embedded credentials is rejected and never rend
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-sync-panel")).toBeVisible();
   await page.getByTestId("git-dest-generic").click();
   await expect(page.getByTestId("git-dest-generic-form")).toBeVisible();
@@ -129,7 +130,7 @@ test("git-sync panel: a URL with embedded credentials is rejected and never rend
   // committed, so the panel reopens on the chooser.
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-  await page.getByTestId("git-sync-button").click();
+  await chooseWorkspaceAction(page, "git-sync");
   await expect(page.getByTestId("git-dest-chooser")).toBeVisible();
   await expect(page.locator("body")).not.toContainText(URL_PAT);
 });

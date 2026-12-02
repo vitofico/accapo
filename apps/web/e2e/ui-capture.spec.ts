@@ -1,10 +1,11 @@
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { openDocumentTools } from "./document-tools.js";
 import { openProposalReview } from "./proposal-helpers.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
-import { gotoEditor, suppressCoachOverlay, openAgentPanel } from "./app-helpers.js";
+import { createNamedLibraryProject, gotoEditor, suppressCoachOverlay, openAgentPanel } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 import {
   CollabDocument,
@@ -160,7 +161,7 @@ for (const theme of ["light", "dark"] as const) {
     // so open it first — this capture is the editor after an EXPLICIT collapse,
     // not the boot default, and without this the rail click opened it instead.
     await openFilesDock(page);
-    await page.getByTestId("rail-files").click();
+    await page.getByTestId("contents-toggle").click();
     await expect(page.getByTestId("project-files")).toHaveCount(0);
     await freeze(page);
     await page.waitForTimeout(150);
@@ -182,14 +183,13 @@ for (const theme of ["light", "dark"] as const) {
     });
   });
 
-  // The "+" create tile expanded into its inline name field.
-  test(`capture: library new-project tile (${theme})`, async ({ page }) => {
+  // A new draft opens ready to type.
+  test(`capture: library new draft (${theme})`, async ({ page }) => {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
     await page.getByTestId("library-new-project").click();
-    await page.getByTestId("new-project-tile").click();
-    await expect(page.getByTestId("new-project-name")).toBeVisible();
+    await expect(page.locator('[data-testid="editor"] .cm-content')).toBeFocused();
     await freeze(page);
     await page.waitForTimeout(150);
     await page.screenshot({
@@ -203,10 +203,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
-    await page.getByTestId("library-new-project").click();
-    await page.getByTestId("new-project-tile").click();
-    await page.getByTestId("new-project-name").fill("Doomed Draft");
-    await page.getByTestId("create-project").click();
+    await createNamedLibraryProject(page, "Doomed Draft");
     const card = page.locator('[data-testid="project-card"]', {
       hasText: "Doomed Draft",
     });
@@ -275,7 +272,7 @@ for (const theme of ["light", "dark"] as const) {
     await settle(page);
     await setTheme(page, theme);
     // #19.2: the citation control is a tab of the rail's docked Insert panel.
-    await page.getByTestId("insert-button").click();
+    await chooseWorkspaceAction(page, "generate-figure");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-input").fill(BIBTEX_SHOT);
@@ -300,7 +297,7 @@ for (const theme of ["light", "dark"] as const) {
     // workspace actually contains so the populated results list (count + rows)
     // is shown. The blank starter is "= Untitled\n\nStart writing…\n" — it has
     // no "the" in it, which is why the old query matched nothing.
-    await page.getByTestId("rail-search").click();
+    await chooseWorkspaceAction(page, "find-in-files");
     await expect(page.getByTestId("search-panel")).toBeVisible();
     await page.getByTestId("search-input").fill("writing");
     await expect(page.getByTestId("search-result").first()).toBeVisible();
@@ -453,7 +450,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    await page.getByTestId("insert-button").click();
+    await chooseWorkspaceAction(page, "generate-figure");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-mode-library").click();
@@ -475,7 +472,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    await page.getByTestId("insert-button").click();
+    await chooseWorkspaceAction(page, "generate-figure");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-mode-library").click();
@@ -567,7 +564,7 @@ for (const theme of ["light", "dark"] as const) {
     );
     await gotoEditor(page);
     await settle(page);
-    await page.getByTestId("git-sync-button").click();
+    await chooseWorkspaceAction(page, "git-sync");
     await expect(page.getByTestId("git-sync-panel")).toBeVisible();
     // Destination-first: pick GitHub (connection pre-seeded → straight to the repo
     // picker), choose a repo, and land on the configured destination card.
@@ -588,7 +585,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`capture: git destination chooser (${theme})`, async ({ page }) => {
     await gotoEditor(page);
     await settle(page);
-    await page.getByTestId("git-sync-button").click();
+    await chooseWorkspaceAction(page, "git-sync");
     await expect(page.getByTestId("git-dest-chooser")).toBeVisible();
     await setTheme(page, theme);
     await freeze(page);
@@ -603,7 +600,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`capture: git generic destination form (${theme})`, async ({ page }) => {
     await gotoEditor(page);
     await settle(page);
-    await page.getByTestId("git-sync-button").click();
+    await chooseWorkspaceAction(page, "git-sync");
     await page.getByTestId("git-dest-generic").click();
     await expect(page.getByTestId("git-sync-url")).toBeVisible();
     await setTheme(page, theme);
@@ -700,7 +697,7 @@ test("capture: project-name rename affordance (light)", async ({ page }) => {
 test("capture: focus mode (light)", async ({ page }) => {
   await gotoEditor(page);
   await settle(page);
-  await page.getByTestId("focus-mode-toggle").click();
+  await chooseWorkspaceAction(page, "focus-mode");
   await freeze(page);
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${SHOTS}/focus-mode.png`, fullPage: true });
@@ -712,7 +709,6 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto("/library");
     await expect(page.getByTestId("library")).toBeVisible({ timeout: 30_000 });
     await setTheme(page, theme);
-    await page.getByTestId("library-new-project").click();
     await page.getByTestId("library-new-from-template").click();
     await expect(page.getByTestId("template-picker")).toBeVisible();
     await freeze(page);
@@ -759,7 +755,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    await page.getByTestId("history-button").click();
+    await chooseWorkspaceAction(page, "version-history");
     await expect(page.getByTestId("history-panel")).toBeVisible();
     await freeze(page);
     await page.waitForTimeout(150);
