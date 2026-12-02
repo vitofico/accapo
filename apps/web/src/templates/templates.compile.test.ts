@@ -69,6 +69,7 @@ describe("project templates compile gate (#2)", () => {
     expect(PROJECT_TEMPLATES.map((t) => t.id)).toEqual(
       expect.arrayContaining([
         "einstein-1905",
+        "journal-layouts",
         "article",
         "letter",
         "report",

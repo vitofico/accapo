@@ -5,6 +5,8 @@ import { ProjectImportPanel } from "./ProjectImportPanel.js";
 import { TemplatePicker } from "./TemplatePicker.js";
 import { EINSTEIN_TEMPLATE_ID, BLANK_TEMPLATE_ID } from "../templates/index.js";
 import { createProject, einsteinSeed, blankSeed } from "../project-create.js";
+import { JOURNAL_DEMO_ID, loadJournalDemoFonts } from "../demo/journal-layouts.js";
+import { createProjectWithBinaries } from "../import-create.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { AccountChip } from "./AccountChip.js";
 import type { AuthUser } from "../auth-gate.js";
@@ -277,16 +279,21 @@ export function LibraryApp({
       void createProject(blankSeed());
       return;
     }
-    // The remaining (real, multi-file) templates: create a new project seeded
-    // with the template's files, then navigate. `createProject` stashes a
-    // pending seed consumed on first boot by the mounted ProjectApp.
-    void createProject({
-      kind: "blank",
+    const seed = {
+      kind: "blank" as const,
       files: template.files,
       mainPath: template.main,
       demoHistory: false,
       name: template.name,
-    });
+    };
+    if (template.id === JOURNAL_DEMO_ID) {
+      // An unavailable face can fall back to the built-in serif and leave the
+      // manuscript usable. The regular template path never fetches demo assets.
+      const fonts = await loadJournalDemoFonts().catch(() => []);
+      await createProjectWithBinaries(seed, fonts);
+    } else {
+      await createProject(seed);
+    }
   }, []);
 
   // B11 rename — click-to-edit the project name on its card. `renamingId` is the
