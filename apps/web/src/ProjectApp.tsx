@@ -405,6 +405,13 @@ import { HostedRunsPanel } from "./components/HostedRunsPanel.js";
 import { hostedRunsConfig } from "./hosted-runs-client.js";
 import { compileInputKey } from "./useCompiler.js";
 import { LayoutAuditions } from "./components/LayoutAuditions.js";
+import {
+  JOURNAL_FORMAT_PATH,
+  JOURNAL_STYLES,
+  journalFormatSource,
+  readJournalStyle,
+  type JournalStyle,
+} from "./demo/journal-format.js";
 import { BeforeSend } from "./components/BeforeSend.js";
 import { WritingGoals } from "./components/WritingGoals.js";
 import { DocumentWorkbench } from "./components/DocumentWorkbench.js";
@@ -3245,6 +3252,22 @@ export function ProjectApp({
     )
     .map((f) => project.getFile(f.fileId)?.text ?? "");
   const styleability = detectStyleability(styleMainText, styleOtherTexts);
+  const journalFormat = liveFiles.find((file) => file.path === JOURNAL_FORMAT_PATH);
+  const journalFormatText = journalFormat && project.getFile(journalFormat.fileId)?.text;
+  const journalStyle = journalFormatText && readJournalStyle(styleMainText, journalFormatText);
+  const selectJournalStyle = (style: JournalStyle) => {
+    if (!canMutate || !journalFormat || !journalStyle || style === journalStyle) return;
+    const file = project.getFile(journalFormat.fileId);
+    const liveMain = project.snapshot().mainFileId;
+    if (!file || file.deleted || file.path !== JOURNAL_FORMAT_PATH || liveMain == null) return;
+    if (!readJournalStyle(project.getFile(liveMain)?.text ?? "", journalFormatText)) return;
+    project.transactFile(journalFormat.fileId, (text) => {
+      if (text.toString() !== journalFormatText) return;
+      text.delete(0, text.length);
+      text.insert(0, journalFormatSource(style));
+    }, HUMAN);
+  };
+
   const doApplyStyle = (style: Style) => {
     applyStyle(project, style, styleability, HUMAN);
     setStyleTrial(null);
@@ -6655,6 +6678,23 @@ export function ProjectApp({
   );
   const centerNode = (
     <div className="center" key="center" role="region" aria-label="Preview">
+      {journalStyle && (
+        <label className="journal-style-picker">
+          Journal style
+          <select
+            value={journalStyle}
+            disabled={!canMutate}
+            onChange={(event) => {
+              const choice = JOURNAL_STYLES.find(({ id }) => id === event.currentTarget.value);
+              if (choice) selectJournalStyle(choice.id);
+            }}
+          >
+            {JOURNAL_STYLES.map(({ id, label }) => (
+              <option key={id} value={id}>{label}</option>
+            ))}
+          </select>
+        </label>
+      )}
       <Preview
         svg={svg}
         placeholder={previewPlaceholder({

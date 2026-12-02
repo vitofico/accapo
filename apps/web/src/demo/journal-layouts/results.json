@@ -1,0 +1,35 @@
+[
+  {
+    "name": "Reference",
+    "event_start": 21.0,
+    "event_min": 21.0,
+    "event_end": 21.0,
+    "event_energy": 2.346667,
+    "total_energy": 4.693333,
+    "charge_power": 1.173333,
+    "recovery_power": 1.173333,
+    "limit_hours": null
+  },
+  {
+    "name": "Coast only",
+    "event_start": 21.0,
+    "event_min": 19.333346,
+    "event_end": 19.333346,
+    "event_energy": 0,
+    "total_energy": 4.508321,
+    "charge_power": 1.173333,
+    "recovery_power": 3.334988,
+    "limit_hours": 1.173428
+  },
+  {
+    "name": "Preheat + coast",
+    "event_start": 22.333006,
+    "event_min": 20.527499,
+    "event_end": 20.527499,
+    "event_energy": 0,
+    "total_energy": 4.786169,
+    "charge_power": 3.0,
+    "recovery_power": 1.786169,
+    "limit_hours": 2.628407
+  }
+]
