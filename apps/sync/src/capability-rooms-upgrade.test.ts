@@ -279,6 +279,10 @@ describe("buildSyncOptions — capability wiring", () => {
       GALLEY_SYNC_ALLOWED_ORIGINS: "https://app.test", // HIGH-1: required under auth
     });
     await registerAsWeb(ROOM);
+    expect(await opts.capabilityRooms!.authorize(ROOM)).toBe(false);
+    const unscoped = await webRegistry.get(ROOM);
+    expect(unscoped).not.toBeNull();
+    await webRegistry.put({ ...unscoped!, projectId: "test-project" });
     expect(await opts.capabilityRooms!.authorize(ROOM)).toEqual({
       room: ROOM, writable: true, revalidate: true,
     });

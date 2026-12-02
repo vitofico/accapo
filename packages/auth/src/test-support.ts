@@ -1,10 +1,15 @@
 /** In-memory auth fixtures with injectable IDs for deterministic tests. */
 import type {
+  CapabilityRoomRecord,
+  CapabilityRoomStore,
   OidcLoginState,
   OidcLoginStateStore,
+  ProjectShareRoomBinding,
+  ProjectShareState,
   SessionRecord,
   SessionStore,
 } from "@galley/shared";
+import { isRegisteredRoomId } from "@galley/shared";
 import { randomToken } from "./oidc-core.js";
 
 export class InMemorySessionStore implements SessionStore {
@@ -56,5 +61,57 @@ export class InMemoryOidcLoginStateStore implements OidcLoginStateStore {
     this.states.delete(state);
     if (!found || found.expiresAtMs <= nowMs) return null;
     return found;
+  }
+}
+
+/** Share one backing state to model independent registry clients in policy tests. */
+export class InMemoryCapabilityRoomStore implements CapabilityRoomStore {
+  constructor(readonly state = {
+    rooms: new Map<string, CapabilityRoomRecord>(),
+    projects: new Map<string, ProjectShareState>(),
+    bindings: new Map<string, ProjectShareRoomBinding>(),
+  }) {}
+
+  get map(): Map<string, CapabilityRoomRecord> { return this.state.rooms; }
+
+  async get(roomId: string): Promise<CapabilityRoomRecord | null> {
+    return isRegisteredRoomId(roomId) ? this.map.get(roomId) ?? null : null;
+  }
+
+  async put(record: CapabilityRoomRecord): Promise<void> {
+    if (!isRegisteredRoomId(record.roomId)) throw new Error("Invalid room ID");
+    this.map.set(record.roomId, record);
+  }
+
+  async list(): Promise<CapabilityRoomRecord[]> {
+    return [...this.map.values()];
+  }
+
+  async remove(roomId: string): Promise<void> {
+    this.map.delete(roomId);
+  }
+
+  async readProjectShare(userId: string, projectId: string): Promise<ProjectShareState | null> {
+    return this.state.projects.get(JSON.stringify([userId, projectId])) ?? null;
+  }
+
+  async appendProjectShare(userId: string, projectId: string, state: ProjectShareState): Promise<boolean> {
+    const key = JSON.stringify([userId, projectId]);
+    const current = this.state.projects.get(key);
+    if ((current?.revision ?? 0) + 1 !== state.revision || current?.kind === "deleted")
+      return false;
+    this.state.projects.set(key, state);
+    return true;
+  }
+
+  async bindProjectShareRoom(roomId: string, userId: string, projectId: string): Promise<boolean> {
+    const bound = this.state.bindings.get(roomId);
+    if (bound) return bound.userId === userId && bound.projectId === projectId;
+    this.state.bindings.set(roomId, { userId, projectId });
+    return true;
+  }
+
+  async readProjectShareRoom(roomId: string): Promise<ProjectShareRoomBinding | null> {
+    return this.state.bindings.get(roomId) ?? null;
   }
 }

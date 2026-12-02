@@ -385,7 +385,7 @@ export function connectProjectSession(
   session: ProjectSession,
   syncUrl: string,
   room: string,
-  deps: CollabDeps = {},
+  deps: CollabDeps & { projectId?: string } = {},
   /**
    * The access level THIS peer is sharing/joining at (B19-sharing-roles). Carried
    * on presence so the room roster can show viewer vs editor. Optional + additive
@@ -438,7 +438,10 @@ export function connectProjectSession(
     // and the Share popover (watching the same tracker) holds the link back
     // and surfaces the error instead. With auth OFF this branch is never
     // taken: connect() runs synchronously exactly as before.
-    void ensureShareRoomRegistered(room).then((result) => {
+    void ensureShareRoomRegistered(
+      room,
+      deps.projectId === undefined ? {} : { projectId: deps.projectId },
+    ).then((result) => {
       // The user may have hit "Stop sharing" while registration was in
       // flight — never connect a detached connection.
       if (result.ok && session.connection === connection) connection.connect();

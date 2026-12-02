@@ -34,7 +34,7 @@ export interface HumanShare {
 
 type HumanShareResult =
   | { ok: true; share: HumanShare }
-  | { ok: false; error: string };
+  | { ok: false; error: string; reason?: "deleted" | "changed" };
 
 /** The minimal fetch surface (same shape as auth-gate's `AuthFetch`). */
 export type CapabilityFetch = (
@@ -141,9 +141,23 @@ export async function createHumanShare(
       ...(signal !== undefined ? { signal } : {}),
     });
     if (res.status === 401) return { ok: false, error: ERROR_NOT_SIGNED_IN };
+    const body = (await res.json()) as { code?: unknown } | null;
+    if (res.status === 410 && body?.code === "project-deleted") {
+      return {
+        ok: false,
+        reason: "deleted",
+        error: "This project was deleted from your account. You can still export any local work.",
+      };
+    }
+    if (res.status === 409 && body?.code === "share-changed") {
+      return {
+        ok: false,
+        reason: "changed",
+        error: "This project’s links changed on another device. Check the current links before trying again.",
+      };
+    }
     if (res.status === 409) return { ok: false, error: ERROR_CAP };
     if (!res.ok) return { ok: false, error: ERROR_GENERIC };
-    const body: unknown = await res.json();
     const share = isConfirmed(body) ? parseHumanShare(body) : null;
     if (!share) return { ok: false, error: ERROR_GENERIC };
     rememberHumanShare(share);
@@ -197,21 +211,38 @@ async function listHumanShares(
 
 export async function revokeProjectHumanShares(
   projectId: string,
-  fetchImpl: CapabilityFetch = fetch as unknown as CapabilityFetch,
+  {
+    deleteProject,
+    fetchImpl = fetch as unknown as CapabilityFetch,
+  }: { deleteProject: boolean; fetchImpl?: CapabilityFetch },
 ): Promise<
   | { ok: true; roomIds: string[] }
-  | { ok: false; error: string; roomIds: string[] }
+  | { ok: false; error: string }
 > {
-  const listed = await listHumanShares(projectId, fetchImpl);
-  if (!listed.ok) return { ok: false, error: ERROR_REVOKE, roomIds: [] };
-  const results = await Promise.all(listed.shares.map(async ({ roomId }) => ({
-    roomId,
-    revoked: (await revokeShareRoom(roomId, fetchImpl)).ok,
-  })));
-  const roomIds = results.filter(({ revoked }) => revoked).map(({ roomId }) => roomId);
-  return roomIds.length === listed.shares.length
-    ? { ok: true, roomIds }
-    : { ok: false, error: ERROR_REVOKE, roomIds };
+  try {
+    const signal = timeoutSignal(CAPABILITY_FETCH_TIMEOUT_MS);
+    const res = await fetchImpl("/auth/capability-rooms/shares/revoke", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ projectId, deleteProject }),
+      ...(signal !== undefined ? { signal } : {}),
+    });
+    if (res.ok) {
+      const body = (await res.json()) as { roomIds?: unknown };
+      if (isConfirmed(body) && Array.isArray(body.roomIds) && body.roomIds.every(isCapabilityRoomId)) {
+        for (const roomId of body.roomIds) {
+          tracked.delete(roomId);
+          inflight.delete(roomId);
+        }
+        emit();
+        return { ok: true, roomIds: body.roomIds };
+      }
+    }
+  } catch {
+    // Keep local state until the server confirms the project-level operation.
+  }
+  return { ok: false, error: ERROR_REVOKE };
 }
 
 export async function revokeShareRoom(
@@ -373,8 +404,12 @@ export function ensureShareRoomRegistered(
  */
 export async function shareRegistrationHandoffGate(
   roomId: string,
+  projectId?: string,
 ): Promise<{ ok: true } | { ok: false; refused: string }> {
-  const result = await ensureShareRoomRegistered(roomId);
+  const result = await ensureShareRoomRegistered(
+    roomId,
+    projectId === undefined ? {} : { projectId },
+  );
   if (result.ok) return { ok: true };
   // No "sharing is unavailable:" prefix — ProjectApp's onShare wraps refusals
   // in exactly that copy, and the kernel-facing refusal reads fine bare.

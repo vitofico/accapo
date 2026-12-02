@@ -180,29 +180,45 @@ describe("managed human shares", () => {
       .resolves.toEqual({ ok: true, share: null });
   });
 
-  it("attempts to revoke every active project share and reports partial completion", async () => {
-    const revokeAttempts: string[] = [];
-    const fetch: CapabilityFetch = async (url) => {
-      if (url.includes("?projectId=")) {
-        return fakeFetch(200, {
-          ok: true,
-          shares: [
-            { roomId: ROOM, viewerRoomId: VIEWER_ROOM },
-            { roomId: OTHER_ROOM, viewerRoomId: "view-9876543210abcdef0123456789abcdef" },
-          ],
-        }).fetch(url);
-      }
-      revokeAttempts.push(url);
-      return fakeFetch(url.includes(OTHER_ROOM) ? 503 : 200).fetch(url);
-    };
-    await expect(revokeProjectHumanShares("p1", fetch)).resolves.toMatchObject({
-      ok: false,
-      roomIds: [ROOM],
+  it.each([false, true])("uses one confirmed request for project revoke (deleteProject=%s)", async (deleteProject) => {
+    await createHumanShare(ROOM, "p1", fakeFetch(200, {
+      ok: true, roomId: ROOM, viewerRoomId: VIEWER_ROOM,
+    }).fetch);
+    const { fetch, calls } = fakeFetch(200, { ok: true, roomIds: [ROOM, OTHER_ROOM] });
+    await expect(
+      revokeProjectHumanShares("p1", { deleteProject, fetchImpl: fetch }),
+    ).resolves.toEqual({ ok: true, roomIds: [ROOM, OTHER_ROOM] });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      url: "/auth/capability-rooms/shares/revoke",
+      init: { method: "POST", credentials: "same-origin" },
     });
-    expect(revokeAttempts).toEqual([
-      `/auth/capability-rooms/${ROOM}/revoke`,
-      `/auth/capability-rooms/${OTHER_ROOM}/revoke`,
-    ]);
+    expect(JSON.parse(calls[0]!.init?.body ?? "")).toEqual({ projectId: "p1", deleteProject });
+    expect(peekShareRegistration(ROOM)).toBeNull();
+  });
+
+  it("keeps the active link when project revocation fails or returns malformed confirmation", async () => {
+    await createHumanShare(ROOM, "p1", fakeFetch(200, {
+      ok: true, roomId: ROOM, viewerRoomId: VIEWER_ROOM,
+    }).fetch);
+    for (const { fetch } of [fakeFetch(503), fakeFetch(200, { ok: true, roomIds: ["wrong"] })]) {
+      await expect(
+        revokeProjectHumanShares("p1", { deleteProject: false, fetchImpl: fetch }),
+      ).resolves.toMatchObject({ ok: false });
+      expect(peekShareRegistration(ROOM)).toEqual({ status: "ok" });
+    }
+  });
+
+  it("distinguishes a deleted project from a concurrent stop or a room cap", async () => {
+    await expect(createHumanShare(ROOM, "p1", fakeFetch(410, {
+      ok: false, code: "project-deleted",
+    }).fetch)).resolves.toMatchObject({ ok: false, reason: "deleted", error: expect.stringMatching(/deleted/) });
+    await expect(createHumanShare(ROOM, "p1", fakeFetch(409, {
+      ok: false, code: "share-changed",
+    }).fetch)).resolves.toMatchObject({ ok: false, reason: "changed" });
+    await expect(createHumanShare(ROOM, "p1", fakeFetch(409, {
+      ok: false, code: "cap-exceeded",
+    }).fetch)).resolves.toEqual({ ok: false, error: expect.stringMatching(/too many active/i) });
   });
 
   it("keeps the active room unless the server explicitly confirms the revoke", async () => {

@@ -134,6 +134,9 @@ test("project mode: deleting the main file surfaces a recovery notice (L1-C2)", 
 test("project mode: the active-file agent runs with whole-project context and Accept applies", async ({
   page,
 }) => {
+  // The initial preview, Scratch checks, and accepted preview each compile
+  // the full demo project. Give those sequential stages a combined budget.
+  test.setTimeout(150_000);
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   // The agent targets the active file (main by default).
@@ -153,8 +156,7 @@ test("project mode: the active-file agent runs with whole-project context and Ac
   // The demo agent appends at the END of the (viewport-tall) demo main.typ;
   // CodeMirror renders only visible lines, so scroll to the end first.
   const content = page.locator('[data-testid="editor"] .cm-content');
-  await content.click();
-  await page.keyboard.press("ControlOrMeta+End");
+  await content.press("ControlOrMeta+End");
   await expect(content).toContainText("Inserted by the Galley demo agent.");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
 });

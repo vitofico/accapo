@@ -34,6 +34,7 @@ import {
   type CapabilityRoomRecord,
   type CapabilityRoomStore,
   type ConnectorReviewMode,
+  type ProjectShareState,
 } from "@galley/shared";
 import { randomToken } from "./oidc-core.js";
 
@@ -108,9 +109,9 @@ function locksFor(store: CapabilityRoomStore): KeyedMutex {
 
 /** The constant-shape route result the HTTP layer serializes verbatim. */
 export type CapabilityRoomRouteResult =
-  | { status: 200; body: { ok: true; roomId?: string; viewerRoomId?: string } }
+  | { status: 200; body: { ok: true; roomId?: string; viewerRoomId?: string; roomIds?: string[] } }
   | {
-      status: 400 | 401 | 403 | 404 | 409 | 413;
+      status: 400 | 401 | 403 | 404 | 409 | 410 | 413;
       body: { ok: false; code: CapabilityRoomErrorCode };
     };
 
@@ -121,6 +122,8 @@ export type CapabilityRoomErrorCode =
   | "unknown" // revoke: no such room OR not the creator (identical on purpose)
   | "cap-exceeded" // per-user active-room cap hit
   | "exists" // connector: this project already has an active connector room
+  | "share-changed" // create was overtaken by a stop or other project change
+  | "project-deleted" // this account's project identifier is permanently retired
   | "too-large"; // oversized body (set by the router)
 
 const ok = (): CapabilityRoomRouteResult => ({
@@ -128,7 +131,7 @@ const ok = (): CapabilityRoomRouteResult => ({
   body: { ok: true },
 });
 const fail = (
-  status: 400 | 401 | 403 | 404 | 409 | 413,
+  status: 400 | 401 | 403 | 404 | 409 | 410 | 413,
   code: CapabilityRoomErrorCode,
 ): CapabilityRoomRouteResult => ({ status, body: { ok: false, code } });
 
@@ -175,7 +178,19 @@ export interface HumanShare {
   viewerRoomId: string;
 }
 
-export async function listHumanShares(
+type ProjectShareAuthority = Required<Pick<CapabilityRoomStore,
+  "readProjectShare" | "appendProjectShare" | "readProjectShareRoom" | "bindProjectShareRoom"
+>>;
+
+function projectShareAuthority(store: CapabilityRoomStore): CapabilityRoomStore & ProjectShareAuthority {
+  if (
+    !store.readProjectShare || !store.appendProjectShare ||
+    !store.readProjectShareRoom || !store.bindProjectShareRoom
+  ) throw new Error("Managed sharing is unavailable");
+  return store as CapabilityRoomStore & ProjectShareAuthority;
+}
+
+async function associatedHumanShares(
   store: CapabilityRoomStore,
   userId: string,
   projectId: string,
@@ -198,51 +213,150 @@ export async function listHumanShares(
   });
 }
 
-async function putHumanShare(
+async function activeHumanShare(
+  store: CapabilityRoomStore & ProjectShareAuthority,
+  state: Extract<ProjectShareState, { kind: "active" }>,
+  userId: string,
+  projectId: string,
+  nowMs: number,
+): Promise<HumanShare | null> {
+  const { roomId, viewerRoomId } = state;
+  const [parent, alias, writerScope, viewerScope] = await Promise.all([
+    store.get(roomId),
+    store.get(viewerRoomId),
+    store.readProjectShareRoom(roomId),
+    store.readProjectShareRoom(viewerRoomId),
+  ]);
+  return alias?.kind === "share-viewer" &&
+    alias.createdBy === userId &&
+    alias.projectId === projectId &&
+    writerScope?.userId === userId && writerScope.projectId === projectId &&
+    viewerScope?.userId === userId && viewerScope.projectId === projectId &&
+    isActiveCapabilityRoom(alias, nowMs) &&
+    isLiveViewerParent(parent, alias, nowMs)
+    ? { roomId, viewerRoomId }
+    : null;
+}
+
+export async function listHumanShares(
   store: CapabilityRoomStore,
-  locks: KeyedMutex,
-  record: CapabilityRoomRecord,
-  options: { projectId: string; nowMs: number; registerParent: boolean },
+  userId: string,
+  projectId: string,
+  nowMs: number,
+): Promise<HumanShare[]> {
+  const authority = projectShareAuthority(store);
+  const state = await authority.readProjectShare(userId, projectId);
+  if (state?.kind === "active") {
+    const active = await activeHumanShare(authority, state, userId, projectId, nowMs);
+    return active ? [active] : [];
+  }
+  if (state) return [];
+  const legacy = await associatedHumanShares(store, userId, projectId, nowMs);
+  const shares: HumanShare[] = [];
+  for (const share of legacy) {
+    // Pending registrations bind both credentials before staging room files.
+    // Those files can be visible here before their project revision commits.
+    if (
+      !(await authority.readProjectShareRoom(share.roomId)) &&
+      !(await authority.readProjectShareRoom(share.viewerRoomId))
+    ) shares.push(share);
+  }
+  return shares;
+}
+
+interface HumanShareRegistration {
+  authority: CapabilityRoomStore & ProjectShareAuthority;
+  projectId: string;
+  observed: ProjectShareState | null;
+  nowMs: number;
+}
+
+async function bindShare(
+  authority: ProjectShareAuthority,
+  userId: string,
+  projectId: string,
+  share: HumanShare,
+): Promise<boolean> {
+  return (await authority.bindProjectShareRoom(share.roomId, userId, projectId)) &&
+    (await authority.bindProjectShareRoom(share.viewerRoomId, userId, projectId));
+}
+
+async function publishHumanShare(
+  registration: HumanShareRegistration,
+  share: HumanShare,
+  userId: string,
 ): Promise<CapabilityRoomRouteResult> {
-  const viewerRoomId = `view-${randomToken()}`;
-  return locks.run<CapabilityRoomRouteResult>(`room:${viewerRoomId}`, async () => {
-    if (await store.get(viewerRoomId)) throw new Error("Viewer invitation collision");
-    const alias: CapabilityRoomRecord = {
-      version: 1,
-      roomId: viewerRoomId,
-      kind: "share-viewer",
-      createdBy: record.createdBy,
-      createdAtMs: record.createdAtMs,
-      projectId: options.projectId,
-      viewerForRoomId: record.roomId,
-    };
-    await store.put(alias);
-    if (options.registerParent) {
-      try {
-        // Fresh shares publish the parent last. A failed or interrupted
-        // registration leaves no active room or working invitation.
-        if (store.create !== undefined) {
-          if (!(await store.create(record))) {
-            await store.remove(viewerRoomId).catch(() => undefined);
-            return fail(409, "exists");
-          }
-        } else {
-          await store.put(record);
-        }
-      } catch (error) {
-        await store.remove(viewerRoomId).catch(() => undefined);
-        throw error;
-      }
-    } else {
-      // A concurrent revoke can never be overwritten by promotion.
-      const parent = await store.get(record.roomId);
-      if (!isLiveViewerParent(parent, alias, options.nowMs)) {
-        await store.remove(viewerRoomId).catch(() => undefined);
-        return fail(403, "forbidden");
-      }
+  const { authority, projectId, nowMs, observed } = registration;
+  if (await authority.appendProjectShare(userId, projectId, {
+    revision: (observed?.revision ?? 0) + 1, kind: "active", ...share,
+  })) return { status: 200, body: { ok: true, ...share } };
+
+  const current = await authority.readProjectShare(userId, projectId);
+  if (current?.kind === "deleted") return fail(410, "project-deleted");
+  // Only the immediate competing create counts as a winner for this request.
+  // A later active pair belongs to a new generation after an intervening Stop.
+  if (current?.kind === "active" && current.revision === (observed?.revision ?? 0) + 1) {
+    const active = await activeHumanShare(authority, current, userId, projectId, nowMs);
+    if (active) {
+      await authority.appendProjectShare(userId, projectId, current);
+      return { status: 200, body: { ok: true, ...active } };
     }
-    return { status: 200, body: { ok: true, roomId: record.roomId, viewerRoomId } };
-  });
+  }
+  return fail(409, "share-changed");
+}
+
+async function putHumanShare(
+  registration: HumanShareRegistration,
+  record: CapabilityRoomRecord,
+  registerParent: boolean,
+): Promise<CapabilityRoomRouteResult> {
+  const { authority: store, projectId, nowMs } = registration;
+  const viewerRoomId = `view-${randomToken()}`;
+  const share = { roomId: record.roomId, viewerRoomId };
+  if (!(await bindShare(store, record.createdBy, projectId, share))) return fail(403, "forbidden");
+
+  let createdParent = false;
+  if (registerParent) {
+    if (store.create) createdParent = await store.create(record);
+    else {
+      await store.put(record);
+      createdParent = true;
+    }
+  }
+  const parent = await store.get(record.roomId);
+  if (
+    !parent || parent.kind !== "share" || parent.createdBy !== record.createdBy ||
+    !isActiveCapabilityRoom(parent, nowMs) ||
+    (parent.projectId !== undefined && parent.projectId !== projectId)
+  ) return fail(403, "forbidden");
+  const alias: CapabilityRoomRecord = {
+    version: 1,
+    roomId: viewerRoomId,
+    kind: "share-viewer",
+    managedShare: true,
+    createdBy: parent.createdBy,
+    createdAtMs: parent.createdAtMs,
+    projectId,
+    viewerForRoomId: parent.roomId,
+  };
+  if (store.create) {
+    if (!(await store.create(alias))) return fail(409, "share-changed");
+  } else await store.put(alias);
+  if (!isLiveViewerParent(await store.get(parent.roomId), alias, nowMs)) {
+    await store.remove(viewerRoomId).catch(() => undefined);
+    return fail(403, "forbidden");
+  }
+  const result = await publishHumanShare(registration, share, record.createdBy);
+  if (result.status !== 200 || result.body.viewerRoomId !== viewerRoomId) {
+    await store.remove(viewerRoomId).catch(() => undefined);
+    // A concurrent retry of the same room may have won with its own viewer ID.
+    if (createdParent && (result.status !== 200 || result.body.roomId !== record.roomId)) {
+      const current = await store.readProjectShare(record.createdBy, projectId);
+      if (current?.kind !== "active" || current.roomId !== record.roomId)
+        await store.remove(record.roomId).catch(() => undefined);
+    }
+  }
+  return result;
 }
 
 /** Validated registration request, or null (one constant `invalid` for all faults). */
@@ -423,30 +537,59 @@ export async function registerCapabilityRoom(
 
   // HIGH-2: the whole GC + existence-check + cap-count + write sequence runs
   // under this user's lock, so one user's registrations are strictly serial.
-  // (In-process is sufficient: one web-server process owns registry writes.)
+  // Managed links also publish their revision through the shared store's CAS.
   return locks.run(`user:${input.userId}`, async () => {
     await gcCapabilityRooms(store, locks, input.nowMs);
     const humanProjectId = parsed.humanShare ? projectId : undefined;
+    const observed =
+      projectId !== undefined && kind !== "control"
+        ? await store.readProjectShare?.(input.userId, projectId) ?? null
+        : null;
+    if (observed?.kind === "deleted") return fail(410, "project-deleted");
+    let registration: HumanShareRegistration | undefined;
     if (humanProjectId !== undefined) {
-      const [share] = await listHumanShares(store, input.userId, humanProjectId, input.nowMs);
-      if (share) return { status: 200, body: { ok: true, ...share } };
+      const authority = projectShareAuthority(store);
+      registration = { authority, projectId: humanProjectId, observed, nowMs: input.nowMs };
+      if (observed?.kind === "active") {
+        const share = await activeHumanShare(authority, observed, input.userId, humanProjectId, input.nowMs);
+        if (share) {
+          await authority.appendProjectShare(input.userId, humanProjectId, observed);
+          return { status: 200, body: { ok: true, ...share } };
+        }
+      } else if (observed === null) {
+        const associated = await associatedHumanShares(
+          store, input.userId, humanProjectId, input.nowMs,
+        );
+        if (associated.length) {
+          for (const share of associated) {
+            if (!(await bindShare(authority, input.userId, humanProjectId, share)))
+              return fail(403, "forbidden");
+          }
+          return publishHumanShare(registration, associated[0]!, input.userId);
+        }
+      }
     }
 
     // The room lock pairs every read-decide-write on ONE record (register vs
     // revoke vs GC re-read) so no interleaving can resurrect or double-write.
     return locks.run(`room:${roomId}`, async () => {
       const existing = await store.get(roomId);
+      if (registration && observed !== null &&
+        (existing || await registration.authority.readProjectShareRoom(roomId))
+      ) return fail(409, "share-changed");
       if (existing !== null) {
         if (existing.revokedAtMs !== undefined) return fail(403, "forbidden"); // no resurrection
         if (isActiveCapabilityRoom(existing, input.nowMs)) {
           if (existing.createdBy !== input.userId || existing.kind !== kind)
             return fail(403, "forbidden");
-          if (humanProjectId === undefined) return ok(); // idempotent legacy registration
-          if (existing.projectId !== undefined && existing.projectId !== humanProjectId)
+          if (!registration) {
+            if (projectId !== undefined && kind !== "control" && existing.projectId !== projectId)
+              return fail(403, "forbidden");
+            return ok();
+          }
+          if (existing.projectId !== undefined && existing.projectId !== registration.projectId)
             return fail(403, "forbidden");
-          return putHumanShare(store, locks, existing, {
-            projectId: humanProjectId, nowMs: input.nowMs, registerParent: false,
-          });
+          return putHumanShare(registration, existing, false);
         }
         // Expired (or malformed-inactive) and not revoked: only the original
         // creator may claim the id again — a fresh record is written below.
@@ -506,6 +649,7 @@ export async function registerCapabilityRoom(
         kind,
         createdBy: input.userId,
         createdAtMs: input.nowMs,
+        ...(registration ? { managedShare: true as const } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
         ...(reviewMode !== undefined ? { reviewMode } : {}),
         ...(projectName !== undefined ? { projectName } : {}),
@@ -513,11 +657,15 @@ export async function registerCapabilityRoom(
           ? { expiresAtMs: input.sessionExpiresAtMs }
           : {}),
       };
-      if (humanProjectId !== undefined)
-        return putHumanShare(store, locks, record, {
-          projectId: humanProjectId, nowMs: input.nowMs, registerParent: true,
-        });
+      if (registration) return putHumanShare(registration, record, true);
       await store.put(record);
+      if (
+        projectId !== undefined && kind !== "control" &&
+        (await store.readProjectShare?.(input.userId, projectId))?.kind === "deleted"
+      ) {
+        await store.put({ ...record, revokedAtMs: input.nowMs, revokedBy: input.userId });
+        return fail(410, "project-deleted");
+      }
       return ok();
     });
   });
@@ -529,6 +677,59 @@ export interface RevokeCapabilityRoomInput {
   /** The authenticated session's userId — only the creator may revoke. */
   userId: string;
   nowMs: number;
+}
+
+/** End the project's live invitations, or permanently fence its deleted identity. */
+export async function revokeProjectHumanShares(
+  store: CapabilityRoomStore,
+  input: { userId: string; projectId: string; deleteProject: boolean; nowMs: number },
+): Promise<CapabilityRoomRouteResult> {
+  const authority = projectShareAuthority(store);
+  const { userId, projectId, nowMs, deleteProject } = input;
+  const associated = await associatedHumanShares(store, userId, projectId, nowMs);
+  const roomIds = new Set<string>();
+  for (const share of associated) {
+    if (!(await bindShare(authority, userId, projectId, share)))
+      return fail(403, "forbidden");
+    roomIds.add(share.roomId);
+  }
+
+  let committed = false;
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const current = await authority.readProjectShare(userId, projectId);
+    if (current?.kind === "deleted") {
+      // This may be an idempotent retry or another writer's visible link before
+      // its directory barrier. Confirm its durability before acknowledging it.
+      await authority.appendProjectShare(userId, projectId, current);
+      committed = true;
+      break;
+    }
+    if (current?.kind === "active") roomIds.add(current.roomId);
+    if (await authority.appendProjectShare(userId, projectId, {
+      revision: (current?.revision ?? 0) + 1,
+      kind: deleteProject ? "deleted" : "stopped",
+    })) {
+      committed = true;
+      break;
+    }
+  }
+  if (!committed) return fail(409, "share-changed");
+
+  // The revision fences every bound credential before physical cleanup. Only
+  // Delete may also revoke project-tagged Agent Access or server replica rooms.
+  const retiringRooms = new Set(roomIds);
+  if (deleteProject) {
+    for (const record of await store.list()) {
+      if (
+        record.createdBy === userId && record.projectId === projectId &&
+        (record.kind === "share" || isProjectReplicaKind(record.kind)) &&
+        isActiveCapabilityRoom(record, nowMs)
+      ) retiringRooms.add(record.roomId);
+    }
+  }
+  for (const roomId of retiringRooms)
+    await revokeCapabilityRoom(store, { userId, roomId, nowMs });
+  return { status: 200, body: { ok: true, roomIds: [...roomIds] } };
 }
 
 /**
@@ -607,6 +808,8 @@ export async function setProjectCopyPreference(
     return fail(400, "invalid");
   const locks = locksFor(store);
   return locks.run(`user:${input.userId}`, async () => {
+    if ((await store.readProjectShare?.(input.userId, projectId))?.kind === "deleted")
+      return fail(410, "project-deleted");
     const records = (await store.list()).filter(
       (r) => r.createdBy === input.userId,
     );

@@ -96,6 +96,8 @@ export interface CapabilityRoomRecord {
    * where it names the project the replica belongs to.
    */
   projectId?: string;
+  /** Newly staged managed invitations require a durable project-room binding. */
+  managedShare?: true;
   /** Viewer invitation only: the canonical room, used exclusively on the server. */
   viewerForRoomId?: string;
   /** Connector rooms only: the grant's review mode. Absent reads as `"ask"`. */
@@ -177,6 +179,16 @@ export function isActiveCapabilityRoom(
   return true;
 }
 
+/** Immutable versions of a managed project's sharing authority on the shared volume. */
+export type ProjectShareState =
+  | { kind: "active"; revision: number; roomId: string; viewerRoomId: string }
+  | { kind: "stopped" | "deleted"; revision: number };
+
+export interface ProjectShareRoomBinding {
+  userId: string;
+  projectId: string;
+}
+
 /**
  * The durable registry seam (`@galley/persistence` implements it on the shared
  * data volume; tests use in-memory fakes). Implementations MUST validate every
@@ -194,4 +206,12 @@ export interface CapabilityRoomStore {
   list(): Promise<CapabilityRoomRecord[]>;
   /** Remove a record outright (registration-time GC only — revoke uses `put`). */
   remove(roomId: string): Promise<void>;
+  /** The latest committed sharing state for an account's project. */
+  readProjectShare?(userId: string, projectId: string): Promise<ProjectShareState | null>;
+  /** Publish the next exact revision only if another writer has not claimed its slot. */
+  appendProjectShare?(userId: string, projectId: string, state: ProjectShareState): Promise<boolean>;
+  /** Permanently associates a room credential with its managed project. */
+  bindProjectShareRoom?(roomId: string, userId: string, projectId: string): Promise<boolean>;
+  /** A bound credential must be authorized through the current project state. */
+  readProjectShareRoom?(roomId: string): Promise<ProjectShareRoomBinding | null>;
 }

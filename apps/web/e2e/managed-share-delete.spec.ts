@@ -23,6 +23,11 @@ test("a project stays in the library until its share revocation is confirmed", a
       .filter({ hasText: "Shared deletion test" });
     await expect(card).toBeVisible();
     const projectId = (await card.getAttribute("data-project-id"))!;
+    const staleTab = await context.newPage();
+    await staleTab.goto(`/p/${encodeURIComponent(projectId)}`);
+    await staleTab.getByTestId("share-button").click();
+    await expect(staleTab.getByTestId("start-share")).toBeVisible();
+
     await card.getByTestId("open-project").click();
     await page.getByTestId("share-button").click();
     await page.getByTestId("start-share").click();
@@ -34,7 +39,7 @@ test("a project stays in the library until its share revocation is confirmed", a
       await card.getByTestId("delete-project").click();
       await card.getByTestId("delete-project-confirm").click();
     };
-    const revokePath = "**/auth/capability-rooms/*/revoke";
+    const revokePath = "**/auth/capability-rooms/shares/revoke";
     await page.route(revokePath, (route) =>
       route.fulfill({
         status: 503,
@@ -52,6 +57,11 @@ test("a project stays in the library until its share revocation is confirmed", a
       `/auth/capability-rooms/shares?projectId=${encodeURIComponent(projectId)}`,
     );
     expect(await response.json()).toEqual({ ok: true, shares: [] });
+
+    await staleTab.getByTestId("start-share").click();
+    await expect(staleTab.getByTestId("share-error")).toContainText(/deleted/i);
+    await expect(staleTab.getByTestId("share-link")).toHaveCount(0);
+    await expect(staleTab.getByTestId("start-share")).toHaveCount(0);
   } finally {
     await context.close();
   }

@@ -929,7 +929,7 @@ export function ProjectApp({
   );
   const [shareCheckAttempt, setShareCheckAttempt] = useState(0);
   const [shareCheckFailed, setShareCheckFailed] = useState(false);
-  const [shareRevocationPartial, setShareRevocationPartial] = useState(false);
+  const [shareProjectDeleted, setShareProjectDeleted] = useState(false);
   const shareActionInFlight = useRef(false);
   const shareMounted = useRef(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -1009,16 +1009,15 @@ export function ProjectApp({
     activeShareRoomRef.current = room;
     setActiveShareRoomState(room);
   }, []);
+  const attachedHumanShare = humanShare !== null && activeShareRoom === humanShare.roomId;
   const shareLink = config.syncUrl !== undefined
     ? config.room && !hasLegacyViewerLink && !roomAccessDenied && typeof window !== "undefined"
       ? window.location.href
       : null
-    : humanShare
-      ? shareRevocationPartial
-        ? null
-        : shareRole === "viewer"
-          ? buildShareLink(humanShare.viewerRoomId)
-          : buildShareLink(humanShare.roomId, undefined, "editor")
+    : humanShare && attachedHumanShare
+      ? shareRole === "viewer"
+        ? buildShareLink(humanShare.viewerRoomId)
+        : buildShareLink(humanShare.roomId, undefined, "editor")
       : !managedSharing && activeShareRoom
         ? buildShareLink(activeShareRoom, undefined, "editor")
         : null;
@@ -2196,8 +2195,16 @@ export function ProjectApp({
         rebindAttempted.current = true;
         const room = grant!.shareRoom;
         const url = grant!.syncUrl;
-        void session.whenReady.then(() => {
+        void session.whenReady.then(async () => {
+          const registered = await shareRegistrationHandoffGate(room, projectId);
+          if (!shareMounted.current || manager.getActiveGrant()?.shareRoom !== room) return;
           if (session.connection) return; // a Share/open raced us to it
+          if (!registered.ok) {
+            setNotice(
+              errorNotice("The agent share could not reconnect. Reopen the project from the agent."),
+            );
+            return;
+          }
           try {
             // A1: open the blob channel on the reload re-bind too, so a paired
             // agent's export_compiled keeps working after a browser reload.
@@ -2205,7 +2212,7 @@ export function ProjectApp({
               session,
               url,
               room,
-              {},
+              { projectId },
               "editor",
               agentBlobOpts(),
             );
@@ -2423,7 +2430,7 @@ export function ProjectApp({
       // server REGISTERED it. The gate awaits the (memoized) registration —
       // instant ok when auth is off or it already succeeded; a refusal when it
       // failed — so the kernel is never handed a room the relay will refuse.
-      const registered = await shareRegistrationHandoffGate(room);
+      const registered = await shareRegistrationHandoffGate(room, projectId);
       if (!registered.ok) return { refused: registered.refused };
       recordGrant(room);
       // A1 §1: this share may have been opened by a PLAIN Share earlier, whose blob
@@ -2459,7 +2466,7 @@ export function ProjectApp({
       session,
       syncUrl,
       room,
-      {},
+      { projectId },
       "editor",
       recordMcpGrant
         ? buildAgentBlobOpts(grantId, room, syncUrl)
@@ -2481,7 +2488,7 @@ export function ProjectApp({
     // capability — never a room the relay will refuse or that failed to mint.
     // Auth off: resolves ok on the spot (zero registry calls), so the Share
     // button's behavior is unchanged.
-    const registered = await shareRegistrationHandoffGate(room);
+    const registered = await shareRegistrationHandoffGate(room, projectId);
     if (!registered.ok) return { refused: registered.refused };
     recordGrant(room);
     return { room, syncUrl, mainFile: mainPath, grantId };
@@ -2588,13 +2595,16 @@ export function ProjectApp({
     if (!target) return;
     let disposed = false;
     void session.whenReady
-      .then(() => {
+      .then(async () => {
         if (disposed || session.connection) return;
+        const registered = await shareRegistrationHandoffGate(target.room, projectId);
+        if (disposed || session.connection) return;
+        if (!registered.ok) throw new Error("The saved mailbox is unavailable");
         const conn = connectProjectSession(
           session,
           target.syncUrl,
           target.room,
-          {},
+          { projectId },
           "editor",
           blobStore
             ? {
@@ -2639,6 +2649,8 @@ export function ProjectApp({
         setShareError(
           "This project is connected to a different session here. You can stop its links from this panel.",
         );
+      } else {
+        session.connection.connect();
       }
       return;
     }
@@ -2651,7 +2663,7 @@ export function ProjectApp({
       session,
       syncUrl,
       room,
-      {},
+      { projectId },
       "editor",
       blobStore
         ? {
@@ -2664,7 +2676,7 @@ export function ProjectApp({
     setConnection(conn);
     setActiveAwareness(conn.awareness);
     setActiveShareRoom(room);
-  }, [blobStore, onInboundStored, project, session, setActiveShareRoom]);
+  }, [blobStore, onInboundStored, project, projectId, session, setActiveShareRoom]);
 
   useEffect(() => {
     shareMounted.current = true;
@@ -2723,6 +2735,8 @@ export function ProjectApp({
         const result = await createHumanShare(room, projectId);
         if (!shareMounted.current) return;
         if (!result.ok) {
+          if (result.reason === "deleted") setShareProjectDeleted(true);
+          if (result.reason === "changed") setShareCheckFailed(true);
           setShareError(result.error);
           return;
         }
@@ -2750,22 +2764,17 @@ export function ProjectApp({
     shareActionInFlight.current = true;
     setShareError(null);
     try {
-      const revokedRooms = new Set<string>();
-      let error: string | undefined;
+      const revokedRooms = new Set([room]);
       if (managedSharing) {
         setShareAction("stop");
-        if (humanShare) {
-          const result = await revokeProjectHumanShares(projectId);
-          for (const roomId of result.roomIds) revokedRooms.add(roomId);
-          if (result.ok) revokedRooms.add(room);
-          else error = result.error;
-        } else {
-          const result = await revokeShareRoom(room);
-          if (result.ok) revokedRooms.add(room);
-          else error = result.error;
+        const result = humanShare
+          ? await revokeProjectHumanShares(projectId, { deleteProject: false })
+          : { ...await revokeShareRoom(room), roomIds: [] };
+        if (!result.ok) {
+          if (shareMounted.current) setShareError(result.error);
+          return false;
         }
-      } else {
-        revokedRooms.add(room);
+        for (const roomId of result.roomIds) revokedRooms.add(roomId);
       }
       // Clear related grants even if the drawer closed during the request.
       const mgr = getControlResponderManager();
@@ -2778,7 +2787,7 @@ export function ProjectApp({
         if (target && revokedRooms.has(target.room))
           forgetHostedRunTarget(projectId, hosted.apiPath);
       }
-      if (!shareMounted.current) return error === undefined;
+      if (!shareMounted.current) return true;
       if (activeShareRoomRef.current && revokedRooms.has(activeShareRoomRef.current)) {
         disconnectProjectSession(session);
         setConnection(undefined);
@@ -2787,12 +2796,6 @@ export function ProjectApp({
         setPeers([]);
         setActiveShareRoom(null);
       }
-      if (error) {
-        if (revokedRooms.size > 0) setShareRevocationPartial(true);
-        setShareError(error);
-        return false;
-      }
-      setShareRevocationPartial(false);
       setHumanShare(null);
       setShareCopied(false);
       setShareRole(managedSharing ? "viewer" : DEFAULT_SHARE_ROLE);
@@ -2881,6 +2884,10 @@ export function ProjectApp({
       return null;
     }
 
+    if (!isRequestLive()) return null;
+    const registered = await shareRegistrationHandoffGate(grant.shareRoom, projectId);
+    if (!registered.ok || !isRequestLive()) return null;
+
     // Already attached on the SAME room → no-op success, return the live binding.
     if (session.connection) {
       if (activeShareRoom !== grant.shareRoom) {
@@ -2918,7 +2925,7 @@ export function ProjectApp({
         session,
         grant.syncUrl,
         grant.shareRoom,
-        {},
+        { projectId },
         "editor",
         agentBlobOpts(),
       );
@@ -7678,21 +7685,25 @@ export function ProjectApp({
                   {...(config.syncUrl === undefined
                     ? {
                         connectPhase: shareConnectPhase(
-                          connection !== undefined,
+                          connection !== undefined && (humanShare === null || attachedHumanShare),
                           hasSyncedShare ? linkStatus : "initial",
                           shareConnectTimedOut,
                         ),
                         managed: managedSharing,
                         actionPending: shareAction,
-                        ...(shareLink === null && !shareRevocationPartial
+                        ...(shareLink === null && humanShare === null
                           ? {
-                              onShare: () => void onShare(),
-                              ...(shareCheckFailed ? { startLabel: "Retry" } : {}),
+                              ...(!shareProjectDeleted
+                                ? {
+                                    onShare: () => void onShare(),
+                                    ...(shareCheckFailed ? { startLabel: "Check links" } : {}),
+                                  }
+                                : {}),
                               ...(ready ? { onExportPdf: runPdfExport } : {}),
                             }
                           : {}),
                         ...(humanShare !== null || connection !== undefined ? { onUnshare } : {}),
-                        ...(managedSharing
+                        ...(managedSharing && !shareProjectDeleted
                           ? { role: shareRole, onRoleChange: onShareRoleChange }
                           : {}),
                         displayName,

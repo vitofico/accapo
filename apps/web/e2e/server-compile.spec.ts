@@ -13,9 +13,20 @@ test("compiles the sample and locates an error via the remote compile service", 
   await gotoEditor(page, {
     query: "serverCompile=1&compileUrl=http://localhost:3001/compile",
   });
+  // Let the browser compiler finish booting before starting the isolated
+  // server worker. These are separate compilers contending for the test CPU.
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
 
   await page.getByTestId("status-chip").click();
+  const remoteRequest = page.waitForResponse(
+    (response) =>
+      response.url() === "http://localhost:3001/compile" &&
+      response.request().method() === "POST",
+  );
   await page.getByTestId("compiler-mode-server").click();
+  expect((await remoteRequest).status()).toBe(200);
   await page.getByTestId("status-chip").click();
 
   // The remote service compiles the sample → the status shows a page count.

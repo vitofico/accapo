@@ -255,7 +255,7 @@ function useServerCopies(
 }
 
 async function revokeSharingBeforeDelete(projectId: string): Promise<string | null> {
-  const revoked = await revokeProjectHumanShares(projectId);
+  const revoked = await revokeProjectHumanShares(projectId, { deleteProject: true });
   return revoked.ok ? null : `Project kept. ${revoked.error}`;
 }
 

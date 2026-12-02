@@ -389,12 +389,18 @@ export function buildSyncOptions(
           : {}),
         // A project whose room was revoked (disconnected, opted out or
         // deleted) keeps no server copy.
-        roomsToRetire: async () =>
-          (await capabilityRegistry.list())
-            .filter(
-              (r) => isProjectReplicaKind(r.kind) && r.revokedAtMs !== undefined,
-            )
-            .map((r) => r.roomId),
+        roomsToRetire: async () => {
+          const replicas = (await capabilityRegistry.list()).filter((record) =>
+            isProjectReplicaKind(record.kind),
+          );
+          const retired = await Promise.all(replicas.map(async (record) => {
+            if (record.revokedAtMs !== undefined) return record.roomId;
+            if (record.projectId === undefined) return null;
+            const state = await capabilityRegistry.readProjectShare(record.createdBy, record.projectId);
+            return state?.kind === "deleted" ? record.roomId : null;
+          }));
+          return retired.filter((roomId): roomId is string => roomId !== null);
+        },
       }
     : {};
   return {
@@ -416,6 +422,32 @@ export function buildSyncOptions(
           replicaRooms.delete(room);
           return false;
         }
+        const binding = record.kind === "share" || record.kind === "share-viewer"
+          ? await capabilityRegistry.readProjectShareRoom(room)
+          : null;
+        if (record.managedShare && binding === null) return false;
+        const projectId = binding?.projectId ?? record.projectId;
+        // Historical unscoped writer links cannot be tied to a project's
+        // deletion authority. Ask their owner to issue a fresh scoped link.
+        if (record.kind === "share" && projectId === undefined) return false;
+        const sharing = projectId === undefined
+          ? null
+          : await capabilityRegistry.readProjectShare(record.createdBy, projectId);
+        if (sharing?.kind === "deleted") {
+          replicaRooms.delete(room);
+          return false;
+        }
+        if (binding !== null && (
+          binding.userId !== record.createdBy ||
+          (record.projectId !== undefined && binding.projectId !== record.projectId) ||
+          sharing?.kind !== "active" ||
+          (record.kind === "share" ? sharing.roomId : sharing.viewerRoomId) !== room ||
+          (record.kind === "share-viewer" && sharing.roomId !== record.viewerForRoomId)
+        )) return false;
+        // Historical viewer aliases were linked through room records alone.
+        // Once project authority exists, every admitted alias must be bound.
+        if (record.kind === "share-viewer" && sharing !== null && binding === null)
+          return false;
         if (record.kind === "share-viewer") {
           if (!isCapabilityRoomId(record.viewerForRoomId)) return false;
           const parent = await capabilityRegistry.get(record.viewerForRoomId);

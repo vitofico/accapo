@@ -95,6 +95,30 @@ describe("FsCapabilityRoomRegistry", () => {
     await expect(registry.get(ROOM)).resolves.toBeNull();
   });
 
+  it("chooses one immutable revision across registries and preserves a terminal deletion", async () => {
+    const a = new FsCapabilityRoomRegistry(dir);
+    const b = new FsCapabilityRoomRegistry(dir);
+    const active = {
+      kind: "active",
+      revision: 1,
+      roomId: ROOM,
+      viewerRoomId: "view-0123456789abcdef",
+    } as const;
+    const other = { ...active, roomId: "share-0123456789fortest" };
+    const results = await Promise.all([
+      a.appendProjectShare("owner", "project", active),
+      b.appendProjectShare("owner", "project", other),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await b.readProjectShare("owner", "project")).toEqual(results[0] ? active : other);
+    const deleted = { kind: "deleted", revision: 2 } as const;
+    expect(await b.appendProjectShare("owner", "project", deleted)).toBe(true);
+    expect(await a.appendProjectShare("owner", "project", deleted)).toBe(false);
+    expect(await a.appendProjectShare("owner", "project", { ...active, revision: 3 })).toBe(false);
+    expect(await new FsCapabilityRoomRegistry(dir).readProjectShare("owner", "project")).toEqual(deleted);
+    expect(await a.readProjectShare("another-owner", "project")).toBeNull();
+  });
+
   it("reports an unavailable record without logging its credential path", async () => {
     const registry = new FsCapabilityRoomRegistry(dir);
     await mkdir(join(dir, "capability-rooms", `${ROOM}.json`), { recursive: true });

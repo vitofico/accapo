@@ -327,11 +327,13 @@ export function SharePopover({
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-          ) : onShare ? (
+          ) : onShare || onExportPdf ? (
             <div className="share-actions">
-              <button type="button" className="pill-btn" data-testid="start-share" disabled={Boolean(actionPending)} onClick={onShare}>
-                {startLabel}
-              </button>
+              {onShare && (
+                <button type="button" className="pill-btn" data-testid="start-share" disabled={Boolean(actionPending)} onClick={onShare}>
+                  {startLabel}
+                </button>
+              )}
               {onExportPdf && (
                 <button type="button" className="pill-btn" onClick={onExportPdf}>
                   Export PDF instead

@@ -37,6 +37,7 @@ import {
   userIdFromOidc,
   registerCapabilityRoom,
   revokeCapabilityRoom,
+  revokeProjectHumanShares,
   listHumanShares,
   isShareProjectId,
   listConnectedProjects,
@@ -377,8 +378,8 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     };
     const constJson = (
       c: Context,
-      status: 200 | 400 | 401 | 403 | 404 | 409 | 411 | 413,
-      body: { ok: boolean; code?: string; roomId?: string; viewerRoomId?: string },
+      status: 200 | 400 | 401 | 403 | 404 | 409 | 410 | 411 | 413,
+      body: { ok: boolean; code?: string; roomId?: string; viewerRoomId?: string; roomIds?: string[] },
     ) => {
       c.header("cache-control", "no-store");
       return c.json(body, status);
@@ -461,6 +462,22 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       }
       return constJson(c, result.status, result.body);
     });
+
+    if (deps.capabilityRooms.managedSharing === true) {
+      app.post("/capability-rooms/shares/revoke", async (c) => {
+        const post = await readJsonPost(c);
+        if ("refusal" in post) return post.refusal;
+        if (typeof post.body !== "object" || post.body === null || Array.isArray(post.body))
+          return constJson(c, 400, { ok: false, code: "invalid" });
+        const { projectId, deleteProject } = post.body as Record<string, unknown>;
+        if (!isShareProjectId(projectId) || typeof deleteProject !== "boolean")
+          return constJson(c, 400, { ok: false, code: "invalid" });
+        const result = await revokeProjectHumanShares(store, {
+          userId: post.session.userId, projectId, deleteProject, nowMs: now(),
+        });
+        return constJson(c, result.status, result.body);
+      });
+    }
 
     app.post("/capability-rooms/:roomId/revoke", async (c) => {
       if (c.req.header("origin") !== expectedOrigin) {

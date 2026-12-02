@@ -277,7 +277,7 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
     await a.getByTestId("share-button").click();
     await expect(a.getByTestId("share-link")).toHaveValue(viewerUrl);
 
-    const revoke = "**/auth/capability-rooms/*/revoke";
+    const revoke = "**/auth/capability-rooms/shares/revoke";
     await a.route(revoke, (route) => route.fulfill({ status: 503 }));
     a.once("dialog", (dialog) => void dialog.accept());
     await a.getByTestId("unshare-button").click();
@@ -298,6 +298,10 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
     await a.getByTestId("share-button").click();
     await expect(a.getByTestId("start-share")).toBeVisible();
     await expect(a.getByTestId("share-link")).toHaveCount(0);
+    await a.getByTestId("start-share").click();
+    await expect(a.getByTestId("share-link")).toBeVisible();
+    const newViewerUrl = await a.getByTestId("share-link").inputValue();
+    expect(newViewerUrl).not.toEqual(viewerUrl);
   } finally {
     await ctxA.close();
     await ctxV.close();
