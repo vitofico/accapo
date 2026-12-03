@@ -1,16 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { withBase } from "../base.js";
+import { settingsHref } from "../settings-sections.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { PROJECT_TEMPLATES } from "../templates/index.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import "./template-picker.css";
-
-/**
- * Calm one-liner under the picker header (UX-1): says what these are and that
- * Typst Universe templates/packages need a configured server compiler, while
- * Local-only stays offline. Exported so the copy is asserted in tests.
- */
-export const TEMPLATE_UNIVERSE_INTRO =
-  "Start from a bundled template — these all build offline, no setup. The Typst Universe isn’t browsed here: to use a Universe template or style, enable a server compiler in Settings → Compile, then add `#import \"@preview/name:version\"` to your document — the offline Local compiler can’t fetch packages.";
 
 /** Short, scannable badge label for package-backed templates. */
 export const REQUIRES_PACKAGES_BADGE = "Universe packages";
@@ -20,7 +14,7 @@ export const REQUIRES_PACKAGES_BADGE = "Universe packages";
  * (badge tooltip + aria-label). Actionable, not a dead "can't be built yet."
  */
 export const REQUIRES_PACKAGES_HINT =
-  "Uses Typst Universe @preview packages — enable a server compiler in Settings → Compile to build this template (Local-only can't resolve packages offline).";
+  "Uses Typst Universe @preview packages. Choose Auto or Server in Settings → Compile. The server must support the exact package versions.";
 
 /**
  * TemplatePicker (roadmap #2) — browse the bundled multi-file project templates
@@ -67,10 +61,10 @@ export function requiresPackages(template: ProjectTemplate): boolean {
 export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePickerProps) {
   const catalog = templates ?? PROJECT_TEMPLATES;
   // Local highlight only; the editor/host is the source of truth for what gets
-  // created. Defaults to the first template so Enter/confirm always has a target.
+  // created. Default to the first template when the dialog opens.
   const [selectedId, setSelectedId] = useState<string | null>(catalog[0]?.id ?? null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const pickRef = useRef<HTMLButtonElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
 
   // A11y (#23.5): trap Tab within the dialog + restore focus to the trigger on
   // close. Additive — Escape is handled separately below.
@@ -82,10 +76,9 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
     if (open) setSelectedId(catalog[0]?.id ?? null);
   }, [open, catalog]);
 
-  // A11y (#23.5): move focus INTO the dialog on open (the primary "Use template"
-  // action) so keyboard users land inside it, not on the page behind.
+  // Keep the start of the picker in view when the template list scrolls.
   useEffect(() => {
-    if (open) pickRef.current?.focus();
+    if (open) titleRef.current?.focus();
   }, [open]);
 
   useEffect(() => {
@@ -119,15 +112,30 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
         onClick={(e) => e.stopPropagation()}
       >
         <header className="template-header">
-          <h2 className="template-title">Start from a template</h2>
+          <h2 ref={titleRef} tabIndex={-1} className="template-title">
+            Start from a template
+          </h2>
           <button type="button" className="template-close" aria-label="Close" onClick={onClose}>
             ✕
           </button>
         </header>
 
-        <p className="template-intro" data-testid="template-intro">
-          {TEMPLATE_UNIVERSE_INTRO}
-        </p>
+        <div className="template-intro">
+          <a
+            className="template-universe-link"
+            href="https://typst.app/universe/search/?kind=templates"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Browse Typst Universe templates <span aria-hidden="true">↗</span>
+          </a>
+          <p>
+            Templates below work offline. To use a Universe package, copy its versioned{" "}
+            <code>#import</code> into your source and choose Auto or Server in{" "}
+            <a href={withBase(settingsHref("compile", "/library"))}>Compile settings</a>.
+            The server must support that exact package version.
+          </p>
+        </div>
 
         <div
           className="template-grid"
@@ -183,7 +191,6 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
           </button>
           <button
             type="button"
-            ref={pickRef}
             className="template-primary"
             data-testid="template-pick"
             disabled={selected === null}

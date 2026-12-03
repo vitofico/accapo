@@ -37,8 +37,8 @@ this device. Use **Export** for the finished document or **⌘K / Ctrl+K** to fi
 an action. On a phone, **Write**, **Page** and **Agent** are in the bottom bar,
 with files and headings under **Contents**.
 
-To try the journal formats, open **Projects → Templates → Journal layouts
-— demo workspace**. Use **Journal style** above the preview to switch the same heat
+To try the journal formats, open **Projects → Templates → Journal layout
+examples → Use template**. Use **Journal style** above the preview to switch the same heat
 pump study between IEEE Access, Sensors, Applied Energy, and Scientific Reports
 layouts. The project saves the selection in `/journal-format.typ`, and PDF export
 uses the selected layout.

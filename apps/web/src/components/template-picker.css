@@ -60,14 +60,24 @@
   background: color-mix(in srgb, var(--ink, #1c140d) 8%, transparent);
 }
 
-/* UX-1: a calm one-liner explaining the bundled vs. Universe distinction and
-   where to enable a server compiler. Token-based; legible in light + dark. */
 .template-intro {
   margin: 0;
   padding: 0.85rem 1.1rem 0;
   font-size: 0.82rem;
   line-height: 1.45;
   color: var(--ink-soft, #55504a);
+}
+
+.template-intro p {
+  margin: 0.35rem 0 0;
+}
+
+.template-intro a {
+  color: var(--accent-deep);
+}
+
+.template-universe-link {
+  font-weight: 600;
 }
 
 .template-grid {
