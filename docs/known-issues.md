@@ -119,12 +119,14 @@ is not a backup. PDF upload/preview does not make PDF a valid Typst `image()`
 input or convert it into editable prose. Export with all asset bytes available
 for a complete portable source tree.
 
-### No browsable Typst Universe catalog in-app
+### Typst Universe package support
 
-The template picker offers the bundled offline templates only. Typst Universe
-templates and `@preview` packages require a configured server compiler (Settings →
-Compile); the picker explains this and marks package-backed templates accordingly,
-but there is no in-app gallery for browsing the Universe.
+**Projects → Templates → Browse Typst Universe templates** opens the online
+catalog. To bring a template into Galley, ZIP its project files and use
+**Projects → Import project**. For `@preview` imports, choose **Auto** or
+**Server** in **Settings → Compile**. The configured compile service must
+support the exact versions of the template's packages and their dependencies.
+See [How the Typst Universe is connected](UNIVERSE_INTEGRATION.md).
 
 ### Typst is the only document language — no LaTeX compile or round-trip
 
