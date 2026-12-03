@@ -31,6 +31,22 @@ async function pickTemplateFromLibrary(
   await page.getByTestId("template-pick").click();
 }
 
+test("templates link to Typst Universe and compile settings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/library");
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Start from a template" });
+
+  const universe = picker.getByRole("link", { name: "Browse Typst Universe templates" });
+  await expect(universe).toBeInViewport();
+  await expect(universe).toHaveAttribute("href", "https://typst.app/universe/search/?kind=templates");
+  await expect(universe).toHaveAttribute("target", "_blank");
+
+  await picker.getByRole("link", { name: "Compile settings" }).click();
+  await expect(page).toHaveURL(/\/settings\?from=%2Flibrary#compile$/);
+  await expect(page.getByRole("region", { name: "Compile", exact: true })).toBeInViewport();
+});
+
 test("templates: pick the report template → new project with its files appears and compiles", async ({
   page,
 }) => {
@@ -160,7 +176,12 @@ test("templates: pick the blank template → new project on the blank starter", 
 test("journal demo switches layouts, exports, and remembers the style without editing the manuscript", async ({
   page,
 }) => {
-  await pickTemplateFromLibrary(page, "journal-layouts");
+  await page.goto("/library");
+  await page.getByRole("button", { name: "Templates", exact: true }).click();
+  const journal = page.getByRole("radio", { name: /Journal layout examples/ });
+  await expect(journal).toContainText("IEEE Access, Sensors, Applied Energy, Scientific Reports");
+  await journal.click();
+  await page.getByRole("button", { name: "Use template", exact: true }).click();
   await expect(page).toHaveURL(/\/p\//);
   const picker = page.getByRole("combobox", { name: "Journal style" });
   const preview = page.locator('[data-testid="preview"] svg').first();

@@ -46,6 +46,7 @@ import meetingNotesMain from "./meeting-notes/main.typ?raw";
 // additive CRDT transaction (project-template.ts) and NEVER seeds version history
 // — `DEMO_HISTORY` belongs exclusively to the first-boot seed path (#20.2).
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
+import { JOURNAL_STYLES } from "../demo/journal-format.js";
 import { JOURNAL_DEMO_FILES, JOURNAL_DEMO_ID, JOURNAL_DEMO_MAIN } from "../demo/journal-layouts.js";
 
 /** One file in a template's virtual project (absolute `/`-rooted path + source). */
@@ -83,8 +84,8 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: JOURNAL_DEMO_ID,
-    name: "Journal layouts — demo workspace",
-    description: "Switch an original heat pump study between four journal layouts from the live preview.",
+    name: "Journal layout examples",
+    description: `Use Journal style above the preview to switch between ${JOURNAL_STYLES.map(({ label }) => label).join(", ")}.`,
     main: JOURNAL_DEMO_MAIN,
     files: JOURNAL_DEMO_FILES,
   },

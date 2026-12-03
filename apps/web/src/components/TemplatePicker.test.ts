@@ -11,7 +11,6 @@ import {
   TemplatePicker,
   fileCountLabel,
   requiresPackages,
-  TEMPLATE_UNIVERSE_INTRO,
   REQUIRES_PACKAGES_BADGE,
   REQUIRES_PACKAGES_HINT,
 } from "./TemplatePicker.js";
@@ -261,24 +260,15 @@ describe("requiresPackages badge logic (#2)", () => {
 });
 
 describe("Typst Universe discoverability copy (UX-1)", () => {
-  it("intro explains the bundled-vs-Universe split and where to enable a server compiler", () => {
-    expect(TEMPLATE_UNIVERSE_INTRO).toMatch(/Typst Universe/);
-    expect(TEMPLATE_UNIVERSE_INTRO).toMatch(/server compiler/);
-    // Points the user at the place to turn it on (worded, not a route string).
-    expect(TEMPLATE_UNIVERSE_INTRO).toMatch(/Settings → Compile/);
-    // And is honest that the bundled/Local-only path stays offline.
-    expect(TEMPLATE_UNIVERSE_INTRO).toMatch(/offline/i);
-  });
-
   it("the package badge is short and reads as a Universe affordance, not a dead state", () => {
     expect(REQUIRES_PACKAGES_BADGE).toBe("Universe packages");
     // No defeatist 'can't' / 'yet' phrasing in the visible chip.
     expect(REQUIRES_PACKAGES_BADGE).not.toMatch(/can't|cannot|yet/i);
   });
 
-  it("the badge tooltip/aria is actionable: enable a server compiler in Settings → Compile", () => {
+  it("the badge tooltip points to the package-capable compile modes in Settings → Compile", () => {
     expect(REQUIRES_PACKAGES_HINT).toMatch(/@preview/);
-    expect(REQUIRES_PACKAGES_HINT).toMatch(/enable a server compiler/i);
+    expect(REQUIRES_PACKAGES_HINT).toMatch(/choose Auto or Server/i);
     expect(REQUIRES_PACKAGES_HINT).toMatch(/Settings → Compile/);
     // The old dead-end phrasing is gone.
     expect(REQUIRES_PACKAGES_HINT).not.toMatch(/can't be built offline yet/i);
