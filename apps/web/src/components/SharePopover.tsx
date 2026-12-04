@@ -231,7 +231,7 @@ export function SharePopover({
           {(onShare || onUnshare) && (
             <p className="share-permission-note" data-testid="share-permission-note">
               {managed
-                ? "Collaborators sign in to Galley before joining in their browser."
+                ? "Collaborators sign in to Accapo before joining in their browser."
                 : "Anyone with a live link can edit."}
             </p>
           )}

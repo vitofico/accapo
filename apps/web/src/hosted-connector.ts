@@ -292,7 +292,7 @@ export async function connectProject(
     return {
       ok: false,
       error:
-        "This browser has no secure random source, so a private room can't be created. Open Galley over HTTPS and try again.",
+        "This browser has no secure random source, so a private room can't be created. Open Accapo over HTTPS and try again.",
     };
   }
   const res = await call(

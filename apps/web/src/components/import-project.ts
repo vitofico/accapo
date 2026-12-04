@@ -556,13 +556,13 @@ export interface DroppedPathGroup {
 /** The calm, honest copy for each drop reason (single source for UI + tests). */
 export const DROPPED_REASON_LABELS: Record<DroppedPathReason, string> = {
   "binary-asset":
-    "Binary files (images, PDFs, fonts) aren't imported yet — Galley projects hold text only. Re-add these in Typst after import.",
+    "Binary files (images, PDFs, fonts) aren't imported yet — Accapo projects hold text only. Re-add these in Typst after import.",
   "latex-style":
     "LaTeX class/style files have no Typst equivalent; styling must be redone in Typst.",
   "unsafe-path":
     "The converted path failed the project filesystem safety rules and was not imported.",
   "reserved-namespace":
-    ".galley/ is Galley's reserved internal namespace; archive entries under it are never imported.",
+    ".galley/ is Accapo's reserved internal namespace; archive entries under it are never imported.",
   "ignored-entry":
     "Ignored while reading the archive tree (invalid, duplicate, or escaping the project root).",
 };

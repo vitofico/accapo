@@ -168,4 +168,4 @@ export function shareDisconnectCopy(authenticated: boolean): string {
 }
 
 export const SHARE_PERMISSION_COPY =
-  "Viewing mode disables editing in the recipient’s Galley interface. It is not a server-enforced read-only permission. Only share with people you trust.";
+  "Viewing mode disables editing in the recipient’s Accapo interface. It is not a server-enforced read-only permission. Only share with people you trust.";

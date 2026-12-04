@@ -1,8 +1,8 @@
 // "Protein Measurement with the Folin Phenol Reagent" — a faithful reconstruction
 // of the most-cited paper in the scientific literature (Lowry, Rosebrough, Farr &
-// Randall, J. Biol. Chem. 193 (1951) 265), staged as the Galley journal-style demo
+// Randall, J. Biol. Chem. 193 (1951) 265), staged as the Accapo journal-style demo
 // workspace. The look — masthead, full-width title and abstract, justified
-// two-column body — lives in /style.typ, a conforming Galley style, so the Style
+// two-column body — lives in /style.typ, a conforming Accapo style, so the Style
 // Library can swap it in place (academic / modern / minimal). Pure built-in Typst,
 // no @preview packages, so it compiles offline in the fail-closed worker with the
 // bundled New Computer Modern (math included) and Inter fonts.

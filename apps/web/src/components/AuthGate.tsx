@@ -28,11 +28,11 @@ function SignInScreen() {
   return (
     <div className="auth-shell" data-testid="auth-signin">
       <main className="auth-card" aria-labelledby="auth-card-title">
-        <span className="brand auth-card-brand" id="auth-card-title">
-          <span className="brand-word">Galley</span>
+        <span className="brand product-wordmark auth-card-brand" id="auth-card-title">
+          <span className="brand-word">Accapo</span>
         </span>
         <p className="auth-card-tagline">
-          The AI-native document workspace, built on Typst.
+          Write, review, and typeset with Typst.
         </p>
         <button
           type="button"

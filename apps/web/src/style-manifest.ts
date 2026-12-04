@@ -15,7 +15,7 @@
  * mismatch) and no comment pragma (requirements are inferred from imports).
  * Detection is PROJECT-WIDE: every file importing `/style.typ` contributes its
  * required helpers, since a chapter/intro file can pull helpers `/main.typ` does
- * not. It still fails CLOSED on a wildcard import (`*`) — Galley can't enumerate
+ * not. It still fails CLOSED on a wildcard import (`*`) — Accapo can't enumerate
  * what such a doc needs, so it is `incompatible` rather than silently swapped.
  *
  * Token naming note: the divider/hairline token is `rule`, NOT `line` — a
@@ -137,7 +137,7 @@ export function detectStyleability(mainText: string, otherTexts: readonly string
       requiredCapabilities: [],
       state: "incompatible",
       reason:
-        "This document imports everything (*) from its style, so Galley can't tell which helpers it needs to switch safely.",
+        "This document imports everything (*) from its style, so Accapo can't tell which helpers it needs to switch safely.",
     };
   }
 
@@ -180,5 +180,5 @@ export function generateShim(s: Styleability): string {
   if (s.entrySymbol && s.entrySymbol !== "doc") lines.push(`#let ${s.entrySymbol} = doc`);
   for (const [alias, target] of Object.entries(s.tokenAliases)) lines.push(`#let ${alias} = ${target}`);
   if (lines.length === 0) return "";
-  return ["// ── generated compatibility shim (Galley) ──", ...lines].join("\n");
+  return ["// ── generated compatibility shim (Accapo) ──", ...lines].join("\n");
 }

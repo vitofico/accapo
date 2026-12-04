@@ -40,6 +40,6 @@ test("conflict-aware review blocks Accept instead of clobbering concurrent edits
   await expect(page.getByTestId("accept")).toBeDisabled();
   await page.getByTestId("proposal-review-close").click();
   await expect(editor).toHaveText("Completely different document now.");
-  await expect(editor).not.toContainText("Inserted by the Galley demo agent.");
+  await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
   await expect(page.getByTestId("proposal-review-open")).toBeVisible();
 });

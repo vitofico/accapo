@@ -52,7 +52,7 @@ export function readNativeProjectTar(
     if (text(header, 257, 6) !== "ustar" || text(header, 345, 155))
       throw new ZipImportError(
         "bad-data",
-        "Only native Galley ustar source bundles are supported",
+        "Only native Accapo ustar source bundles are supported",
       );
     const numeric = (start: number, length: number) => {
       const value = text(header, start, length).trim();

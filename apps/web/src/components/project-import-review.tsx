@@ -59,7 +59,7 @@ export function ProjectImportBody({
   return (
     <div className="import-project" data-testid="import-project">
       <p className="import-project-hint">
-        Import a Galley source bundle (<code>.tar</code>) or an Overleaf / LaTeX
+        Import a Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
         project (<code>.zip</code>). Native Typst and validated workbench
         records are preserved; LaTeX is converted. Review every file before
         Accept creates a new project.

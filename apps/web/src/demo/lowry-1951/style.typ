@@ -1,5 +1,5 @@
 // "Folin phenol" journal style — the bespoke style of the Lowry 1951 demo,
-// implementing the canonical Galley style ABI so the Style Library can swap it
+// implementing the canonical Accapo style ABI so the Style Library can swap it
 // in place. It dresses the manuscript as a mid-century biochemistry journal
 // article would appear today: a small-caps masthead, a full-width title block
 // and structured abstract, then a justified TWO-COLUMN body — the house format

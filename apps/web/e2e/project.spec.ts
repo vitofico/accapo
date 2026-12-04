@@ -162,6 +162,6 @@ test("project mode: the active-file agent runs with whole-project context and Ac
   // CodeMirror renders only visible lines, so scroll to the end first.
   const content = page.locator('[data-testid="editor"] .cm-content');
   await content.press("ControlOrMeta+End");
-  await expect(content).toContainText("Inserted by the Galley demo agent.");
+  await expect(content).toContainText("Inserted by the Accapo demo agent.");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
 });

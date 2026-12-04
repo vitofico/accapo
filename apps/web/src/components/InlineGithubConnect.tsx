@@ -19,7 +19,7 @@ import { validateToken } from "../github-api.js";
  *    instant the validate call returns (success OR failure) — no secret lingers
  *    in the DOM or in React state.
  *  - On success the credential is saved via `saveGithubConnection` (this
- *    browser's localStorage only, never any Galley server) and the parent is told
+ *    browser's localStorage only, never any Accapo server) and the parent is told
  *    the resolved login so it can re-render the connected state.
  *  - Errors are surfaced as the typed `GithubApiError` message, which never
  *    carries the token.
@@ -67,7 +67,7 @@ export function InlineGithubConnect({ onConnected, busy }: InlineGithubConnectPr
       <p className="git-sync-disclosure" data-testid="git-sync-connect-lead">
         Connect a GitHub account to push and fetch this project as a snapshot. The token is
         stored in this browser only and is sent to <code>api.github.com</code> directly — never
-        to any Galley server.
+        to any Accapo server.
       </p>
       <div className="git-sync-connect-row">
         <input

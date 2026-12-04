@@ -102,7 +102,7 @@ export function AgentAccessSettings() {
   return (
     <>
       <p className="settings-card-lead">
-        Let a local AI agent (via the Galley MCP kernel) see your project
+        Let a local AI agent (via the Accapo MCP kernel) see your project
         library — names and named versions, <strong>metadata only</strong>.
         Reading a project&apos;s <strong>files</strong> requires a separate
         per-project grant below; opening a project for live editing requires
@@ -198,7 +198,7 @@ export function AgentAccessSettings() {
                 className="settings-note"
                 data-testid="agent-access-install-hint"
               >
-                First time? <code>galley-mcp</code> ships with the Galley
+                First time? <code>galley-mcp</code> ships with the Accapo
                 source. Install it once with{" "}
                 <code>cd apps/mcp &amp;&amp; pnpm link --global</code> (run{" "}
                 <code>pnpm setup</code> first if pnpm has no global bin
@@ -236,7 +236,7 @@ export function AgentAccessSettings() {
             <strong>File access.</strong> By default the paired agent sees
             metadata only. Allowing file access for a project grants the paired
             agent <strong>read access to every file in that project</strong>{" "}
-            until revoked. Access resumes when you reopen Galley, including
+            until revoked. Access resumes when you reopen Accapo, including
             after a browser restart. Revoke file access below or revoke Agent
             Access to end it; closing the tab does not revoke access. Editing
             requires separate project approval.
@@ -308,7 +308,7 @@ export function AgentAccessSettings() {
                 <strong>
                   {grantProjectName(projects, activeGrant.projectId)}
                 </strong>{" "}
-                even when you navigate to another project — as long as a Galley
+                even when you navigate to another project — as long as a Accapo
                 tab stays open. Every change still goes through the same
                 checkpoint, audit, and single-applier safeguards, and it lapses
                 automatically after 7 days of inactivity. Off by default.

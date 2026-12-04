@@ -556,7 +556,7 @@ export function LibraryApp({
       aria-label="Project library"
     >
       <div className="library-topbar">
-        <div className="brand library-brand">Galley</div>
+        <div className="brand product-wordmark library-brand">Accapo</div>
         <div className="library-topbar-actions">
           <button
             type="button"

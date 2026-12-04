@@ -14,12 +14,12 @@
  */
 
 /** The canonical copy. Kept here so the tags and their test cannot drift. */
-export const SOCIAL_TITLE = "Galley — write Typst in your browser, with an AI agent as a peer";
+export const SOCIAL_TITLE = "Accapo — write, review, and typeset with Typst";
 export const SOCIAL_DESCRIPTION =
   "Open-source, local-first document workspace. The Typst compiler runs in your browser; " +
   "bring your own model, or drive it from Claude Code or Codex over MCP. No signup, no API key.";
 export const SOCIAL_IMAGE_ALT =
-  "The Galley editor: Typst source on the left, a typeset manuscript in the middle, the agent panel on the right.";
+  "The Accapo editor showing Typst source and the typeset manuscript.";
 /** Matches the committed public/og-image.png. Crawlers use these to reserve layout. */
 export const SOCIAL_IMAGE_WIDTH = 1280;
 export const SOCIAL_IMAGE_HEIGHT = 720;
@@ -67,7 +67,7 @@ export function buildSocialMetaTags(publicUrl: string | undefined | null): strin
   const image = `${origin}/og-image.png`;
   return [
     `<meta property="og:type" content="website" />`,
-    `<meta property="og:site_name" content="Galley" />`,
+    `<meta property="og:site_name" content="Accapo" />`,
     `<meta property="og:title" content="${attr(SOCIAL_TITLE)}" />`,
     `<meta property="og:description" content="${attr(SOCIAL_DESCRIPTION)}" />`,
     `<meta property="og:url" content="${attr(`${origin}/`)}" />`,

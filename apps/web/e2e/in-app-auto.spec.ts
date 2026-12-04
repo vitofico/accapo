@@ -59,14 +59,14 @@ test("Auto mode auto-applies a finished run without a manual Accept, with Undo",
   // The change landed in the live document (the same edit the manual path applies).
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
-  ).toContainText("Inserted by the Galley demo agent.");
+  ).toContainText("Inserted by the Accapo demo agent.");
 
   // Undo restores the pre-apply checkpoint — the auto-applied span is reverted.
   await page.getByTestId("agent-auto-undo").click();
   await expect(applied).toContainText(/Reverted/i, { timeout: 30_000 });
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
-  ).not.toContainText("Inserted by the Galley demo agent.");
+  ).not.toContainText("Inserted by the Accapo demo agent.");
 });
 
 test("Ask mode (default) still shows the mandatory Accept gate", async ({
@@ -91,7 +91,7 @@ test("Ask mode (default) still shows the mandatory Accept gate", async ({
   await expect(page.getByTestId("agent-auto-applied")).toHaveCount(0);
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
-  ).not.toContainText("Inserted by the Galley demo agent.");
+  ).not.toContainText("Inserted by the Accapo demo agent.");
 });
 
 test("switching files while an Auto checkpoint is pending never redirects the edit", async ({

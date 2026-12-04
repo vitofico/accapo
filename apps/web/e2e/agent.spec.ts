@@ -31,7 +31,7 @@ test("runs the agent, reviews the diff, accepts, and re-renders", async ({ page 
   await page.getByTestId("accept").click();
   await expect(diff).toHaveCount(0);
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText(
-    "Inserted by the Galley demo agent.",
+    "Inserted by the Accapo demo agent.",
   );
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
 });
@@ -50,7 +50,7 @@ test("rejecting the diff discards it and leaves the document unchanged", async (
   await expect(diff).toHaveCount(0);
   // Reject discards the scratch — the live document is untouched.
   await expect(page.locator('[data-testid="editor"] .cm-content')).not.toContainText(
-    "Inserted by the Galley demo agent.",
+    "Inserted by the Accapo demo agent.",
   );
 });
 

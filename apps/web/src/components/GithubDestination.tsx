@@ -217,7 +217,7 @@ export function GithubDestination({
       </div>
       <p className="git-sync-disclosure" data-testid="git-sync-github-disclosure">
         Your GitHub token is stored in this browser only and is sent to{" "}
-        <code>api.github.com</code> directly — never to any Galley server.
+        <code>api.github.com</code> directly — never to any Accapo server.
       </p>
     </div>
   );
