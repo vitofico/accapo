@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/assets/galley-logo.svg" alt="Galley" width="440" />
+  <img src="docs/assets/galley-logo.svg" alt="Accapo" width="322" />
 </p>
+
+<p align="center">Accapo was previously called Galley.</p>
 
 <p align="center">
   <em>An open-source, <strong>local-first</strong>, <strong>model-agnostic</strong>,
@@ -25,7 +27,7 @@
 <p align="center">
   <a href="https://vitofico.github.io/galley/">
     <img src="docs/assets/galley-editor.png" width="900"
-      alt="The current Galley workspace: multi-file Typst source and the compiled Annus Mirabilis manuscript in Studio light." />
+      alt="The current Accapo workspace: multi-file Typst source and the compiled Annus Mirabilis manuscript in Studio light." />
   </a>
 </p>
 
@@ -47,17 +49,17 @@ uses the selected layout.
 <summary>See an agent proposal and a different desk theme</summary>
 
 <p align="center">
-  <a href="docs/assets/readme-agent-review.png"><img src="docs/assets/readme-agent-review.png" width="100%" alt="Galley's offline Demo agent has compiled a proposed section and presents its diff with Accept and Reject controls, on the dark Press desk."></a>
+  <a href="docs/assets/readme-agent-review.png"><img src="docs/assets/readme-agent-review.png" width="100%" alt="Accapo's offline Demo agent has compiled a proposed section and presents its diff with Accept and Reject controls, on the dark Press desk."></a>
 </p>
 
 Open **Agent** to try the offline Demo model with a sample section. In **Ask**
 mode, open **Review changes** when the proposal is ready. Compare the **Current**
-and **Proposed** at the changed passage. If Galley cannot locate it on the page,
+and **Proposed** at the changed passage. If Accapo cannot locate it on the page,
 the review opens at its source diff. Finish with **Accept
 changes**, **Reject**, or **Refine**.
 
 <p align="center">
-  <a href="docs/assets/readme-editor-press-dark.png"><img src="docs/assets/readme-editor-press-dark.png" width="100%" alt="The same Annus Mirabilis manuscript on Galley's dark Press desk; the typeset page retains its paper colours."></a>
+  <a href="docs/assets/readme-editor-press-dark.png"><img src="docs/assets/readme-editor-press-dark.png" width="100%" alt="The same Annus Mirabilis manuscript on Accapo's dark Press desk; the typeset page retains its paper colours."></a>
 </p>
 
 In **Settings → Appearance**, choose **Studio** or **Press**, then **Light**,
@@ -67,11 +69,11 @@ Typst and the **Change style** command.
 
 </details>
 
-A _galley proof_ is the preliminary typeset version you check and correct before
-final layout — which is exactly this app's core loop: **compile → inspect →
-correct → repeat.**
+The name comes from the Italian _a capo_, the act of starting a new line.
+The workspace takes you from the first line through the proofing loop:
+**compile → inspect → correct → repeat.**
 
-Galley is, conceptually, "AI-enhanced ShareLaTeX, but Typst instead of LaTeX, open source,
+Accapo is, conceptually, "AI-enhanced ShareLaTeX, but Typst instead of LaTeX, open source,
 and not locked to one vendor's cloud or model." The differentiation is three
 bets a cloud-only, single-vendor product structurally cannot make:
 
@@ -91,7 +93,7 @@ bets a cloud-only, single-vendor product structurally cannot make:
 
 ## Status
 
-Galley works end-to-end in the browser today: a CodeMirror editor with a live
+Accapo works end-to-end in the browser today: a CodeMirror editor with a live
 SVG preview (typst.ts compiling in a Web Worker) and the human-in-the-loop
 agent loop — **request → self-correct → diff → Accept/Reject → re-render**.
 Bring your own model (any OpenAI-compatible endpoint, Anthropic, or a local
@@ -136,7 +138,7 @@ contents and binary bytes through the review-and-Accept flow. See
 
 ### Default product & routes
 
-Galley uses **path-based routes** (a tiny History-API router):
+Accapo uses **path-based routes** (a tiny History-API router):
 
 - **`/`** — the **Projects page**, the landing surface (create / open / import projects).
 - **`/p/<id>`** — a specific **local-first project** (auto-saved to the browser, reload-survivable). On a self-hosted instance with sign-in, the server also keeps a copy of its text by default, so clearing the browser's data does not lose it; hosted asset storage also copies images and project fonts. Each project can opt out across the account ([ADR-0035](docs/decisions/ADR-0035-server-copy-by-default.md)).
@@ -181,9 +183,9 @@ auditions retain their explicit human review gate.
 
 A configured cloud model usually needs a provider API key and may charge per
 token; the offline Demo agent and suitable local models do not. You can also
-use an agent you already run: Galley ships a **local MCP kernel** that carries no model at all.
+use an agent you already run: Accapo ships a **local MCP kernel** that carries no model at all.
 No provider, no key, no inference. It is a bridge that exposes your project as
-tools to an agent you already run, so **Claude Code or Codex drives Galley on the
+tools to an agent you already run, so **Claude Code or Codex drives Accapo on the
 plan you already pay for**.
 
 ```bash
@@ -205,7 +207,7 @@ Control mode goes further and lets the agent list your library and ask to open a
 project, behind a one-time pairing code, per-project read grants that default to
 zero, and a blocking confirmation for every open.
 
-→ **[Use your own coding agent with Galley](docs/mcp.md)** for the walkthrough,
+→ **[Use your own coding agent with Accapo](docs/mcp.md)** for the walkthrough,
 or [the full kernel reference](docs/mcp-kernel-setup.md) for every flag.
 
 ## Monorepo layout
@@ -256,7 +258,7 @@ Read these in order:
 | [`docs/document-workbench.md`](docs/document-workbench.md)             | Living numbers, evidence links, reviewer responses and portable records                 |
 | [`docs/compiler.md`](docs/compiler.md)                                 | typst.ts init, worker protocol, fonts, diagnostics normalization, preview/export        |
 | [`docs/providers.md`](docs/providers.md)                               | Provider types, capability probing, CORS/key caveats, local vs remote privacy           |
-| [`docs/mcp.md`](docs/mcp.md)                                           | Drive Galley from Claude Code or Codex over MCP, on your own plan instead of an API key |
+| [`docs/mcp.md`](docs/mcp.md)                                           | Drive Accapo from Claude Code or Codex over MCP, on your own plan instead of an API key |
 | [`docs/decisions/`](docs/decisions)                                    | Architecture Decision Records (ADRs)                                                    |
 
 ## Quick start
@@ -315,14 +317,14 @@ browser-reachable endpoint) so Server/Auto "just work"; the default
 
 ## License
 
-Galley is licensed under **AGPL-3.0-only** (see [`LICENSE`](LICENSE)): use,
-modify, and self-host freely; if you offer a **modified** Galley to others over
+Accapo is licensed under **AGPL-3.0-only** (see [`LICENSE`](LICENSE)): use,
+modify, and self-host freely; if you offer a **modified** Accapo to others over
 a network, you must publish your modified source under the same license. The
-"Galley" name and logo are protected separately by the
+"Accapo" name and logo are protected separately by the
 [trademark policy](TRADEMARKS.md) — forks must rename. Contributions require
 the [CLA](CLA.md) (see [CONTRIBUTING](CONTRIBUTING.md)).
 
-The Typst compiler Galley builds on is **Apache-2.0** (permissive — building on
+The Typst compiler Accapo builds on is **Apache-2.0** (permissive — building on
 it is fine); keep the name distinct (don't name anything "Typst") and ship
 Typst's `NOTICE` if you ever redistribute its binary. See
 [`docs/vision.md#licensing--branding`](docs/vision.md#licensing--branding).

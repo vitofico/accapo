@@ -51,7 +51,7 @@ export function CoachOverlay({ onDismiss }: CoachOverlayProps): JSX.Element {
       className="coach-overlay"
       data-testid="coach-overlay"
       role="region"
-      aria-label="A quick tour of Galley"
+      aria-label="A quick tour of Accapo"
     >
       <div className="coach-scrim" aria-hidden="true" />
       <div className="coach-card">

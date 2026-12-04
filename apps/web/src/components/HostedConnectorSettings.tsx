@@ -92,7 +92,7 @@ export function HostedConnectorSettings() {
     <>
       <p className="settings-card-lead">
         Reach a project from an AI chat client at an address on this server,
-        with <strong>no Galley tab open</strong>.{" "}
+        with <strong>no Accapo tab open</strong>.{" "}
         {serverCopyEnabled() ? (
           <>
             The connector works on the copy this server already keeps of the
@@ -103,7 +103,7 @@ export function HostedConnectorSettings() {
             Connecting a project{" "}
             <strong>keeps a copy of it on this server</strong>, readable by
             whoever runs the server, until you disconnect it. The copy is
-            brought up to date whenever the project is open in Galley, so open
+            brought up to date whenever the project is open in Accapo, so open
             it once after connecting.
           </>
         )}{" "}
@@ -115,7 +115,7 @@ export function HostedConnectorSettings() {
         An AI client can <strong>read</strong> a connected project and{" "}
         <strong>change</strong> it. How a change lands is set per project.{" "}
         <strong>Ask</strong>: it waits for you to accept or reject it, the next
-        time you open the project in Galley. <strong>Auto</strong>: the server
+        time you open the project in Accapo. <strong>Auto</strong>: the server
         applies it with nobody watching.
       </p>
       <p className="settings-note" data-testid="hosted-connector-status-note">
@@ -469,7 +469,7 @@ function ConnectorTokens() {
             role="status"
             data-testid="connector-token-created"
           >
-            Copy this token now. It is shown only this once: Galley keeps a
+            Copy this token now. It is shown only this once: Accapo keeps a
             fingerprint of it, not the token, and cannot show it again.
           </div>
           <div className="settings-identity-row">

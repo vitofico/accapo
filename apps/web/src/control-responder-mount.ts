@@ -276,7 +276,7 @@ export const NO_OPEN_HANDLER_REFUSAL = "no project is open to share with the age
  */
 export const CONTENT_CONSENT_REQUIRED_ERROR =
   "consent-required: file access for this project has not been granted in this " +
-  "browser session — in Galley, open Settings → Agent Access and click " +
+  "browser session — in Accapo, open Settings → Agent Access and click " +
   "“Allow file access (this session)” for the project, then retry";
 
 /** The refusal for a tool op missing its mandatory projectId param. Static. */

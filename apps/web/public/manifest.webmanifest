@@ -1,7 +1,7 @@
 {
-  "name": "Galley — collaborative Typst",
-  "short_name": "Galley",
-  "description": "A collaborative, browser-based Typst editor with an AI agent as a peer.",
+  "name": "Accapo — Typst workspace",
+  "short_name": "Accapo",
+  "description": "A local-first workspace for writing, reviewing, and typesetting with Typst.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

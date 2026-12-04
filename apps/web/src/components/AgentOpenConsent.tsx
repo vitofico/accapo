@@ -87,7 +87,7 @@ export function AgentOpenConsent({ pending }: { pending: AgentOpenConsentPending
           Share this project with the agent?
         </h2>
         <p className="agent-consent-body" id="agent-consent-body">
-          A paired AI agent (via the Galley MCP kernel) is asking to open{" "}
+          A paired AI agent (via the Accapo MCP kernel) is asking to open{" "}
           <span className="agent-consent-project" data-testid="agent-open-consent-project">
             {pending.projectName}
           </span>
@@ -123,7 +123,7 @@ export function AgentOpenConsent({ pending }: { pending: AgentOpenConsentPending
           Keep access when I switch projects
         </label>
         <p className="agent-consent-body">
-          Background access stays limited to this project while a Galley tab is
+          Background access stays limited to this project while a Accapo tab is
           open, and expires after seven days of inactivity.
         </p>
         <div className="agent-consent-actions">

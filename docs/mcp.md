@@ -1,11 +1,13 @@
-# Use your own coding agent with Galley
+# Use your own coding agent with Accapo
 
-Galley has a built-in agent, and it needs a provider API key. Every draft, every
+Accapo was previously called Galley. The existing `galley-mcp` command still works.
+
+Accapo has a built-in agent, and it needs a provider API key. Every draft, every
 revision, every compile-error explanation is billed per token against that key.
 
-It does not have to work that way. Galley ships a **local MCP kernel** that
+It does not have to work that way. Accapo ships a **local MCP kernel** that
 carries no model at all: no provider, no API key, no inference. It is a bridge.
-It exposes your Galley project as a set of tools to whatever agent you already
+It exposes your Accapo project as a set of tools to whatever agent you already
 run, and that agent does the thinking on whatever plan you already pay for. If
 you have Claude Code or Codex open in another terminal, you already have
 everything you need.
@@ -14,18 +16,18 @@ The split is worth stating plainly, because it is the whole point:
 
 | | Built-in agent | Your own agent over MCP |
 | --- | --- | --- |
-| Where the model runs | Galley calls the provider | Your MCP client calls it |
+| Where the model runs | Accapo calls the provider | Your MCP client calls it |
 | What it costs | Per-token, against your API key | Whatever your client already costs you |
-| What Galley needs from you | A provider key, stored in the browser | Nothing. The kernel holds no secrets |
+| What Accapo needs from you | A provider key, stored in the browser | Nothing. The kernel holds no secrets |
 | Who sees your document | The provider you configured | Your client's provider, and nothing else |
 
-What Galley contributes is the part a general coding agent does not have: the
+What Accapo contributes is the part a general coding agent does not have: the
 live document, the file tree, real Typst diagnostics, and a review gate that
 stops an agent from silently editing your work.
 
 ## Two ways to connect: local bridge or hosted connector
 
-Your own agent can reach a Galley project in two ways. They share one tool
+Your own agent can reach a Accapo project in two ways. They share one tool
 list: the hosted connector's seven tools exist on the local bridge under the
 same names with the same inputs, and every call names its `project`. So
 instructions written for one work on the other. They differ in where the bridge
@@ -33,10 +35,10 @@ runs and who applies a change.
 
 | | Local bridge | Hosted connector |
 | --- | --- | --- |
-| What it is | A program on your machine (`galley-mcp`) | An address on your Galley server (`https://<your-galley>/mcp`) |
+| What it is | A program on your machine (`galley-mcp`) | An address on your Accapo server (`https://<your-galley>/mcp`) |
 | Made for | Coding agents that run on your machine: Claude Code, Codex, and the like | Chat apps that connect to a remote MCP server, from any device |
-| Needs a Galley tab open | Yes. The tab is the other end of the bridge | No |
-| Who applies a change | Your browser, after your Accept (or its own auto-accept) | **Ask:** your browser, after your Accept the next time you open Galley. **Auto:** the server, with nobody watching |
+| Needs a Accapo tab open | Yes. The tab is the other end of the bridge | No |
+| Who applies a change | Your browser, after your Accept (or its own auto-accept) | **Ask:** your browser, after your Accept the next time you open Accapo. **Auto:** the server, with nobody watching |
 | Where your document lives | In your browser. A project you share also passes through the relay | In your browser **and** as a plain-text copy on the server, for each project you connect and only those |
 | What the client presents | A room id you mint, or a one-time pairing code and then a key kept on your machine | An access token you create in Settings: shown once, expiring, revocable |
 | Which projects it reaches | The one you scope it to or approve with `open_project`, one per run. Files of other projects you granted can still be read | Every project you connected |
@@ -56,7 +58,7 @@ connector**, which also shows the address to give your chat app, and choose
 **Ask** or **Auto** per project there. The reasoning is in
 [ADR-0033](decisions/ADR-0033-hosted-connector.md).
 
-To look at the result where you asked for it: sign in to Galley on that device.
+To look at the result where you asked for it: sign in to Accapo on that device.
 Its Projects page lists your connected projects that live on another device
 under **On the server**. One opens from its server copy, where you can read it,
 fix a typo and accept or reject what is waiting. Images and project fonts are
@@ -92,7 +94,7 @@ the `projectId` that `list_projects` returned.
 
 **It cannot edit your document.** This is structural, not a setting. `propose_edit`
 and `propose_files` apply their changes to a scratch copy and publish the result
-as a pending proposal. In Galley it appears as a review card with a read-only
+as a pending proposal. In Accapo it appears as a review card with a read-only
 diff, and a human clicks **Accept** or **Reject**. A multi-file set lands
 atomically or not at all, and never overwrites edits you made in the meantime: a
 conflict surfaces and the set stays pending.
@@ -109,7 +111,7 @@ trail, and flanked by an always-visible banner with a kill switch.
 
 ## Quick start
 
-You need a running Galley, a running sync relay (`ws://localhost:1234` in local
+You need a running Accapo, a running sync relay (`ws://localhost:1234` in local
 dev), a project open in the browser, and a checkout of this repo.
 
 ### 1. Install the `galley-mcp` command
@@ -140,7 +142,7 @@ stale after a `git pull`.
 
 ### 2. Mint a room
 
-Open your project in Galley and click **Share**. This upgrades the local session
+Open your project in Accapo and click **Share**. This upgrades the local session
 to a shared room and shows a join link:
 
 ```
@@ -154,7 +156,7 @@ local dev. On a deployed instance it is whatever the operator configured, which
 is often a path such as `wss://<your-host>/sync` rather than a port.
 
 You do not have to work it out. Every command below accepts `--url` in place of
-`--sync`: pass the address you open Galley at, for example
+`--sync`: pass the address you open Accapo at, for example
 `--url https://galley.example.com`, and the kernel reads the relay from that
 site's own `/config.js`, the same file your browser reads.
 
@@ -203,9 +205,9 @@ args = [
 ### 4. Work
 
 Ask your agent to read the document and suggest something. Its proposals show up
-in Galley as review cards. You accept or reject them.
+in Accapo as review cards. You accept or reject them.
 
-Keep the Galley tab open. The kernel mirrors what the browser is syncing, so a
+Keep the Accapo tab open. The kernel mirrors what the browser is syncing, so a
 closed tab means nothing replicates.
 
 ---
@@ -215,7 +217,7 @@ closed tab means nothing replicates.
 Per-project mode scopes the kernel to one room you minted by hand. **Control
 mode** instead lets the agent list your library and ask to open something.
 
-Enable it in **Settings → Agent Access**, which is off by default. Galley mints a
+Enable it in **Settings → Agent Access**, which is off by default. Accapo mints a
 session-scoped control room and shows a pairing command carrying a **one-time
 code** that expires in 10 minutes. The code is not the secret: the kernel uses it
 to run an authenticated ECDH handshake and receives the real key over a sealed,
@@ -253,7 +255,7 @@ not have to open the project yourself: when `open_project` names a project that
 is not the one on screen, the paired tab shows the approval dialog over whatever
 it has open and, on approval, switches to that project
 ([ADR-0032](decisions/ADR-0032-mcp-open-switches-project.md)). Denying leaves the
-tab where it was. `status: "open_required"` now only appears when Galley could
+tab where it was. `status: "open_required"` now only appears when Accapo could
 not make the switch itself.
 
 Binary uploads require a compatible web app and sync relay. The kernel checks
@@ -284,7 +286,7 @@ The full trust boundaries are in [`security-model.md`](security-model.md).
 
 | What you see | What it means |
 | --- | --- |
-| `timed out waiting for /<file> in room …` on stderr, or `/<file> has not replicated …` from a tool | The room id is wrong, the file path does not exist, or the Galley tab is closed. The kernel keeps running, so the next call works once the file syncs. |
+| `timed out waiting for /<file> in room …` on stderr, or `/<file> has not replicated …` from a tool | The room id is wrong, the file path does not exist, or the Accapo tab is closed. The kernel keeps running, so the next call works once the file syncs. |
 | `no responder answered '<op>' within …ms` | Agent Access is not enabled in the tab, or you revoked and the room id changed. |
 | `the responder refused this request` | The browser declined. You rejected the confirmation, or named a project that is not in the library. |
 | `… has not granted file access for project …` | Grant it in Settings → Agent Access, per project. |

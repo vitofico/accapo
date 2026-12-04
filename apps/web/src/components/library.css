@@ -11,15 +11,21 @@
   box-sizing: border-box;
 }
 .library-topbar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   min-height: 4rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-bottom: 1px solid var(--line);
 }
-.library-brand {
-  font-size: 1.4rem;
+.library-topbar::after {
+  content: "";
+  position: absolute;
+  inset: auto auto -1px 0;
+  width: 3rem;
+  height: 1px;
+  background: var(--brand);
 }
 .library-topbar-actions {
   display: flex;

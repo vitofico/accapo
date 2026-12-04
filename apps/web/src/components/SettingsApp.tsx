@@ -142,7 +142,7 @@ function GithubConnectSettings() {
         Connect a GitHub account here, then choose the target repository in each
         project’s Git panel — every project keeps its own. The token is stored
         in this browser only and is sent to <code>api.github.com</code> directly
-        — never to any Galley server.
+        — never to any Accapo server.
       </p>
       {view === null ? (
         <>
@@ -193,7 +193,7 @@ function GithubConnectSettings() {
           <p className="settings-note">
             Choose which repository each project pushes to from its Git panel —
             pushing replaces the branch contents with that project’s current
-            files (one-way; Galley never fetches from GitHub in this version).
+            files (one-way; Accapo never fetches from GitHub in this version).
           </p>
         </>
       )}
@@ -349,7 +349,7 @@ export function SettingsApp() {
             className="settings-optional-lead"
             data-testid="settings-optional-lead"
           >
-            Nothing here is required. Galley writes and typesets fully offline
+            Nothing here is required. Accapo writes and typesets fully offline
             in this browser — connect an AI provider or a GitHub account only
             when you want those features.
           </p>
@@ -528,7 +528,7 @@ export function SettingsApp() {
                 >
                   <span className="settings-theme-name">Studio</span>
                   <span className="settings-theme-desc">
-                    Tangerine on white — the Galley signature
+                    Tangerine on white — the Accapo signature
                   </span>
                 </button>
                 <button

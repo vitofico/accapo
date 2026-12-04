@@ -2,7 +2,7 @@
 // sheet of the demo workspace: the abstract of the year, the table of contents,
 // and the #include chain binding the four papers, the workbench notes, and the
 // bibliography into one document. The look (a5 cover, leaf breaks, numbering,
-// palette) lives in /style.typ — a conforming Galley style — so the Style
+// palette) lives in /style.typ — a conforming Accapo style — so the Style
 // Library can swap it in place. Pure built-in Typst — no @preview packages — so
 // it compiles offline in the fail-closed worker with the bundled New Computer
 // Modern fonts (math included).
