@@ -1,8 +1,8 @@
-# Connecting an MCP client to Galley (the local kernel)
+# Connecting an MCP client to Accapo (the local kernel)
 
-Galley ships a **local MCP kernel** (`@galley/mcp`, in `apps/mcp`) that lets an
+Accapo ships a **local MCP kernel** (`@galley/mcp`, in `apps/mcp`) that lets an
 external MCP client — Claude Code, or any other Model Context Protocol client —
-read and propose edits to a Galley project. The kernel speaks MCP over **stdio**
+read and propose edits to a Accapo project. The kernel speaks MCP over **stdio**
 and joins your project through the same sync relay your browser already uses.
 It is **local-first and unauthenticated by design**: stdio reaches only the user
 who spawned the process, and the kernel never invents access — it only *joins*
@@ -24,9 +24,9 @@ project, use **control mode**.
 
 ## Prerequisites
 
-- **A running Galley instance** — local dev (`pnpm dev`) or a deployed one. Open
+- **A running Accapo instance** — local dev (`pnpm dev`) or a deployed one. Open
   it in a browser; that browser tab is what the kernel talks to.
-- **A running sync relay.** Galley's collaboration features and the kernel both
+- **A running sync relay.** Accapo's collaboration features and the kernel both
   ride the `apps/sync` relay. In local dev it listens on **`ws://localhost:1234`**
   by default (see [`server-and-collaboration.md`](server-and-collaboration.md)).
   In the co-located self-host profile the relay is reachable at
@@ -55,7 +55,7 @@ project, use **control mode**.
 The kernel joins **one shared project room**. Reads span the whole project; the
 agent's writes are proposals — `propose_edit` (one file, named by `path`) or
 `propose_files` (a multi-file create + edit change set). A proposal never edits
-the document directly: it is **published for review** as a card in Galley (a
+the document directly: it is **published for review** as a card in Accapo (a
 multi-file set lands all-or-nothing). By default it waits for a human **Accept**;
 when **auto-accept** is armed (see below) a signed proposal applies automatically.
 The tool **response reports the honest disposition** — `status:"applied"` once the
@@ -65,7 +65,7 @@ no verdict has arrived yet (re-read with `read_file` / `list_files` to confirm)
 
 ### 1. Share the project to mint a room id
 
-In Galley, with your project open, click **Share** (the `Share` button, top of
+In Accapo, with your project open, click **Share** (the `Share` button, top of
 the project shell). This live-upgrades the local session to a shared room and
 shows a join link in the Share popover, labeled *"Anyone with this link can
 edit"*. Copy that link.
@@ -84,11 +84,11 @@ The **room id** is the path segment after `/join/`. For example, from
 
 The **sync URL** is the relay your browser uses — by default the same host on
 port `1234`: `ws://localhost:1234` in local dev, or
-`wss://<your-galley-host>:1234` for a deployed HTTPS instance. (If your Galley
+`wss://<your-galley-host>:1234` for a deployed HTTPS instance. (If your Accapo
 build sets a custom relay via `VITE_GALLEY_SYNC_URL`, or the share link carries
 an explicit `?sync=…` override, use that exact value instead.)
 
-**Or let the kernel find it.** Pass `--url <the address you open Galley at>` in
+**Or let the kernel find it.** Pass `--url <the address you open Accapo at>` in
 place of `--sync`, in any mode (env fallback `GALLEY_MCP_URL`). The kernel fetches
 that site's `/config.js`, the runtime config the browser itself reads, and uses
 the `syncUrl` it declares; a site that declares none gets the same-host port
@@ -127,7 +127,7 @@ Env fallbacks exist for every flag (`GALLEY_MCP_SYNC`, `GALLEY_MCP_ROOM`,
 `pnpm --filter @galley/mcp start -- --help` to print the kernel's own usage.
 
 The kernel starts serving MCP at once, before the file has replicated, so your
-client can connect and list the tools even if the Galley tab is not open yet.
+client can connect and list the tools even if the Accapo tab is not open yet.
 Each tool call waits for the file instead. It logs to **stderr**:
 
 ```
@@ -207,7 +207,7 @@ returned. In this mode there is exactly one, `current`.
 
 **The Accept gate is mandatory.** `propose_edit` and `propose_files` apply their
 edits to a scratch copy and publish the result as a pending proposal — they
-*never* mutate the project. In Galley the proposal appears as a review card (a
+*never* mutate the project. In Accapo the proposal appears as a review card (a
 multi-file set shows one read-only diff per file under a single **Accept all** /
 **Reject**); a human decides. Accept applies it to the live CRDT — a multi-file
 set lands atomically and never overwrites edits made meanwhile (a conflict
@@ -289,7 +289,7 @@ the durable pairing resumes automatically. Control mode does **not** wait for a
 responder at startup; it logs and serves immediately:
 
 ```
-galley mcp kernel listening on stdio (control room configured: …, compile …) — open Galley and enable Agent Access to answer this session
+galley mcp kernel listening on stdio (control room configured: …, compile …) — open Accapo and enable Agent Access to answer this session
 ```
 
 ### 3. Connect your MCP client and use the control tools
@@ -323,7 +323,7 @@ that tab is showing: another project, the Projects page or Settings. It names th
 requested project and says the tab will switch; approving switches it, denying
 leaves it where it was ([ADR-0032](./decisions/ADR-0032-mcp-open-switches-project.md)).
 `status: "open_required"` with a `projectPath` remains only as the fallback for
-when Galley could not make the switch itself.
+when Accapo could not make the switch itself.
 
 It's limited to one open project per kernel run. Before `open_project`
 succeeds, `project_context`, `propose_edit`, `propose_files`, `compile` and
@@ -385,7 +385,7 @@ and expose nothing beyond what the grant already covers. Mutating ops
 
 **`binary_protocol_unsupported` / a binary upload cannot complete**
 The web app, sync relay, and local kernel must support the same blob protocol.
-Update the deployed web app and relay, then reload Galley. The kernel checks the
+Update the deployed web app and relay, then reload Accapo. The kernel checks the
 signed `expect_blob` response for `protocol: "galley-blob-v1"` before sending bytes;
 an older browser fails immediately with an update instruction. If a compatible
 browser reserves capacity but transfer completion still fails, check that the
@@ -399,10 +399,10 @@ serving and keeps syncing, but until the file arrives every tool call fails with
 the project is actually **shared** (click Share so the room exists and is live),
 the **room id** matches the one from the Share link exactly, and the **file
 path** exists in the project (with a leading slash, e.g. `/main.typ`). Keep the
-Galley tab open — the kernel mirrors what the browser is syncing.
+Accapo tab open — the kernel mirrors what the browser is syncing.
 
 **`no responder answered '<op>' within …ms`** (control mode)
-No Agent Access responder is listening on that control room. Open Galley in the
+No Agent Access responder is listening on that control room. Open Accapo in the
 browser and make sure **Settings → Agent Access** is **Enabled** for the tab
 holding the control room you paired with. If you revoked and re-enabled, the
 room id changed — re-copy the pairing command and restart the kernel.
@@ -414,14 +414,14 @@ deliberately reports every refusal with this one generic line (responder text is
 never relayed to the MCP client); the browser side shows the specifics. Re-run
 with a valid `project` from `list_projects`, and approve the confirmation.
 
-**The kernel times out even though Galley is open and enabled** (control mode)
+**The kernel times out even though Accapo is open and enabled** (control mode)
 Responses without a valid `--response-key` signature are ignored. If you clicked
 Revoke and re-enabled Agent Access, the room **and the key** changed — re-copy
 the full pairing command and restart the kernel with it.
 
 **`… the browser has not granted file access for project …`** (control mode)
 The agent called `search_project`/`list_files`/`read_file` for a project you
-haven't granted. In Galley, open **Settings → Agent Access** and click
+haven't granted. In Accapo, open **Settings → Agent Access** and click
 **"Allow file access (this session)"** next to that project, then retry. Grants
 are per-project, per-session, and default to zero.
 
