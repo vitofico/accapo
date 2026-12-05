@@ -1,4 +1,1 @@
-<svg width="200" height="210" viewBox="0 0 200 210" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Accapo">
-  <rect width="200" height="210" rx="44" fill="#f0510e"/>
-  <text x="100" y="151" text-anchor="middle" font-family="Charter, Georgia, 'Times New Roman', serif" font-size="133" font-weight="700" fill="#ffffff">A</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Accapo"><g transform="scale(0.390625)"><rect width="512" height="512" rx="112" fill="#f0510e"/><path d="M147 140H365" stroke="#ffffff" stroke-width="38" stroke-linecap="round" opacity=".5"/><path d="M153 236H300A62 62 0 0 1 300 360H198" fill="none" stroke="#ffffff" stroke-width="50" stroke-linecap="round"/><path d="M142 360L196.6 319.44L196.6 400.56Z" fill="#ffffff" stroke="#ffffff" stroke-width="28" stroke-linejoin="round"/></g></svg>

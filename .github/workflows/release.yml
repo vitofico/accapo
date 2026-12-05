@@ -12,7 +12,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  # The published image path predates the repository rename.
+  IMAGE_NAME: vitofico/galley
 
 permissions: {}
 
