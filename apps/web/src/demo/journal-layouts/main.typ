@@ -14,7 +14,7 @@
 #show: manuscript.with(
   style: style,
   title: [Shifting heat pump demand with thermal mass],
-  authors: [Galley demonstration],
+  authors: [Accapo demonstration],
   affiliation: [Original engineering simulation],
   abstract: [
     Preheating can move heat-pump demand outside a grid event by storing heat in a building.
@@ -96,4 +96,4 @@ A one-state model omits delays between air and fabric temperatures. Weather, sol
 
 For the modeled zone, a one-hour preheat enables a two-hour interruption while keeping the modeled zone above 20 °C. A comparison of curtailment strategies should include the minimum temperature, the full-window energy and recovery electrical power. Those quantities distinguish schedules with identical event-period energy reductions.
 
-*Data and code availability.* The Galley source bundle includes the scenario code, one-minute synthetic data, computed metrics and the vector figure. It uses no field measurements.
+*Data and code availability.* The Accapo source bundle includes the scenario code, one-minute synthetic data, computed metrics and the vector figure. It uses no field measurements.

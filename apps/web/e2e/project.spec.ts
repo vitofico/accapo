@@ -160,6 +160,6 @@ test("project mode: the active-file agent runs with whole-project context and Ac
   const content = page.locator('[data-testid="editor"] .cm-content');
   await content.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await expect(content).toContainText("Inserted by the Galley demo agent.");
+  await expect(content).toContainText("Inserted by the Accapo demo agent.");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
 });

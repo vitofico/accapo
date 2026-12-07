@@ -138,8 +138,8 @@ export function ConfiguredDestination({
 
       <p className="git-sync-disclosure" data-testid="git-sync-disclosure">
         {isGithub
-          ? "Pushes and fetches go directly from your browser to api.github.com — never to any Galley server. Fetch brings in a reviewable copy; nothing is applied until you accept it."
-          : "Pushes and fetches go directly from your browser to the git remote — never to any Galley server. Fetch brings in a reviewable copy; nothing is applied until you accept it."}
+          ? "Pushes and fetches go directly from your browser to api.github.com — never to any Accapo server. Fetch brings in a reviewable copy; nothing is applied until you accept it."
+          : "Pushes and fetches go directly from your browser to the git remote — never to any Accapo server. Fetch brings in a reviewable copy; nothing is applied until you accept it."}
       </p>
     </div>
   );

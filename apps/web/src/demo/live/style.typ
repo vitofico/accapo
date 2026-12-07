@@ -1,5 +1,5 @@
 // "Annus Mirabilis academic" — the bespoke style of the Einstein desk demo,
-// implementing the canonical Galley style ABI so the Style Library can swap it
+// implementing the canonical Accapo style ABI so the Style Library can swap it
 // in place. It absorbs the styling that main.typ used to inline (a5 page on
 // #fffdf8, New Computer Modern 10pt ink, justified paragraphs, numbered
 // headings with a per-paper leaf break, equation numbering) AND draws the cover

@@ -85,7 +85,7 @@ import { readFile, access } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import type { Hono } from "hono";
+import { Hono } from "hono";
 import type { OidcProviderConfig } from "@galley/shared";
 import {
   remoteJwks,
@@ -184,6 +184,22 @@ const serverCopy = isServerCopyEnabled(process.env);
  * but no shared `GALLEY_SESSION_DIR` is configured (in-memory can't cross to the
  * sync container — see server-config.ts).
  */
+function resolvePublicAlias(): { primary: URL; alternate: URL } | undefined {
+  const alternateValue = process.env.GALLEY_ALTERNATE_PUBLIC_BASE_URL?.trim();
+  if (!alternateValue || !isOidcEnabled(process.env)) return;
+  const primary = new URL(required("GALLEY_PUBLIC_BASE_URL"));
+  const alternate = new URL(alternateValue);
+  for (const url of [primary, alternate]) {
+    if (url.protocol !== "https:" || url.href !== url.origin + "/") {
+      throw new Error("Dual-host OIDC requires exact HTTPS origins");
+    }
+  }
+  if (primary.host === alternate.host) throw new Error("Duplicate OIDC host");
+  return { primary, alternate };
+}
+
+const publicAlias = resolvePublicAlias();
+
 async function buildAuthRouter(): Promise<Hono | null> {
   if (!isOidcEnabled(process.env)) return null;
   // Fail closed FIRST: refuse to start an OIDC web-server that can't share
@@ -242,7 +258,7 @@ async function buildAuthRouter(): Promise<Hono | null> {
     : undefined;
   if (policy && !dataDir)
     throw new Error("Resource policy requires GALLEY_DATA_DIR");
-  return createAuthRouter({
+  const deps: Parameters<typeof createAuthRouter>[0] = {
     config,
     sessionStore,
     loginStateStore,
@@ -282,6 +298,22 @@ async function buildAuthRouter(): Promise<Hono | null> {
           },
         }
       : {}),
+  };
+  if (!publicAlias) return createAuthRouter(deps);
+
+  // The trusted ingress forwards Host. Match only configured authorities.
+  // Never pick a callback from an arbitrary client header or forwarded host.
+  const { primary, alternate } = publicAlias;
+  const primaryApp = new Hono().route("/auth", createAuthRouter(deps));
+  const alternateApp = new Hono().route("/auth", createAuthRouter({
+    ...deps,
+    config: { ...config, redirectUri: alternate.origin + "/auth/callback" },
+  }));
+  return new Hono().all("*", (c) => {
+    const host = new URL(c.req.url).host;
+    if (host === primary.host) return primaryApp.fetch(c.req.raw);
+    if (host === alternate.host) return alternateApp.fetch(c.req.raw);
+    return c.text("Unknown auth host", 404);
   });
 }
 
@@ -401,6 +433,7 @@ Promise.all(
       hostedConnector,
       serverCopy,
       ...(authRouter ? { authRouter } : {}),
+      ...(publicAlias ? { publicAlias } : {}),
       ...(internalMembership ? { internalMembership } : {}),
       ...(accountLifecycleRouter ? { accountLifecycleRouter } : {}),
     });

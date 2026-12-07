@@ -26,7 +26,7 @@ export const DEMO_CONFIG: ProviderConfig = {
 };
 
 const BROKEN_SUFFIX = "\n\n= Demo Section\n#let unfinished =";
-const FIXED_TEXT = "Inserted by the Galley demo agent.";
+const FIXED_TEXT = "Inserted by the Accapo demo agent.";
 
 let seq = 0;
 const id = () => `demo-${++seq}`;

@@ -131,7 +131,7 @@ export function GenericGitDestination({
       </label>
 
       <p className="git-sync-disclosure" data-testid="git-sync-disclosure">
-        Your token is stored in this browser only and is never sent to any Galley server —
+        Your token is stored in this browser only and is never sent to any Accapo server —
         pushes and fetches go directly from your browser to the git remote.
       </p>
 

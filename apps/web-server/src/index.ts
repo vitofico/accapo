@@ -52,6 +52,7 @@ export interface WebServerAppOptions {
    * client-side probing would mis-detect.
    */
   authRouter?: Hono;
+  publicAlias?: { primary: URL; alternate: URL };
   accountLifecycleRouter?: Hono;
   /**
    * Serve-time runtime config (roadmap #5 slice 5): the server-compile service
@@ -295,6 +296,14 @@ function normalizeRuntimeUrl(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
+function retargetPublicUrl(value: string, alias: { primary: URL; alternate: URL }): string {
+  if (!/^(https?|wss?):\/\//.test(value)) return value;
+  const url = new URL(value);
+  if (url.host !== alias.primary.host) return value;
+  url.host = alias.alternate.host;
+  return url.href;
+}
+
 export function createWebServerApp(options: WebServerAppOptions): Hono {
   const { files } = options;
   const csp = options.csp === undefined ? DEFAULT_CSP : options.csp;
@@ -396,6 +405,14 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
   // new URL must take effect on reload.
   if (runtimeConfig !== null) {
     const configBody = renderRuntimeConfigScript(runtimeConfig);
+    const alias = options.publicAlias;
+    const alternateConfigBody = alias
+      ? renderRuntimeConfigScript({
+          ...runtimeConfig,
+          ...(compileUrl ? { compileUrl: retargetPublicUrl(compileUrl, alias) } : {}),
+          ...(syncUrl ? { syncUrl: retargetPublicUrl(syncUrl, alias) } : {}),
+        })
+      : null;
     app.on(["GET", "HEAD"], RUNTIME_CONFIG_PATH, (c) => {
       const headers: Record<string, string> = {
         "content-type": "application/javascript; charset=utf-8",
@@ -403,7 +420,10 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
         "cache-control": "no-cache",
       };
       if (c.req.method === "HEAD") return c.body(null, 200, headers);
-      return c.body(configBody, 200, headers);
+      const body = alias && alternateConfigBody && new URL(c.req.url).host === alias.alternate.host
+        ? alternateConfigBody
+        : configBody;
+      return c.body(body, 200, headers);
     });
   }
 

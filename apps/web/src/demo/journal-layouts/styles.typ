@@ -1,4 +1,4 @@
-// Independent journal layouts, with Galley editorial branding.
+// Independent journal layouts, with Accapo editorial branding.
 #let serif = "Libertinus Serif"
 #let sans = "Inter"
 #let ink = rgb("1c140d")
@@ -34,7 +34,7 @@
 #let brand(size: 18pt) = box(inset: 0pt)[
   #box(width: size * 1.12, height: size * 1.12, fill: orange, radius: size * .21, baseline: 17%,
     align(center + horizon, text(font: serif, fill: white, weight: "bold", size: size * .77, [G])))
-  #h(size * .23)#text(font: serif, size: size, weight: "bold", fill: ink, [Galley])
+  #h(size * .23)#text(font: serif, size: size, weight: "bold", fill: ink, [Accapo])
 ]
 
 #let masthead(style, settings) = {
@@ -141,11 +141,11 @@
   let settings = modes.at(style)
   let ieee = style == "ieee-access"
   let scientific = style == "scientific-reports"
-  set document(title: title, author: ("Galley demonstration",))
+  set document(title: title, author: ("Accapo demonstration",))
   set page(
     width: settings.width, height: settings.height, margin: settings.margin,
     header: context if counter(page).get().first() > 1 [
-      #text(font: sans, size: 6.7pt, fill: quiet, [Galley Engineering Preprint])
+      #text(font: sans, size: 6.7pt, fill: quiet, [Accapo Engineering Preprint])
       #h(1fr)
       #text(size: 7pt, style: "italic", fill: quiet, [Heat pump demand flexibility])
       #v(2pt)#rule()
@@ -154,7 +154,7 @@
     footer: context [
       #rule(fill: settings.accent, weight: .45pt)
       #v(1pt)
-      #text(font: sans, size: 6.7pt, fill: quiet, [Galley · Original engineering demonstration])
+      #text(font: sans, size: 6.7pt, fill: quiet, [Accapo · Original engineering demonstration])
       #h(1fr)
       #text(font: sans, size: 7pt, fill: ink, counter(page).display())
     ],

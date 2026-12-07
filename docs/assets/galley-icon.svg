@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Galley">
-  <rect width="512" height="512" rx="112" fill="#f0510e"/>
-  <text x="256" y="368" text-anchor="middle" font-family="Charter, Georgia, 'Times New Roman', serif" font-size="340" font-weight="700" fill="#ffffff">G</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Accapo"><!-- Accapo mark: a line of text runs to the margin and wraps back to start the next one ("andare a capo"). Tangerine #f0510e, ink #1c140d. --><rect width="512" height="512" rx="112" fill="#f0510e"/><path d="M147 140H365" stroke="#ffffff" stroke-width="38" stroke-linecap="round" opacity=".5"/><path d="M153 236H300A62 62 0 0 1 300 360H198" fill="none" stroke="#ffffff" stroke-width="50" stroke-linecap="round"/><path d="M142 360L196.6 319.44L196.6 400.56Z" fill="#ffffff" stroke="#ffffff" stroke-width="28" stroke-linejoin="round"/></svg>

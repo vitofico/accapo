@@ -17,7 +17,7 @@ import { gotoEditor, openAgentPanel } from "./app-helpers.js";
  *   - the panel itself (controls + audit) is visible for an editor.
  */
 
-const AGENT_EDIT_MARKER = "Inserted by the Galley demo agent.";
+const AGENT_EDIT_MARKER = "Inserted by the Accapo demo agent.";
 
 /** The editor's live document text locator. */
 function editorText(page: Page) {

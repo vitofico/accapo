@@ -104,7 +104,7 @@ test("phone: a proposal survives a tab switch and Accept is reachable", async ({
   await expect(review).toHaveCount(0);
   await tab(page, "editor").click();
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText(
-    "Inserted by the Galley demo agent.",
+    "Inserted by the Accapo demo agent.",
   );
 });
 

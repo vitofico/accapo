@@ -89,7 +89,7 @@ test("11.8c: refine the pending proposal → a NEW proposal replaces it; Accept 
   await expect(
     diff
       .locator(".diff-add")
-      .filter({ hasText: "Inserted by the Galley demo agent." }),
+      .filter({ hasText: "Inserted by the Accapo demo agent." }),
   ).toHaveCount(2);
   // The refine affordance is offered again on the new proposal (chain again).
   await expect(page.getByTestId("refine-proposal")).toBeVisible();
@@ -100,7 +100,7 @@ test("11.8c: refine the pending proposal → a NEW proposal replaces it; Accept 
   await expect(diff).toHaveCount(0);
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
-  ).toContainText("Inserted by the Galley demo agent.");
+  ).toContainText("Inserted by the Accapo demo agent.");
 });
 
 test("11.8c: a refine run is cancellable like any run, and an empty instruction is a no-op", async ({

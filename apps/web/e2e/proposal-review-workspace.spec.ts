@@ -26,7 +26,7 @@ test("pending proposal stays reachable outside Agent; review renders Current and
     page.locator('.sidebar [data-testid="proposal-review-open"]'),
   ).toHaveCount(0);
   const editor = page.locator('[data-testid="editor"] .cm-content');
-  await expect(editor).not.toContainText("Inserted by the Galley demo agent.");
+  await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
 
   await openProposalReview(page);
   const review = page.getByTestId("proposal-review-workspace");
@@ -75,13 +75,13 @@ test("pending proposal stays reachable outside Agent; review renders Current and
   await review.getByTestId("proposal-review-close").click();
   await expect(review).toHaveCount(0);
   await expect(entry).toBeFocused();
-  await expect(editor).not.toContainText("Inserted by the Galley demo agent.");
+  await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
   await openProposalReview(page);
   await expect(page.getByTestId("accept")).toBeEnabled({ timeout: 60_000 });
   await page.getByTestId("reject").click();
   await expect(review).toHaveCount(0);
   await expect(entry).toHaveCount(0);
-  await expect(editor).not.toContainText("Inserted by the Galley demo agent.");
+  await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
 });
 
 test("phone tab switching keeps a pending proposal available for dedicated review", async ({
@@ -113,7 +113,7 @@ test("phone tab switching keeps a pending proposal available for dedicated revie
   await expect(
     review
       .locator(".diff-add")
-      .filter({ hasText: "Inserted by the Galley demo agent." }),
+      .filter({ hasText: "Inserted by the Accapo demo agent." }),
   ).toBeVisible();
   await review.getByTestId("proposal-review-source").click();
   await expect(review.getByTestId("proposal-review-preview")).toBeVisible();
@@ -157,7 +157,7 @@ test("phone tab switching keeps a pending proposal available for dedicated revie
   await tab("editor").click();
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
-  ).toContainText("Inserted by the Galley demo agent.");
+  ).toContainText("Inserted by the Accapo demo agent.");
   await expect(entry).toHaveCount(0);
 });
 

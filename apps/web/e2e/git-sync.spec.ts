@@ -39,7 +39,7 @@ test("git-sync panel: generic destination persists across reload, errors are red
 
   // The privacy disclosure is present (token-stays-local promise).
   await expect(page.getByTestId("git-sync-disclosure")).toContainText(
-    /never sent to any Galley server/i,
+    /never sent to any Accapo server/i,
   );
 
   // Save a remote with a token. Use an unreachable host so a later Push fails
