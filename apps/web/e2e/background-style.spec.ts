@@ -14,14 +14,14 @@ test("background choice persists independently of colour and mode", async ({
       .locator(".background-preview"),
   ).toBeVisible();
   await page.getByTestId("settings-background-plain").click();
-  await page.getByTestId("settings-skin-press").click();
+  await page.getByTestId("settings-skin-studio").click();
   await page.getByTestId("settings-theme-dark").click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute(
     "data-background-style",
     "plain",
   );
-  await expect(page.locator("html")).toHaveAttribute("data-skin", "press");
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "studio");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByTestId("settings-background-plain")).toHaveAttribute(
     "aria-pressed",

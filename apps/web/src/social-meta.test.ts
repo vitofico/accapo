@@ -5,11 +5,11 @@ import {
   SOCIAL_TITLE,
 } from "./social-meta.js";
 
-const DEMO = "https://vitofico.github.io/galley/";
+const DEMO = "https://vitofico.github.io/accapo/";
 
 describe("normalizePublicUrl", () => {
   it("strips a trailing slash and keeps the subpath", () => {
-    expect(normalizePublicUrl(DEMO)).toBe("https://vitofico.github.io/galley");
+    expect(normalizePublicUrl(DEMO)).toBe("https://vitofico.github.io/accapo");
   });
 
   it("accepts a bare origin", () => {
@@ -46,8 +46,8 @@ describe("buildSocialMetaTags", () => {
 
   it("points og:url and og:image at the configured origin, absolutely", () => {
     const tags = buildSocialMetaTags(DEMO);
-    expect(tags).toContain('content="https://vitofico.github.io/galley/"');
-    expect(tags).toContain('content="https://vitofico.github.io/galley/og-image.png"');
+    expect(tags).toContain('content="https://vitofico.github.io/accapo/"');
+    expect(tags).toContain('content="https://vitofico.github.io/accapo/og-image.png"');
     // Relative URLs are not reliably resolved by crawlers — never emit one.
     expect(tags).not.toMatch(/content="\/[^/]/);
   });

@@ -3,7 +3,7 @@
  * has ever had — `vite dev`, `vite preview`, the Playwright gate, the Docker
  * runtime stage, the k8s manifests — and from a SUBPATH only when the bundle is
  * built with an explicit Vite `--base` (the GitHub Pages demo builds with
- * `--base=/galley/`).
+ * `--base=/accapo/`).
  *
  * Vite rewrites the URLs it OWNS: the `index.html` link/script tags, everything
  * under `assets/`, and `new URL("./x", import.meta.url)` worker specifiers. It
@@ -41,7 +41,7 @@ export function joinBase(base: string, path: string): string {
 
 /**
  * Strip the deploy base off a BROWSER pathname, yielding the app-absolute path
- * the router parses. Identity at the root base. The bare base (`/galley`, no
+ * the router parses. Identity at the root base. The bare base (`/accapo`, no
  * trailing slash — what a user typing the URL by hand lands on) maps to `/`.
  */
 export function stripBaseFrom(base: string, pathname: string): string {

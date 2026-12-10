@@ -19,28 +19,28 @@ function fakeStorage() {
 }
 
 describe("resolveInitialSkin", () => {
-  it("defaults to studio when nothing is stored", () => {
-    expect(resolveInitialSkin({ stored: null })).toBe("studio");
+  it("defaults to Golden Ochre when nothing is stored", () => {
+    expect(resolveInitialSkin({ stored: null })).toBe("golden-ochre");
   });
-  it("honors a valid stored skin", () => {
-    expect(resolveInitialSkin({ stored: "press" })).toBe("press");
+  it.each(["golden-ochre", "studio", "press"])("honors saved %s", (stored) => {
+    expect(resolveInitialSkin({ stored })).toBe(stored);
   });
-  it("falls back to studio on a garbage stored value", () => {
-    expect(resolveInitialSkin({ stored: "neon" })).toBe("studio");
+  it("falls back to Golden Ochre on an invalid stored value", () => {
+    expect(resolveInitialSkin({ stored: "neon" })).toBe("golden-ochre");
   });
 });
 
 describe("applySkin", () => {
-  it("studio removes the attribute (absence = default)", () => {
+  it("Golden Ochre removes a previous explicit palette attribute", () => {
     const root = fakeRoot();
     root.setAttribute("data-skin", "press");
-    applySkin("studio", root as unknown as HTMLElement);
+    applySkin("golden-ochre", root as unknown as HTMLElement);
     expect(root.get("data-skin")).toBeNull();
   });
-  it("press sets data-skin", () => {
+  it.each(["studio", "press"] as const)("%s sets data-skin", (skin) => {
     const root = fakeRoot();
-    applySkin("press", root as unknown as HTMLElement);
-    expect(root.get("data-skin")).toBe("press");
+    applySkin(skin, root as unknown as HTMLElement);
+    expect(root.get("data-skin")).toBe(skin);
   });
 });
 

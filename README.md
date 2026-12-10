@@ -19,13 +19,13 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://vitofico.github.io/galley/">▶ Try the live demo</a></strong> —
+  <strong><a href="https://vitofico.github.io/accapo/">▶ Try the live demo</a></strong> —
   no signup, no API key. Everything runs in your browser. It's meant for the
   built-in offline Demo agent — don't enter a real API key or GitHub token there.
 </p>
 
 <p align="center">
-  <a href="https://vitofico.github.io/galley/">
+  <a href="https://vitofico.github.io/accapo/">
     <img src="docs/assets/galley-editor.png" width="900"
       alt="The current Accapo workspace: multi-file Typst source and the compiled Annus Mirabilis manuscript in Studio light." />
   </a>

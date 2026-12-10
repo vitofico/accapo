@@ -286,91 +286,44 @@ function tokensForSelector(text: string, selector: string): Map<string, string> 
   return tokensIn(body);
 }
 
-/**
- * Load and compose the four skin×mode palettes.
- *
- * Each palette is built by cascading, exactly as the browser does:
- *   1. Start from the :root block in styles.css (Studio-light defaults, all
- *      shared tokens + 22 skin-varying tokens).
- *   2. Layer the matching skin / mode block's declared tokens on top.
- *   3. For --chrome glass: repeat the same merge over the @supports bodies.
- *
- * The returned object has the SAME shape as the old `loadThemeTokens()` for
- * the existing two palettes (light / dark), extended with two new ones.
- * "base" is the composed opaque token map; "glass" is the composed glass map
- * (only --chrome is expected to differ; everything else is inherited).
- */
+/** Compose the base and glass tokens in order of selector precedence. */
 function loadThemeTokens() {
-  const read = (rel: string) =>
-    readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+  const read = (file: string) =>
+    splitSupports(readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8"));
+  const styles = read("./styles.css");
+  const theme = read("./theme.css");
+  const baseCss = styles.base + theme.base;
+  const glassCss = styles.supports + theme.supports;
 
-  const stylesCss = splitSupports(read("./styles.css"));
-  const themeCss  = splitSupports(read("./theme.css"));
+  function palette(name: string, ...attributes: string[]) {
+    const selectors = [":root", ...attributes.map((attr) => `:root${attr}`)];
+    const base = new Map(selectors.flatMap((selector) => [...tokensForSelector(baseCss, selector)]));
+    const glass = new Map([
+      ...base,
+      ...selectors.flatMap((selector) => [...tokensForSelector(glassCss, selector)]),
+    ]);
+    return { name, tokens: { base, glass } };
+  }
 
-  /** Compose: start from `base`, layer `overrides` on top. */
-  const merge = (...maps: Map<string, string>[]): Map<string, string> => {
-    const out = new Map<string, string>();
-    for (const m of maps) m.forEach((v, k) => out.set(k, v));
-    return out;
-  };
-
-  // ── base blocks (selector → token map) ──
-  // Default skin is Studio: the bare :root in styles.css is Studio-light, and
-  // the bare [data-theme="dark"] in theme.css is Studio-dark (it also carries
-  // the shared dark --syn-*/--agent*/--ok/--warn/--err lifts). Press is opt-in
-  // under [data-skin="press"].
-  const rootBase         = tokensForSelector(stylesCss.base, ":root");
-  const studioDarkBase   = tokensForSelector(themeCss.base,  ":root[data-theme=\"dark\"]");
-  const pressLightBase   = tokensForSelector(themeCss.base,  ":root[data-skin=\"press\"]");
-  const pressDarkBase    = tokensForSelector(themeCss.base,  ":root[data-skin=\"press\"][data-theme=\"dark\"]");
-
-  // ── @supports glass blocks (selector → token map) ──
-  const rootGlass        = tokensForSelector(stylesCss.supports, ":root");
-  const pressLightGlass  = tokensForSelector(stylesCss.supports, ":root[data-skin=\"press\"]");
-  const studioDarkGlass  = tokensForSelector(themeCss.supports,  ":root[data-theme=\"dark\"]");
-  const pressDarkGlass   = tokensForSelector(themeCss.supports,  ":root[data-skin=\"press\"][data-theme=\"dark\"]");
-
-  return {
-    // Studio-light: :root is the sole authority.
-    studioLight: {
-      base:  rootBase,
-      glass: merge(rootBase, rootGlass),
-    },
-    // Studio-dark: :root layered with the default [data-theme="dark"] block.
-    studioDark: {
-      base:  merge(rootBase, studioDarkBase),
-      glass: merge(rootBase, studioDarkBase, rootGlass, studioDarkGlass),
-    },
-    // Press-light: :root → [data-skin="press"].
-    pressLight: {
-      base:  merge(rootBase, pressLightBase),
-      glass: merge(rootBase, pressLightBase, rootGlass, pressLightGlass),
-    },
-    // Press-dark: :root → [data-theme="dark"] (shared dark lifts) →
-    // [data-skin="press"] → [data-skin="press"][data-theme="dark"], exactly as
-    // the browser cascade resolves it.
-    pressDark: {
-      base:  merge(rootBase, studioDarkBase, pressLightBase, pressDarkBase),
-      glass: merge(rootBase, studioDarkBase, pressLightBase, pressDarkBase, rootGlass, studioDarkGlass, pressDarkGlass),
-    },
-    // Convenience aliases used by pre-existing describe blocks.
-    get light() { return this.studioLight; },
-    get dark()  { return this.studioDark;  },
-  };
+  const dark = '[data-theme="dark"]';
+  const studio = '[data-skin="studio"]';
+  const press = '[data-skin="press"]';
+  return [
+    palette("golden-ochre-light"),
+    palette("golden-ochre-dark", dark),
+    palette("studio-light", studio),
+    palette("studio-dark", dark, studio, studio + dark),
+    palette("press-light", press),
+    palette("press-dark", dark, press, press + dark),
+  ];
 }
 
-describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#19.5 / R6)", () => {
-  const themes = loadThemeTokens();
-  const AA = 4.5;
-  const cases = [
-    { name: "press-light",  tokens: themes.pressLight  },
-    { name: "press-dark",   tokens: themes.pressDark   },
-    { name: "studio-light", tokens: themes.studioLight },
-    { name: "studio-dark",  tokens: themes.studioDark  },
-  ] as const;
+const palettes = loadThemeTokens();
 
-  it("parses the chrome tokens out of all four palettes", () => {
-    for (const { name, tokens } of cases) {
+describe("chrome-surface contrast across all workspace palettes", () => {
+  const AA = 4.5;
+  it("parses the chrome tokens out of all palettes", () => {
+    for (const { name, tokens } of palettes) {
       expect(tokens.base.get("chrome"),        `${name} --chrome`).toBeTruthy();
       expect(tokens.base.get("chrome-opaque"), `${name} --chrome-opaque`).toBeTruthy();
       expect(tokens.base.get("chrome-border"), `${name} --chrome-border`).toBeTruthy();
@@ -384,13 +337,13 @@ describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#
     }
   });
 
-  it("--doc-paper resolves to #fdfcf9 in all four palettes (R1 invariant)", () => {
-    for (const { name, tokens } of cases) {
+  it("--doc-paper resolves to #fdfcf9 in all palettes (R1 invariant)", () => {
+    for (const { name, tokens } of palettes) {
       expect(tokens.base.get("doc-paper"), `${name} --doc-paper`).toBe("#fdfcf9");
     }
   });
 
-  for (const { name, tokens } of cases) {
+  for (const { name, tokens } of palettes) {
     // Each palette is a fully composed map; no cross-palette fallback needed.
     const tok = (key: string) => parseColor(tokens.base.get(key)!);
 
@@ -438,16 +391,9 @@ describe("chrome-surface contrast — WCAG AA in all four skin×mode palettes (#
 });
 
 describe("accent contrast for normal-size labels and text", () => {
-  const themes = loadThemeTokens();
   const AA = 4.5;
-  const cases = [
-    { name: "press-light",  tokens: themes.pressLight  },
-    { name: "press-dark",   tokens: themes.pressDark   },
-    { name: "studio-light", tokens: themes.studioLight },
-    { name: "studio-dark",  tokens: themes.studioDark  },
-  ] as const;
 
-  for (const { name, tokens } of cases) {
+  for (const { name, tokens } of palettes) {
     const raw = (k: string) => tokens.base.get(k);
     const tok = (k: string) => parseColor(raw(k)!);
 
@@ -485,12 +431,10 @@ describe("accent contrast for normal-size labels and text", () => {
 });
 
 describe("syntax palette clears AA on every editor ground", () => {
-  const themes = loadThemeTokens();
   const stylesCss = readFileSync(fileURLToPath(new URL("./styles.css", import.meta.url)), "utf8");
   const activeLineBackground = /\.cm-editor \.cm-activeLine\s*\{[^}]*background:\s*([^;]+);/.exec(stylesCss)?.[1];
   if (!activeLineBackground) throw new Error("missing editor active-line background");
-  for (const name of ["studioLight", "studioDark", "pressLight", "pressDark"] as const) {
-    const tokens = themes[name];
+  for (const { name, tokens } of palettes) {
     const ground = parseColor(tokens.base.get("paper-raised")!);
     // Read the actual neutral overlay. For dark text,
     // a darker light-mode ground reduces contrast; white is not the worst case.

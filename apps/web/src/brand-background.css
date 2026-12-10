@@ -1,15 +1,23 @@
 /* Textured paper lives in application chrome, never the document or editor. */
 :root {
+  --print-art-filter: hue-rotate(27deg) saturate(0.65);
+  --print-art-opacity: 0.65;
+  --print-art-blend: multiply;
+}
+:root[data-skin="studio"] {
   --print-art-filter: none;
   --print-art-opacity: 0.9;
-  --print-art-blend: multiply;
 }
 :root[data-skin="press"] {
   --print-art-filter: hue-rotate(24deg) saturate(0.7);
+  --print-art-opacity: 0.9;
 }
 :root[data-theme="dark"] {
-  --print-art-opacity: 0.3;
+  --print-art-opacity: 0.2;
   --print-art-blend: screen;
+}
+:root[data-skin][data-theme="dark"] {
+  --print-art-opacity: 0.3;
 }
 .library,
 .settings-page,

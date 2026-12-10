@@ -237,10 +237,10 @@ test("hosted snapshot consent, reload recovery, manual Accept in Auto mode and l
         return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
       };
       const rows = [];
-      for (const skin of ["studio", "press"])
+      for (const skin of ["golden-ochre", "studio", "press"])
         for (const theme of ["light", "dark"]) {
-          if (skin === "press") root.setAttribute("data-skin", skin);
-          else root.removeAttribute("data-skin");
+          if (skin === "golden-ochre") root.removeAttribute("data-skin");
+          else root.setAttribute("data-skin", skin);
           if (theme === "dark") root.setAttribute("data-theme", theme);
           else root.removeAttribute("data-theme");
           const style = getComputedStyle(button),

@@ -211,7 +211,7 @@ function GithubConnectSettings() {
   );
 }
 
-/** Resolve the skin to show — stored choice wins, else the default ("studio"). */
+/** Resolve the skin to show, honoring stored choices. */
 function initialSkin(): Skin {
   let stored: string | null = null;
   try {
@@ -259,7 +259,7 @@ export function SettingsApp() {
     setThemeMode(mode);
   };
 
-  // --- Appearance: skin (Press / Studio) — apply at mount so direct loads of
+  // --- Appearance: palette — apply at mount so direct loads of
   // /settings reflect the stored skin; subsequent changes go through chooseSkin.
   const [skin, setSkinState] = useState<Skin>(initialSkin);
   useEffect(() => {
@@ -513,12 +513,24 @@ export function SettingsApp() {
                   </button>
                 ))}
               </div>
-              <h3 className="settings-subhead">Colour style</h3>
+              <h3 className="settings-subhead">Colour palette</h3>
               <div
                 className="settings-theme-choice"
                 role="group"
-                aria-label="Style"
+                aria-label="Colour palette"
               >
+                <button
+                  type="button"
+                  className="settings-theme-option"
+                  data-testid="settings-skin-golden-ochre"
+                  aria-pressed={skin === "golden-ochre"}
+                  onClick={() => chooseSkin("golden-ochre")}
+                >
+                  <span className="settings-theme-name">Golden Ochre</span>
+                  <span className="settings-theme-desc">
+                    Chalk, charcoal and warm gold
+                  </span>
+                </button>
                 <button
                   type="button"
                   className="settings-theme-option"
@@ -528,22 +540,15 @@ export function SettingsApp() {
                 >
                   <span className="settings-theme-name">Studio</span>
                   <span className="settings-theme-desc">
-                    Tangerine on white — the Accapo signature
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="settings-theme-option"
-                  data-testid="settings-skin-press"
-                  aria-pressed={skin === "press"}
-                  onClick={() => chooseSkin("press")}
-                >
-                  <span className="settings-theme-name">Press</span>
-                  <span className="settings-theme-desc">
-                    Gold on warm paper — the editorial press
+                    White, graphite and a touch of tangerine
                   </span>
                 </button>
               </div>
+              {skin === "press" && (
+                <p className="settings-note">
+                  This device uses your saved Press palette.
+                </p>
+              )}
               <h3 className="settings-subhead">Theme</h3>
               <div
                 className="settings-theme-choice"

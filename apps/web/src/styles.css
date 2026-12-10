@@ -1,37 +1,31 @@
 /*
- * Galley — visual design system.
- * The default skin is STUDIO (tangerine on white) — the palette of the Galley
- * logo (#f0510e), so the bare app already wears the brand. The Press skin
- * (warm parchment editorial) lives in theme.css under [data-skin="press"].
- * Orthogonal to skin: [data-theme="dark"] applies Studio-dark; the Press
- * variants are [data-skin="press"] and [data-skin="press"][data-theme="dark"].
- * The rendered document alone stays warm paper (--doc-paper, invariant R1).
+ * Accapo workspace tokens. The bare root is Golden Ochre in light mode.
+ * Dark mode and saved palette overrides live in theme.css.
+ * The rendered document uses its own paper token.
  */
 :root {
   /* Native form controls (checkboxes, scrollbars) follow the active theme. */
   color-scheme: light;
-  /* Surfaces — clean white "studio" ground. */
-  --paper: #ffffff;
-  --paper-raised: #ffffff;
-  --paper-sunk: #f4f5f7;
-  --paper-hi: #f7f8fa;
+  --paper: #f6f1e7;
+  --paper-raised: #fcf9f1;
+  --paper-sunk: #ece5d7;
+  --paper-hi: #fffdf8;
   --doc-paper: #fdfcf9; /* the rendered document is ALWAYS paper — never themed (R1) */
-  --preview-gutter: #e7e3da; /* the "desk" between separated preview sheets (page seams) */
+  --preview-gutter: #e1d8c8;
 
-  /* Ink — near-black, faintly warm to sit on the white studio ground. */
-  --ink: #1c140d;
-  --ink-soft: #55504a;
-  --ink-faint: #6b675f;
-  --line: #ececef;
-  --line-strong: #dcdde2;
+  --ink: #292621;
+  --ink-soft: #554c40;
+  --ink-faint: #6b6256;
+  --line: #e5ddd0;
+  --line-strong: #cec3b1;
 
-  /* Preserve the vivid logo signature; deepen action fills for normal-size labels. */
-  --brand: #f0510e;
-  --accent: #ab411c;
+  /* The bright gold is for fine rules. Actions use a deeper ochre for contrast. */
+  --brand: #d5a13e;
+  --accent: #805817;
   --accent-hover: color-mix(in srgb, var(--accent) 92%, #000);
-  --accent-deep: #ad4b00;   /* AA-legible burnt-orange for small text */
-  --accent-soft: #fdeae0;
-  --on-accent: #ffffff;     /* AA white label on the functional tangerine fill */
+  --accent-deep: #795116;
+  --accent-soft: #efe2c8;
+  --on-accent: #fffdf8;
 
   /* The AI peer — teal, same two-shade split. */
   --agent: #0c6a63;        /* deep fill, white-label safe */
@@ -62,7 +56,7 @@
      reads as error/destructive only and never collides with the brand accent. */
   --err: #c0392b;
 
-  /* Shadows tuned for the white studio ground. */
+  /* Warm shadows on the workspace and proof sheets. */
   --shadow-1: 0 1px 2px rgba(45, 34, 22, 0.04), 0 1px 3px rgba(45, 34, 22, 0.05);
   --shadow-2: 0 2px 5px rgba(45, 34, 22, 0.05), 0 10px 26px rgba(45, 34, 22, 0.07);
   --shadow-doc: 0 1px 3px rgba(45, 34, 22, 0.12), 0 16px 36px rgba(45, 34, 22, 0.13);
@@ -84,9 +78,9 @@
    * checks text on the translucent value composited over the worst-case
    * backdrop with no blur at all.
    */
-  --chrome: #ffffff;
-  --chrome-opaque: #ffffff;
-  --chrome-border: rgba(20, 22, 28, 0.10);
+  --chrome: #fcf9f1;
+  --chrome-opaque: #fcf9f1;
+  --chrome-border: rgba(61, 43, 24, 0.14);
   --radius-pill: 999px;
   --blur-chrome: 14px;
 
@@ -195,14 +189,14 @@ body {
   z-index: 5;
 }
 .topbar::after {
-  /* a thin vermilion proof-rule under the chrome */
+  /* A thin proof rule under the chrome. */
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: -1px;
   height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent 38%);
+  background: linear-gradient(90deg, var(--brand), transparent 38%);
   opacity: 0.5;
 }
 
@@ -1594,7 +1588,6 @@ body.panes-dragging {
    document page) clears WCAG AA — see the guard in theme.test.ts. */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
-    --chrome: rgba(255, 255, 255, 0.88);
+    --chrome: rgba(252, 249, 241, 0.9);
   }
-  :root[data-skin="press"] { --chrome: rgba(251, 248, 242, 0.86); }
 }

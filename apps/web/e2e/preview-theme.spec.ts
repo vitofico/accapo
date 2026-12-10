@@ -1,28 +1,23 @@
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 
-/**
- * R1 — the rendered document page is paper-white in EVERY theme. Regression guard
- * for the dark-mode bug where the page background was a theme-tinted charcoal and
- * the black Typst text became invisible.
- *
- * Verified empirically: Typst's emitted SVG paints no page-fill rect — the CSS
- * background on the <svg> IS the page color (this assertion went 31→249 across the fix),
- * so --doc-paper is the real mechanism, not a fallback.
- */
-test("dark mode: the document page renders on light paper", async ({ page }) => {
+test.use({ colorScheme: "light" });
+
+test("workspace mode preserves proof paper and Typst author colours", async ({ page }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  const proof = page.locator(".preview-page svg").first();
+  await expect(proof).toBeVisible({ timeout: 60_000 });
+  await expect(proof).toHaveCSS("background-color", "rgb(253, 252, 249)");
 
-  // Force the dark theme directly on the DOM (source of truth for the CSS).
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText('#rect(width: 20pt, height: 20pt, fill: rgb("#31698a"))');
+  const authoredFill = proof.locator('[fill="#31698a"]');
+  await expect(authoredFill).toHaveCSS("fill", "rgb(49, 105, 138)");
 
-  // The page background must be light (near-white), not a dark charcoal.
-  const svg = page.locator(".preview-page svg").first();
-  await expect(svg).toBeVisible();
-  const bg = await svg.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const channels = bg.match(/\d+/g)?.map(Number) ?? [];
-  expect(channels.length).toBeGreaterThanOrEqual(3);
-  // Every RGB channel is high → the page is paper, not press-charcoal.
-  expect(Math.min(channels[0], channels[1], channels[2])).toBeGreaterThan(200);
+  await chooseWorkspaceAction(page, "toggle-theme");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(proof).toHaveCSS("background-color", "rgb(253, 252, 249)");
+  await expect(authoredFill).toHaveCSS("fill", "rgb(49, 105, 138)");
 });

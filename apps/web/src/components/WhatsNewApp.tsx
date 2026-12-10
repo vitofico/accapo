@@ -14,6 +14,13 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
+    id: "golden-ochre-workspace",
+    title: "A Golden Ochre workspace",
+    description:
+      "Golden Ochre brings warm gold to the controls, with chalk in light mode and charcoal in dark mode. Choose Golden Ochre or Studio under Appearance. Accapo keeps your saved palette and theme preferences.",
+    action: { label: "Open Appearance", section: "appearance" },
+  },
+  {
     id: "server-copy-by-default",
     title: "Your projects are kept on the server when you are signed in",
     description:
@@ -27,10 +34,9 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   },
   {
     id: "studio-press-and-backgrounds",
-    title: "Switch between Studio and Press",
+    title: "Plain and illustrated backgrounds",
     description:
-      "Choose a bright or warm paper palette and pair it with a plain or illustrated background.",
-    action: { label: "Open Appearance", section: "appearance" },
+      "Pair your workspace palette with a plain or illustrated background under Appearance.",
   },
 ];
 
