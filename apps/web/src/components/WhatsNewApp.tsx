@@ -14,11 +14,17 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
+    id: "independent-workspace-backgrounds",
+    title: "Three workspace backgrounds",
+    description:
+      "Paper Layers is the default background. Choose Ochre Corner for an ochre print along the workspace margins, or Plain for solid surfaces. All three are available with every palette and mode.",
+    action: { label: "Open Appearance", section: "appearance" },
+  },
+  {
     id: "golden-ochre-artwork",
     title: "A Golden Ochre workspace",
     description:
-      "Golden Ochre brings warm gold to the controls, with chalk in light mode and charcoal in dark mode. Choose Artwork for a small ochre corner in Projects and the editor, or choose Plain for solid surfaces. Find both options under Appearance.",
-    action: { label: "Open Appearance", section: "appearance" },
+      "Golden Ochre brings warm gold to the controls, with chalk in light mode and charcoal in dark mode.",
   },
   {
     id: "server-copy-by-default",

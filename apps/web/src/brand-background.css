@@ -1,13 +1,27 @@
 /* Artwork lives in the workspace chrome. */
 :root {
-  --ochre-artwork:
-    radial-gradient(ellipse 100% 100% at left bottom, transparent 99%, var(--brand) 99.8%)
-      left bottom / 84% 96% no-repeat,
-    conic-gradient(from 0deg at left bottom, var(--brand) 0deg 7deg, transparent 7.4deg)
-      right top / 6% 43% no-repeat;
+  --ochre-pigment: #d5a13e;
+  --ochre-impression: color-mix(in srgb, var(--ochre-pigment) 72%, transparent);
+  --ochre-curve: radial-gradient(
+    ellipse 100% 100% at left bottom,
+    transparent 99%, var(--ochre-impression) 99.8%
+  );
+  --ochre-sliver: conic-gradient(
+    from 0deg at left bottom,
+    var(--ochre-impression) 0deg 7deg, transparent 7.4deg
+  );
+  --ochre-margin: radial-gradient(
+    ellipse 100% 80% at right 62%,
+    color-mix(in srgb, var(--ochre-pigment) 14%, transparent),
+    transparent 100%
+  );
   --print-art-filter: none;
   --print-art-opacity: 0.9;
   --print-art-blend: multiply;
+}
+:root:not([data-skin]) {
+  --print-art-filter: hue-rotate(27deg) saturate(0.65);
+  --print-art-opacity: 0.65;
 }
 :root[data-skin="press"] {
   --print-art-filter: hue-rotate(24deg) saturate(0.7);
@@ -15,6 +29,9 @@
 :root[data-theme="dark"] {
   --print-art-opacity: 0.3;
   --print-art-blend: screen;
+}
+:root[data-theme="dark"]:not([data-skin]) {
+  --print-art-opacity: 0.2;
 }
 .library,
 .settings-page,
@@ -39,7 +56,7 @@
   transform: none;
 }
 
-:root[data-skin]:not([data-background-style="plain"])
+:root[data-background-style="paper-layers"]
   :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
   content: "";
   position: fixed;
@@ -53,33 +70,26 @@
   mix-blend-mode: var(--print-art-blend);
 }
 
-:root:not([data-skin], [data-background-style="plain"])
+:root[data-background-style="ochre-corner"]
   :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
   content: "";
-  position: absolute;
+  position: fixed;
   z-index: -1;
-  inset: 4.65rem clamp(1.25rem, 3vw, 2.5rem) auto auto;
-  width: clamp(3.2rem, 9vw, 7.5rem);
-  aspect-ratio: 4 / 3;
+  inset: 0;
   pointer-events: none;
-  background: var(--ochre-artwork);
+  background:
+    var(--ochre-curve) right calc(min(2.2vw, 1.35rem) + 0.5rem) top 4.65rem / min(34vw, 30rem) min(51vh, 35vw, 31rem) no-repeat,
+    var(--ochre-sliver) right 0.15rem top 4.2rem / min(2.2vw, 1.35rem) min(19vh, 10.5rem) no-repeat,
+    var(--ochre-margin) right bottom / min(25vw, 23rem) 100% no-repeat;
 }
 
-@media (min-width: 58rem) {
-  :root:not([data-skin], [data-background-style="plain"]) .workspace-viewbar {
-    position: relative;
-  }
-  :root:not([data-skin], [data-background-style="plain"]) .workspace-viewbar::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    right: 10rem;
-    width: 2.5rem;
-    aspect-ratio: 4 / 3;
-    transform: translateY(-50%);
-    pointer-events: none;
-    background: var(--ochre-artwork);
-  }
+/* The scrollable desk paints below the opaque Typst sheets. */
+:root[data-background-style="ochre-corner"] .shell-workspace .center .preview {
+  background:
+    var(--ochre-curve) right 1.25rem top 0.6rem / min(36%, 16rem) min(40%, 18rem) no-repeat,
+    var(--ochre-sliver) right 0.08rem top 0.2rem / 0.9rem min(15%, 6rem) no-repeat,
+    var(--ochre-margin) right bottom / min(17%, 8rem) 100% no-repeat,
+    radial-gradient(120% 60% at 50% 0%, var(--paper-raised), var(--paper-sunk)) fixed;
 }
 
 .background-preview {
@@ -93,7 +103,7 @@
   position: relative;
   overflow: hidden;
 }
-:root[data-skin] .background-preview[data-style="artwork"]::before {
+.background-preview[data-style="paper-layers"]::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -102,13 +112,14 @@
   filter: var(--print-art-filter);
   mix-blend-mode: var(--print-art-blend);
 }
-:root:not([data-skin]) .background-preview[data-style="artwork"]::before {
+.background-preview[data-style="ochre-corner"]::before {
   content: "";
   position: absolute;
-  inset: 0.65rem 0.65rem auto auto;
-  width: 3rem;
-  aspect-ratio: 4 / 3;
-  background: var(--ochre-artwork);
+  inset: 0;
+  background:
+    var(--ochre-curve) right 0.65rem top 0.65rem / 3rem 2.5rem no-repeat,
+    var(--ochre-sliver) right 0.35rem top 0.45rem / 0.3rem 1.15rem no-repeat,
+    var(--ochre-margin) right bottom / 2.45rem 80% no-repeat;
 }
 .background-preview::after {
   content: "";
@@ -119,7 +130,7 @@
   background: var(--paper-raised);
 }
 .settings-background-option {
-  flex: 1;
+  flex: 1 1 9rem;
   min-width: 0;
 }
 /* Helper copy and filters retain the contrast of their tested paper tokens. */
@@ -159,7 +170,7 @@
   background: var(--brand);
 }
 @media (max-width: 600px) {
-  :root[data-skin]:not([data-background-style="plain"])
+  :root[data-background-style="paper-layers"]
     :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
     background-size: max(100vw, 38rem) auto;
   }

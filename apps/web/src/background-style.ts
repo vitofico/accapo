@@ -1,16 +1,18 @@
 /** Artwork is independent of the colour skin and light/dark mode. */
-export type BackgroundStyle = "plain" | "artwork";
+export type BackgroundStyle = "paper-layers" | "ochre-corner" | "plain";
 export const BACKGROUND_STORAGE_KEY = "galley.backgroundStyle";
 
 export function resolveBackgroundStyle(stored: string | null): BackgroundStyle {
-  return stored === "plain" ? "plain" : "artwork";
+  // The legacy "artwork" value did not identify a particular illustration.
+  if (stored === "plain" || stored === "ochre-corner") return stored;
+  return "paper-layers";
 }
 
 export function readBackgroundStyle(): BackgroundStyle {
   try {
     return resolveBackgroundStyle(localStorage.getItem(BACKGROUND_STORAGE_KEY));
   } catch {
-    return "artwork";
+    return resolveBackgroundStyle(null);
   }
 }
 

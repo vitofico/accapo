@@ -85,7 +85,7 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   await unread.press("Enter");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeFocused();
   await expect(
-    page.getByRole("heading", { name: "A Golden Ochre workspace" }),
+    page.getByRole("heading", { name: "Three workspace backgrounds" }),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
