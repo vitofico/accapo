@@ -15,6 +15,12 @@ pairs chalk (`#f6f1e7`) and charcoal (`#292621`) with accessible action fills
 existing wordmark, artwork choices and Typst proof paper are independent of
 the palette.
 
+Appearance offers Paper Layers, Ochre Corner and Plain on every palette.
+The legacy `artwork` value and missing or unknown background preferences
+resolve to Paper Layers. An explicit `ochre-corner` or `plain` choice
+persists. Artwork can appear in the workspace chrome and preview margins.
+The rendered and exported document retains its Typst colours.
+
 ## Original decision (June 2026)
 
 - **Status:** Accepted (2026-06-19); amended (2026-06-21) to make **Studio** the

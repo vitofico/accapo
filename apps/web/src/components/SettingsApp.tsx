@@ -81,6 +81,12 @@ import {
 import { validateToken } from "../github-api.js";
 import "./settings-page.css";
 
+const BACKGROUND_OPTIONS = [
+  { style: "paper-layers", name: "Paper Layers", description: "Layered paper and printed ink" },
+  { style: "ochre-corner", name: "Ochre Corner", description: "A printed corner and ochre margins" },
+  { style: "plain", name: "Plain", description: "Quiet, solid surfaces" },
+] as const;
+
 /**
  * Connect GitHub — DEVICE-scoped credential only (paste-a-PAT → resolved login).
  * The PUSH TARGET (which repository) is per-project and lives in each project's
@@ -479,8 +485,8 @@ export function SettingsApp() {
             >
               <h2 className="settings-card-title">Appearance</h2>
               <p className="settings-card-lead">
-                The chrome theme and colour identity. The rendered page stays
-                paper in both theme modes — only the desk around it changes.
+                Choose the workspace background, palette and mode. Typst controls
+                the appearance of the document.
               </p>
               <h3 className="settings-subhead">Background style</h3>
               <div
@@ -488,7 +494,7 @@ export function SettingsApp() {
                 role="group"
                 aria-label="Background style"
               >
-                {(["plain", "artwork"] as const).map((style) => (
+                {BACKGROUND_OPTIONS.map(({ style, name, description }) => (
                   <button
                     key={style}
                     type="button"
@@ -502,16 +508,8 @@ export function SettingsApp() {
                       data-style={style}
                       aria-hidden="true"
                     />
-                    <span className="settings-theme-name">
-                      {style === "plain" ? "Plain" : "Artwork"}
-                    </span>
-                    <span className="settings-theme-desc">
-                      {style === "plain"
-                        ? "Quiet, solid surfaces"
-                        : skin === "golden-ochre"
-                          ? "A printed ochre corner"
-                          : "Paper layers and printed ink"}
-                    </span>
+                    <span className="settings-theme-name">{name}</span>
+                    <span className="settings-theme-desc">{description}</span>
                   </button>
                 ))}
               </div>
