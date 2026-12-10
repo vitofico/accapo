@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { gotoEditor } from "./app-helpers.js";
 
 test("background choice persists independently of colour and mode", async ({
   page,
@@ -42,4 +43,33 @@ test("background choice persists independently of colour and mode", async ({
     .getByTestId("library")
     .evaluate((el) => getComputedStyle(el, "::before").content);
   expect(plain).toBe("none");
+});
+
+test("Golden Ochre artwork appears in workspace chrome and follows Plain", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/library");
+  const library = page.getByTestId("library");
+  await expect(library).toBeVisible();
+  expect(await library.evaluate((el) => getComputedStyle(el, "::before").backgroundImage))
+    .toMatch(/radial-gradient.*conic-gradient/);
+
+  await gotoEditor(page);
+  const viewbar = page.locator(".workspace-viewbar");
+  const proof = page.locator(".preview-page svg").first();
+  await expect(viewbar).toBeVisible();
+  expect(await viewbar.evaluate((el) => getComputedStyle(el, "::after").backgroundImage))
+    .toMatch(/radial-gradient.*conic-gradient/);
+  await expect(proof).toHaveCSS("background-color", "rgb(253, 252, 249)");
+
+  const editorUrl = page.url();
+  await page.goto("/settings#appearance");
+  await page.getByTestId("settings-background-plain").click();
+  await page.goto(editorUrl);
+  await expect(viewbar).toBeVisible();
+  expect(await viewbar.evaluate((el) => getComputedStyle(el, "::after").content)).toBe("none");
+  await expect(proof).toHaveCSS("background-color", "rgb(253, 252, 249)");
+
+  await page.goto("/library");
+  await expect(library).toBeVisible();
+  expect(await library.evaluate((el) => getComputedStyle(el, "::before").content)).toBe("none");
 });

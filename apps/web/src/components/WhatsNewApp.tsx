@@ -14,10 +14,10 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
-    id: "golden-ochre-workspace",
+    id: "golden-ochre-artwork",
     title: "A Golden Ochre workspace",
     description:
-      "Golden Ochre brings warm gold to the controls, with chalk in light mode and charcoal in dark mode. Choose Golden Ochre or Studio under Appearance. Accapo keeps your saved palette and theme preferences.",
+      "Golden Ochre brings warm gold to the controls, with chalk in light mode and charcoal in dark mode. Choose Artwork for a small ochre corner in Projects and the editor, or choose Plain for solid surfaces. Find both options under Appearance.",
     action: { label: "Open Appearance", section: "appearance" },
   },
   {

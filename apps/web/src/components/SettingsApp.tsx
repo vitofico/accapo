@@ -508,7 +508,9 @@ export function SettingsApp() {
                     <span className="settings-theme-desc">
                       {style === "plain"
                         ? "Quiet, solid surfaces"
-                        : "Paper layers and printed ink"}
+                        : skin === "golden-ochre"
+                          ? "A printed ochre corner"
+                          : "Paper layers and printed ink"}
                     </span>
                   </button>
                 ))}

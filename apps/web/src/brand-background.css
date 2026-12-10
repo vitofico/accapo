@@ -1,23 +1,20 @@
-/* Textured paper lives in application chrome, never the document or editor. */
+/* Artwork lives in the workspace chrome. */
 :root {
-  --print-art-filter: hue-rotate(27deg) saturate(0.65);
-  --print-art-opacity: 0.65;
-  --print-art-blend: multiply;
-}
-:root[data-skin="studio"] {
+  --ochre-artwork:
+    radial-gradient(ellipse 100% 100% at left bottom, transparent 99%, var(--brand) 99.8%)
+      left bottom / 84% 96% no-repeat,
+    conic-gradient(from 0deg at left bottom, var(--brand) 0deg 7deg, transparent 7.4deg)
+      right top / 6% 43% no-repeat;
   --print-art-filter: none;
   --print-art-opacity: 0.9;
+  --print-art-blend: multiply;
 }
 :root[data-skin="press"] {
   --print-art-filter: hue-rotate(24deg) saturate(0.7);
-  --print-art-opacity: 0.9;
 }
 :root[data-theme="dark"] {
-  --print-art-opacity: 0.2;
-  --print-art-blend: screen;
-}
-:root[data-skin][data-theme="dark"] {
   --print-art-opacity: 0.3;
+  --print-art-blend: screen;
 }
 .library,
 .settings-page,
@@ -42,7 +39,7 @@
   transform: none;
 }
 
-:root:not([data-background-style="plain"])
+:root[data-skin]:not([data-background-style="plain"])
   :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
   content: "";
   position: fixed;
@@ -56,7 +53,34 @@
   mix-blend-mode: var(--print-art-blend);
 }
 
-/* The editor retains its fine proof-rule instead of a decorative field. */
+:root:not([data-skin], [data-background-style="plain"])
+  :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4.65rem clamp(1.25rem, 3vw, 2.5rem) auto auto;
+  width: clamp(3.2rem, 9vw, 7.5rem);
+  aspect-ratio: 4 / 3;
+  pointer-events: none;
+  background: var(--ochre-artwork);
+}
+
+@media (min-width: 58rem) {
+  :root:not([data-skin], [data-background-style="plain"]) .workspace-viewbar {
+    position: relative;
+  }
+  :root:not([data-skin], [data-background-style="plain"]) .workspace-viewbar::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 10rem;
+    width: 2.5rem;
+    aspect-ratio: 4 / 3;
+    transform: translateY(-50%);
+    pointer-events: none;
+    background: var(--ochre-artwork);
+  }
+}
 
 .background-preview {
   display: block;
@@ -69,7 +93,7 @@
   position: relative;
   overflow: hidden;
 }
-.background-preview[data-style="artwork"]::before {
+:root[data-skin] .background-preview[data-style="artwork"]::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -77,6 +101,14 @@
   opacity: var(--print-art-opacity);
   filter: var(--print-art-filter);
   mix-blend-mode: var(--print-art-blend);
+}
+:root:not([data-skin]) .background-preview[data-style="artwork"]::before {
+  content: "";
+  position: absolute;
+  inset: 0.65rem 0.65rem auto auto;
+  width: 3rem;
+  aspect-ratio: 4 / 3;
+  background: var(--ochre-artwork);
 }
 .background-preview::after {
   content: "";
@@ -127,7 +159,7 @@
   background: var(--brand);
 }
 @media (max-width: 600px) {
-  :root:not([data-background-style="plain"])
+  :root[data-skin]:not([data-background-style="plain"])
     :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
     background-size: max(100vw, 38rem) auto;
   }
