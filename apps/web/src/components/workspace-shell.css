@@ -14,6 +14,14 @@
   border-bottom: 1px solid var(--line);
   background: var(--paper-raised);
 }
+:root:not([data-skin]) .shell-workspace .shell-top {
+  border-image: linear-gradient(
+    to right,
+    var(--line) 1rem,
+    var(--brand) 1rem 4rem,
+    var(--line) 4rem
+  ) 1;
+}
 .shell-workspace .pill {
   flex-wrap: nowrap;
   gap: 0.35rem;

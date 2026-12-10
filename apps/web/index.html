@@ -21,9 +21,9 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
-    <meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#292621" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f1e7" />
     <meta
       name="description"
       content="Accapo is a local-first workspace for writing, reviewing, and typesetting with Typst."
@@ -34,7 +34,13 @@
       html,
       body {
         margin: 0;
-        background: #ffffff;
+        background: var(--paper, #f6f1e7);
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background: var(--paper, #292621);
+        }
       }
     </style>
   </head>

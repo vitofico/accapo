@@ -1,36 +1,18 @@
-/*
- * Galley — skin × theme overrides.
- *
- * DEFAULT skin (Studio, tangerine on white — the Galley logo color): the :root
- * block in styles.css is Studio-light. This file provides the three non-default
- * variants:
- *   - [data-theme="dark"]                    → Studio-dark (the default dark)
- *   - [data-skin="press"]                    → Press-light (warm parchment)
- *   - [data-skin="press"][data-theme="dark"] → Press-dark
- *
- * Each skin block declares ONLY the 22 skin-varying tokens; the shared dark
- * lifts (--syn-* / --agent* / --ok/--warn/--err) live in the default-dark block
- * and are inherited by BOTH dark skins (they are cross-skin constants — a skin
- * swap must never alter code readability or the agent/status semantics). All
- * other shared tokens (--doc-paper, --radius*, --blur-chrome, --font-*) come
- * from :root and are never overridden here.
- */
-
-/* SKIN: Studio — DARK (the default dark). Also carries the shared dark lifts
-   for --syn-* / --agent* / --ok/--warn/--err that BOTH dark skins inherit. */
+/* Golden Ochre dark also carries the syntax, agent and status colours shared
+   by every dark palette. Preview paper and typography come from the base. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #101113; --paper-raised: #17181b; --paper-sunk: #0b0c0d; --paper-hi: #1f2024;
-  --preview-gutter: #050506;
-  --ink: #ededf0; --ink-soft: #b6bac0; --ink-faint: #9da3a9;
-  --line: #26282d; --line-strong: #34373d;
-  --brand: #ff6a3d; --accent: #ff6a3d; --accent-deep: #ff9170; --accent-soft: #33211a;
-  --on-accent: #1a0f08;
+  --paper: #292621; --paper-raised: #24211d; --paper-sunk: #201e1a; --paper-hi: #363129;
+  --preview-gutter: #191714;
+  --ink: #f6f1e7; --ink-soft: #d2c5b3; --ink-faint: #bdb09d;
+  --line: #423b32; --line-strong: #554b3f;
+  --brand: #d5a13e; --accent: #e6b75e; --accent-deep: #e6b75e; --accent-soft: #3d3220;
+  --on-accent: #292621;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.45);
   --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.45), 0 8px 22px rgba(0, 0, 0, 0.5);
   --shadow-doc: 0 1px 3px rgba(0, 0, 0, 0.55), 0 16px 36px rgba(0, 0, 0, 0.6),
     0 0 32px rgba(236, 228, 214, 0.07), 0 0 88px rgba(236, 228, 214, 0.05);
-  --chrome: #1c1e22; --chrome-opaque: #1c1e22; --chrome-border: rgba(255, 255, 255, 0.12);
+  --chrome: #2d2923; --chrome-opaque: #2d2923; --chrome-border: rgba(246, 241, 231, 0.14);
 
   /*
    * Typst syntax-highlight palette (DARK) — a cross-skin constant. The light
@@ -65,7 +47,28 @@
   --on-agent: #10211f;
 }
 
-/* SKIN: Press (warm parchment) — LIGHT. Yesterday's styles.css :root values. */
+/* Studio retains its white and graphite grounds. */
+:root[data-skin="studio"] {
+  --paper: #ffffff; --paper-raised: #ffffff; --paper-sunk: #f4f5f7; --paper-hi: #f7f8fa;
+  --preview-gutter: #e7e3da;
+  --ink: #1c140d; --ink-soft: #55504a; --ink-faint: #6b675f;
+  --line: #ececef; --line-strong: #dcdde2;
+  --brand: #f0510e; --accent: #ab411c; --accent-deep: #ad4b00; --accent-soft: #fdeae0;
+  --on-accent: #ffffff;
+  --chrome: #ffffff; --chrome-opaque: #ffffff; --chrome-border: rgba(20, 22, 28, 0.1);
+}
+
+:root[data-skin="studio"][data-theme="dark"] {
+  --paper: #101113; --paper-raised: #17181b; --paper-sunk: #0b0c0d; --paper-hi: #1f2024;
+  --preview-gutter: #050506;
+  --ink: #ededf0; --ink-soft: #b6bac0; --ink-faint: #9da3a9;
+  --line: #26282d; --line-strong: #34373d;
+  --brand: #ff6a3d; --accent: #ff6a3d; --accent-deep: #ff9170; --accent-soft: #33211a;
+  --on-accent: #1a0f08;
+  --chrome: #1c1e22; --chrome-opaque: #1c1e22; --chrome-border: rgba(255, 255, 255, 0.12);
+}
+
+/* Press remains available to devices that saved it before Golden Ochre. */
 :root[data-skin="press"] {
   color-scheme: light;
   --paper: #f4efe4; --paper-raised: #fbf8f2; --paper-sunk: #eae3d4; --paper-hi: #ffffff;
@@ -130,6 +133,9 @@
    composite over the worst-case backdrop within WCAG AA for ink/ink-soft text
    (pinned by theme.test.ts) — the blur is atmosphere, never legibility. */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root[data-theme="dark"] { --chrome: rgba(28, 30, 34, 0.88); }
+  :root[data-theme="dark"] { --chrome: rgba(45, 41, 35, 0.9); }
+  :root[data-skin="studio"] { --chrome: rgba(255, 255, 255, 0.88); }
+  :root[data-skin="studio"][data-theme="dark"] { --chrome: rgba(28, 30, 34, 0.88); }
+  :root[data-skin="press"] { --chrome: rgba(251, 248, 242, 0.86); }
   :root[data-skin="press"][data-theme="dark"] { --chrome: rgba(20, 23, 30, 0.88); }
 }

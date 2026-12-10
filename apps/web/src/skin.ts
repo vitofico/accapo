@@ -1,12 +1,9 @@
 /**
  * Skin controller — the palette-identity axis, orthogonal to theme.ts's mode.
- * Same discipline as theme.ts: ZERO import-time side effects; DOM root and
- * storage are injectable; "studio" is the default (the Galley logo's tangerine)
- * and is the ABSENCE of the data-skin attribute (so the bare :root in styles.css
- * is the default skin). "press" (the parchment editorial palette) is opt-in via
- * data-skin="press".
+ * Golden Ochre uses the bare :root. Studio and previously saved Press choices
+ * use an explicit data-skin attribute. Importing the controller has no side effects.
  */
-export type Skin = "press" | "studio";
+export type Skin = "golden-ochre" | "studio" | "press";
 
 export const SKIN_STORAGE_KEY = "galley.skin";
 
@@ -22,10 +19,10 @@ interface SkinRoot {
 }
 
 const DATA_ATTR = "data-skin";
-const DEFAULT_SKIN: Skin = "studio";
+const DEFAULT_SKIN: Skin = "golden-ochre";
 
 function isSkin(value: unknown): value is Skin {
-  return value === "press" || value === "studio";
+  return value === "golden-ochre" || value === "studio" || value === "press";
 }
 
 export function resolveInitialSkin(opts: { stored: string | null }): Skin {
@@ -42,11 +39,8 @@ function defaultRoot(): SkinRoot {
 
 export function applySkin(skin: Skin, root?: HTMLElement): void {
   const target: SkinRoot = root ?? defaultRoot();
-  if (skin === "press") {
-    target.setAttribute(DATA_ATTR, "press");
-  } else {
-    target.removeAttribute(DATA_ATTR); // studio = absence of the attribute (default)
-  }
+  if (skin === DEFAULT_SKIN) target.removeAttribute(DATA_ATTR);
+  else target.setAttribute(DATA_ATTR, skin);
 }
 
 export interface SetSkinOptions {
@@ -61,12 +55,9 @@ function defaultStorage(): SkinStorage | null {
 
 export function setSkin(skin: Skin, opts: SetSkinOptions = {}): void {
   applySkin(skin, opts.root);
-  const storage = opts.storage ?? defaultStorage();
-  if (storage) {
-    try {
-      storage.setItem(SKIN_STORAGE_KEY, skin);
-    } catch {
-      /* persistence is best-effort */
-    }
+  try {
+    (opts.storage ?? defaultStorage())?.setItem(SKIN_STORAGE_KEY, skin);
+  } catch {
+    /* persistence is best-effort */
   }
 }

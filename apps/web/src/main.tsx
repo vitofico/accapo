@@ -27,12 +27,8 @@ import "./styles.css";
 import "./theme.css";
 import "./brand-background.css";
 
-// Reflect the stored skin + mode onto <html> SYNCHRONOUSLY, before the first
-// React render — so the top-level surfaces the router never owns (the auth
-// gate's sign-in card and its checking state) paint in the right palette with
-// no flash. The default skin is Studio (the Galley logo's tangerine), so a
-// fresh visitor's sign-in screen already wears the brand. Each route shell
-// re-applies the same values on mount (idempotent).
+// Set appearance before React renders the loading and sign-in surfaces.
+// Each route shell re-applies the same saved preferences on mount.
 try {
   const readStored = (key: string): string | null => {
     try {

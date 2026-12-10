@@ -1,4 +1,21 @@
-# ADR-0028 — Two-skin theming model (Studio default + Press alternate)
+# ADR-0028 — Workspace palettes and modes
+
+## 2026-12-10 amendment — Golden Ochre
+
+Golden Ochre is now Accapo's default palette. Settings offers Golden Ochre and
+Studio. A saved Press choice retains its original palette until the user picks a
+different one. The existing `galley.skin` and `galley.theme` storage keys
+continue to resolve saved choices. Without a saved mode, Accapo follows the OS.
+
+The bare `:root` supplies Golden Ochre light, and `:root[data-theme="dark"]`
+supplies its dark variant alongside shared dark syntax, agent and status colours.
+Studio and saved Press choices use explicit `data-skin` values. Golden Ochre
+pairs chalk (`#f6f1e7`) and charcoal (`#292621`) with accessible action fills
+(`#805817` light, `#e6b75e` dark) and a fine ochre rule (`#d5a13e`). The
+existing wordmark, artwork choices and Typst proof paper are independent of
+the palette.
+
+## Original decision (June 2026)
 
 - **Status:** Accepted (2026-06-19); amended (2026-06-21) to make **Studio** the
   default skin — the bare `:root` is now Studio-light, the palette of the Galley
