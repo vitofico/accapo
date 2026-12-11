@@ -6,6 +6,7 @@ it("keeps the same page and within-page location after page-size reflow", () => 
   expect(anchorY(anchor, [800, 1200, 800])).toBe(1100);
 });
 it("clamps to the surviving last page and refuses unavailable geometry", () => {
+  expect(pageAnchor(280 * 39 - 0.00000001, Array(100).fill(280))?.page).toBe(39);
   expect(anchorY({ page: 4, fraction: 0.5 }, [800, 800])).toBe(1200);
   expect(pageAnchor(4, [])).toBeNull();
   expect(anchorY({ page: 0, fraction: 0 }, [NaN])).toBeNull();

@@ -549,18 +549,17 @@ describe("sync server — storage caps (B2)", () => {
       await vi.waitFor(() => expect(server.roomCount()).toBe(1), settle);
       await vi.waitFor(() => expect(a.synced).toBe(true), settle);
 
-      // Churn grows the append history without growing the live text, so the log
-      // deterministically exceeds both the floor and 2× the compacted size.
-      for (let i = 0; i < 80; i++) {
-        doc.transact((t) => {
-          t.insert(t.length, "z");
-          t.delete(t.length - 1, 1);
-        }, HUMAN);
+      // Separate updates put the full payload on disk, then remove it from
+      // the live document. This crosses both thresholds without relying on
+      // the local filesystem completing 120 durable writes in four seconds.
+      for (let i = 0; i < 5; i++) {
+        doc.transact((t) => t.insert(0, "z".repeat(256)), HUMAN);
+        doc.transact((t) => t.delete(0, 256), HUMAN);
       }
 
       await vi.waitFor(() => expect(compacts).toBe(1), settle);
       // Still in-flight (gated): more appends must NOT schedule a second compaction.
-      for (let i = 0; i < 40; i++) doc.transact((t) => t.insert(t.length, "q"), HUMAN);
+      for (let i = 0; i < 12; i++) doc.transact((t) => t.insert(t.length, "q"), HUMAN);
       await vi.waitFor(() => {
         expect(server.roomExactContentBytes("proj-compact"))
           .toBe(Y.encodeStateAsUpdate(doc.doc).byteLength);

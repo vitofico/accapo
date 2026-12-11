@@ -18,6 +18,9 @@ export function writeZoomMode(mode: ZoomMode) {
   try { if (typeof localStorage !== "undefined") localStorage.setItem(ZOOM_MODE_KEY, mode); } catch { /* optional preference */ }
 }
 export function shouldRefit(mode: ZoomMode): boolean { return mode !== "manual"; }
+export function refitForResize(mode: ZoomMode, widthChanged: boolean, heightChanged: boolean): boolean {
+  return mode === "fit-page" ? widthChanged || heightChanged : mode === "fit-width" && widthChanged;
+}
 export function fittedZoom(mode: ZoomMode, naturalWidth: number, pageHeight: number, availableWidth: number, availableHeight: number): number {
   if (naturalWidth <= 0 || availableWidth <= 0) return ZOOM_DEFAULT;
   const baseWidth = Math.min(naturalWidth, availableWidth);

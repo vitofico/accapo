@@ -738,10 +738,6 @@ export function ProjectApp({
 
   const [refreshTick, forceRefresh] = useState(0);
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  useEffect(() => {
-    editorSessions.prune(new Set(project.snapshot().files.filter(file => !file.deleted)
-      .flatMap(file => { const text = project.fileText(file.fileId); return text ? [text] : []; })));
-  }, [project, refreshTick, editorSessions]);
   const [newFilePath, setNewFilePath] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
   const { controller: treeEditor, edit: treeEdit } = useFileTreeController(() => !isViewer);
@@ -3413,6 +3409,11 @@ export function ProjectApp({
   const projectRevision = project.revision();
   const snapshot = useMemo(() => project.snapshot(), [project, projectRevision, refreshTick]);
   const allLiveFiles = useMemo(() => snapshot.files.filter((f) => !f.deleted), [snapshot]);
+  useEffect(() => {
+    editorSessions.prune(new Set(allLiveFiles.flatMap(file => {
+      const text = project.fileText(file.fileId); return text ? [text] : [];
+    })));
+  }, [project, allLiveFiles, editorSessions]);
   // 14-D / architect requirement: HIDE the reserved `.galley/*` namespace (config,
   // not document) from the file TREE and the file-open commands ONLY — so the
   // instructions file can't be renamed, set-as-main, or opened as a doc. The

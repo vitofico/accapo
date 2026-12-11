@@ -165,7 +165,8 @@ Controlled measurements live in `apps/compile/src/compile-paths.bench.test.ts`
 (`BENCH=1`, optional `BENCH_SAMPLES` and `BENCH_OUTPUT`). Browser edit-to-proof is
 an opt-in Playwright benchmark; its JS heap samples exclude worker WASM and full
 browser-process RSS. No machine-dependent wall-clock assertion is in the unit gate.
-# Evaluated document metadata
+
+## Evaluated document metadata
 
 When a local render requests `sourceMap`, `PreviewSourceMap.document` optionally
 carries evaluated heading text/levels and table cell/header/span data from the
@@ -182,3 +183,8 @@ generated contents entry. Missing or ambiguous destinations remain unavailable.
 Implicit table cells and spans can form semantic HTML tables; explicitly positioned
 or unsupported cell layouts use a labeled text fallback. Rendered paragraph order
 and mathematical semantics are still best-effort.
+
+Remote render options may supply `onBusyChange` to receive a bounded retry attempt
+and delay, followed by `null` when the operation settles. The hook correlates
+these callbacks with the current input and displays an explicit server-busy cue;
+obsolete callbacks cannot change newer preview status.

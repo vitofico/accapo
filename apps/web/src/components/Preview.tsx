@@ -32,7 +32,7 @@ import {
   isActualSize,
   readStoredZoom,
   writeStoredZoom,
-  readZoomMode, writeZoomMode, shouldRefit, fittedZoom,
+  readZoomMode, writeZoomMode, shouldRefit, fittedZoom, refitForResize,
 } from "./preview-zoom.js";
 import { previewPageSizes, pageTop } from "./preview-pages.js";
 import "./preview-zoom.css";
@@ -137,12 +137,20 @@ export function Preview({
       setCurrentPage(index + 1); setPageDraft(String(index + 1)); return;
     }
     if (!rendered) return;
-    const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
-    const rect = rendered.getBoundingClientRect();
-    container.scrollTop += rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total;
     readingAnchor.current = { page: index, fraction: 0 };
     setFollowSource(false);
     setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    // Disabling source following can replace the highlighted SVG host. Apply the
+    // explicit destination after that commit, cancelling any earlier smooth
+    // source-follow scroll against the final geometry.
+    requestAnimationFrame(() => {
+      const current = pageRef.current?.querySelector("svg");
+      if (!current || previewRef.current !== container) return;
+      const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
+      const rect = current.getBoundingClientRect();
+      container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total, behavior: "instant" });
+      setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    });
   };
   // Preserve the reader's page ordinal and within-page position after reflow.
   // Source-map geometry is optional; absent geometry leaves native scroll alone.
@@ -392,23 +400,28 @@ export function Preview({
     const container = previewRef.current;
     if (!svg || !container || typeof ResizeObserver === "undefined") return;
     let lastWidth = container.clientWidth;
+    let lastHeight = container.clientHeight;
     // ResizeObserver fires once on observe() with the current size. SKIP that
     // first delivery unconditionally so mounting NEVER overrides the persisted /
     // user-set zoom — only a genuine LATER width change triggers an auto re-fit.
     let primed = false;
     const ro = new ResizeObserver(() => {
       const w = container.clientWidth;
+      const h = container.clientHeight;
       if (!primed) {
         primed = true;
         lastWidth = w;
+        lastHeight = h;
         return;
       }
       // Only react to genuine WIDTH changes (height-only changes don't affect the
       // fit). The 1px guard avoids sub-pixel thrash during a drag.
-      if (Math.abs(w - lastWidth) < 1) return;
+      const widthChanged = Math.abs(w - lastWidth) >= 1;
+      const heightChanged = Math.abs(h - lastHeight) >= 1;
       lastWidth = w;
+      lastHeight = h;
       // Respect a deliberate actual-size reading; re-fit any other level.
-      if (!shouldRefit(zoomModeRef.current)) return;
+      if (!refitForResize(zoomModeRef.current, widthChanged, heightChanged)) return;
       fitWidthRef.current();
     });
     ro.observe(container);
@@ -484,6 +497,7 @@ export function Preview({
       }}>
         <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
         <label>Page <input type="number" min="1" max={pages.length} aria-label="Jump to page" value={pageDraft}
+          onFocus={() => { pageDraftDirty.current = true; }}
           onChange={event => { pageDraftDirty.current = true; setPageDraft(event.target.value); }} /></label>
         <span>of {pages.length}</span><button type="submit">Go</button>
         <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>

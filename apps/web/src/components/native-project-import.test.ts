@@ -344,7 +344,7 @@ it("retains exact native agent instructions through review and a new durable pro
   if (!("bytes" in archive)) throw new Error(archive.error);
   const parsed = await readProjectArchive(archive.bytes, "recovery.tar");
   expect(parsed.files.find((file) => file.path === "/.galley/instructions")?.text).toBe(instructions);
-  const kept = toSafeProjectFiles(parsed.files).kept;
+  const kept = toSafeProjectFiles(parsed.files, parsed.report).kept;
   expect(kept.find((file) => file.path === "/.galley/instructions")?.text).toBe(instructions);
   const { persistReviewedProject } = await import("../import-create.js");
   const { PersistentBlobStore, InMemoryBlobBackend } = await import("../idb-blob-store.js");

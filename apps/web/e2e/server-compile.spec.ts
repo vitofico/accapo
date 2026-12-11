@@ -107,7 +107,7 @@ test("server capacity retry is visible and completes without another edit", asyn
     if (requests === 1)
       await route.fulfill({
         status: 503,
-        headers: { "Retry-After": "2" },
+        headers: { "Retry-After": "2", "Access-Control-Expose-Headers": "Retry-After" },
         contentType: "application/json",
         body: '{"error":"server busy"}',
       });

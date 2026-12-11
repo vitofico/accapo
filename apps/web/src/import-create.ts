@@ -26,7 +26,7 @@ import { createProject, projectNameFromZipFilename, type CreateProjectSeed } fro
  */
 export async function importProjectFromZip(
   files: ProjectTextFile[],
-  _report: LatexProjectReport,
+  report: LatexProjectReport,
   filename: string,
   mainPath: string | null,
   binaries: ImportedBinary[],
@@ -37,7 +37,7 @@ export async function importProjectFromZip(
   // path that passed the zip-reader's input gate can still be VFS-unsafe (control
   // chars, the reserved `/.galley` namespace). Drop those rather than poison the
   // new project. The dropped paths are surfaced at REVIEW time before Accept.
-  const { kept } = toSafeProjectFiles(files);
+  const { kept } = toSafeProjectFiles(files, report);
   const ordinary = kept.filter((f) => f.path !== `/${PORTABLE_WORKBENCH_PATH}` && f.path !== "/.galley/instructions");
   if (ordinary.length === 0) return false;
   // Preserve the entrypoint shown in review, provided it survived the VFS gate.

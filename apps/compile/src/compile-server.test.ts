@@ -416,6 +416,7 @@ describe("apps/compile CORS allowlist (#22.2)", () => {
   it("echoes the allowed origin on a preflight", async () => {
     const res = await preflight("https://app.galley.dev");
     expect(res.headers.get("access-control-allow-origin")).toBe("https://app.galley.dev");
+    expect(res.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("retry-after");
   });
 
   it("does NOT grant a disallowed origin (no Access-Control-Allow-Origin)", async () => {

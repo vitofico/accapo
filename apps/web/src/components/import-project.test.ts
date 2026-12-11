@@ -522,10 +522,9 @@ describe("summarizeDroppedPaths", () => {
     const byReason = new Map(groups.map((g) => [g.reason, g.paths]));
     expect(byReason.get("binary-asset")).toEqual(["/logo.png"]);
     expect(byReason.get("latex-style")).toEqual(["/thesis.sty"]);
-    // Private internal data still fails the VFS gate; the exact instruction
-    // file is now reviewable project configuration and survives Accept.
-    expect(byReason.get("reserved-namespace")).toEqual(["/.galley/device.json"]);
-    expect(toSafeProjectFiles(result.files).kept.map((f) => f.path).sort()).toEqual(["/.galley/instructions", "/main.typ"]);
+    // Only native project recovery can restore agent instructions.
+    expect(byReason.get("reserved-namespace")).toEqual(["/.galley/device.json", "/.galley/instructions"]);
+    expect(toSafeProjectFiles(result.files, result.report).kept.map((f) => f.path)).toEqual(["/main.typ"]);
   });
 
   it("is deterministic: groups in fixed reason order, paths deduped + sorted", () => {

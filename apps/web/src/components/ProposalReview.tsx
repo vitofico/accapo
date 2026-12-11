@@ -382,7 +382,7 @@ export function ProposalReview({
               className="proposal-review-canvas"
               aria-label={`${side === "current" ? "Current" : "Proposed"} rendered document`}
             >
-              {compareLayout ? <div className="proposal-layout-comparison">
+              {compareLayout ? <div className="proposal-layout-comparison" data-selected={side}>
                 {([["Current", current], ["Proposed", proposed]] as const).map(([label, state]) => {
                   const version = label === "Current" ? "current" : "proposed";
                   const input = version === "current" ? currentInput : proposedInput;
@@ -391,7 +391,7 @@ export function ProposalReview({
                     passages[version], passages[version === "current" ? "proposed" : "current"], state.proof,
                     other.status === "done" ? other.proof : undefined, input,
                   ) : undefined;
-                  return <section key={label} aria-label={`${label} layout`}>
+                  return <section key={label} data-version={version} aria-label={`${label} layout`}>
                   <h3>{label}</h3><Preview svg={state.status === "done" && hasPreview(state) ? state.result.pages.map(page => page.svg).join("\n") : null}
                     placeholder={`${label} preview unavailable`}
                     windowPages

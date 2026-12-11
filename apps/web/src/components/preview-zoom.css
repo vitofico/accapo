@@ -158,6 +158,7 @@
  * width (set by Preview.tsx) and `100cqw` is the pane's content width. */
 .preview {
   container-type: inline-size;
+  overflow-anchor: none;
 }
 .preview-page[data-zoomed="true"],
 .preview-page[data-zoomed="true"] .preview-page-frame {

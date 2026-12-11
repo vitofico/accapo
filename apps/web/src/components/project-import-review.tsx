@@ -52,7 +52,7 @@ export function ProjectImportBody({
   return (
     <div className="import-project" data-testid="import-project">
       <p className="import-project-hint">
-        Import a Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
+        Import an Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
         project (<code>.zip</code>). Native Typst and validated workbench
         records are preserved; LaTeX is converted. Review every file before
         Accept creates a new project.
@@ -119,12 +119,12 @@ function ProjectReport({
   // The SAME VFS gate the create step applies at Accept time, run at review time
   // so the headline + Accept counts are honest about what will land — and the
   // dropped paths are grouped by reason BEFORE the user accepts.
-  const kept = toSafeProjectFiles(files).kept;
+  const kept = toSafeProjectFiles(files, report).kept;
   const droppedGroups = summarizeDroppedPaths(files, report);
   const droppedCount = droppedGroups.reduce((n, g) => n + g.paths.length, 0);
   return (
     <div className="import-project-report" data-testid="import-project-report">
-      {files.some((file) => file.path === "/.galley/instructions") && <details data-testid="import-instructions-review"><summary>Agent instructions from this archive — imported when you Accept</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
+      {kept.some((file) => file.path === "/.galley/instructions") && <details open data-testid="import-instructions-review"><summary>Agent instructions from this archive — imported when you Accept</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
       <div
         className="import-project-summary"
         data-testid="import-project-summary"

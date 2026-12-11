@@ -212,8 +212,8 @@ export interface PrewarmOptions extends RegistryFetchOptions {
 
 const DEFAULT_MAX_PACKAGES = 64;
 
-/** Verified, bounded in-process artifact cache. Shared by inline engines and warm
- * workers; per-job workers intentionally cannot share process-local memory. */
+/** Verified bounded artifact LRU. Inline engines use it directly; production
+ * per-job workers request files from the same cache owned by their parent. */
 export class ValidatedPackageCache {
   private entries = new Map<string, { files: PackageFile[]; bytes: number }>();
   private pending = new Map<string, Promise<PackageFile[]>>();

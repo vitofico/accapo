@@ -8,7 +8,9 @@ export function pageAnchor(y: number, heights: number[]): PageAnchor | null {
   let top = 0;
   for (let page = 0; page < heights.length; page++) {
     const height = heights[page]!;
-    if (y < top + height || page === heights.length - 1)
+    // ScrollTop is rounded to CSS pixels. Treat the final subpixel of a page
+    // as its next boundary instead of reporting page 39 after a page-40 jump.
+    if (y < top + height - 0.75 || page === heights.length - 1)
       return { page, fraction: Math.max(0, Math.min(1, (y - top) / height)) };
     top += height;
   }

@@ -168,3 +168,21 @@ test("template choices have one tab stop and arrows select them", async ({
   await second.press("Escape");
   await expect(page.getByTestId("library-new-from-template")).toBeFocused();
 });
+
+test("evaluated generated headings and table cells are accessible without source markup", async ({ page }) => {
+  await gotoEditor(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.fill('#heading(level: 1)[Generated title]\n\nReadable paragraph.\n\n#table(columns: 2, table.header([Name], [Value]), [A], [42])');
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.getByTestId("view-preview").click();
+  await page.getByRole("button", { name: "Text reader", exact: true }).click();
+  const reader = page.getByRole("article", { name: "Selectable rendered text" });
+  await expect(reader.getByRole("heading", { name: "Generated title", exact: true })).toBeVisible();
+  await expect(reader.getByRole("columnheader", { name: "Name", exact: true })).toBeVisible();
+  await expect(reader.getByRole("cell", { name: "42", exact: true })).toBeVisible();
+  await openFilesDock(page);
+  await page.getByTestId("contents-drawer").getByRole("button", { name: "Outline", exact: true }).click();
+  await expect(page.getByTestId("doc-outline")).toContainText("Evaluated document headings");
+  await expect(page.getByTestId("doc-outline-item")).toHaveCount(1);
+  await expect(page.getByTestId("doc-outline-item")).toContainText("Generated title");
+});

@@ -502,14 +502,19 @@ export interface SafeProjectFiles {
  * unexportable file. Anything failing the predicate is dropped (not materialized)
  * and reported, never silently kept.
  */
-export function toSafeProjectFiles(files: ProjectTextFile[]): SafeProjectFiles {
+export function toSafeProjectFiles(
+  files: ProjectTextFile[],
+  report?: LatexProjectReport & { nativeSource?: true },
+): SafeProjectFiles {
   portableWorkbenchFromTree(files);
   const kept: ProjectTextFile[] = [];
   const dropped: string[] = [];
   for (const f of files) {
     // Only exact reviewed instruction text and validated user records bypass
     // the reserved user-path gate. Aliases and all other internal paths stay out.
-    if (isSafeProjectPath(f.path) || f.path === "/.galley/instructions" || f.path === `/${PORTABLE_WORKBENCH_PATH}`) kept.push(f);
+    if (isSafeProjectPath(f.path) ||
+        (report?.nativeSource && f.path === "/.galley/instructions") ||
+        f.path === `/${PORTABLE_WORKBENCH_PATH}`) kept.push(f);
     else dropped.push(f.path);
   }
   return { kept, dropped };
@@ -601,7 +606,7 @@ export function summarizeDroppedPaths(
     else if (o.action === "skipped") add("latex-style", o.sourcePath);
   }
 
-  for (const p of toSafeProjectFiles(files).dropped) {
+  for (const p of toSafeProjectFiles(files, report).dropped) {
     add(isReservedProjectPath(p) ? "reserved-namespace" : "unsafe-path", p);
   }
 

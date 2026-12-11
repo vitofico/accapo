@@ -5,6 +5,17 @@ import { loadLocalProfile } from "../local-profile.js";
 import { IdbProjectStore } from "../idb-project-store.js";
 import { buildDeviceDataExport } from "../account-device-data.js";
 import { subscribeLiveProjectDrafts } from "../project-live-sessions.js";
+import {
+  accountSubjectHash,
+  hostRecordStorageKey,
+  parseHostAccountRecord,
+  readReviewedHostRecords,
+  reviewHostAccountRecord,
+  hostRecordSummary,
+  MAX_HOST_RECORD_BYTES,
+  type HostAccountRecord,
+  type ReviewedHostRecord,
+} from "../account-host-receipts.js";
 import { downloadBytes } from "../download.js";
 
 /** Host service credentials never enter the browser; this checklist records only device work. */
@@ -16,7 +27,121 @@ export function AccountDataPanel({ user }: { user: AuthUser | null }) {
   const [backupDone, setBackupDone] = useState(false);
   const [exportReady, setExportReady] = useState(false);
   const [sharedReviewed, setSharedReviewed] = useState(false);
-  useEffect(() => subscribeLiveProjectDrafts(() => { setBackupDone(false); setExportReady(false); }), []);
+  const [subjectHash, setSubjectHash] = useState<string | null>(null);
+  const [hostText, setHostText] = useState("");
+  const [hostCandidate, setHostCandidate] = useState<HostAccountRecord | null>(
+    null,
+  );
+  const [hostReviewed, setHostReviewed] = useState(false);
+  const [hostHistory, setHostHistory] = useState<ReviewedHostRecord[]>([]);
+  const [hostError, setHostError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setHostError(null);
+    setSubjectHash(null);
+    setHostCandidate(null);
+    setHostHistory([]);
+    setHostText("");
+    setHostReviewed(false);
+    if (user)
+      void accountSubjectHash(user.userId)
+        .then((hash) => {
+          if (!alive) return;
+          setSubjectHash(hash);
+          try {
+            setHostHistory(
+              readReviewedHostRecords(
+                localStorage.getItem(hostRecordStorageKey(hash)),
+                hash,
+              ),
+            );
+          } catch {
+            setHostError(
+              "Host records can be reviewed for this visit, but device storage is unavailable.",
+            );
+          }
+        })
+        .catch(() => {
+          if (alive)
+            setHostError(
+              "Could not bind host records to this account. No record can be tracked yet.",
+            );
+        });
+    return () => {
+      alive = false;
+    };
+  }, [user?.userId]);
+  const previewHostRecord = (text: string) => {
+    setHostCandidate(null);
+    setHostReviewed(false);
+    setHostError(null);
+    if (!subjectHash) {
+      setHostError(
+        "Wait for account identity verification before reviewing a record.",
+      );
+      return;
+    }
+    try {
+      setHostCandidate(parseHostAccountRecord(text, subjectHash));
+    } catch (error) {
+      setHostError(
+        error instanceof Error ? error.message : "Invalid host record",
+      );
+    }
+  };
+  const trackHostRecord = () => {
+    if (!hostCandidate || !subjectHash || !hostReviewed) return;
+    try {
+      const history = reviewHostAccountRecord(
+        hostHistory,
+        hostCandidate,
+        subjectHash,
+      );
+      // Persist before acknowledging durable local tracking.
+      localStorage.setItem(
+        hostRecordStorageKey(subjectHash),
+        JSON.stringify(history),
+      );
+      setHostHistory(history);
+      setHostCandidate(null);
+      setHostText("");
+      setHostReviewed(false);
+      setHostError(null);
+    } catch (error) {
+      setHostError(
+        error instanceof Error
+          ? error.message
+          : "Could not retain this host record. Download a copy and retry.",
+      );
+    }
+  };
+  const downloadHostHistory = () =>
+    downloadBytes(
+      new TextEncoder().encode(
+        JSON.stringify(
+          {
+            schema: "accapo.reviewed-host-records/v1",
+            subjectHash,
+            records: hostHistory,
+            authenticity:
+              "host-supplied; locally reviewed; not independently authenticated",
+            downloadedAt: Date.now(),
+          },
+          null,
+          2,
+        ),
+      ),
+      "accapo-host-records.json",
+      "application/json",
+    );
+  useEffect(
+    () =>
+      subscribeLiveProjectDrafts(() => {
+        setBackupDone(false);
+        setExportReady(false);
+      }),
+    [],
+  );
   useEffect(() => {
     let alive = true;
     void new IdbProjectStore()
@@ -46,7 +171,10 @@ export function AccountDataPanel({ user }: { user: AuthUser | null }) {
           setProgress(`Preparing device export: ${done}/${total} projects`),
       });
       downloadBytes(result.bytes, "accapo-device-data.tar");
-      setExportReady(result.receipt.failed.length === 0 && result.receipt.completed.length === projects.length);
+      setExportReady(
+        result.receipt.failed.length === 0 &&
+          result.receipt.completed.length === projects.length,
+      );
       setProgress(
         `${result.receipt.completed.length} projects exported; ${result.receipt.failed.length} incomplete. Read receipt.json in the download. Server data and account closure have not been requested.`,
       );
@@ -79,7 +207,10 @@ export function AccountDataPanel({ user }: { user: AuthUser | null }) {
             deviceBackupDownloaded: backupDone,
             sharedOwnershipReviewed: sharedReviewed,
             hostExport: "requires deployment administrator",
-            hostClosure: "not requested",
+            hostClosure:
+              "No request sent by this app; see locally reviewed host records",
+            hostSubjectHash: subjectHash,
+            reviewedHostRecords: hostHistory,
             deviceRemoval: "not requested",
           },
           null,
@@ -140,11 +271,137 @@ export function AccountDataPanel({ user }: { user: AuthUser | null }) {
             personal data.
           </p>
           <p>
-            Server export, administration transfer and account closure are not
-            available directly in this app. No host request has been sent and
-            closure is unconfirmed. Keep the host’s receipt to track completion;
-            your identity-provider account may require separate closure.
+            Server export, administration transfer and account closure require
+            the host. This app sends no lifecycle requests. You can review and
+            track records your host supplies below; these are host-reported and
+            are not independently authenticated. Your identity-provider account
+            may require separate closure.
           </p>
+          <fieldset data-testid="account-host-records">
+            <legend>Track a host preflight or closure receipt</legend>
+            <p>
+              Ask the administrator to run the existing account preflight and
+              return its shared-data and team-transfer list. Resolve those
+              transfers with the host, request a complete server export, then
+              ask for closure and purge receipts using one stable operation ID.
+              A closed receipt does not confirm purge.
+            </p>
+            <p>
+              This deployment has no Teams administration screen. Ask its
+              administrator to arrange ownership or sole-administrator transfers
+              before closure.
+            </p>
+            <p>
+              Account subject SHA-256:{" "}
+              <code>{subjectHash ?? "Preparing account binding…"}</code>. A
+              matching hash binds the record to this identity; it does not prove
+              who issued it. Never paste service credentials.
+            </p>
+            <label>
+              Host preflight or receipt JSON
+              <textarea
+                aria-label="Host preflight or receipt JSON"
+                value={hostText}
+                maxLength={MAX_HOST_RECORD_BYTES}
+                onChange={(event) => {
+                  setHostText(event.target.value);
+                  setHostCandidate(null);
+                  setHostReviewed(false);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={!subjectHash || !hostText.trim()}
+              onClick={() => previewHostRecord(hostText)}
+            >
+              Preview host record
+            </button>
+            <label>
+              Import host JSON record
+              <input
+                aria-label="Import host JSON record"
+                type="file"
+                accept="application/json,.json"
+                disabled={!subjectHash}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  if (file.size > MAX_HOST_RECORD_BYTES) {
+                    setHostError("Host record exceeds 64 KiB");
+                    return;
+                  }
+                  void file
+                    .text()
+                    .then((text) => {
+                      setHostText(text);
+                      previewHostRecord(text);
+                    })
+                    .catch(() =>
+                      setHostError("Could not read the host record file."),
+                    );
+                }}
+              />
+            </label>
+            {hostCandidate && (
+              <div role="group" aria-label="Review host record">
+                <p>{hostRecordSummary(hostCandidate)}</p>
+                {hostCandidate.kind === "preflight" && (
+                  <>
+                    <p>
+                      Shared personal items:{" "}
+                      {hostCandidate.shared.join(", ") || "None reported"}.
+                    </p>
+                    <p>
+                      Teams requiring transfer:{" "}
+                      {hostCandidate.transferGroups.join(", ") ||
+                        "None reported"}
+                      .
+                    </p>
+                  </>
+                )}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={hostReviewed}
+                    onChange={(event) => setHostReviewed(event.target.checked)}
+                  />
+                  I checked this record and its operation with my host; retain
+                  it as a locally reviewed report
+                </label>
+                <button
+                  type="button"
+                  disabled={!hostReviewed}
+                  onClick={trackHostRecord}
+                >
+                  Track reviewed host record
+                </button>
+              </div>
+            )}
+            {hostHistory.length > 0 && (
+              <>
+                <ol aria-label="Locally reviewed host timeline">
+                  {hostHistory.map((entry, index) => (
+                    <li key={`${entry.reviewedAt}-${index}`}>
+                      {hostRecordSummary(entry.record)} Locally reviewed{" "}
+                      {new Date(entry.reviewedAt).toLocaleString()}. This is not
+                      a live server check.
+                    </li>
+                  ))}
+                </ol>
+                <button type="button" onClick={downloadHostHistory}>
+                  Download reviewed host records
+                </button>
+                <p>
+                  Keep this download before signing out or closure. A closed
+                  account may no longer be able to reopen account settings.
+                  Device drafts are not removed by host receipts.
+                </p>
+              </>
+            )}
+            {hostError && <p role="alert">{hostError}</p>}
+          </fieldset>
         </>
       ) : (
         <p>

@@ -196,11 +196,12 @@ function preserveNativeProject(
       throw new Error("Native text manifest has unsafe or duplicate paths");
     declared.add(entry.path);
   }
-  const result: ImportLatexProjectResult = {
+  const result: ImportLatexProjectResult & { report: { nativeSource: true } } = {
     files: [],
     mainPath: data.main,
     binaryFiles: [],
     report: {
+      nativeSource: true,
       outcomes: [],
       unconverted: [],
       unresolvedIncludes: [],

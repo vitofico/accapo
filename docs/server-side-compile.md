@@ -144,8 +144,22 @@ bounds worker count and jobs per worker and retains hard timeout/abort terminati
 it is not wired as the default deployment backend. Short-run latency improvement
 does not establish safe concurrency under the supplied CPU/memory limits.
 
-A validated 32 MiB package artifact LRU coalesces misses and keys entries by registry,
-package/version, expected digest and validation limits. Only fully validated files
-enter it. It is process-local, benefiting inline and reused warm workers; fresh
-per-request workers do not share this cache. Cross-process package caching remains
-future work.
+A parent-owned validated package artifact LRU coalesces misses and keys entries by
+registry, package/version, expected digest and validation limits. Only fully
+validated files enter it. Production per-request workers use typed requests carrying
+package identity, never registry URLs or limits, and independently validate the
+returned file paths. The cache is bounded to 32 MiB including file/path accounting,
+128 entries and eight concurrent distinct misses; excess misses get retryable
+capacity responses rather than an unbounded queue. Each worker may have only one
+package request pending and at most 64 per compile. Existing compile concurrency
+and hard timeouts remain in effect. Admission slots are released after a worker
+has been reaped. The cache survives worker turnover within one service process;
+it is not durable across service restarts or shared across replicas. Cancellation
+may leave an already-started coalesced artifact fetch running until its bounded
+fetch deadline, allowing other active jobs to reuse it.
+
+The remote render callback `onBusyChange` exposes retry attempts and backoff delay;
+the workspace shows “Server busy — retrying…” until completion, error or cancellation.
+Run `PACKAGE_CACHE_COMPILES=100` for the opt-in fresh-worker cache acceptance;
+normal unit runs use three compiles. The real disconnect fixture uses an ephemeral
+loopback HTTP server and a real isolated compiler worker.

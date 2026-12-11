@@ -265,6 +265,7 @@ export function createCompileApp(options: CompileAppOptions): Hono {
       origin: (origin) => (allowedOrigins.includes(origin) ? origin : null),
       allowMethods: ["POST", "OPTIONS"],
       allowHeaders: ["content-type"],
+      exposeHeaders: ["Retry-After"],
       maxAge: 600,
     }),
   );

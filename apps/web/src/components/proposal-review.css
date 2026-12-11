@@ -341,3 +341,8 @@
 .proposal-conflict-versions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 .proposal-conflict-resolution textarea { width: 100%; font-size: 1rem; }
 @media (max-width: 760px) { .proposal-layout-toggle { display: none; } .proposal-conflict-versions { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .proposal-layout-comparison { grid-template-columns: minmax(0, 1fr); }
+  .proposal-layout-comparison[data-selected="current"] > [data-version="proposed"],
+  .proposal-layout-comparison[data-selected="proposed"] > [data-version="current"] { display: none; }
+}

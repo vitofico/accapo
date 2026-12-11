@@ -5,7 +5,7 @@
  * (the agent loop repairs the rest). PURE, offline, dependency-free.
  */
 import { describe, it, expect } from "vitest";
-import { latexToTypst, escapeTypstString, escapeTypstComment } from "./latex-to-typst.js";
+import { EnvMarkerIndex, latexToTypst, escapeTypstString, escapeTypstComment } from "./latex-to-typst.js";
 
 describe("latexToTypst — headings", () => {
   it("maps section/subsection/subsubsection to =/==/===", () => {
@@ -342,21 +342,25 @@ describe("latexToTypst — figure/table → #figure (G3)", () => {
 // #22.2 SEC-22.2-7: unmatched environments must not be quadratic
 // ---------------------------------------------------------------------------
 describe("latexToTypst — unmatched environments are bounded (SEC-22.2-7)", () => {
-  // Measure the converter's *work* (not wall-clock) by counting operations via
-  // input scaling: a hostile pile of UNMATCHED `\begin{env}` lines used to cost
-  // O(k·n) — each opener scanning to EOF. With the per-env pairing table the
-  // total cost is linear, so doubling the input must NOT super-linearly inflate
-  // the work. We assert completion + linear scaling, not a timer (non-flaky).
-  function elapsed(k: number): number {
-    // All the SAME env name — the worst case (the old forward scan re-walked the
-    // whole file for each of the k unmatched openers).
-    const tex = Array.from({ length: k }, () => "\\begin{equation}").join("\n");
-    const t0 = performance.now();
-    const { typst } = latexToTypst(tex);
-    const dt = performance.now() - t0;
-    expect(typst).toBeTypeOf("string"); // completed, no throw/hang
-    return dt;
-  }
+  // Count line reads instead of using elapsed time, which varies wildly
+  // with concurrent compiles and garbage collection on CI.
+  it.each(["same", "distinct"] as const)("indexes %s-name openers in one pass", (kind) => {
+    const names = Array.from({ length: 4000 }, (_, i) =>
+      kind === "same" ? "equation" : `e${i}`,
+    );
+    let reads = 0;
+    const index = new EnvMarkerIndex(names.map((name, i) => ({
+      lineNo: i + 1,
+      get text() {
+        reads++;
+        return "\\begin{" + name + "}";
+      },
+    })));
+    for (const [i, name] of names.entries()) {
+      if (index.endFor(name, i) !== i) throw new Error(`Unexpected match at line ${i + 1}`);
+    }
+    expect(reads).toBe(names.length);
+  });
 
   it("converts thousands of unmatched same-name begins without blowing up", () => {
     // All the SAME env name — the worst case for the old O(k·n) forward scan.
@@ -369,47 +373,11 @@ describe("latexToTypst — unmatched environments are bounded (SEC-22.2-7)", () 
     expect(unconverted.length).toBe(k);
   });
 
-  it("scales roughly linearly, not quadratically, in the unmatched count", () => {
-    // Interleave input sizes so a single GC pause or worker preemption
-    // cannot dominate the measurement. 4× input separates linear (4×)
-    // from quadratic (16×) growth with a useful margin.
-    elapsed(2000);
-    elapsed(8000);
-    const ratios = Array.from({ length: 7 }, (_, index) => {
-      const first = elapsed(index % 2 ? 8000 : 2000);
-      const second = elapsed(index % 2 ? 2000 : 8000);
-      return index % 2 ? first / Math.max(second, 0.5) : second / Math.max(first, 0.5);
-    }).sort((a,b) => a - b);
-    expect(ratios[3]).toBeLessThan(8);
-  });
-
-  // DISTINCT unmatched env names: the GPT-round gap. A per-name lazy full-file
-  // rescan would rescan the whole document once PER unique name → O(k·n) again.
-  // The single global marker scan must keep this near-linear in k.
-  function elapsedDistinct(k: number): number {
-    const tex = Array.from({ length: k }, (_, i) => `\\begin{e${i}}`).join("\n");
-    const t0 = performance.now();
-    const { typst, unconverted } = latexToTypst(tex);
-    const dt = performance.now() - t0;
-    expect(typst).toBeTypeOf("string"); // completed, no throw/hang
-    // Each distinct unmatched opener is its own one-line (unconverted) env.
-    expect(unconverted.length).toBe(k);
-    return dt;
-  }
-
-  it("converts thousands of unmatched DISTINCT-name begins without blowing up", () => {
-    // k DISTINCT names — the case the same-name memo did NOT cover. With a global
-    // marker scan this is O(n + markers), not O(k·n) (1000 names × 1000 lines).
-    elapsedDistinct(4000);
-  });
-
-  it("scales linearly in the count of DISTINCT unmatched env names", () => {
-    // The regression guard for the GPT-round finding: each unique name must NOT
-    // trigger a fresh full-document scan. Quadratic ⇒ ~4x for a 2x input.
-    elapsedDistinct(2000); // warm up
-    const small = Math.max(elapsedDistinct(4000), 0.5);
-    const big = elapsedDistinct(8000); // 2x the input
-    expect(big / small).toBeLessThan(8); // linear ⇒ ~2x; quadratic ⇒ ~4-16x
+  it("converts thousands of unmatched distinct-name begins independently", () => {
+    const names = Array.from({ length: 4000 }, (_, i) => "\\begin{e" + i + "}");
+    const { typst, unconverted } = latexToTypst(names.join("\n"));
+    expect(typst).toBeTypeOf("string");
+    expect(unconverted).toHaveLength(names.length);
   });
 
   it("a valid matched environment still converts identically", () => {

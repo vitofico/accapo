@@ -14,13 +14,15 @@ zoom and fit-width/fit-page are separate persisted modes: only fit modes follow 
 pane resize. Large proofs use the same combined document coordinate system with
 visible-page mounting, preserving source-map coordinates.
 
-The project outline lists source headings with rendered source-map destinations,
-in page order. Its primary action visits the page; Source opens the editor. A
-failed/stale render falls back to a labeled source outline. This is not Typst's
-evaluated outline: generated headings can be absent. The text reader exposes
-selectable extracted rendered text, mapped source headings and keyboard source
-actions. It explicitly does not guarantee reading order, equation completeness or
-semantic table structure in complex layouts.
+The project outline uses headings evaluated by Typst from the exact compiled
+input, including generated headings and included chapters. Its primary action
+visits the page when a destination can be matched; Source opens the editor. Page
+and source destinations remain best-effort and ambiguous matches are unavailable.
+A failed/stale render or unavailable query falls back to a labeled source
+outline. The text reader exposes selectable rendered text, evaluated headings,
+semantic HTML tables for supported implicit cell/span layouts, and keyboard
+source actions. Explicitly positioned/unsupported tables use a labeled cell-text
+fallback. Complex reading order and mathematical semantics remain best-effort.
 
 The status strip offers active source, source selection and rendered-project word
 counts. All use whitespace-separated tokens. Rendered totals include extractable
