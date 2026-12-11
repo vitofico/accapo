@@ -1,6 +1,6 @@
 /**
  * Skin controller — the palette-identity axis, orthogonal to theme.ts's mode.
- * Golden Ochre uses the bare :root. Studio and previously saved Press choices
+ * Golden Ochre uses the bare :root. Studio and Press choices
  * use an explicit data-skin attribute. Importing the controller has no side effects.
  */
 export type Skin = "golden-ochre" | "studio" | "press";

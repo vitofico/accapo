@@ -18,7 +18,6 @@ import {
 import { IdbProjectStore } from "./idb-project-store.js";
 import { navigate, routeHref } from "./router.js";
 import { configuredSyncUrlOverride, resolveSyncUrl } from "./share.js";
-import "./theme.css";
 import "./components/join-prompt.css";
 
 export function ConnectedRoot({ projectId }: { projectId: string }) {

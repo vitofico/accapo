@@ -46,18 +46,11 @@ import {
   shouldSeedEinsteinDemo,
 } from "./durable-seed.js";
 import { SAMPLE_PROJECT_NAME } from "./project-sample.js";
-import { applyTheme, resolveInitialTheme, STORAGE_KEY } from "./theme.js";
-import { applySkin, resolveInitialSkin, SKIN_STORAGE_KEY } from "./skin.js";
 import { getActiveAuthUser } from "./auth-gate.js";
 import {
   managedSharingActive,
   revokeProjectHumanShares,
 } from "./capability-rooms-client.js";
-// The dark "press" overrides (`:root[data-theme="dark"]`). App/ProjectApp import
-// this for their shells; the library route is a separate boot, so without this
-// import the `data-theme` attribute would be set but its override block absent,
-// leaving the Projects view on the light tokens (R5).
-import "./theme.css";
 
 /** A `proj-…` id, minted like the project store's default generator. */
 function mintProjectId(): string {
@@ -274,28 +267,6 @@ export function LibraryRoot() {
   // read — so there is no flash; only a genuinely-first run waits one async tick
   // for the registry write before the list renders (and thus includes the demo).
   const [seedReady, setSeedReady] = useState(() => !shouldSeedEinsteinDemo());
-
-  // Dark "press" mode (#11.6 / R5): the library/Projects route is its own boot,
-  // so it must resolve + reflect the chosen theme on mount the same way the
-  // editor shells (App/ProjectApp) do. Without this the Projects view rendered
-  // byte-identical in light and dark (the `data-theme` attribute was never set),
-  // and its token-driven CSS (--paper/--line/--ink) stayed on the light values.
-  useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(STORAGE_KEY);
-    } catch {
-      /* storage unavailable */
-    }
-    const prefersDark =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        : false;
-    applyTheme(resolveInitialTheme({ stored, prefersDark }));
-    let storedSkin: string | null = null;
-    try { storedSkin = localStorage.getItem(SKIN_STORAGE_KEY); } catch { /* storage off */ }
-    applySkin(resolveInitialSkin({ stored: storedSkin }));
-  }, []);
 
   useEffect(() => {
     if (seedReady) return;

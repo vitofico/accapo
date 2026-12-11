@@ -35,22 +35,10 @@ import {
   settingsReturnHref,
   type SettingsSectionId,
 } from "../settings-sections.js";
+import { readAppliedTheme, setTheme, type ThemeMode } from "../theme.js";
+import { resolveInitialSkin, setSkin, type Skin } from "../skin.js";
 import {
-  applyTheme,
-  resolveInitialTheme,
-  setTheme,
-  STORAGE_KEY as THEME_KEY,
-  type ThemeMode,
-} from "../theme.js";
-import {
-  applySkin,
-  resolveInitialSkin,
-  setSkin,
-  SKIN_STORAGE_KEY,
-  type Skin,
-} from "../skin.js";
-import {
-  readBackgroundStyle,
+  resolveBackgroundStyle,
   setBackgroundStyle,
   type BackgroundStyle,
 } from "../background-style.js";
@@ -85,6 +73,12 @@ const BACKGROUND_OPTIONS = [
   { style: "paper-layers", name: "Paper Layers", description: "Layered paper and printed ink" },
   { style: "ochre-corner", name: "Ochre Corner", description: "A printed corner and ochre margins" },
   { style: "plain", name: "Plain", description: "Quiet, solid surfaces" },
+] as const;
+
+const PALETTE_OPTIONS = [
+  { skin: "golden-ochre", name: "Golden Ochre", description: "Chalk, charcoal and warm gold" },
+  { skin: "studio", name: "Studio", description: "White, graphite and a touch of tangerine" },
+  { skin: "press", name: "Press", description: "Parchment, deep navy and press gold" },
 ] as const;
 
 /**
@@ -217,64 +211,25 @@ function GithubConnectSettings() {
   );
 }
 
-/** Resolve the skin to show, honoring stored choices. */
-function initialSkin(): Skin {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(SKIN_STORAGE_KEY);
-  } catch {
-    /* storage unavailable */
-  }
-  return resolveInitialSkin({ stored });
-}
-
-/** Resolve the theme to show/apply — stored choice wins, else the OS hint. */
-function initialTheme(): ThemeMode {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(THEME_KEY);
-  } catch {
-    /* storage unavailable */
-  }
-  const prefersDark =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false;
-  return resolveInitialTheme({ stored, prefersDark });
-}
-
 export function SettingsApp() {
-  const [backgroundStyle, setBackgroundState] =
-    useState<BackgroundStyle>(readBackgroundStyle);
+  // The document already carries the applied appearance, including choices
+  // the current tab could make but the browser refused to save.
+  const [backgroundStyle, setBackgroundState] = useState(() =>
+    resolveBackgroundStyle(document.documentElement.dataset.backgroundStyle ?? null),
+  );
   const chooseBackground = (style: BackgroundStyle) => {
     setBackgroundStyle(style);
     setBackgroundState(style);
   };
-  // --- Appearance: the pressed state and the applied attribute resolve from
-  // the SAME initial read, so they agree from the first paint.
-  const [themeMode, setThemeMode] = useState<ThemeMode>(initialTheme);
-  useEffect(() => {
-    applyTheme(themeMode);
-    // Mount-only on purpose: subsequent changes go through chooseTheme (which
-    // also persists); re-running on state alone would double-apply harmlessly
-    // but blur who owns the side effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [themeMode, setThemeMode] = useState(readAppliedTheme);
   const chooseTheme = (mode: ThemeMode) => {
-    setTheme(mode); // applies the data-theme attribute + persists the choice
+    setTheme(mode);
     setThemeMode(mode);
   };
 
-  // --- Appearance: palette — apply at mount so direct loads of
-  // /settings reflect the stored skin; subsequent changes go through chooseSkin.
-  const [skin, setSkinState] = useState<Skin>(initialSkin);
-  useEffect(() => {
-    applySkin(skin);
-    // Mount-only on purpose: subsequent changes go through chooseSkin (which
-    // also applies); re-running on state alone would double-apply harmlessly
-    // but blur who owns the side effect.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [skin, setSkinState] = useState(() =>
+    resolveInitialSkin({ stored: document.documentElement.dataset.skin ?? null }),
+  );
   const chooseSkin = (next: Skin) => {
     setSkin(next);
     setSkinState(next);
@@ -519,36 +474,20 @@ export function SettingsApp() {
                 role="group"
                 aria-label="Colour palette"
               >
-                <button
-                  type="button"
-                  className="settings-theme-option"
-                  data-testid="settings-skin-golden-ochre"
-                  aria-pressed={skin === "golden-ochre"}
-                  onClick={() => chooseSkin("golden-ochre")}
-                >
-                  <span className="settings-theme-name">Golden Ochre</span>
-                  <span className="settings-theme-desc">
-                    Chalk, charcoal and warm gold
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="settings-theme-option"
-                  data-testid="settings-skin-studio"
-                  aria-pressed={skin === "studio"}
-                  onClick={() => chooseSkin("studio")}
-                >
-                  <span className="settings-theme-name">Studio</span>
-                  <span className="settings-theme-desc">
-                    White, graphite and a touch of tangerine
-                  </span>
-                </button>
+                {PALETTE_OPTIONS.map(({ skin: option, name, description }) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className="settings-theme-option"
+                    data-testid={`settings-skin-${option}`}
+                    aria-pressed={skin === option}
+                    onClick={() => chooseSkin(option)}
+                  >
+                    <span className="settings-theme-name">{name}</span>
+                    <span className="settings-theme-desc">{description}</span>
+                  </button>
+                ))}
               </div>
-              {skin === "press" && (
-                <p className="settings-note">
-                  This device uses your saved Press palette.
-                </p>
-              )}
               <h3 className="settings-subhead">Theme</h3>
               <div
                 className="settings-theme-choice"

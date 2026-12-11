@@ -27,8 +27,8 @@ import "./styles.css";
 import "./theme.css";
 import "./brand-background.css";
 
-// Set appearance before React renders the loading and sign-in surfaces.
-// Each route shell re-applies the same saved preferences on mount.
+// Set appearance once before React renders. Route changes keep the applied
+// choices even if the browser did not let us persist them.
 try {
   const readStored = (key: string): string | null => {
     try {

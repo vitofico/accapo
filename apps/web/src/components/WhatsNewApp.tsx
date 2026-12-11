@@ -14,6 +14,13 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
+    id: "press-palette-and-appearance-selection",
+    title: "The Press palette returns",
+    description:
+      "Press brings parchment and gold to light mode and deep navy to dark mode. A check mark now shows your active background, palette and mode in Appearance, even when keyboard focus moves to another choice.",
+    action: { label: "Open Appearance", section: "appearance" },
+  },
+  {
     id: "independent-workspace-backgrounds",
     title: "Three workspace backgrounds",
     description:

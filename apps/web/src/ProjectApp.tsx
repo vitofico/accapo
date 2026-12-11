@@ -488,15 +488,7 @@ import { useShortcuts, type Shortcut } from "./use-shortcuts.js";
 import { navigate, currentRoute, routeHref } from "./router.js";
 import { settingsHref, type SettingsSectionId } from "./settings-sections.js";
 import { loadStoredProvider } from "./provider-storage.js";
-import {
-  applyTheme,
-  resolveInitialTheme,
-  toggleTheme,
-  STORAGE_KEY as THEME_KEY,
-  type ThemeMode,
-} from "./theme.js";
-import { applySkin, resolveInitialSkin, SKIN_STORAGE_KEY } from "./skin.js";
-import "./theme.css";
+import { readAppliedTheme, toggleTheme } from "./theme.js";
 
 const AGENT_RUN_ID = "agent";
 
@@ -5897,37 +5889,8 @@ export function ProjectApp({
           ? `${pageCount} page(s)`
           : "ready";
 
-  // Dark "press" mode (#11.6): resolve + apply the initial theme once on mount.
-  useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(THEME_KEY);
-    } catch {
-      /* storage unavailable */
-    }
-    const prefersDark =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        : false;
-    const initial = resolveInitialTheme({ stored, prefersDark });
-    applyTheme(initial);
-    let storedSkin: string | null = null;
-    try {
-      storedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
-    } catch {
-      /* storage off */
-    }
-    applySkin(resolveInitialSkin({ stored: storedSkin }));
-  }, []);
-
-  // Toggle the theme off the LIVE DOM (source of truth) so the side effect runs
-  // once per invocation, never inside a setState updater. Stable for the keymap.
   const toggleThemeNow = useCallback(() => {
-    const current: ThemeMode =
-      document.documentElement.getAttribute("data-theme") === "dark"
-        ? "dark"
-        : "light";
-    toggleTheme(current);
+    toggleTheme(readAppliedTheme());
   }, []);
 
   // Unified settings (#19.7): every preference lives on the /settings route.
