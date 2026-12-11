@@ -159,7 +159,7 @@ export function AgentAccessPanel(props: AgentAccessPanelProps): JSX.Element | nu
             change is checkpointed and revertable.
           </>
         ) : (
-          <>Ask — every agent run waits for your Accept before it applies.</>
+          <>Ask waits for you to accept each proposal.</>
         )}
       </p>
 

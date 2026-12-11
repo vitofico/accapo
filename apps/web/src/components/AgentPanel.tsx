@@ -865,7 +865,7 @@ export function AgentPanel({
 
       {agent.running && runProjectRevision.current !== null && reviewWorkspace.projectRevision !== runProjectRevision.current && <p role="status">The live project changed during this run. The model uses its captured scratch; acceptance will recheck conflicts.</p>}
       <details className="agent-context-controls">
-        <summary>Context, budget and conversation privacy</summary>
+        <summary>Context, budget and privacy</summary>
         {publishProjectProposal && <label><input type="checkbox" checked={projectEditing} disabled={contextScope === "selection"} onChange={event => setProjectEditing(event.target.checked)} />Allow project edit/create proposals (manual atomic review)</label>}
         <label>Document context <select aria-label="Document context" value={contextScope} onChange={event => setContextScope(event.target.value as typeof contextScope)}>
           <option value="active">Active file only</option><option value="files">Choose project files</option>

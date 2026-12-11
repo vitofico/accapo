@@ -1196,12 +1196,10 @@ export function ProjectApp({
     if (!file || file.deleted) return;
     if (record) writingNavigation.record(currentWritingLocation());
     refreshNavigation(n => n + 1);
-    if (fileId === activeFileId) {
-      if (from !== undefined) jumpToOffset(editorViewRef.current, from);
-    } else {
-      if (from !== undefined) setPendingJumpOffset(from);
-      setActiveFileId(fileId);
-    }
+    if (fileId !== activeFileId) setActiveFileId(fileId);
+    // Source actions may switch from Page to Write even in the current
+    // file. Defer focus until React has made the editor visible.
+    if (from !== undefined) setPendingJumpOffset(from);
   };
   const moveWritingLocation = (direction: "back" | "forward") => {
     const next = writingNavigation.move(direction, currentWritingLocation(), location => {
@@ -1877,8 +1875,11 @@ export function ProjectApp({
   // remount commit; `jumpToOffset` clamps the offset, so a stale target is safe.
   useEffect(() => {
     if (pendingJumpOffset == null) return;
-    jumpToOffset(editorViewRef.current, pendingJumpOffset);
-    setPendingJumpOffset(null);
+    const frame = requestAnimationFrame(() => {
+      jumpToOffset(editorViewRef.current, pendingJumpOffset);
+      setPendingJumpOffset(null);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [activeFileId, pendingJumpOffset]);
 
   // Comments reactivity bridge (Comments Phase A, Layer 4): mirror the CRDT

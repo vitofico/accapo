@@ -56,8 +56,14 @@ test("ergonomics surfaces are live: zoom, stats+outline jump, cost meter, find",
   const outlineItems = page.getByTestId("doc-outline-item");
   await expect(outlineItems.first()).toBeVisible();
 
-  // Clicking an outline heading jumps into (and focuses) the editor.
+  // The heading navigates the proof. Only the explicit source action
+  // should take the writer out of Page and focus the editor.
+  await page.getByTestId("view-preview").click();
+  await expect(outlineItems.first()).toContainText("p. 1");
   await outlineItems.first().click();
+  await expect(preview).toBeVisible();
+  await expect(page.getByTestId("editor")).toBeHidden();
+  await page.getByRole("button", { name: /Open source for .* in \/main\.typ/ }).first().click();
   await expect(page.locator('[data-testid="editor"] .cm-editor.cm-focused')).toBeVisible();
 
   // #11.8d — the token/cost meter renders in the agent panel after a run

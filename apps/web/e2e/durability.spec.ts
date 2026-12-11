@@ -205,7 +205,11 @@ test("persisted: the save-popover backup cue stays the calm generic local-only r
     .getByTestId("status-backup-cue");
   await expect(cue).toBeVisible();
   await expect(cue).not.toHaveAttribute("data-transient", "true");
-  await expect(cue).toContainText(/lives only here/i);
+  // Durability and server acknowledgement have separate evidence. A
+  // browser cannot infer that no other copies exist from local storage.
+  await expect(cue).toContainText(/keep a recovery copy safe/i);
+  await expect(page.getByTestId("status-popover")).toContainText(/saved on this device/i);
+  await expect(page.getByTestId("server-save-details")).toContainText(/not confirmed on the server/i);
 });
 
 /**

@@ -55,10 +55,10 @@ test("one Export menu: keyboard navigable; items keep their testids; palette cov
   await expect(page.getByTestId("export-pdf")).toBeFocused();
 
   // ↓ walks the items (wrapping is unit-tested in menu-nav.test.ts).
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByTestId("export-bundle")).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(page.getByTestId("export-git-repo")).toBeFocused();
+  for (const id of ["export-bundle", "export-history-backup", "verify-recovery-backup", "export-git-repo", "export-png"]) {
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId(id)).toBeFocused();
+  }
 
   // Escape closes and returns focus to the trigger (a11y contract).
   await page.keyboard.press("Escape");

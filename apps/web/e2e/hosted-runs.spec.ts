@@ -490,14 +490,16 @@ test("a malformed hosted draft is checked in scratch while the live document sta
     await gotoEditor(page, { id: "hosted-check-malformed" });
     await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
     const editor = page.locator('[data-testid="editor"] .cm-content');
-    const before = await editor.innerText();
+    const lines = editor.locator(".cm-line");
+    const before = await lines.allTextContents();
+    expect(before.length).toBeGreaterThan(0);
     await start(page);
     await page.getByRole("button", { name: "Review pending drafts" }).click();
     const check = page.getByTestId("mailbox-compile-check");
     await check.getByTestId("check-mailbox-proposal").click();
     await expect(check).toContainText("Proposed changes have compile errors.", { timeout: 60_000 });
     await expect(check.locator("li").first()).toContainText("error:");
-    await expect(editor).toHaveText(before);
+    expect(await lines.allTextContents()).toEqual(before);
     await expect(page.getByTestId("status")).toHaveText(/page\(s\)/);
     await expect(page.getByTestId("mcp-file-proposal")).toBeVisible();
   } finally { f.close(); }
