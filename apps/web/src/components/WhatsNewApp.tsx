@@ -22,9 +22,9 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   },
   {
     id: "independent-workspace-backgrounds",
-    title: "Three workspace backgrounds",
+    title: "Choose your workspace background",
     description:
-      "Paper Layers is the default background. Choose Ochre Corner for an ochre print along the workspace margins, or Plain for solid surfaces. All three are available with every palette and mode.",
+      "Paper Layers is the default background. Choose Plain for solid surfaces. Both work with every palette and mode.",
     action: { label: "Open Appearance", section: "appearance" },
   },
   {

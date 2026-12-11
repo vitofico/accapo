@@ -1,20 +1,5 @@
 /* Artwork lives in the workspace chrome. */
 :root {
-  --ochre-pigment: #d5a13e;
-  --ochre-impression: color-mix(in srgb, var(--ochre-pigment) 72%, transparent);
-  --ochre-curve: radial-gradient(
-    ellipse 100% 100% at left bottom,
-    transparent 99%, var(--ochre-impression) 99.8%
-  );
-  --ochre-sliver: conic-gradient(
-    from 0deg at left bottom,
-    var(--ochre-impression) 0deg 7deg, transparent 7.4deg
-  );
-  --ochre-margin: radial-gradient(
-    ellipse 100% 80% at right 62%,
-    color-mix(in srgb, var(--ochre-pigment) 14%, transparent),
-    transparent 100%
-  );
   --print-art-filter: none;
   --print-art-opacity: 0.9;
   --print-art-blend: multiply;
@@ -70,28 +55,6 @@
   mix-blend-mode: var(--print-art-blend);
 }
 
-:root[data-background-style="ochre-corner"]
-  :is(.library, .settings-page, .auth-shell, .brand-loading)::before {
-  content: "";
-  position: fixed;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  background:
-    var(--ochre-curve) right calc(min(2.2vw, 1.35rem) + 0.5rem) top 4.65rem / min(34vw, 30rem) min(51vh, 35vw, 31rem) no-repeat,
-    var(--ochre-sliver) right 0.15rem top 4.2rem / min(2.2vw, 1.35rem) min(19vh, 10.5rem) no-repeat,
-    var(--ochre-margin) right bottom / min(25vw, 23rem) 100% no-repeat;
-}
-
-/* The scrollable desk paints below the opaque Typst sheets. */
-:root[data-background-style="ochre-corner"] .shell-workspace .center .preview {
-  background:
-    var(--ochre-curve) right 1.25rem top 0.6rem / min(36%, 16rem) min(40%, 18rem) no-repeat,
-    var(--ochre-sliver) right 0.08rem top 0.2rem / 0.9rem min(15%, 6rem) no-repeat,
-    var(--ochre-margin) right bottom / min(17%, 8rem) 100% no-repeat,
-    radial-gradient(120% 60% at 50% 0%, var(--paper-raised), var(--paper-sunk)) fixed;
-}
-
 .background-preview {
   display: block;
   width: 100%;
@@ -111,15 +74,6 @@
   opacity: var(--print-art-opacity);
   filter: var(--print-art-filter);
   mix-blend-mode: var(--print-art-blend);
-}
-.background-preview[data-style="ochre-corner"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    var(--ochre-curve) right 0.65rem top 0.65rem / 3rem 2.5rem no-repeat,
-    var(--ochre-sliver) right 0.35rem top 0.45rem / 0.3rem 1.15rem no-repeat,
-    var(--ochre-margin) right bottom / 2.45rem 80% no-repeat;
 }
 .background-preview::after {
   content: "";

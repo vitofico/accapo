@@ -63,7 +63,7 @@ changes**, **Reject**, or **Refine**.
 </p>
 
 In **Settings → Appearance**, choose **Golden Ochre**, **Studio**, or **Press**.
-Pair any palette with **Paper Layers**, **Ochre Corner**, or **Plain**, and choose
+Pair any palette with **Paper Layers** or **Plain**, and choose
 **Light** or **Dark**. Accapo follows your device’s color scheme until you choose
 a mode. The proof and exported document retain their Typst styling, which you
 can edit directly or with **Change style**.
