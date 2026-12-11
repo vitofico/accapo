@@ -51,6 +51,12 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
   await page.getByLabel("Tag selected projects").fill("reviewed");
   await page.getByRole("button", { name: "Add tag", exact: true }).click();
   await expect(page.getByTestId("library-notice")).toContainText("2 of 2");
+  // A completion notice means the next selection can safely begin.
+  for (const id of ["001", "003"]) {
+    const checkbox = page.getByLabel(`Select Synthetic ${id}`, { exact: true });
+    await expect(checkbox).toBeEnabled();
+    await expect(checkbox).not.toBeChecked();
+  }
   await page.getByLabel("Select Synthetic 001", { exact: true }).check();
   await page.getByLabel("Select Synthetic 003", { exact: true }).check();
   await page

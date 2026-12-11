@@ -497,6 +497,8 @@ export function LibraryApp({
   ) => {
     if (bulkBusy || selection.size === 0) return;
     setBulkBusy(true);
+    setBulkProgress(null);
+    setNotice(null);
     setConfirmBulkArchive(false);
     try {
       const result = await applyLibraryBulkAction(
@@ -505,11 +507,21 @@ export function LibraryApp({
         action,
         setBulkProgress,
       );
-      setNotice(
-        `${result.completed - result.failures.length} of ${result.total} selected projects updated.${result.failures.length ? ` ${result.failures.length} failed: ${result.failures.map((f) => `${f.id}: ${f.error}`).join("; ")}` : ""}`,
-      );
-      await reload();
+      const updated = result.completed - result.failures.length;
+      const summary = `${updated} of ${result.total} selected projects updated.`;
+      const failures = result.failures.length
+        ? ` ${result.failures.length} failed: ${result.failures.map((f) => `${f.id}: ${f.error}`).join("; ")}`
+        : "";
+      // Publish completion only when the refreshed cards and their final
+      // selection are ready. Keep failed items selected for a retry.
+      let refreshWarning = "";
+      try {
+        await reload();
+      } catch {
+        refreshWarning = " Reload to refresh this project list.";
+      }
       setSelection(new Set(result.failures.map((f) => f.id)));
+      setNotice(summary + failures + refreshWarning);
     } finally {
       setBulkBusy(false);
     }
