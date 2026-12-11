@@ -35,6 +35,7 @@ export function resolveAccept(
   baseSource: string,
   finalSource: string,
   blocks: EditBlock[],
+  editBatches?: EditBlock[][],
 ): AcceptOutcome {
   if (currentSource === baseSource) {
     return { applied: true, source: finalSource };
@@ -45,6 +46,17 @@ export function resolveAccept(
   // applyEdits would return for an empty block list.
   if (blocks.length === 0) {
     return { applied: false, conflicts: 1 };
+  }
+  // Only trusted run batches whose flattened payload exactly matches the blocks
+  // may select this path. Each call retains its own overlap validation boundary.
+  if (editBatches && JSON.stringify(editBatches.flat()) === JSON.stringify(blocks)) {
+    let source = currentSource;
+    for (const batch of editBatches) {
+      const result = applyEdits(source, batch);
+      if (!result.ok) return { applied: false, conflicts: result.failures.length };
+      source = result.source;
+    }
+    return { applied: true, source };
   }
   const result = applyEdits(currentSource, blocks);
   if (result.ok) {

@@ -38,6 +38,8 @@ export interface ZoomPillProps {
   onZoomIn: () => void;
   onFit: () => void;
   onActualSize: () => void;
+  onFitPage?: () => void;
+  mode?: "manual" | "fit-width" | "fit-page";
   /** The preview scroll container; its pointer/scroll activity wakes the pill. */
   hostRef: RefObject<HTMLElement | null>;
 }
@@ -51,6 +53,8 @@ export function ZoomPill({
   onZoomIn,
   onFit,
   onActualSize,
+  onFitPage,
+  mode,
   hostRef,
 }: ZoomPillProps) {
   const pillRef = useRef<HTMLDivElement | null>(null);
@@ -140,10 +144,13 @@ export function ZoomPill({
         className="preview-zoom-btn"
         onClick={onFit}
         aria-label="Fit width"
+        aria-pressed={mode === "fit-width"}
         title="Fit width"
       >
         Fit
       </button>
+      {onFitPage && <button type="button" className="preview-zoom-btn" aria-label="Fit page"
+        aria-pressed={mode === "fit-page"} onClick={onFitPage}>Page</button>}
     </div>
   );
 }

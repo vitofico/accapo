@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { threadKey } from "./agent-thread.js";
 
 import {
   type AgentSession,
@@ -21,6 +22,7 @@ import {
   saveSessions,
   selectSession,
   setSessionModel,
+  purgeConversationText,
 } from "./agent-sessions.js";
 
 // ---------------------------------------------------------------------------
@@ -37,6 +39,10 @@ export interface UseAgentSessionsResult {
   remove(id: string): void;
   appendMessage(sessionId: string, msg: SessionMessage): void;
   setModel(id: string, modelId: string): void;
+  setPrivate(id: string, value: boolean): void;
+  purgeText(): void;
+  retentionDays: number;
+  setRetentionDays(days: number): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -44,13 +50,22 @@ export interface UseAgentSessionsResult {
 // ---------------------------------------------------------------------------
 
 export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
+  const retentionKey = `galley.agentRetentionDays.${projectId ?? "default"}`;
+  const [retentionDays, setDays] = useState(() => {
+    try { return Math.max(0, Number(globalThis.localStorage?.getItem(retentionKey)) || 0); } catch { return 0; }
+  });
   const [state, setState] = useState<SessionsState>(() =>
-    loadSessions(undefined, projectId),
+    purgeConversationText(loadSessions(undefined, projectId), retentionDays > 0 ? Date.now() - retentionDays * 86400000 : -Infinity),
   );
 
   // Reload when the project/room changes — mirrors AgentPanel's thread reload effect.
   useEffect(() => {
-    setState(loadSessions(undefined, projectId));
+    let days = 0;
+    try { days = Math.max(0, Number(globalThis.localStorage?.getItem(retentionKey)) || 0); } catch { /* optional preference */ }
+    setDays(days);
+    const next = purgeConversationText(loadSessions(undefined, projectId), days > 0 ? Date.now() - days * 86400000 : -Infinity);
+    saveSessions(undefined, projectId, next);
+    setState(next);
   }, [projectId]);
 
   // ---------------------------------------------------------------------------
@@ -107,6 +122,27 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     });
   }
 
+  function setPrivate(id: string, value: boolean) {
+    setState(previous => {
+      const next = { ...previous, sessions: previous.sessions.map(session => session.id === id ? { ...session, ephemeral: value } : session) };
+      saveSessions(undefined, projectId, next);
+      return next;
+    });
+  }
+  function purgeText() {
+    try { globalThis.localStorage?.removeItem(threadKey(projectId)); } catch { /* optional legacy conversation */ }
+    setState(previous => { const next = purgeConversationText(previous); saveSessions(undefined, projectId, next); return next; });
+  }
+  function setRetentionDays(days: number) {
+    setDays(days);
+    try { globalThis.localStorage?.setItem(retentionKey, String(days)); } catch { /* optional preference */ }
+    if (days > 0) setState(previous => {
+      const next = purgeConversationText(previous, Date.now() - days * 86400000);
+      saveSessions(undefined, projectId, next);
+      return next;
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Derived values
   // ---------------------------------------------------------------------------
@@ -126,5 +162,9 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     remove,
     appendMessage,
     setModel,
+    setPrivate,
+    purgeText,
+    retentionDays,
+    setRetentionDays,
   };
 }

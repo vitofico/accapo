@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Test the production-only candidate locally, before publishing any release references.
+set -euo pipefail
+candidate="${1:?Usage: check-runtime-image <candidate-image> <test-image>}"
+runner="${2:?A built Dockerfile test-stage image is required for the browser journey}"
+project="galley-runtime-check-$$"
+containers=()
+cleanup() {
+  status=$?
+  if [[ "$status" != 0 ]]; then
+    for container in "${containers[@]}"; do docker logs "$container" >&2 2>/dev/null || true; done
+  fi
+  for container in "${containers[@]}"; do docker rm -f "$container" >/dev/null 2>&1 || true; done
+  docker network rm "$project" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+docker network create "$project" >/dev/null
+start() {
+  local role="$1"; shift
+  containers+=("$project-$role")
+  docker run -d --name "$project-$role" --network "$project" --network-alias "$role" "$@" "$candidate" \
+    "apps/$role/node_modules/.bin/tsx" "apps/$role/src/server.ts" >/dev/null
+}
+start web-server -e PORT=8080
+start proxy -e PORT=8787
+start sync -e PORT=1234
+start compile -e PORT=3001
+containers+=("$project-connector")
+docker run -d --name "$project-connector" --network "$project" --network-alias connector \
+  -e GALLEY_DATA_DIR=/tmp/galley-data -e GALLEY_CONNECTOR_SYNC_URL=ws://sync:1234 -e PORT=8790 \
+  "$candidate" sh -c 'mkdir -p /tmp/galley-data && exec apps/mcp/node_modules/.bin/tsx apps/mcp/src/hosted/main.ts' >/dev/null
+for endpoint in web-server:8080 proxy:8787 sync:1234 compile:3001 connector:8790; do
+  ready=0
+  for _ in {1..90}; do
+    if docker run --rm --network "$project" --entrypoint node "$candidate" -e \
+      'fetch("http://"+process.argv[1]+(process.argv[1].startsWith("proxy:")?"/healthz":"/readyz"),{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))' "$endpoint" >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+  done
+  [[ "$ready" == 1 ]] || { echo "Runtime readiness failed for ${endpoint%%:*}" >&2; exit 1; }
+done
+docker run --rm --network "container:$project-web-server" --entrypoint node -e GALLEY_RUNTIME_URL=http://127.0.0.1:8080 \
+  "$runner" apps/web/scripts/runtime-smoke.mjs
+echo 'Runtime candidate passed service readiness and browser persistence/asset/export checks.'

@@ -28,6 +28,7 @@ import type {
   EditBlock,
 } from "@galley/shared";
 import type { LanguageModelClient, ModelMessage, ModelStep } from "./model.js";
+import { createProjectDraft, type ProjectDraftOptions, type AgentProjectOp } from "./project-draft.js";
 import { normalizeNewlines } from "./apply-edits.js";
 import { SYSTEM_PROMPT } from "./tools.js";
 import {
@@ -99,6 +100,16 @@ export interface RunAgentOptions {
    * offered set is the identical legacy array object).
    */
   projectTools?: ProjectToolsSeam;
+  /** Identity of the scratch file in multi-file diagnostics and project reads. */
+  activeFilePath?: string;
+  /** Continue after a clean candidate until the model supplies its bounded final answer. */
+  requireCompletion?: boolean;
+  /** Explicitly approved bounded prior conversation. */
+  history?: ModelMessage[];
+  selection?: { from: number; to: number };
+  projectEditing?: ProjectDraftOptions;
+  /** Optional hard next-turn cap; reported usage is preferred over text estimates. */
+  maxTotalTokens?: number;
 }
 
 /** The generator's return value: everything the caller needs for the diff/Accept. */
@@ -108,6 +119,9 @@ export interface AgentRunResult {
   finalSource: string;
   /** Edit blocks that were successfully applied, in order — re-matched on Accept. */
   blocks: EditBlock[];
+  /** Ordered, individually validated proposal batches for conflict-aware replay. */
+  editBatches?: EditBlock[][];
+  projectOps?: AgentProjectOp[];
   /** The last compile result, if any compile happened. */
   check: CheckResult | null;
 }
@@ -117,7 +131,9 @@ export async function* runAgent(
 ): AsyncGenerator<AgentEvent, AgentRunResult, void> {
   const max = opts.maxIters ?? DEFAULT_MAX_ITERS;
   const runId = opts.runId ?? `run-${opts.baseRevision}`;
-  const { model, compiler, signal } = opts;
+  const { model, signal } = opts;
+  const projectDraft = opts.projectEditing ? createProjectDraft(opts.projectEditing) : undefined;
+  const compiler = projectDraft ?? opts.compiler;
 
   // The loop's mutable per-run state, shared with the registry's tool runs
   // (roadmap #3): the runs mutate scratch/blocks/lastCheck/… exactly where the
@@ -132,6 +148,7 @@ export async function* runAgent(
   const state: ToolLoopState = {
     scratch: normalizeNewlines(opts.baseSource),
     blocks: [],
+    editBatches: [],
     lastCheck: null,
     lastViolations: [],
     compileIters: 0,
@@ -159,25 +176,34 @@ export async function* runAgent(
   // system preamble, clearly delimited. Absent/empty steering leaves the
   // preamble byte-for-byte unchanged.
   const steering = opts.instructions?.steering?.trim();
-  const system = steering
-    ? `${baseSystem}\n\nProject instructions (from this project's .galley/instructions file — follow them in every edit and answer):\n${steering}`
+  const baseWithCompletion = opts.requireCompletion
+    ? `${baseSystem}\nA clean compile validates a candidate, not completion of the request. Complete every requested part, then give a concise final summary of fulfilled and unresolved parts with no tool call.`
     : baseSystem;
+  const system = steering
+    ? `${baseWithCompletion}\n\nProject instructions (from this project's .galley/instructions file — follow them in every edit and answer):\n${steering}`
+    : baseWithCompletion;
+  const selection = opts.selection ? { ...opts.selection } : undefined;
+  const projectTools = projectDraft?.tools ?? opts.projectTools?.snapshot?.(
+    opts.activeFilePath ? { path: opts.activeFilePath, readText: () => selection ? state.scratch.slice(selection.from, selection.to) : state.scratch } : undefined,
+  ) ?? opts.projectTools;
   // The advertised tool set, derived from the registry. No projectTools (every
   // pre-existing call site) ⇒ the IDENTICAL legacy array object — the request
   // payload is provably unchanged, not merely equal.
-  const tools = offeredToolSpecs({ retrieval, projectTools: opts.projectTools });
+  const tools = offeredToolSpecs({ retrieval, projectTools, projectEditing: !!projectDraft });
   const retrievalMaxChars = opts.context?.maxChars ?? DEFAULT_SELECT_MAX_CHARS;
   const retrievalChunkMaxChars = opts.context?.chunkMaxChars ?? DEFAULT_CHUNK_MAX_CHARS;
 
   // The seams a registry tool run may touch. `retrieval.render` closes over the
   // LIVE state (scratch + lastCheck at call time), mirroring the old inline
   // read_document branch; the registry stays free of context-view imports.
-  const hasProjectTools = opts.projectTools !== undefined;
+  const hasProjectTools = projectTools !== undefined;
   const seams: ToolSeams = {
     state,
     compiler,
     max,
     constraints,
+    ...(selection ? { selection } : {}),
+    ...(projectDraft ? { projectEdit: projectDraft } : {}),
     retrieval: retrieval
       ? {
           active: true,
@@ -188,6 +214,8 @@ export async function* runAgent(
                 scratch: state.scratch,
                 userRequest: opts.userRequest,
                 lastCheck: state.lastCheck,
+                ...(opts.activeFilePath ? { activeFilePath: opts.activeFilePath } : {}),
+                ...(projectTools ? { readFile: (path: string) => projectTools.readFile(path) } : {}),
                 maxChars: retrievalMaxChars,
                 chunkMaxChars: retrievalChunkMaxChars,
               },
@@ -195,13 +223,15 @@ export async function* runAgent(
             ),
         }
       : { active: false },
-    ...(opts.projectTools ? { projectTools: opts.projectTools } : {}),
+    ...(projectTools ? { projectTools } : {}),
   };
 
   const result = (outcome: AgentRunOutcome): AgentRunResult => ({
     outcome,
     finalSource: state.scratch,
     blocks: state.blocks,
+    editBatches: state.editBatches ?? [],
+    ...(projectDraft ? { projectOps: projectDraft.ops() } : {}),
     check: state.lastCheck,
   });
 
@@ -212,7 +242,8 @@ export async function* runAgent(
     return result("cancelled");
   }
 
-  const messages: ModelMessage[] = [{ role: "user", content: opts.userRequest }];
+  const messages: ModelMessage[] = [...(opts.history ?? []).slice(-6), { role: "user", content: opts.userRequest }];
+  let reportedTokens = 0;
 
   // Bound total model turns so a misbehaving model can't loop forever even if it
   // never triggers the compile-iteration cap (e.g. only ever reads).
@@ -224,6 +255,12 @@ export async function* runAgent(
       return result("cancelled");
     }
 
+    const projectedTokens = reportedTokens || Math.ceil((system.length + JSON.stringify(messages).length) / 4);
+    if (opts.maxTotalTokens && opts.maxTotalTokens > 0 && projectedTokens >= opts.maxTotalTokens) {
+      yield { type: "error", message: "Run token budget reached before the next model turn. Review the current draft or raise the limit for a new run." };
+      yield { type: "run_finished", runId, outcome: "error" };
+      return result("error");
+    }
     let step: ModelStep;
     // Did the streaming path already emit the assistant text as chunks? If so,
     // we must NOT re-emit the whole `step.text` below (that would double-count).
@@ -280,6 +317,10 @@ export async function* runAgent(
       return result("cancelled");
     }
 
+    if (step.usage && step.usage.totalTokens > 0) {
+      reportedTokens += step.usage.totalTokens;
+      yield { type: "usage", ...step.usage };
+    }
     if (step.text && !textAlreadyStreamed) yield { type: "assistant_text", text: step.text };
     messages.push({
       role: "assistant",
@@ -295,7 +336,7 @@ export async function* runAgent(
       // with errors" — and gets the same UI treatment (present + warn) whether
       // the model gave up early or the cap was hit.
       const outcome: AgentRunOutcome =
-        state.blocks.length === 0 ? "no_edits" : cleanNow() ? "compiled_clean" : "max_iters_reached";
+        state.blocks.length === 0 && !projectDraft?.ops().length ? "no_edits" : cleanNow() ? "compiled_clean" : "max_iters_reached";
       yield { type: "run_finished", runId, outcome };
       return result(outcome);
     }
@@ -310,6 +351,10 @@ export async function* runAgent(
         yield { type: "run_finished", runId, outcome: "cancelled" };
         return result("cancelled");
       }
+      if ((call.name === "propose_edit" || call.name === "propose_files") && state.compileIters >= max) {
+        messages.push({ role: "tool", content: "Edit budget reached. Summarize fulfilled and unresolved parts without more edits.", toolCallId: call.id, toolName: call.name });
+        continue;
+      }
       yield { type: "tool_call", tool: call.name, args: call.args };
       let resultText: string;
       let summary: string;
@@ -318,7 +363,7 @@ export async function* runAgent(
       // entries — a project tool without the seam is exactly as unknown as a
       // hallucinated name, so an un-offered tool can never run. `yield*`
       // forwards the run's events with their original order and timing.
-      const entry = offeredEntry(call.name, hasProjectTools);
+      const entry = offeredEntry(call.name, hasProjectTools, !!projectDraft);
       if (entry) {
         let ran;
         try {
@@ -368,7 +413,7 @@ export async function* runAgent(
       yield { type: "run_finished", runId, outcome: "cancelled" };
       return result("cancelled");
     }
-    if (converged) {
+    if (converged && cleanNow() && !opts.requireCompletion) {
       yield { type: "run_finished", runId, outcome: "compiled_clean" };
       return result("compiled_clean");
     }
@@ -389,7 +434,7 @@ export async function* runAgent(
   // catch-all classification as a voluntary stop with unresolved errors.
   const outcome: AgentRunOutcome = cleanNow()
     ? "compiled_clean"
-    : state.blocks.length > 0
+    : (state.blocks.length > 0 || !!projectDraft?.ops().length)
       ? "max_iters_reached"
       : "no_edits";
   yield { type: "run_finished", runId, outcome };

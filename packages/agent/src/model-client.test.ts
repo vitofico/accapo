@@ -327,11 +327,9 @@ describe("AiSdkClient.probe", () => {
     const mock = await startMock(() => chatCompletion({ role: "assistant", content: "pong" }, "stop"));
     try {
       const caps = await createModelClient(directConfig(mock.url)).probe();
-      expect(caps).toMatchObject({ reachable: true, supportsToolCalls: true });
-      // The real AI-SDK transport can carry E3's image content parts, so a
-      // successful probe advertises image-input support (model vision is the
-      // user's model choice, not this flag).
-      expect(caps.supportsImageInput).toBe(true);
+      expect(caps).toMatchObject({ reachable: true, supportsToolCalls: false, verified: { tools: "unknown", streaming: "unknown", vision: "unknown" } });
+      // Reachability alone is not evidence that the selected model accepts images.
+      expect(caps.supportsImageInput).toBe(false);
     } finally {
       await mock.close();
     }

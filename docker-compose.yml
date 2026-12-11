@@ -81,6 +81,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    stop_grace_period: 70s
     restart: unless-stopped
 
   # The model proxy (ADR-0004): holds cloud keys server-side, relays streaming,
@@ -108,6 +109,7 @@ services:
   # The collaboration sync relay (ADR-0008): a doc-holding y-websocket server.
   # Health is GET / -> 200 "galley-sync ok". No auth/persistence yet.
   sync:
+    stop_grace_period: 35s
     image: galley-runtime
     command: ["apps/sync/node_modules/.bin/tsx", "apps/sync/src/server.ts"]
     environment:
@@ -153,6 +155,7 @@ services:
   # Packages stay fail-closed unless REGISTRY_BASE_URL + REGISTRY_INTEGRITY_FILE
   # are configured (ADR-0016).
   compile:
+    stop_grace_period: 35s
     image: galley-runtime
     command: ["apps/compile/node_modules/.bin/tsx", "apps/compile/src/server.ts"]
     profiles: ["compile"]

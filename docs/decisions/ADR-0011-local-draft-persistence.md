@@ -79,3 +79,14 @@ findings, addressed below.)
 - **Put `y-indexeddb` in `@galley/collab`.** Rejected: it would be the core's
   first concrete browser-lib dependency; the dynamic-import seam keeps the core
   pure and the Node gate clean (same discipline as the injected WASM / WebSocket).
+
+## 2026-12-11: commit acknowledgement and cache health
+
+The current browser adapter preserves the y-indexeddb v1 storage layout while
+owning native IndexedDB transactions to observe actual commits, errors and
+retry. Initial hydration is distinct from ongoing write durability. Connected
+project caches expose the same health contract; relay confirmation remains an
+independent guarantee. Failed hydration never authorizes blob GC. See
+[draft durability and complete recovery](../draft-durability.md) for the current
+contract and archive/version behavior. The earlier factory's dynamic-import
+implementation and timer-based save indication are superseded.

@@ -11,6 +11,9 @@ import {
 import { DiffReview } from "./DiffReview.js";
 import { Preview } from "./Preview.js";
 import "./proposal-review.css";
+import { reviewChangeGroups, stageReviewChanges } from "../review-change-groups.js";
+import type { ProposalRun } from "../proposal-review.js";
+import type { PageAnchor } from "./preview-orientation.js";
 
 type RenderState =
   | { status: "pending" }
@@ -63,6 +66,9 @@ export function ProposalReview({
   onReject,
   onRefine,
   onClose,
+  onCandidateReview,
+  requireCleanPreview = false,
+  originalBase,
 }: {
   currentInput: ProjectInput | null;
   proposedInput: ProjectInput | null;
@@ -78,6 +84,9 @@ export function ProposalReview({
   onReject: () => void;
   onRefine: (instructions: string) => void;
   onClose: () => void;
+  onCandidateReview?: (run: ProposalRun) => void;
+  requireCleanPreview?: boolean;
+  originalBase?: string;
 }) {
   const workspaceRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -89,6 +98,20 @@ export function ProposalReview({
   );
   const [current, setCurrent] = useState<RenderState>({ status: "pending" });
   const [proposed, setProposed] = useState<RenderState>({ status: "pending" });
+  const [changeIndex, setChangeIndex] = useState(0);
+  const [selectedChanges, setSelectedChanges] = useState<number[] | null>(null);
+  const [resolution, setResolution] = useState(next);
+  const [compareLayout, setCompareLayout] = useState(false);
+  const [linkedPages, setLinkedPages] = useState(true);
+  const [linkedPosition, setLinkedPosition] = useState<PageAnchor | undefined>();
+  const changes = useMemo(() => reviewChangeGroups(base, next), [base, next]);
+  const selectedIds = new Set(selectedChanges ?? changes.map(change => change.id));
+  const currentSource = currentInput?.files.find(file => file.path === filePath)?.text ?? base;
+  const reviewCandidate = (candidate: string) => {
+    if (stale || !onCandidateReview || candidate === currentSource) return;
+    onCandidateReview({ baseSource: currentSource, finalSource: candidate,
+      blocks: [{ search: currentSource, replace: candidate }] });
+  };
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -187,7 +210,7 @@ export function ProposalReview({
   }, [currentInput, proposedInput]);
 
   const pending = current.status === "pending" || proposed.status === "pending";
-  const blocked = stale || Boolean(conflict) || !proposedInput;
+  const blocked = stale || Boolean(conflict) || !proposedInput || (requireCleanPreview && !hasPreview(proposed));
   const sourceOnly = !pending && !hasPreview(proposed);
   const acceptReason = stale
     ? "Refresh this review before accepting."
@@ -200,7 +223,7 @@ export function ProposalReview({
   const selected = side === "current" ? current : proposed;
   const other = side === "current" ? proposed : current;
   const selectedInput = side === "current" ? currentInput : proposedInput;
-  const passages = useMemo(() => firstChangePassages(base, next), [base, next]);
+  const passages = changes[Math.min(changeIndex, Math.max(0, changes.length - 1))] ?? firstChangePassages(base, next);
   const location = useMemo(() => {
     if (
       pending ||
@@ -273,6 +296,17 @@ export function ProposalReview({
           </button>
         </div>
       )}
+      {conflict && <details className="proposal-conflict-resolution" open>
+        <summary>Resolve this conflict with a new reviewed candidate</summary>
+        <div className="proposal-conflict-versions">
+          <section><h3>Original</h3><pre>{originalBase ?? base}</pre></section>
+          <section><h3>Current</h3><pre>{currentSource}</pre></section>
+          <section><h3>Proposed</h3><pre>{next}</pre></section>
+        </div>
+        {onCandidateReview && <><label>Resolved candidate<textarea value={resolution} rows={5} onChange={event => setResolution(event.target.value)} /></label>
+          <button type="button" disabled={stale || resolution === currentSource} onClick={() => reviewCandidate(resolution)}>Compile resolution for review</button>
+          <p>Both versions stay intact until you inspect the new proof and explicitly accept it. Refresh first if the live project changed.</p></>}
+      </details>}
       <DiffReview
         base={base}
         next={next}
@@ -284,7 +318,7 @@ export function ProposalReview({
         {...(acceptReason ? { acceptDisabledReason: acceptReason } : {})}
         acceptLabel="Accept changes"
         actionNote={
-          acceptReason ??
+          acceptReason ?? (requireCleanPreview && !hasPreview(proposed) ? "This staged candidate must compile cleanly before you can accept it." : undefined) ??
           (sourceOnly
             ? "Preview unavailable. Accept applies the source changes only; visual output is unverified."
             : "Accept applies these changes to your document.")
@@ -296,6 +330,13 @@ export function ProposalReview({
             data-source-first={fallback}
           >
             <div className="proposal-review-toolbar">
+              <div role="group" aria-label="Changed passage navigation" className="proposal-change-navigation">
+                <button type="button" aria-label="Previous change" disabled={changeIndex <= 0} onClick={() => setChangeIndex(value => value - 1)}>←</button>
+                <label>Change <select aria-label="Visit changed passage" value={changeIndex} onChange={event => setChangeIndex(Number(event.target.value))}>
+                  {changes.map((change, index) => <option key={change.id} value={index}>{index + 1} of {changes.length} · line {change[side].line}</option>)}
+                </select></label>
+                <button type="button" aria-label="Next change" disabled={changeIndex >= changes.length - 1} onClick={() => setChangeIndex(value => value + 1)}>→</button>
+              </div>
               <div
                 role="group"
                 aria-label="Review version"
@@ -334,12 +375,33 @@ export function ProposalReview({
               >
                 {mobileView === "source" ? "Preview" : "Source diff"}
               </button>
+              <button type="button" className="proposal-layout-toggle" aria-pressed={compareLayout} onClick={() => setCompareLayout(value => !value)}>Side by side</button>
+              {compareLayout && <label className="proposal-layout-toggle"><input type="checkbox" checked={linkedPages} onChange={event => setLinkedPages(event.target.checked)} />Link page positions</label>}
             </div>
             <div
               className="proposal-review-canvas"
               aria-label={`${side === "current" ? "Current" : "Proposed"} rendered document`}
             >
-              <Preview
+              {compareLayout ? <div className="proposal-layout-comparison">
+                {([["Current", current], ["Proposed", proposed]] as const).map(([label, state]) => {
+                  const version = label === "Current" ? "current" : "proposed";
+                  const input = version === "current" ? currentInput : proposedInput;
+                  const other = version === "current" ? proposed : current;
+                  const highlight = state.status === "done" && input && !pending ? locateProofPassage(
+                    passages[version], passages[version === "current" ? "proposed" : "current"], state.proof,
+                    other.status === "done" ? other.proof : undefined, input,
+                  ) : undefined;
+                  return <section key={label} aria-label={`${label} layout`}>
+                  <h3>{label}</h3><Preview svg={state.status === "done" && hasPreview(state) ? state.result.pages.map(page => page.svg).join("\n") : null}
+                    placeholder={`${label} preview unavailable`}
+                    windowPages
+                    {...(highlight ? { proofHighlight: highlight.rect } : {})}
+                    {...(linkedPages && linkedPosition ? { readingPosition: linkedPosition } : {})}
+                    onReadingPosition={position => {
+                      if (linkedPages) setLinkedPosition(previous => previous?.page === position.page && Math.abs(previous.fraction - position.fraction) < 0.002 ? previous : position);
+                    }} /></section>;
+                })}
+              </div> : <Preview
                 key={side + mobileView}
                 testId="proposal-review-preview"
                 svg={svg}
@@ -349,13 +411,23 @@ export function ProposalReview({
                     ? "Compiling this snapshot locally…"
                     : "No rendered preview. Inspect the source changes."
                 }
-              />
+              />}
             </div>
             <aside
               className="proposal-review-inspector"
               aria-label="Proposal source and diagnostics"
             >
               <h3>Source changes</h3>
+              {onCandidateReview && !conflict && changes.length > 1 && <details className="proposal-stage-changes">
+                <summary>Choose independent edits to review ({selectedIds.size}/{changes.length})</summary>
+                <p>Stage complete changes, then compile a new candidate. Dependent changes may fail compilation; no edit is applied here.</p>
+                {changes.map((change, index) => <label key={change.id}><input type="checkbox" checked={selectedIds.has(change.id)} onChange={event => {
+                  const chosen = new Set(selectedIds); if (event.target.checked) chosen.add(change.id); else chosen.delete(change.id);
+                  setSelectedChanges([...chosen]);
+                }} />Change {index + 1} · line {change.current.line}</label>)}
+                <button type="button" disabled={stale || selectedIds.size === 0 || selectedIds.size === changes.length}
+                  onClick={() => reviewCandidate(stageReviewChanges(base, next, selectedIds))}>Compile selected changes for review</button>
+              </details>}
               <p className="proposal-review-file" title={filePath}>
                 {filePath} · line {passages[side].line}
               </p>

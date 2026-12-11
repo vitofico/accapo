@@ -35,6 +35,14 @@ describe("CommandPalette contract (#19.1)", () => {
 });
 
 describe("paletteResults (#19.1) — availability + fuzzy + grouping pipeline", () => {
+  it("keeps explained unavailable actions discoverable without allowing execution", () => {
+    let runs = 0;
+    const disabled = cmd({ id: "replace", title: "Replace in files", available: () => false,
+      unavailableReason: "Read-only project", run: () => runs++ });
+    expect(flattenResults(paletteResults([disabled], "replace"))).toEqual([disabled]);
+    expect(executePaletteCommand(disabled, () => runs++)).toBe(false);
+    expect(runs).toBe(0);
+  });
   const commands = [
     cmd({ id: "export", title: "Export PDF", group: "File" }),
     cmd({ id: "theme", title: "Toggle dark mode", group: "View" }),

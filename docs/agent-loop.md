@@ -150,3 +150,66 @@ providers expose. Event types (`@galley/shared/agent-events.ts`):
 
 The UI renders these as a live, legible trace so the user trusts what the agent
 is doing — which is most of why streaming matters here.
+
+## Run consistency and completion
+
+The in-app driver assigns a unique run ID and captures the text dependencies,
+images and fonts before starting. Its isolated scratch compiler uses the selected
+local/server/auto policy, including trusted package routing; local mode never
+falls back to a server. A server check is identified in the trace. Stop cancels
+only that run's compiler and immediately releases the composer.
+
+Project reads and searches use the captured dependency snapshot with the active
+scratch file overlaid, so they agree with `read_document`. Retrieval pins spans
+only in their owning file and can include two bounded, read-only dependency error
+excerpts. Compiler feedback retains file paths and repair hints.
+
+`requireCompletion: true` allows a model to make several individually clean edits
+before giving its final summary of fulfilled and unresolved parts. The in-app
+driver enables this; bare callers retain the fast compile-clean stop by default.
+The existing edit and total-turn limits still bound completion. Success always
+reflects the last scratch check, including constraints, rather than an earlier
+clean candidate in the same tool batch.
+
+## Explicit context and optional project proposals
+
+The composer defaults to active-file context. Choose approved project files or a
+selected passage and inspect the passages before Send. All model file reads,
+searches and bibliography access respect that scope. Selected-passage mode also
+refuses edits outside its captured range. The full isolated project is still
+compiled; dependency diagnostics may name files outside the model's read scope.
+Limited context can reduce answer quality.
+
+Conversation history is opt-in and reviewable: at most six prior messages and
+12000 characters are resent to the currently selected model destination. New
+sessions begin with no history. Private sessions remain in memory; per-project
+retention and clearing affect optional conversation text, while audit and Undo
+records remain in their separate stores.
+
+An explicit project-editing opt-in additionally advertises `propose_files` for
+bounded text `edit` and `create` operations. The tool stages an atomic batch in an
+isolated project, compiles the complete candidate with the captured assets, and
+returns final net file operations. Only approved existing files can be edited;
+new files become readable within that draft. Nothing mutates the live project.
+The finished draft must be sent to the existing unsigned multi-file mailbox and
+manually accepted or rejected there as one conflict-aware transaction, including
+when local Auto mode is enabled. Selection-only runs cannot enable this tool.
+
+## Who can apply an edit
+
+Ask is the default. In-app Auto requires a project-specific choice and an
+open project. It takes a checkpoint, records provenance and rechecks the
+current text before changing it. If those checks fail the writer reviews the
+proposal. The Ask control disarms Auto for the in-app and active paired
+surfaces. A paired agent still needs its own signed project grant. Its
+background option requires an open tab and expires after seven idle days.
+A separately authorized hosted connector can operate with all tabs closed.
+Manage that connection in Settings.
+
+A writer can instead share a read-only snapshot of selected visible text
+files in this tab for 5, 15 or 60 minutes. This declines a live editing request.
+The paired client must use the existing read, list or search tools. It gets no
+room, version, export, compile or proposal permission from the snapshot.
+Revoke broader file and edit grants before choosing this option. Leaving
+the project, disabling pairing, revoking the snapshot or reaching the expiry
+ends this grant. Already delivered text cannot be recalled.

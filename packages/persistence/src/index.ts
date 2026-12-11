@@ -78,3 +78,6 @@ export { OwnedProjectLimitError } from "./fs-capability-rooms.js";
 export { FsHostedStorage } from "./fs-hosted-storage.js";
 export type { HostedStorageBudget } from "./fs-hosted-storage.js";
 export type { HostedCheckpoint, HostedStorage } from "@galley/shared";
+
+export { assertStorageNotQuarantined, cachedReadiness, storageReady, storageIdentity, operationalResponse, createOperationMetrics } from "./operations.js";
+export type { StorageDependency, OperationalEndpoints } from "./operations.js";

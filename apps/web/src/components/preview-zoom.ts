@@ -6,6 +6,26 @@
 
 /** Stable localStorage key for the persisted preview zoom level. */
 export const ZOOM_STORAGE_KEY = "galley.preview.zoom";
+export type ZoomMode = "manual" | "fit-width" | "fit-page";
+export const ZOOM_MODE_KEY = "galley.preview.zoomMode";
+export function readZoomMode(): ZoomMode {
+  try {
+    const mode = typeof localStorage !== "undefined" ? localStorage.getItem(ZOOM_MODE_KEY) : null;
+    return mode === "fit-width" || mode === "fit-page" ? mode : "manual";
+  } catch { return "manual"; }
+}
+export function writeZoomMode(mode: ZoomMode) {
+  try { if (typeof localStorage !== "undefined") localStorage.setItem(ZOOM_MODE_KEY, mode); } catch { /* optional preference */ }
+}
+export function shouldRefit(mode: ZoomMode): boolean { return mode !== "manual"; }
+export function fittedZoom(mode: ZoomMode, naturalWidth: number, pageHeight: number, availableWidth: number, availableHeight: number): number {
+  if (naturalWidth <= 0 || availableWidth <= 0) return ZOOM_DEFAULT;
+  const baseWidth = Math.min(naturalWidth, availableWidth);
+  const widthFactor = availableWidth / baseWidth;
+  const baseHeight = pageHeight * baseWidth / naturalWidth;
+  const factor = mode === "fit-page" && baseHeight > 0 ? Math.min(widthFactor, availableHeight / baseHeight) : widthFactor;
+  return Math.max(10, Math.min(ZOOM_MAX, Math.round(factor * 100)));
+}
 
 /** Zoom is expressed as a percentage. 100 == actual size (the default). */
 export const ZOOM_DEFAULT = 100;

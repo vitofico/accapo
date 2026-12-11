@@ -47,10 +47,15 @@ import { EditorPrefs } from "./EditorPrefs.js";
 import { CompilerModeToggle } from "./CompilerModeToggle.js";
 import { readServerUrlInputs } from "../compiler-assets.js";
 import { resolveServerCompileUrl } from "./compiler-mode.js";
+import { forgetConnections, isTemporaryConnection } from "../connection-storage.js";
+import { PROVIDER_KEY } from "../provider-storage.js";
+import { GITHUB_CONNECT_KEY } from "../github-connect.js";
+import { GIT_REMOTE_KEY_PREFIX } from "../git-remote-config.js";
 import { ProviderSettings } from "./ProviderSettings.js";
 import { AgentAccessSettings } from "./AgentAccessSettings.js";
 import { HostedConnectorSettings } from "./HostedConnectorSettings.js";
 import { hostedConnectorEnabled } from "../hosted-connector.js";
+import { AccountDataPanel } from "./AccountDataPanel.js";
 import { AccountChip } from "./AccountChip.js";
 import { WhatsNewLink } from "./WhatsNewApp.js";
 import {
@@ -93,6 +98,7 @@ function GithubConnectSettings() {
   const [view, setView] = useState<RedactedGithubConnection | null>(() =>
     loadRedactedGithubConnection(),
   );
+  const [remember, setRemember] = useState(!isTemporaryConnection(GITHUB_CONNECT_KEY));
   const [tokenDraft, setTokenDraft] = useState("");
   const [busy, setBusy] = useState<null | "validate">(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -108,7 +114,7 @@ function GithubConnectSettings() {
     try {
       const { login } = await validateToken(draft);
       setTokenDraft(""); // write-only: the secret never lingers in component state
-      if (!saveGithubConnection({ token: draft, login })) {
+      if (!saveGithubConnection({ token: draft, login },undefined,remember)) {
         setNote({
           ok: false,
           text: "Could not save the connection in this browser.",
@@ -126,7 +132,11 @@ function GithubConnectSettings() {
   };
 
   const disconnect = () => {
-    clearGithubConnection();
+    if(!clearGithubConnection().ok){
+      setView(loadRedactedGithubConnection());
+      setNote({ok:false,text:"Could not confirm removal. Check browser storage and retry."});
+      return;
+    }
     setView(null);
     setTokenDraft("");
     setNote({
@@ -145,6 +155,7 @@ function GithubConnectSettings() {
       </p>
       {view === null ? (
         <>
+          <label><input type="checkbox" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember GitHub on this device</label>
           <div className="settings-github-row">
             <input
               type="password"
@@ -248,6 +259,7 @@ export function SettingsApp() {
   const [provider, setProvider] = useState<ProviderConfig | null>(() =>
     loadStoredProvider(),
   );
+  const [connectionEpoch, resetConnections] = useState(0);
   const [providerNote, setProviderNote] = useState<string | null>(null);
 
   // --- Identity: LocalProfile.displayName (feeds presence + attribution).
@@ -384,6 +396,7 @@ export function SettingsApp() {
                   until then.
                 </p>
               )}
+              <AccountDataPanel user={authUser} />
             </section>
 
             {/* ---------- AI provider ------------------------------------------ */}
@@ -403,22 +416,43 @@ export function SettingsApp() {
                 . A direct-mode API key is stored in this browser only.
               </p>
               <ProviderSettings
+                key={connectionEpoch}
                 config={provider}
-                onSave={(config) => {
-                  saveStoredProvider(config);
+                onSave={(config, remember) => {
+                  const result = saveStoredProvider(config, undefined, remember);
+                  if(!result.ok) {
+                    setProviderNote("Could not confirm saving this provider. Check storage or use a temporary connection.");
+                    return;
+                  }
                   setProvider(config);
                   setProviderNote(
+                    result.scope === "memory" ? "Active only in this tab until reload. Any remembered provider remains on this device." :
                     `Saved — the agent panel now uses ${modelDisplayName(config.model)}.`,
                   );
                 }}
                 onUseDemo={() => {
-                  clearStoredProvider();
+                  if(!clearStoredProvider().ok){
+                    setProvider(loadStoredProvider());
+                    setProviderNote("Could not confirm removal of the remembered provider. Check browser storage and retry.");
+                    return;
+                  }
+                  resetConnections(n=>n+1);
                   setProvider(null);
                   setProviderNote(
                     "Using the built-in demo model — offline, canned answers, nothing leaves this browser.",
                   );
                 }}
               />
+              <details>
+                <summary>Forget AI and Git connections</summary>
+                <p>This removes the provider, GitHub login and all projects’ Git remote settings in this browser. Projects and history stay here. Reload any other open tabs.</p>
+                <button type="button" onClick={()=>{
+                  const ok=forgetConnections([PROVIDER_KEY,GITHUB_CONNECT_KEY],GIT_REMOTE_KEY_PREFIX+".");
+                  resetConnections(n=>n+1);
+                  setProvider(loadStoredProvider());
+                  setProviderNote(ok?"AI and Git connections removed from this browser.":"Removal incomplete. Check browser storage and retry.");
+                }}>Forget all AI and Git connections</button>
+              </details>
               {providerNote && (
                 <p
                   className="settings-saved-note"
@@ -557,10 +591,11 @@ export function SettingsApp() {
             >
               <h2 className="settings-card-title">Compile</h2>
               <p className="settings-card-lead">
-                Where the preview typesets. <strong>Local</strong> never leaves
-                this browser; <strong>Server</strong> sends the document to the
-                configured compile service; <strong>Auto</strong> prefers local
-                and falls back to the server once, visibly.
+                Preview and agent checks use this compiler policy. <strong>Local</strong> typesets
+                in your browser. <strong>Server</strong> sends the document and its assets
+                to the configured compile service. <strong>Auto</strong> can use that
+                service for package imports or when local compilation fails. Model
+                requests use the separate provider settings above.
               </p>
               <CompilerModeToggle />
               <dl className="settings-kv">
@@ -604,7 +639,7 @@ export function SettingsApp() {
               aria-label={sectionTitle("github")}
             >
               <h2 className="settings-card-title">Connect GitHub</h2>
-              <GithubConnectSettings />
+              <GithubConnectSettings key={connectionEpoch} />
             </section>
 
             {/* ---------- Agent Access ----------------------------------------- */}

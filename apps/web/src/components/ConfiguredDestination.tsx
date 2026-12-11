@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SyncDestinationKind } from "../sync-destination.js";
-import type { GitSyncPushOutcome, GitSyncFetchOutcome } from "../git-sync-types.js";
+import type { PushReview } from "../git-review.js";
+import type { GitSyncFetchOutcome } from "../git-sync-types.js";
 
 /**
  * Configured destination card — the steady state once a project has a
@@ -23,7 +24,7 @@ export interface ConfiguredSummary {
 
 export interface ConfiguredDestinationProps {
   summary: ConfiguredSummary;
-  onPush: () => Promise<GitSyncPushOutcome>;
+  onPush: () => Promise<PushReview>;
   onFetch: () => Promise<GitSyncFetchOutcome>;
   /** Return to the destination chooser (clears the kind marker; keeps credentials). */
   onChange: () => void;
@@ -39,12 +40,20 @@ export function ConfiguredDestination({
 }: ConfiguredDestinationProps) {
   const [busy, setBusy] = useState<null | "push" | "fetch">(null);
 
+  const [review, setReview] = useState<Extract<PushReview,{ok:true}> | null>(null);
   const push = async () => {
     if (busy) return;
     setBusy("push");
     setStatus(null);
     try {
-      const r = await onPush();
+      if (!review) {
+        const plan = await onPush();
+        if (plan.ok) setReview(plan);
+        else setStatus({ok:false,text:plan.error});
+        return;
+      }
+      setReview(null);
+      const r = await review.publish();
       setStatus(
         r.ok
           ? { ok: true, text: `Pushed. Commit ${r.oid?.slice(0, 10) ?? ""}.` }
@@ -59,6 +68,7 @@ export function ConfiguredDestination({
 
   const fetchRemote = async () => {
     if (busy) return;
+    setReview(null);
     setBusy("fetch");
     setStatus(null);
     try {
@@ -115,15 +125,22 @@ export function ConfiguredDestination({
         </button>
       </div>
 
+      {review && <section aria-label="Review push" data-testid="git-push-review">
+        <p>This snapshot replaces the entire branch. Files marked removed will disappear from its latest version. To keep unrelated files, change the destination to a dedicated branch.</p>
+        <ul style={{maxHeight:"30vh",overflow:"auto"}}>
+          {review.comparison.files.map(file=><li key={file.path}><strong>{file.status}</strong> <code>{file.path}</code></li>)}
+        </ul>
+        <button type="button" onClick={()=>setReview(null)}>Cancel push</button>
+      </section>}
       <div className="authoring-actions git-sync-sync-actions">
         <button
           type="button"
           className="authoring-primary"
-          data-testid="git-sync-push"
+          data-testid={review ? "git-push-confirm" : "git-sync-push"}
           disabled={busy !== null}
           onClick={() => void push()}
         >
-          {busy === "push" ? "Pushing…" : "Push →"}
+          {busy === "push" ? "Working…" : review ? "Publish reviewed snapshot" : "Review push →"}
         </button>
         <button
           type="button"

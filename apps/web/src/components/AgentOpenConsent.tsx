@@ -31,7 +31,7 @@ export interface AgentOpenConsentPending {
   resolve: (approved: boolean, options?: AgentAccessOptions) => void;
 }
 
-export function AgentOpenConsent({ pending }: { pending: AgentOpenConsentPending | null }) {
+export function AgentOpenConsent({ pending,readOnly }: { pending: AgentOpenConsentPending | null;readOnly?: React.ReactNode }) {
   const denyRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<"ask" | "auto">("ask");
@@ -98,8 +98,9 @@ export function AgentOpenConsent({ pending }: { pending: AgentOpenConsentPending
             That project is not the one on screen. Approving switches this tab to it.
           </p>
         )}
+        {!pending.switchesProject && readOnly}
         <p className="agent-consent-warn">
-          Approving shares <strong>all files in this project</strong> with the paired
+          Choosing live sharing grants access to <strong>all files in this project</strong> with the paired
           agent. Reconnecting to this approved project will not ask again. You can
           revoke access in Settings → Agent Access.
         </p>
@@ -123,7 +124,7 @@ export function AgentOpenConsent({ pending }: { pending: AgentOpenConsentPending
           Keep access when I switch projects
         </label>
         <p className="agent-consent-body">
-          Background access stays limited to this project while a Accapo tab is
+          Background access stays limited to this project while an Accapo tab is
           open, and expires after seven days of inactivity.
         </p>
         <div className="agent-consent-actions">

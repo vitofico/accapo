@@ -145,3 +145,16 @@ describe("compile client — hardened loopback transport (finding 2)", () => {
     expect(result.artifact).toEqual(artifact);
   });
 });
+
+describe("compile client asset wire contract", () => {
+  it("encodes binary bytes as base64 and refuses oversized requests before transport", async () => {
+    let sent = "";
+    const fetchImpl: FetchLike = async (_url, init) => { sent = init.body; return jsonResponse(CHECK_OK); };
+    const service = createHttpCompileService("http://localhost:3001", fetchImpl);
+    await service.check({ kind: "project", main: "/main.typ", files: [{ path: "/main.typ", text: "image" }], binaryFiles: [{ path: "/figure.png", bytes: new Uint8Array([0,255,1]) }] });
+    expect(JSON.parse(sent).input.binaryFiles).toEqual([{ path: "/figure.png", base64: "AP8B" }]);
+    sent = "";
+    await expect(service.check("x".repeat(8 * 1024 * 1024))).rejects.toThrow(/no request was sent/);
+    expect(sent).toBe("");
+  });
+});

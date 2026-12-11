@@ -26,7 +26,7 @@ spec:
       # Give the relay time to drain ws connections + destroy docs on SIGTERM
       # (the server handles SIGTERM/SIGINT and closes gracefully) before the
       # kubelet escalates to SIGKILL.
-      terminationGracePeriodSeconds: 20
+      terminationGracePeriodSeconds: 35
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -52,7 +52,7 @@ spec:
           ports:
             - { name: ws, containerPort: 1234 }
           readinessProbe:
-            httpGet: { path: /, port: ws } # GET / -> 200 "galley-sync ok"
+            httpGet: { path: /readyz, port: ws }
             initialDelaySeconds: 3
             periodSeconds: 10
           livenessProbe:

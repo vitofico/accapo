@@ -15,6 +15,7 @@ import {
   KeyedMutex,
   eraseDisconnectedConnectorState,
 } from "@galley/persistence";
+import { createHostedAssetReader } from "./compile-assets.js";
 import { createHttpCompileService } from "../compile-client.js";
 import type { ConnectorAppDeps } from "./app.js";
 import type { HostedConfig } from "./config.js";
@@ -39,6 +40,7 @@ export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
     listProjects: (userId) =>
       listConnectedProjects(registry, userId, Date.now()),
     withProject: createProjectRunner(config.syncUrl),
+    readAsset: createHostedAssetReader(config.syncUrl),
     ...(config.compileUrl !== undefined
       ? { compileService: createHttpCompileService(config.compileUrl) }
       : {}),

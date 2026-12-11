@@ -485,6 +485,8 @@ test("switching a saved cluster provider keeps the proxy and selects the new ups
     label: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
     model: "claude-haiku-5-5",
+    modelIdleTimeoutMs: 60_000,
+    modelTimeoutMs: 300_000,
     isLocal: false,
     transport: {
       mode: "proxy",
@@ -584,4 +586,16 @@ test("provider disclosure follows the transport and hides URL secrets", async ({
   await expect(disclosure).not.toContainText(/models.example|password|private-path|secret|infrastructure you control/);
   await page.getByTestId("provider-proxyurl").fill("invalid endpoint");
   await expect(disclosure).toContainText("could not be identified");
+});
+
+test("a temporary AI connection stays off disk and expires on reload",async({page})=>{
+  await page.goto("/settings");
+  await page.getByTestId("provider-remember").uncheck();
+  await page.getByTestId("provider-model").fill("temporary-example");
+  await page.getByTestId("provider-save").click();
+  await expect(page.getByTestId("settings-provider-saved")).toContainText("until reload");
+  await expect(page.getByTestId("settings-provider-current")).toContainText("temporary-example");
+  expect(await page.evaluate(()=>localStorage.getItem("galley.provider"))).toBeNull();
+  await page.reload();
+  await expect(page.getByTestId("settings-provider-current")).toContainText("Demo");
 });

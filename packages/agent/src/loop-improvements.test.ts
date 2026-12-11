@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import { runAgent } from "./run-agent.js";
+import { formatCheckForModel } from "./tool-registry.js";
+import { renderRetrievalRead } from "./context-view.js";
+import {
+  FakeCompiler,
+  FakeModel,
+  finalAnswer,
+  proposeEdit,
+  errorAt,
+} from "./testing/fakes.js";
+
+async function finish(options: Parameters<typeof runAgent>[0]) {
+  const generator = runAgent(options);
+  let next = await generator.next();
+  while (!next.done) next = await generator.next();
+  return next.value;
+}
+const compiler = () =>
+  new FakeCompiler((source) =>
+    source.includes("BROKEN") ? [errorAt("broken", 1, 1)] : [],
+  );
+
+describe("agent loop corrected contracts", () => {
+  it("does not latch a clean result across a later broken edit in the same turn", async () => {
+    const result = await finish({
+      userRequest: "edit",
+      baseSource: "old",
+      baseRevision: 0,
+      compiler: compiler(),
+      model: new FakeModel([
+        {
+          text: "",
+          toolCalls: [
+            {
+              id: "1",
+              name: "propose_edit",
+              args: { edits: [{ search: "old", replace: "clean" }] },
+            },
+            {
+              id: "2",
+              name: "propose_edit",
+              args: { edits: [{ search: "clean", replace: "BROKEN" }] },
+            },
+          ],
+        },
+        finalAnswer("unfinished"),
+      ]),
+    });
+    expect(result.outcome).toBe("max_iters_reached");
+    expect(result.check?.ok).toBe(false);
+    expect(result.editBatches).toHaveLength(2);
+  });
+
+  it("allows two individually clean edits and one final completion summary", async () => {
+    const model = new FakeModel([
+      proposeEdit([{ search: "one", replace: "first" }]),
+      proposeEdit([{ search: "two", replace: "second" }]),
+      finalAnswer("Completed both requested changes."),
+    ]);
+    const result = await finish({
+      userRequest: "both",
+      baseSource: "one two",
+      baseRevision: 0,
+      compiler: compiler(),
+      model,
+      requireCompletion: true,
+    });
+    expect(result.outcome).toBe("compiled_clean");
+    expect(result.finalSource).toBe("first second");
+    expect(model.seen).toHaveLength(3);
+  });
+
+  it("includes file identities and bounded repair hints", () => {
+    const text = formatCheckForModel({
+      ok: false,
+      diagnostics: [
+        {
+          severity: "error",
+          path: "/main.typ",
+          message: "error",
+          hints: ["Fix main"],
+        },
+        {
+          severity: "error",
+          path: "/results.typ",
+          message: "error",
+          hints: ["Fix results"],
+        },
+      ],
+      pageCount: null,
+      durationMs: 0,
+    });
+    expect(text).toContain('"/main.typ"');
+    expect(text).toContain('"/results.typ"');
+    expect(text).toContain("hint: Fix results");
+  });
+
+  it("retrieves dependency error context without pinning its offsets into main", async () => {
+    const scratch = "= Main\nMain text\n\n= End\nUnrelated text\n";
+    const error = {
+      ...errorAt("dependency failure", 2, 1),
+      path: "/results.typ",
+    };
+    const view = await renderRetrievalRead(
+      {},
+      {
+        scratch,
+        activeFilePath: "/main.typ",
+        userRequest: "Main",
+        maxChars: 20,
+        chunkMaxChars: 20,
+        lastCheck: {
+          ok: false,
+          diagnostics: [error],
+          pageCount: null,
+          durationMs: 0,
+        },
+        readFile: (path) =>
+          path === "/results.typ" ? "= Results\nactual error passage\n" : null,
+      },
+    );
+    expect(view.text).toContain('Dependency error context "/results.typ"');
+    expect(view.text).toContain("2| actual error passage");
+  });
+});
+
+it("stops before another billed turn at a reported token cap", async () => {
+  const model = new FakeModel([
+    {
+      ...proposeEdit([{ search: "old", replace: "new" }]),
+      usage: { inputTokens: 600, outputTokens: 400, totalTokens: 1000 },
+    },
+    finalAnswer("should not run"),
+  ]);
+  const result = await finish({
+    userRequest: "edit",
+    baseSource: "old",
+    baseRevision: 0,
+    compiler: compiler(),
+    model,
+    requireCompletion: true,
+    maxTotalTokens: 1000,
+  });
+  expect(model.seen).toHaveLength(1);
+  expect(result.outcome).toBe("error");
+  expect(result.finalSource).toBe("new");
+});
+
+it("keeps selected-passage context and edits inside the approved range", async () => {
+  const model = new FakeModel([
+    { text: "", toolCalls: [{ id: "read", name: "read_document", args: {} }] },
+    proposeEdit([{ search: "secret", replace: "changed" }]),
+    finalAnswer("cannot edit outside selection"),
+  ]);
+  const result = await finish({
+    userRequest: "selected only",
+    baseSource: "secret visible secret",
+    baseRevision: 0,
+    compiler: compiler(),
+    model,
+    selection: { from: 7, to: 14 },
+  });
+  const toolResults = model.seen.flatMap((call) =>
+    call.messages
+      .filter((message) => message.role === "tool")
+      .map((message) => message.content),
+  );
+  expect(
+    toolResults.some(
+      (text) => typeof text === "string" && text.includes("1| visible"),
+    ),
+  ).toBe(true);
+  expect(
+    toolResults.some(
+      (text) => typeof text === "string" && text.includes("secret visible"),
+    ),
+  ).toBe(false);
+  expect(result.finalSource).toBe("secret visible secret");
+});
+
+it("builds one isolated project proposal for a chapter extraction", async () => {
+  const files = [{ path: "/main.typ", text: "= Chapter\nBody" }];
+  const compiled: { path: string; text: string }[][] = [];
+  const model = new FakeModel([
+    {
+      text: "",
+      toolCalls: [
+        {
+          id: "project",
+          name: "propose_files",
+          args: {
+            ops: [
+              { kind: "create", path: "/chapter.typ", text: "= Chapter\nBody" },
+              {
+                kind: "edit",
+                path: "/main.typ",
+                edits: [
+                  {
+                    search: "= Chapter\nBody",
+                    replace: '#include "chapter.typ"',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+    finalAnswer("Extracted the chapter and updated its include."),
+  ]);
+  const result = await finish({
+    userRequest: "extract",
+    baseSource: files[0]!.text,
+    baseRevision: 0,
+    model,
+    compiler: compiler(),
+    requireCompletion: true,
+    projectEditing: {
+      files,
+      activePath: "/main.typ",
+      allowedPaths: ["/main.typ"],
+      check: async (candidate) => {
+        compiled.push(candidate);
+        return { ok: true, diagnostics: [], pageCount: 1, durationMs: 1 };
+      },
+    },
+  });
+  expect(result.outcome).toBe("compiled_clean");
+  expect(result.projectOps?.map((op) => op.kind).sort()).toEqual([
+    "create",
+    "edit",
+  ]);
+  expect(compiled[0]).toHaveLength(2);
+  expect(files).toEqual([{ path: "/main.typ", text: "= Chapter\nBody" }]);
+});

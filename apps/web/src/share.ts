@@ -69,8 +69,11 @@ export function runtimeSyncUrl(
  */
 export function configuredSyncUrlOverride(
   buildEnvUrl: string | undefined = import.meta.env.VITE_GALLEY_SYNC_URL,
+  connectedServices: string | undefined = import.meta.env.VITE_GALLEY_CONNECTED_SERVICES,
 ): string | undefined {
-  return runtimeSyncUrl() ?? buildEnvUrl ?? undefined;
+  const explicit = runtimeSyncUrl() ?? buildEnvUrl;
+  if (explicit?.trim()) return explicit;
+  return connectedServices === "none" ? "unavailable:static" : undefined;
 }
 
 /**

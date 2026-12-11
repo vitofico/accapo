@@ -96,6 +96,8 @@ from your view.`;
 /** What the renderer needs from the running loop to build a view. */
 export interface ContextRenderCtx {
   scratch: string;
+  activeFilePath?: string;
+  readFile?: (path: string) => string | null;
   userRequest: string;
   lastCheck: CheckResult | null;
   maxChars: number;
@@ -170,7 +172,7 @@ function coveredLines(scratch: string, picked: Chunk[]): Set<number> {
 function errorSpans(ctx: ContextRenderCtx): { start: number; end: number }[] {
   const len = ctx.scratch.length;
   return (ctx.lastCheck?.diagnostics ?? [])
-    .filter((d) => d.severity === "error" && d.span)
+    .filter((d) => d.severity === "error" && d.span && (!d.path || (ctx.activeFilePath !== undefined && d.path.replace(/^\//, "") === ctx.activeFilePath.replace(/^\//, ""))))
     .map((d) => ({ start: d.span!.offset, end: d.span!.endOffset }))
     .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.start >= 0 && s.start <= len)
     .map((s) => {
@@ -382,8 +384,25 @@ export async function renderRetrievalRead(
   }
   const picked = await selectChunks(ctx, modelQuery, ranker);
   const r = renderWindows(ctx.scratch, coveredLines(ctx.scratch, picked));
+  const dependencyContext: string[] = [];
+  const seen = new Set<string>();
+  for (const diagnostic of ctx.lastCheck?.diagnostics ?? []) {
+    const path = diagnostic.path;
+    if (!ctx.activeFilePath || !ctx.readFile || diagnostic.severity !== "error" || !path ||
+      path.replace(/^\//, "") === ctx.activeFilePath.replace(/^\//, "") || seen.has(path)) continue;
+    seen.add(path);
+    const source = ctx.readFile(path);
+    if (source === null) continue;
+    const lines = source.split("\n");
+    const line = Math.max(1, Math.min(diagnostic.span?.start.line ?? 1, lines.length));
+    const start = Math.max(1, line - 3);
+    const end = Math.min(lines.length, line + 3);
+    const excerpt = lines.slice(start - 1, end).map((text, i) => `${start + i}| ${text}`).join("\n");
+    dependencyContext.push(`Dependency error context ${JSON.stringify(path.slice(0, 300))} (read-only):\n${excerpt.slice(0, 2000)}`);
+    if (dependencyContext.length >= 2) break;
+  }
   return {
-    text: r.text,
+    text: [r.text, ...dependencyContext].join("\n\n"),
     summary: `selected ${picked.length} section(s); ${r.shownCount}/${r.lineCount} lines`,
   };
 }

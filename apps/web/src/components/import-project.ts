@@ -31,7 +31,6 @@ import type { ImportLatexProjectInput, LatexProjectInputFile } from "@galley/age
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { isReservedProjectPath, isSafeProjectPath } from "@galley/shared";
 import { portableWorkbenchFromTree, PORTABLE_WORKBENCH_PATH } from "@galley/collab";
-import { rememberImportedBinaries, type ImportedBinary } from "../binary-files.js";
 
 // ---------------------------------------------------------------------------
 // Caps (the three the contract asks for). Generous enough for a real thesis,
@@ -287,18 +286,6 @@ export async function readProjectZip(
     }
   }
 
-  // #7 7D: record this archive's binary bytes in the in-process handoff slot so
-  // the Accept handler can persist them into the NEW project's BlobStore. The
-  // import creates a fresh project and navigates to it, and `ImportPanel` (frozen)
-  // doesn't forward bytes through `onImportProject(files, report, filename)`, so
-  // they cross via this slot — mirroring the text pending-seed handoff. A
-  // text-only archive records an empty set (the default-safe path). Recording the
-  // LATEST read per pick is correct: only one zip is unpacked at a time.
-  const binaries: ImportedBinary[] = files
-    .filter((f) => f.binary === true && f.bytes instanceof Uint8Array)
-    .map((f) => ({ path: f.path, bytes: f.bytes as Uint8Array }));
-  rememberImportedBinaries(binaries);
-
   return { files };
 }
 
@@ -520,8 +507,9 @@ export function toSafeProjectFiles(files: ProjectTextFile[]): SafeProjectFiles {
   const kept: ProjectTextFile[] = [];
   const dropped: string[] = [];
   for (const f of files) {
-    // Only validated exact user-record metadata bypasses the reserved user-path gate.
-    if (isSafeProjectPath(f.path) || f.path === `/${PORTABLE_WORKBENCH_PATH}`) kept.push(f);
+    // Only exact reviewed instruction text and validated user records bypass
+    // the reserved user-path gate. Aliases and all other internal paths stay out.
+    if (isSafeProjectPath(f.path) || f.path === "/.galley/instructions" || f.path === `/${PORTABLE_WORKBENCH_PATH}`) kept.push(f);
     else dropped.push(f.path);
   }
   return { kept, dropped };

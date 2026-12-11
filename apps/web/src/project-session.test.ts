@@ -242,9 +242,9 @@ describe("createProjectSession (local-draft persistence)", () => {
     // (distinct from the LOCAL draft namespace), so a relay/host blip can't wipe it.
     expect(store.dbName()).toBe("galley-connected-project-v1-r");
     expect(session.connection).toBeDefined();
-    // C1 scope: a connected joiner is NOT flagged at-risk on a cache hiccup — the
-    // relay is the authority there, so the persistence-failure signal is local-only.
-    expect(session.whenPersisted).toBeUndefined();
+    // Local cache health remains visible independently of relay health.
+    expect(session.whenPersisted).toBeDefined();
+    expect(session.persistence).toBeDefined();
     session.destroy();
     // Detached on destroy, but the data is NOT deleted (replica survives sessions).
     expect(store.destroyed()).toBe(true);
@@ -429,6 +429,20 @@ describe("createProjectSession — hydration-gated blob GC (wave-13)", () => {
     await session.whenReady;
     await flush(); // let the post-ready sweep settle
     expect(await store.has(orphan)).toBe(false); // reclaimed once hydrated
+    session.destroy();
+  });
+
+  it("LOCAL: retains every blob when the draft load fails, even though fallback seeding completes", async () => {
+    const store = new PersistentBlobStore(new InMemoryBlobBackend());
+    const held = await seedBlob(store, 11, 12, 13);
+    const session = createProjectSession(SEED, "/main.typ", LOCAL, {
+      draftStore: () => ({ whenSynced: Promise.reject(new Error("read aborted")), destroy() {} }),
+      versionStore: fakeVersions().store,
+      blobStore: store,
+    });
+    await session.whenReady;
+    await flush();
+    expect(await store.has(held)).toBe(true);
     session.destroy();
   });
 
@@ -928,6 +942,21 @@ describe("applyAcceptedFileAsAgent", () => {
       "human",
     );
   });
+});
+
+it("keeps disjoint typing on a second peer while an accepted edit changes a middle span", () => {
+  const author = new CollabProject();
+  const peer = new CollabProject();
+  const id = author.create("/main.typ", "intro\nMIDDLE\ntail\n", HUMAN);
+  peer.applyUpdate(author.encodeState());
+  applyAcceptedFileAsAgent(author, id, "intro\nNEWMID\ntail\n", "run-2");
+  peer.transactFile(id, t => t.insert(t.length, "extra\n"), HUMAN);
+  author.applyUpdate(peer.encodeState());
+  peer.applyUpdate(author.encodeState());
+  expect(author.getFile(id)?.text).toBe("intro\nNEWMID\ntail\nextra\n");
+  expect(peer.getFile(id)?.text).toEqual(author.getFile(id)?.text);
+  peer.destroy();
+  author.destroy();
 });
 
 describe("applyAcceptedFileSetAsAgent (atomic multi-file Accept)", () => {

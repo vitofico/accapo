@@ -22,7 +22,7 @@
  *     GENERATOR so mid-tool events (edit_applied, iteration, diagnostics) keep
  *     their exact order AND timing relative to awaits (`yield*` in the loop).
  *   - Access discipline: every entry is `"readonly"` except `propose_edit` —
- *     the ONLY mutating tool, and even it only mutates the run's SCRATCH (the
+ *     the core mutating tool, and even it only mutates the run's SCRATCH (the
  *     human still Accepts). A registry test pins this invariant so a future
  *     entry can't quietly open a new direct write path.
  *   - The new read-only project tools (`search_project`, `list_files`,
@@ -77,9 +77,12 @@ export function errorCount(check: CheckResult): number {
 
 /** Human/model-readable summary of a compile result (fed back as a tool result). */
 export function formatCheckForModel(check: CheckResult): string {
-  const detail = check.diagnostics.map((d) => {
+  const detail = check.diagnostics.slice(0, 40).map((d) => {
     const loc = d.span ? ` (line ${d.span.start.line}, col ${d.span.start.column})` : "";
-    return `${d.severity}${loc}: ${d.message}`;
+    const path = d.path ? ` ${JSON.stringify(d.path.slice(0, 300))}` : "";
+    const message = d.message.slice(0, 2000);
+    const hints = (d.hints ?? []).slice(0, 3).map((hint) => `  hint: ${hint.slice(0, 600)}`);
+    return [`${d.severity}${path}${loc}: ${message}`, ...hints].join("\n");
   });
   if (check.ok) {
     const head =
@@ -198,6 +201,8 @@ export interface ProjectSearchResultLike {
 export interface ProjectToolsSeam {
   /** Every visible project file's identity (no contents — that's `readFile`). */
   listFiles(): ProjectFileEntry[];
+  /** Capture dependencies once; overlay the active file with this run's scratch. */
+  snapshot?(overlay?: { path: string; readText: () => string }): ProjectToolsSeam;
   /** The full text of the file at `path`, or null when no such file exists. */
   readFile(path: string): string | null;
   /** Literal (case-insensitive substring) search across the project's files. */
@@ -214,6 +219,8 @@ export interface ProjectToolsSeam {
 export interface ToolLoopState {
   scratch: string;
   blocks: EditBlock[];
+  /** Successful propose_edit calls, preserving their overlap-validation boundaries. */
+  editBatches?: EditBlock[][];
   lastCheck: CheckResult | null;
   lastViolations: ConstraintViolation[];
   compileIters: number;
@@ -239,12 +246,14 @@ export interface ToolSeams {
   max: number;
   /** Active 14-D constraints, or null (checked only on a CLEAN compile). */
   constraints: DocumentConstraints | null;
+  selection?: { from: number; to: number };
   /** Retrieval-aware read_document (#9): active runs render via the injected closure. */
   retrieval:
     | { active: false }
     | { active: true; render(args: unknown): Promise<{ text: string; summary: string }> };
   /** The optional project seams; absent ⇒ project tools are not offered. */
   projectTools?: ProjectToolsSeam;
+  projectEdit?: ReturnType<typeof import("./project-draft.js").createProjectDraft>;
 }
 
 /** What a tool run hands back to the loop: the model-facing result text, the
@@ -271,6 +280,7 @@ export interface ToolRegistryEntry {
   access: ToolAccess;
   /** Offered ONLY when `seams.projectTools` is present (default OFF). */
   requiresProjectSeam?: boolean;
+  requiresProjectEditSeam?: boolean;
   /**
    * Execute the tool. An async GENERATOR so a run can interleave AgentEvents
    * with its awaits exactly as the old inline dispatch did (the loop `yield*`s
@@ -547,6 +557,11 @@ async function* runReadDocument(
   seams: ToolSeams,
   args: unknown,
 ): AsyncGenerator<AgentEvent, ToolRunResult, void> {
+  if (seams.selection) {
+    const { from, to } = seams.selection;
+    const firstLine = seams.state.scratch.slice(0, from).split("\n").length;
+    return { resultText: seams.state.scratch.slice(from, to).split("\n").map((line, i) => `${firstLine + i}| ${line}`).join("\n"), summary: "Selected passage only; omitted surrounding source" };
+  }
   if (seams.retrieval.active) {
     const view = await seams.retrieval.render(args);
     return { resultText: view.text, summary: view.summary };
@@ -589,6 +604,20 @@ async function* runProposeEdit(
     st.failedConsecutive += 1;
     return { resultText: `Invalid arguments: ${parsed.error}`, summary: "invalid edit arguments" };
   }
+  if (seams.selection) {
+    let candidate = st.scratch;
+    let end = seams.selection.to;
+    for (const edit of parsed.edits) {
+      const search = edit.search.replace(/\r\n/g, "\n");
+      const start = candidate.indexOf(search);
+      if (start < seams.selection.from || start + search.length > end) {
+        st.failedConsecutive++;
+        return { resultText: "The edit is outside the approved selected passage. Only edit that passage.", summary: "edit outside selected context" };
+      }
+      candidate = candidate.slice(0, start) + edit.replace + candidate.slice(start + search.length);
+      end += edit.replace.length - search.length;
+    }
+  }
   const applied = applyEdits(st.scratch, parsed.edits);
   if (!applied.ok) {
     st.failedConsecutive += 1;
@@ -599,8 +628,10 @@ async function* runProposeEdit(
     };
   }
   st.failedConsecutive = 0;
+  if (seams.selection) seams.selection.to += applied.source.length - st.scratch.length;
   st.scratch = applied.source;
   st.blocks.push(...parsed.edits);
+  st.editBatches?.push(parsed.edits);
   yield { type: "edit_applied", blocks: parsed.edits };
   const check = await seams.compiler.check(st.scratch);
   st.lastCheck = check;
@@ -878,6 +909,27 @@ async function* runListBibliography(
  * is the legacy AGENT_TOOLS order — part of the byte-for-byte contract), then
  * the seam-gated project tools (appended only when the seam exists).
  */
+const PROPOSE_FILES_SPEC: ToolSpec = {
+  name: "propose_files",
+  description: "Apply an atomic edit/create batch to the isolated project scratch, then compile it. Only approved files may be edited. The human reviews one atomic multi-file proposal; nothing live changes here.",
+  parameters: { type: "object", properties: { ops: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", properties: { kind: { enum: ["edit", "create"] }, path: { type: "string" }, text: { type: "string" }, edits: { type: "array", items: { type: "object", properties: { search: { type: "string" }, replace: { type: "string" } }, required: ["search", "replace"] } } }, required: ["kind", "path"] } } }, required: ["ops"] },
+};
+async function* runProposeFiles(seams: ToolSeams, args: unknown): AsyncGenerator<AgentEvent, ToolRunResult, void> {
+  if (!seams.projectEdit) return { resultText: "Project editing is not enabled.", summary: "project editing unavailable" };
+  const result = await seams.projectEdit.propose(args);
+  if (!result.ok) { seams.state.failedConsecutive++; return { resultText: result.error, summary: "project edit refused" }; }
+  const state = seams.state;
+  state.scratch = result.activeSource;
+  state.lastCheck = result.check;
+  state.failedConsecutive = 0;
+  state.compileIters++;
+  state.lastViolations = seams.constraints && result.check.ok ? checkConstraints(state.scratch, seams.constraints) : [];
+  const rendered = renderCheck(result.check, state.lastViolations);
+  yield { type: "iteration", index: state.compileIters, max: seams.max };
+  yield { type: "diagnostics", diagnostics: rendered.diagnostics };
+  return { resultText: rendered.text, summary: "Project scratch updated; pending human review", converged: result.check.ok && !state.lastViolations.length };
+}
+
 export const TOOL_REGISTRY: readonly ToolRegistryEntry[] = [
   {
     spec: READ_DOCUMENT_SPEC,
@@ -887,6 +939,7 @@ export const TOOL_REGISTRY: readonly ToolRegistryEntry[] = [
   },
   { spec: COMPILE_SPEC, access: "readonly", run: runCompile },
   { spec: PROPOSE_EDIT_SPEC, access: "mutating", run: runProposeEdit },
+  { spec: PROPOSE_FILES_SPEC, access: "mutating", requiresProjectEditSeam: true, run: runProposeFiles },
   {
     spec: SEARCH_PROJECT_SPEC,
     access: "readonly",
@@ -908,7 +961,7 @@ export const TOOL_REGISTRY: readonly ToolRegistryEntry[] = [
   },
 ];
 
-const CORE_ENTRIES = TOOL_REGISTRY.filter((e) => e.requiresProjectSeam !== true);
+const CORE_ENTRIES = TOOL_REGISTRY.filter((e) => e.requiresProjectSeam !== true && e.requiresProjectEditSeam !== true);
 const PROJECT_ENTRIES = TOOL_REGISTRY.filter((e) => e.requiresProjectSeam === true);
 
 /**
@@ -933,10 +986,11 @@ export const PROJECT_TOOL_SPECS: ToolSpec[] = PROJECT_ENTRIES.map((e) => e.spec)
 export function offeredToolSpecs(opts: {
   retrieval: boolean;
   projectTools?: ProjectToolsSeam | undefined;
+  projectEditing?: boolean;
 }): ToolSpec[] {
   const core = opts.retrieval ? RETRIEVAL_TOOLS : AGENT_TOOLS;
-  if (!opts.projectTools) return core;
-  return [...core, ...PROJECT_TOOL_SPECS];
+  const offered = opts.projectTools ? [...core, ...PROJECT_TOOL_SPECS] : core;
+  return opts.projectEditing ? [...offered, PROPOSE_FILES_SPEC] : offered;
 }
 
 /**
@@ -947,9 +1001,10 @@ export function offeredToolSpecs(opts: {
 export function offeredEntry(
   name: string,
   hasProjectTools: boolean,
+  projectEditing = false,
 ): ToolRegistryEntry | undefined {
   const entry = TOOL_REGISTRY.find((e) => e.spec.name === name);
-  if (!entry) return undefined;
+  if (!entry || (entry.requiresProjectEditSeam && !projectEditing)) return undefined;
   if (entry.requiresProjectSeam === true && !hasProjectTools) return undefined;
   return entry;
 }

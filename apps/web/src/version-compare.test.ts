@@ -187,3 +187,11 @@ describe("diffLines", () => {
     expect(rebuiltOther).toBe(other);
   });
 });
+
+
+it("compares complete-version figures by their paths without exposing the internal envelope", () => {
+  const tree = (hash: string) => [{ path: ".galley/version.json", text: JSON.stringify({ schema: "accapo.version/v1", binaries: [{ path: "/figure.png", size: 12, mime: "image/png", hash }] }) }];
+  const result = compareVersionTrees(tree("a"), tree("b"));
+  expect(result.files).toHaveLength(1);
+  expect(result.files[0]).toMatchObject({ path: "figure.png", status: "modified" });
+});

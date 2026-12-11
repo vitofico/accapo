@@ -29,6 +29,12 @@
  * is pinned separately in isolated-default-entry.test.ts; that pin is what stops
  * this entry from silently becoming unreachable again.
  */
+import { RegistryBusyError } from "./registry-resolver.js";
+import type { PackageSpec, PackageFile } from "@galley/compiler";
+import type {
+  PackageFilesRequest,
+  PackageFilesReply,
+} from "./package-cache-protocol.js";
 import { parentPort, workerData } from "node:worker_threads";
 import type { CompileBackend } from "./index.js";
 import {
@@ -44,6 +50,26 @@ if (!parentPort) {
   throw new Error("compile-worker must be run as a worker_thread");
 }
 const port = parentPort;
+let activeJobId = 0;
+let packageSequence = 0;
+const packageReplies = new Map<
+  number,
+  { resolve: (files: PackageFile[]) => void; reject: (error: Error) => void }
+>();
+function requestPackageFiles(spec: PackageSpec): Promise<PackageFile[]> {
+  if (packageReplies.size)
+    return Promise.reject(new Error("package request already pending"));
+  const requestId = ++packageSequence;
+  return new Promise((resolve, reject) => {
+    packageReplies.set(requestId, { resolve, reject });
+    port.postMessage({
+      type: "package_files_request",
+      jobId: activeJobId,
+      requestId,
+      spec,
+    } satisfies PackageFilesRequest);
+  });
+}
 
 // One engine per thread (WASM init is expensive; the thread is per-compile, so
 // this runs once before the single job it will serve). A trusted registry config
@@ -56,7 +82,12 @@ async function createWorkerEngine(): Promise<CompileBackend> {
   return createPackageAwareBackend({
     engine,
     holder,
-    prewarm: prewarmFromRegistry(registry),
+    prewarm: prewarmFromRegistry({
+      ...registry,
+      ...(workerData?.parentPackageCache
+        ? { loadPackageFiles: requestPackageFiles }
+        : {}),
+    }),
   });
 }
 let enginePromise: Promise<CompileBackend> | null = null;
@@ -65,10 +96,24 @@ function engine(): Promise<CompileBackend> {
   return enginePromise;
 }
 
-port.on("message", async (job: IsolatedJob) => {
+port.on("message", async (job: IsolatedJob | PackageFilesReply) => {
+  if ("type" in job) {
+    if (job.type === "package_files_reply") {
+      const pending = packageReplies.get(job.requestId);
+      packageReplies.delete(job.requestId);
+      if (job.files) pending?.resolve(job.files);
+      else
+        pending?.reject(
+          job.busy ? new RegistryBusyError() : new Error("package unavailable"),
+        );
+    }
+    return;
+  }
+  activeJobId = job.jobId;
   try {
     const eng = await engine();
     let result: unknown;
+    port.postMessage({ type: "compile_started", jobId: job.jobId });
     switch (job.op) {
       case "check":
         result = await eng.check(job.input);
@@ -90,7 +135,9 @@ port.on("message", async (job: IsolatedJob) => {
   } catch (err) {
     const reply: IsolatedReply = {
       jobId: job.jobId,
-      error: err instanceof Error ? err.message : String(err),
+      ...(err instanceof RegistryBusyError
+        ? { unavailable: "capacity" as const }
+        : { error: err instanceof Error ? err.message : String(err) }),
     };
     port.postMessage(reply);
   }

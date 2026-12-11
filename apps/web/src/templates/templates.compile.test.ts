@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { TypstEngine } from "@galley/compiler";
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
 import { PROJECT_TEMPLATES, findTemplate } from "./index.js";
+import { personalizeTemplate } from "../components/template-preview.js";
 
 // Real typst.ts compilation, in Node — the authoritative OFFLINE gate for the
 // bundled project templates (#2). Each template is compiled as a multi-file
@@ -104,6 +105,13 @@ describe("project templates compile gate (#2)", () => {
     (t) => t.id !== "einstein-1905" && t.files.length > 0,
   )) {
     const input = { kind: "project" as const, main: template.main, files: template.files };
+
+    it(`${template.id} personalized source compiles exactly as previewed`, async () => {
+      const personalized = personalizeTemplate(template, 'My title [draft] #1 "quoted"', "Vito Author");
+      const result = await engine.check({ kind: "project", main: personalized.main, files: personalized.files });
+      expect(result.diagnostics.filter(diagnostic => diagnostic.severity === "error")).toEqual([]);
+      expect(result.ok).toBe(true);
+    });
 
     it(`${template.id} compiles offline with zero error diagnostics`, async () => {
       const res = await engine.check(input);

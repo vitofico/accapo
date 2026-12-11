@@ -511,3 +511,7 @@
 .agent-instructions-dot {
   font-weight: 600;
 }
+.agent-mention-option[aria-selected="true"], .agent-slash-option[aria-selected="true"] {
+  outline: 2px solid var(--accent);
+  background: var(--accent-soft);
+}

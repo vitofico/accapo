@@ -34,7 +34,11 @@ const RUN = process.env.BENCH === "1";
  * which accumulates sources on the same engine.
  */
 function doc(text: string): ProjectInput {
-  return { kind: "project", files: [{ path: "/main.typ", text }], main: "/main.typ" };
+  return {
+    kind: "project",
+    files: [{ path: "/main.typ", text }],
+    main: "/main.typ",
+  };
 }
 
 /**
@@ -53,8 +57,8 @@ function longDoc(sections: number): string {
     "the measure so that a realistic body of prose fills the column as it would " +
     "in an actual manuscript of substantial length and density. ";
   const out: string[] = [
-    "#set page(numbering: \"1\")",
-    "#set heading(numbering: \"1.1\")",
+    '#set page(numbering: "1")',
+    '#set heading(numbering: "1.1")',
     "= A Long Document at Scale",
     "",
   ];
@@ -121,8 +125,12 @@ describe.skipIf(!RUN)("compile-speed scale benchmark (BENCH=1)", () => {
       rows.push(summarize(`+1ln  ${sections} sections`, bytes, edited));
     }
     const mem = process.memoryUsage();
-    rows.push("────────────────────────────────────────────────────────────────────────");
-    rows.push(`peak memory: rss ${mb(mem.rss)}  heapUsed ${mb(mem.heapUsed)}`);
+    rows.push(
+      "────────────────────────────────────────────────────────────────────────",
+    );
+    rows.push(
+      `end-of-run memory (not peak): rss ${mb(mem.rss)}  heapUsed ${mb(mem.heapUsed)}`,
+    );
     rows.push("");
     // eslint-disable-next-line no-console
     console.log(rows.join("\n"));

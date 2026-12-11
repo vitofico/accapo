@@ -19,10 +19,17 @@
  * (sorted by `seq`), stripping the internal `seq`. The returned `Version` never
  * leaks `seq` or `tree`.
  */
-import type { ProjectId, Version, VersionedFile, VersionStore } from "@galley/shared";
+import type {
+  ProjectId,
+  Version,
+  VersionedFile,
+  VersionStore,
+} from "@galley/shared";
 import {
   type KeyValueBackend,
   type ObjectStoreSpec,
+  type StoragePage,
+  pageSize,
   IndexeddbKeyValueBackend,
   InMemoryKeyValueBackend,
 } from "./idb-project-store.js";
@@ -32,11 +39,20 @@ export const VERSION_DB_NAME = "galley-versions-v1";
 /** Object stores inside the versions db. */
 export const VERSIONS_STORE = "versions";
 export const TREES_STORE = "trees";
+export const VERSION_COUNTER_STORE = "counters";
 
 /** The versions db's stores — both keyed by the version id (in-value `id`). */
 export const VERSION_STORES: ObjectStoreSpec[] = [
-  { name: VERSIONS_STORE, keyPath: "id" },
+  {
+    name: VERSIONS_STORE,
+    keyPath: "id",
+    indexes: [
+      { name: "projectSeq", keyPath: ["projectId", "seq", "id"] },
+      { name: "seq", keyPath: "seq" },
+    ],
+  },
   { name: TREES_STORE, keyPath: "id" },
+  { name: VERSION_COUNTER_STORE, keyPath: "id" },
 ];
 
 /**
@@ -61,6 +77,10 @@ interface VersionRow extends Version {
  * absent for legacy rows, present for rows written since F2.
  */
 export type VersionMetadata = Version & { createdAt?: number };
+export interface VersionCursor {
+  seq: number;
+  id: string;
+}
 
 /** A stored tree row, keyed by version id. */
 interface TreeRow {
@@ -105,7 +125,8 @@ export class IdbVersionStore implements VersionStore {
 
   constructor(options: IdbVersionStoreOptions = {}) {
     this.backend =
-      options.backend ?? new IndexeddbKeyValueBackend(VERSION_DB_NAME, undefined, VERSION_STORES);
+      options.backend ??
+      new IndexeddbKeyValueBackend(VERSION_DB_NAME, undefined, VERSION_STORES);
     this.newId = options.newId ?? defaultNewId;
     this.now = options.now ?? (() => Date.now());
   }
@@ -121,9 +142,10 @@ export class IdbVersionStore implements VersionStore {
       author?: { name: string; email: string };
     },
     tree: VersionedFile[],
+    // Restoring portable history preserves the original creation times.
+    createdAt = this.now(),
   ): Promise<Version> {
     const id = this.newId();
-    const seq = await this.nextSeq();
     // exactOptionalPropertyTypes is ON: only include optional keys when given.
     // `contributors` (roadmap #11) is stored only when non-empty so older rows and
     // contributor-less saves stay byte-identical (absent, not `[]`).
@@ -136,43 +158,118 @@ export class IdbVersionStore implements VersionStore {
         ? { contributors: input.contributors }
         : {}),
     };
-    // Write the TREE first, the metadata LAST. `put` is its own auto-committing
-    // IDB transaction, and we await each — so a crash between the two leaves at
-    // worst an orphan tree (unreachable: `listVersions` reads only the metadata
-    // store), NOT a listed-but-unrestorable version whose `getVersionTree` is
-    // null. Ordering keeps the invariant "a listed version always has its tree"
-    // without a cross-store transaction API (2026-06-15 audit).
-    const treeRow: TreeRow = { id, tree };
-    await this.backend.put(TREES_STORE, id, treeRow);
-    // `createdAt` is stamped onto the stored ROW only (a store-internal field,
-    // like `seq`); the returned public `Version` deliberately stays the bare
-    // {id, projectId, name, message?, contributors?} shape (existing callers and
-    // tests depend on that exact shape).
-    const row: VersionRow = { ...version, seq, createdAt: this.now() };
-    await this.backend.put(VERSIONS_STORE, id, row);
-    return version;
+    return this.backend.transaction(
+      [VERSIONS_STORE, TREES_STORE, VERSION_COUNTER_STORE],
+      "readwrite",
+      async (tx) => {
+        if (await tx.get(VERSIONS_STORE, id))
+          throw new Error(`version ${id} already exists`);
+        const counter = await tx.get<{ id: string; next: number }>(
+          VERSION_COUNTER_STORE,
+          "sequence",
+        );
+        // Bootstrap once from the indexed maximum for databases created before v2.
+        const seq =
+          counter?.next ??
+          ((
+            await tx.query<VersionRow>(VERSIONS_STORE, {
+              index: "seq",
+              keyPath: "seq",
+              direction: "prev",
+              limit: 1,
+            })
+          )[0]?.seq ?? -1) + 1;
+        await tx.put(TREES_STORE, id, { id, tree } satisfies TreeRow);
+        await tx.put(VERSIONS_STORE, id, {
+          ...version,
+          seq,
+          createdAt,
+        } satisfies VersionRow);
+        await tx.put(VERSION_COUNTER_STORE, "sequence", {
+          id: "sequence",
+          next: seq + 1,
+        });
+        return version;
+      },
+    );
   }
 
   async listVersions(projectId: ProjectId): Promise<Version[]> {
-    const rows = await this.backend.getAll<VersionRow>(VERSIONS_STORE);
-    return rows
-      .filter((r) => r.projectId === projectId)
-      .sort((a, b) => a.seq - b.seq)
-      .map((r) => stripRow(r));
+    return (
+      await this.backend.query<VersionRow>(VERSIONS_STORE, {
+        index: "projectSeq",
+        keyPath: ["projectId", "seq", "id"],
+        lower: [projectId, 0],
+        upper: [projectId, []],
+      })
+    ).map(stripRow);
   }
 
-  /**
-   * Like {@link listVersions}, but each row also carries its `createdAt` (epoch
-   * ms) when present — the metadata the control-surface `list_versions` surfaces
-   * (F2). Same project filter + insertion-order sort; `seq`/`tree` never leak.
-   * Legacy rows lacking `createdAt` (written before the field) omit it cleanly.
-   */
   async listVersionMetadata(projectId: ProjectId): Promise<VersionMetadata[]> {
-    const rows = await this.backend.getAll<VersionRow>(VERSIONS_STORE);
-    return rows
-      .filter((r) => r.projectId === projectId)
-      .sort((a, b) => a.seq - b.seq)
-      .map((r) => stripMetaRow(r));
+    return (
+      await this.backend.query<VersionRow>(VERSIONS_STORE, {
+        index: "projectSeq",
+        keyPath: ["projectId", "seq", "id"],
+        lower: [projectId, 0],
+        upper: [projectId, []],
+      })
+    ).map(stripMetaRow);
+  }
+
+  /** Stable sequence cursor; descending pages support a newest-first history. */
+  async listVersionPage(
+    projectId: ProjectId,
+    options: {
+      after?: VersionCursor;
+      limit?: number;
+      direction?: "next" | "prev";
+    } = {},
+  ): Promise<StoragePage<VersionMetadata, VersionCursor>> {
+    const limit = pageSize(options.limit);
+    const reverse = options.direction === "prev";
+    const rows = await this.backend.query<VersionRow>(VERSIONS_STORE, {
+      index: "projectSeq",
+      keyPath: ["projectId", "seq", "id"],
+      lower:
+        !reverse && options.after
+          ? [projectId, options.after.seq, options.after.id]
+          : [projectId, 0],
+      upper:
+        reverse && options.after
+          ? [projectId, options.after.seq, options.after.id]
+          : [projectId, []],
+      lowerOpen: !reverse && options.after !== undefined,
+      upperOpen: reverse && options.after !== undefined,
+      direction: options.direction ?? "next",
+      limit: limit + 1,
+    });
+    return {
+      items: rows.slice(0, limit).map(stripMetaRow),
+      nextCursor:
+        rows.length > limit
+          ? { seq: rows[limit - 1]!.seq, id: rows[limit - 1]!.id }
+          : null,
+    };
+  }
+
+  /** Explicit permanent project deletion; metadata and trees are removed together. */
+  async deleteProjectVersions(projectId: ProjectId): Promise<void> {
+    await this.backend.transaction(
+      [VERSIONS_STORE, TREES_STORE],
+      "readwrite",
+      async (tx) => {
+        const rows = await tx.query<VersionRow>(VERSIONS_STORE, {
+          index: "projectSeq",
+          keyPath: ["projectId", "seq", "id"],
+          lower: [projectId, 0],
+          upper: [projectId, []],
+        });
+        for (const row of rows) {
+          await tx.delete(TREES_STORE, row.id);
+          await tx.delete(VERSIONS_STORE, row.id);
+        }
+      },
+    );
   }
 
   async getVersionTree(versionId: string): Promise<VersionedFile[] | null> {
@@ -197,14 +294,6 @@ export class IdbVersionStore implements VersionStore {
     if (meta === null || meta === undefined) return null;
     if (meta.projectId !== projectId) return null;
     return this.getVersionTree(versionId);
-  }
-
-  /** Next insertion sequence: one past the current max across all version rows. */
-  private async nextSeq(): Promise<number> {
-    const rows = await this.backend.getAll<VersionRow>(VERSIONS_STORE);
-    let max = -1;
-    for (const r of rows) if (r.seq > max) max = r.seq;
-    return max + 1;
   }
 }
 

@@ -124,8 +124,21 @@ test("a zip import with an image stores it, shows a binary row, and compiles", a
   await expect(page.getByTestId("import-project-accept")).toBeEnabled({
     timeout: 30_000,
   });
+  // Reload in place of mounting the editor. The library must have published
+  // a complete durable project before navigation, including the image pointer.
+  await page.evaluate(() => {
+    const push = history.pushState.bind(history);
+    history.pushState = (state, title, url) => {
+      push(state, title, url);
+      if (location.pathname.startsWith("/p/")) {
+        location.reload();
+        throw new DOMException("Test interrupted editor mount", "AbortError");
+      }
+    };
+  });
+  const reloaded = page.waitForEvent("load");
   await page.getByTestId("import-project-accept").click();
-
+  await reloaded;
   // The new project opened.
   await expect(page).toHaveURL(/\/p\//, { timeout: 30_000 });
   await expect(page.getByTestId("project-name")).toHaveText("Illustrated", {

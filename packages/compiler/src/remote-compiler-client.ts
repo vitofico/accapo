@@ -34,6 +34,8 @@ export interface RemoteCompilerOptions {
   fetch?: typeof fetch;
   /** Per-request timeout; a slow compile rejects with `CompileTimeoutError`. 0 disables. */
   timeoutMs?: number;
+  /** Retry only explicit capacity responses carrying Retry-After. */
+  maxBusyRetries?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -42,6 +44,7 @@ export class RemoteCompilerClient implements Compiler {
   private readonly url: string;
   private readonly doFetch: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly maxBusyRetries: number;
   private readonly inflight = new Set<AbortController>();
 
   constructor(options: RemoteCompilerOptions) {
@@ -51,9 +54,16 @@ export class RemoteCompilerClient implements Compiler {
     // fetch (tests) is used as-is.
     this.doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxBusyRetries = Math.max(0, Math.min(5, options.maxBusyRetries ?? 3));
   }
 
-  private async post<T>(op: CompileOp, input: CompileInput): Promise<T> {
+  private async post<T>(
+    op: CompileOp,
+    input: CompileInput,
+    onBusyChange?: (
+      status: { attempt: number; delayMs: number } | null,
+    ) => void,
+  ): Promise<T> {
     const controller = new AbortController();
     this.inflight.add(controller);
     let timedOut = false;
@@ -65,16 +75,35 @@ export class RemoteCompilerClient implements Compiler {
       }, this.timeoutMs);
     }
     try {
-      const res = await this.doFetch(this.url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ op, input: encodeCompileInput(input) }),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`compile service responded ${res.status}`);
+      const body = JSON.stringify({ op, input: encodeCompileInput(input) });
+      for (let attempt = 0; ; attempt++) {
+        if (controller.signal.aborted)
+          throw new DOMException("aborted", "AbortError");
+        const res = await this.doFetch(this.url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+          signal: controller.signal,
+        });
+        const retryAfter = res.headers.get("Retry-After");
+        const seconds = retryAfter === null ? NaN : Number(retryAfter);
+        if (
+          res.status === 503 &&
+          Number.isFinite(seconds) &&
+          seconds >= 0 &&
+          seconds <= 10 &&
+          attempt < this.maxBusyRetries
+        ) {
+          await res.body?.cancel();
+          const delayMs =
+            Math.max(100, seconds * 1000) * (1 + Math.random() * 0.2);
+          onBusyChange?.({ attempt: attempt + 1, delayMs });
+          await abortableDelay(delayMs, controller.signal);
+          continue;
+        }
+        if (!res.ok) throw new Error(`compile service responded ${res.status}`);
+        return (await res.json()) as T;
       }
-      return (await res.json()) as T;
     } catch (err) {
       // An abort surfaces as the fake/real fetch rejecting; map it to our errors.
       if (controller.signal.aborted) {
@@ -84,6 +113,7 @@ export class RemoteCompilerClient implements Compiler {
       }
       throw err;
     } finally {
+      onBusyChange?.(null);
       if (timer) clearTimeout(timer);
       this.inflight.delete(controller);
     }
@@ -93,8 +123,11 @@ export class RemoteCompilerClient implements Compiler {
     return this.post<CheckResult>("check", input);
   }
 
-  render(input: CompileInput): Promise<RenderResult> {
-    return this.post<RenderResult>("render", input);
+  render(
+    input: CompileInput,
+    opts?: Parameters<Compiler["render"]>[1],
+  ): Promise<RenderResult> {
+    return this.post<RenderResult>("render", input, opts?.onBusyChange);
   }
 
   async export(input: CompileInput): Promise<ExportResult> {
@@ -114,4 +147,21 @@ export class RemoteCompilerClient implements Compiler {
   dispose(): void {
     this.cancel();
   }
+}
+
+/** The timeout and supersede signals cover backoff as well as network time. */
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      reject(new DOMException("aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
 }

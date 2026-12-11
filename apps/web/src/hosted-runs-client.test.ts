@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createHostedRunsClient,
   hostedPrompt,
+  hostedSelectionSnapshot,
   hostedRunsConfig,
   parseHostedStatus,
 } from "./hosted-runs-client.js";
@@ -101,5 +102,25 @@ describe("optional hosted execution client", () => {
         runs: [{ id: "<bad>", state: "running" }],
       }),
     ).toThrow(/invalid run/);
+  });
+});
+
+
+describe("hosted selection snapshots for long chapters", () => {
+  it("captures a bounded exact excerpt with immutable original offsets, without truncating the selection", () => {
+    const chapter = "a".repeat(25_000) + "Revise this passage." + "z".repeat(25_000);
+    const snapshot = hostedSelectionSnapshot("/chapter.typ", chapter, 25_000, 25_020)!;
+    const payload = JSON.parse(hostedPrompt("Improve this passage", snapshot));
+    expect(payload.files[0].text).toBe(chapter.slice(24_488, 25_532));
+    expect(payload.scope).toMatchObject({ kind: "selection", from: 25_000, to: 25_020, totalChars: chapter.length });
+    expect(payload.files[0].text).toContain("Revise this passage.");
+    expect(new TextEncoder().encode(JSON.stringify(payload)).length).toBeLessThan(12 * 1024);
+    expect(hostedSelectionSnapshot("/chapter.typ", chapter, 4, 4)).toBeNull();
+  });
+  it("refuses an oversized selected passage and never splits a surrogate pair", () => {
+    expect(hostedSelectionSnapshot("/chapter.typ", "a🌱b", 2, 3)).toBeNull();
+    const selection = hostedSelectionSnapshot("/chapter.typ", "x".repeat(50_000), 0, 20_000)!;
+    expect(() => hostedPrompt("Revise", selection)).toThrow(/nothing was sent/);
+    expect(selection.text.length).toBe(20_512);
   });
 });

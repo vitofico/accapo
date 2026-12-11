@@ -45,7 +45,7 @@ export function paletteResults(
   commands: readonly Command[],
   query: string,
 ): Array<{ group: string; items: Command[] }> {
-  return groupCommands(filterCommands(commands.filter(isAvailable), query));
+  return groupCommands(filterCommands(commands.filter(c => isAvailable(c) || Boolean(c.unavailableReason)), query));
 }
 
 /** PURE: the grouped results flattened back to the keyboard-selection order. */
@@ -108,12 +108,16 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
   );
   const flat = useMemo(() => flattenResults(groups), [groups]);
   const isMac = useMemo(detectMac, []);
+  const selectedIndex = Math.min(selected, Math.max(flat.length - 1, 0));
+  useEffect(() => {
+    if (open) dialogRef.current?.querySelector(`#cmd-palette-opt-${selectedIndex}`)
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [open, selectedIndex, query]);
 
   if (!open) return null;
 
-  const selectedIndex = Math.min(selected, Math.max(flat.length - 1, 0));
-
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -188,12 +192,14 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
                           data-command-id={command.id}
                           role="option"
                           aria-selected={index === selectedIndex}
+                          aria-disabled={!isAvailable(command)}
                           // Keep focus in the search input while clicking.
                           onMouseDown={(e) => e.preventDefault()}
                           onMouseEnter={() => setSelected(index)}
                           onClick={() => executePaletteCommand(command, onClose)}
                         >
                           <span className="cmd-palette-item-title">{command.title}</span>
+                          {!isAvailable(command) && <span className="cmd-palette-unavailable">{command.unavailableReason}</span>}
                           {command.shortcut && (
                             <kbd className="cmd-palette-keys">{formatKeys(command.shortcut, isMac)}</kbd>
                           )}
@@ -206,6 +212,11 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
             ))
           )}
         </div>
+        {flat[selectedIndex] && !isAvailable(flat[selectedIndex]!) && flat[selectedIndex]!.setup && (
+          <button type="button" className="cmd-palette-setup" onClick={() => {
+            flat[selectedIndex]!.setup!.run(); onClose();
+          }}>{flat[selectedIndex]!.setup!.label}</button>
+        )}
       </div>
     </div>
   );

@@ -5,7 +5,7 @@
  * behaviors: missing/mismatched integrity, redirect, non-200, compressed cap,
  * unsafe base URL, and per-package omission in prewarm.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import type { PackageSpec } from "@galley/compiler";
@@ -27,7 +27,8 @@ function makeTar(files: Array<{ path: string; text: string }>): Uint8Array {
     const data = enc.encode(f.text);
     const h = new Uint8Array(BLOCK);
     const put = (s: string, at: number, len: number) => {
-      for (let i = 0; i < Math.min(s.length, len); i++) h[at + i] = s.charCodeAt(i);
+      for (let i = 0; i < Math.min(s.length, len); i++)
+        h[at + i] = s.charCodeAt(i);
     };
     const octal = (v: number, at: number, len: number) => {
       put(v.toString(8).padStart(len - 1, "0"), at, len - 1);
@@ -66,9 +67,16 @@ function makeTar(files: Array<{ path: string; text: string }>): Uint8Array {
   return out;
 }
 
-const PROBE_SPEC: PackageSpec = { namespace: "preview", name: "probe", version: "0.1.0" };
+const PROBE_SPEC: PackageSpec = {
+  namespace: "preview",
+  name: "probe",
+  version: "0.1.0",
+};
 const PROBE_FILES = [
-  { path: "typst.toml", text: `[package]\nname = "probe"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n` },
+  {
+    path: "typst.toml",
+    text: `[package]\nname = "probe"\nversion = "0.1.0"\nentrypoint = "lib.typ"\n`,
+  },
   { path: "lib.typ", text: `#let hi() = [hi]\n` },
 ];
 const PROBE_GZ = new Uint8Array(gzipSync(makeTar(PROBE_FILES)));
@@ -82,7 +90,10 @@ const PROBE_INTEGRITY: IntegrityManifest = {
 const BASE = "http://127.0.0.1:9/registry"; // loopback fixture base
 
 function fetchReturning(bytes: Uint8Array, status = 200): typeof fetch {
-  return (async () => new Response(status === 200 ? bytes : null, { status })) as unknown as typeof fetch;
+  return (async () =>
+    new Response(status === 200 ? bytes : null, {
+      status,
+    })) as unknown as typeof fetch;
 }
 
 describe("fetchPackageFiles", () => {
@@ -101,22 +112,39 @@ describe("fetchPackageFiles", () => {
       calls.push(url);
       return new Response(PROBE_GZ, { status: 200 });
     }) as unknown as typeof fetch;
-    await fetchPackageFiles(PROBE_SPEC, { baseUrl: BASE, integrity: PROBE_INTEGRITY, fetch: spyFetch });
-    expect(calls[0]).toBe("http://127.0.0.1:9/registry/preview/probe-0.1.0.tar.gz");
+    await fetchPackageFiles(PROBE_SPEC, {
+      baseUrl: BASE,
+      integrity: PROBE_INTEGRITY,
+      fetch: spyFetch,
+    });
+    expect(calls[0]).toBe(
+      "http://127.0.0.1:9/registry/preview/probe-0.1.0.tar.gz",
+    );
   });
 
   it("fails closed when no integrity entry exists", async () => {
     await expect(
-      fetchPackageFiles(PROBE_SPEC, { baseUrl: BASE, integrity: {}, fetch: fetchReturning(PROBE_GZ) }),
+      fetchPackageFiles(PROBE_SPEC, {
+        baseUrl: BASE,
+        integrity: {},
+        fetch: fetchReturning(PROBE_GZ),
+      }),
     ).rejects.toBeInstanceOf(RegistryError);
   });
 
   it("fails closed on an integrity hash mismatch", async () => {
     const wrong: IntegrityManifest = {
-      "@preview/probe:0.1.0": { sha256: "00".repeat(32), size: PROBE_GZ.length },
+      "@preview/probe:0.1.0": {
+        sha256: "00".repeat(32),
+        size: PROBE_GZ.length,
+      },
     };
     await expect(
-      fetchPackageFiles(PROBE_SPEC, { baseUrl: BASE, integrity: wrong, fetch: fetchReturning(PROBE_GZ) }),
+      fetchPackageFiles(PROBE_SPEC, {
+        baseUrl: BASE,
+        integrity: wrong,
+        fetch: fetchReturning(PROBE_GZ),
+      }),
     ).rejects.toThrow();
   });
 
@@ -155,7 +183,11 @@ describe("fetchPackageFiles", () => {
     await expect(
       fetchPackageFiles(
         { namespace: "local", name: "x", version: "0.1.0" },
-        { baseUrl: BASE, integrity: PROBE_INTEGRITY, fetch: fetchReturning(PROBE_GZ) },
+        {
+          baseUrl: BASE,
+          integrity: PROBE_INTEGRITY,
+          fetch: fetchReturning(PROBE_GZ),
+        },
       ),
     ).rejects.toThrow(/preview/);
   });
@@ -192,7 +224,11 @@ describe("fetchPackageFiles", () => {
         return new Response(PROBE_GZ, { status: 200 });
       }) as unknown as typeof fetch;
       await expect(
-        fetchPackageFiles(PROBE_SPEC, { baseUrl, integrity: PROBE_INTEGRITY, fetch: spyFetch }),
+        fetchPackageFiles(PROBE_SPEC, {
+          baseUrl,
+          integrity: PROBE_INTEGRITY,
+          fetch: spyFetch,
+        }),
       ).rejects.toBeInstanceOf(RegistryError);
       expect(called).toBe(false); // refused before any network call
     }
@@ -208,7 +244,10 @@ describe("fetchRegistryArtifact (shared network edge)", () => {
     }) as unknown as typeof fetch;
     // A hand-built PackageSpec with an illegal name (bypasses parsePackageSpec).
     await expect(
-      fetchRegistryArtifact({ namespace: "preview", name: "../evil", version: "1.0.0" }, { baseUrl: BASE, fetch: spyFetch }),
+      fetchRegistryArtifact(
+        { namespace: "preview", name: "../evil", version: "1.0.0" },
+        { baseUrl: BASE, fetch: spyFetch },
+      ),
     ).rejects.toThrow(/invalid package spec/);
     expect(called).toBe(false);
   });
@@ -220,7 +259,11 @@ describe("fetchRegistryArtifact (shared network edge)", () => {
         headers: { "content-length": String(PROBE_GZ.length) },
       })) as unknown as typeof fetch;
     await expect(
-      fetchRegistryArtifact(PROBE_SPEC, { baseUrl: BASE, fetch: oversized, maxCompressedBytes: 4 }),
+      fetchRegistryArtifact(PROBE_SPEC, {
+        baseUrl: BASE,
+        fetch: oversized,
+        maxCompressedBytes: 4,
+      }),
     ).rejects.toThrow(/too large/);
   });
 });
@@ -233,7 +276,9 @@ describe("prewarmRegistry", () => {
       fetch: fetchReturning(PROBE_GZ),
     });
     const resolved = resolver.resolve(PROBE_SPEC);
-    expect(resolved!.map((f) => f.path)).toContain("/packages/preview/probe/0.1.0/typst.toml");
+    expect(resolved!.map((f) => f.path)).toContain(
+      "/packages/preview/probe/0.1.0/typst.toml",
+    );
   });
 
   it("omits a package that fails (resolver returns null → compile fails closed)", async () => {
@@ -297,4 +342,149 @@ it("prewarms pinned transitive imports once and never fetches an unpinned depend
   expect(requests).toHaveLength(2);
   expect(resolver.resolve(PROBE_SPEC)).not.toBeNull();
   expect(requests.some((x) => x.includes("absent"))).toBe(false);
+});
+
+describe("verified package cache", () => {
+  it("coalesces repeated graph loads but never reuses a changed integrity entry", async () => {
+    let calls = 0;
+    const fetcher = (async () => {
+      calls++;
+      return new Response(PROBE_GZ);
+    }) as typeof fetch;
+    const options = {
+      baseUrl: BASE,
+      integrity: PROBE_INTEGRITY,
+      fetch: fetcher,
+    };
+    const results = await Promise.all(
+      Array.from({ length: 100 }, () => prewarmRegistry([PROBE_SPEC], options)),
+    );
+    expect(calls).toBe(1);
+    expect(results.every((r) => r.resolve(PROBE_SPEC) !== null)).toBe(true);
+    const wrong = {
+      ...options,
+      integrity: {
+        "@preview/probe:0.1.0": {
+          sha256: "00".repeat(32),
+          size: PROBE_GZ.length,
+        },
+      },
+    };
+    expect(
+      (await prewarmRegistry([PROBE_SPEC], wrong)).resolve(PROBE_SPEC),
+    ).toBeNull();
+    expect(calls).toBe(2);
+  });
+});
+
+it("production per-job workers reuse the parent-owned verified package across isolated compiles", async () => {
+  const repetitions = Math.max(
+    3,
+    Math.min(100, Number(process.env.PACKAGE_CACHE_COMPILES) || 3),
+  );
+  const { createIsolatedBackend, realWorkerFactory } =
+    await import("./isolated-backend.js");
+  let fetches = 0;
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    fetches++;
+    return new Response(PROBE_GZ);
+  });
+  const factory = realWorkerFactory(undefined, {
+    baseUrl: BASE,
+    integrity: PROBE_INTEGRITY,
+  });
+  let live = 0;
+  let peak = 0;
+  const backend = createIsolatedBackend({
+    timeoutMs: 10_000,
+    createWorker: () => {
+      const worker = factory();
+      live++;
+      peak = Math.max(peak, live);
+      return {
+        ...worker,
+        terminate: async () => {
+          try {
+            return await worker.terminate();
+          } finally {
+            live--;
+          }
+        },
+      };
+    },
+  });
+  try {
+    for (let i = 0; i < repetitions; i++) {
+      const result = await backend.check(
+        '#import "@preview/probe:0.1.0": hi\n#hi()',
+      );
+      expect(result.ok).toBe(true);
+    }
+    expect(fetches).toBe(1);
+    expect(peak).toBe(1);
+    expect(live).toBe(0);
+    if (repetitions === 100)
+      console.log(
+        JSON.stringify({
+          parentCacheCompiles: repetitions,
+          fetches,
+          peakWorkers: peak,
+          remainingWorkers: live,
+        }),
+      );
+    const changed = createIsolatedBackend({
+      createWorker: realWorkerFactory(undefined, {
+        baseUrl: BASE,
+        integrity: {
+          "@preview/probe:0.1.0": {
+            sha256: "00".repeat(32),
+            size: PROBE_GZ.length,
+          },
+        },
+      }),
+    });
+    expect(
+      (await changed.check('#import "@preview/probe:0.1.0": hi\n#hi()')).ok,
+    ).toBe(false);
+    expect(fetches).toBe(2);
+  } finally {
+    network.mockRestore();
+  }
+}, 180_000);
+
+it("the validated cache refuses excess distinct misses instead of queueing without bound", async () => {
+  const { ValidatedPackageCache } = await import("./registry-resolver.js");
+  const cache = new ValidatedPackageCache(1024, 1);
+  let release!: (files: import("@galley/compiler").PackageFile[]) => void;
+  const first = cache.load(
+    "one",
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await expect(cache.load("two", async () => [])).rejects.toThrow(/busy/);
+  release([]);
+  await first;
+});
+
+it("bounds LRU entry count as well as payload bytes and returns independent copies", async () => {
+  const { ValidatedPackageCache } = await import("./registry-resolver.js");
+  const cache = new ValidatedPackageCache(1024, 1, 1);
+  let loads = 0;
+  const load = () => {
+    loads++;
+    return Promise.resolve([
+      { path: "/image.png", bytes: new Uint8Array([9]) },
+    ]);
+  };
+  const first = await cache.load("a", load);
+  (first[0] as { bytes: Uint8Array }).bytes[0] = 1;
+  expect((await cache.load("a", load))[0]).toMatchObject({
+    bytes: new Uint8Array([9]),
+  });
+  expect(loads).toBe(1);
+  await cache.load("b", load);
+  await cache.load("a", load);
+  expect(loads).toBe(3);
 });

@@ -30,7 +30,7 @@ import type {
   ToolSpec,
 } from "./model.js";
 import { messageText } from "./model.js";
-import { AGENT_TOOLS } from "./tools.js";
+import { modelDeadline } from "./model-deadline.js";
 import { resolveTransport } from "./provider-transport.js";
 
 /** A handle to an instantiated AI SDK language model (kept opaque). */
@@ -109,6 +109,11 @@ function toAiTools(specs: ToolSpec[]): Record<string, Tool> {
   return out;
 }
 
+const probeCache = new Map<string, ProviderCapabilities>();
+function usageCounts(usage: { inputTokens?: number | undefined; outputTokens?: number | undefined; totalTokens?: number | undefined }) {
+  return { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, totalTokens: usage.totalTokens ?? ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)) };
+}
+
 class AiSdkClient implements LanguageModelClient {
   constructor(
     readonly config: ProviderConfig,
@@ -122,83 +127,77 @@ class AiSdkClient implements LanguageModelClient {
   }
 
   async step(input: ModelTurnInput): Promise<ModelStep> {
-    const result = await generateText({
-      model: this.model,
-      providerOptions: this.providerOptions,
-      system: input.system,
-      messages: toAiMessages(input.messages),
-      tools: toAiTools(input.tools),
-      ...(input.signal ? { abortSignal: input.signal } : {}),
-    });
-    return {
-      text: result.text ?? "",
-      toolCalls: result.toolCalls.map((tc) => ({
-        id: tc.toolCallId,
-        name: tc.toolName as AgentToolName,
-        args: tc.input,
-      })),
-    };
-  }
-
-  /**
-   * Streaming turn (the AI SDK's `streamText`). We forward the text deltas as
-   * they arrive, then await the settled `text`/`toolCalls` promises and return
-   * the same `ModelStep` shape `step` would have produced — so the loop's tool
-   * orchestration and outcome classification are byte-for-byte identical whether
-   * a turn streamed or not.
-   */
-  async *stepStream(
-    input: ModelTurnInput,
-  ): AsyncGenerator<ModelTextDelta, ModelStep, void> {
-    const result = streamText({
-      model: this.model,
-      providerOptions: this.providerOptions,
-      system: input.system,
-      messages: toAiMessages(input.messages),
-      tools: toAiTools(input.tools),
-      ...(input.signal ? { abortSignal: input.signal } : {}),
-    });
-    for await (const delta of result.textStream) {
-      if (delta) yield { type: "text-delta", text: delta };
-    }
-    const [text, toolCalls] = await Promise.all([
-      result.text,
-      result.toolCalls,
-    ]);
-    return {
-      text: text ?? "",
-      toolCalls: (toolCalls ?? []).map((tc) => ({
-        id: tc.toolCallId,
-        name: tc.toolName as AgentToolName,
-        args: tc.input,
-      })),
-    };
-  }
-
-  async probe(): Promise<ProviderCapabilities> {
+    const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
     try {
-      await generateText({
-        model: this.model,
-        providerOptions: this.providerOptions,
-        messages: [{ role: "user", content: "ping" }],
-        tools: toAiTools(AGENT_TOOLS),
-        maxOutputTokens: 16,
-        maxRetries: 0, // a connection test should fail fast, not retry with backoff
-      });
-      // Reached the endpoint and it accepted a tool-enabled request. The real
-      // AI-SDK transports (openai-compatible / anthropic / ollama) all accept
-      // the multimodal content-part array E3 added, so the CLIENT can send
-      // images; whether the chosen model uses them is the user's responsibility.
-      return {
-        reachable: true,
-        supportsStreaming: true,
-        supportsToolCalls: true,
-        supportsImageInput: true,
-      };
-    } catch (err) {
-      return classifyProbeError(err);
-    }
+      const result = await generateText({ model: this.model, providerOptions: this.providerOptions,
+        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools),
+        abortSignal: deadline.signal, maxRetries: 0 });
+      deadline.check();
+      return { text: result.text ?? "", toolCalls: result.toolCalls.map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })),
+        usage: usageCounts(result.usage) };
+    } catch (error) { deadline.check(); throw error; }
+    finally { deadline.dispose(); }
   }
+
+  async *stepStream(input: ModelTurnInput): AsyncGenerator<ModelTextDelta, ModelStep, void> {
+    const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
+    try {
+      const result = streamText({ model: this.model, providerOptions: this.providerOptions,
+        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools),
+        abortSignal: deadline.signal, maxRetries: 0 });
+      for await (const delta of result.textStream) {
+        deadline.activity();
+        if (delta) yield { type: "text-delta", text: delta };
+      }
+      const [text, toolCalls, usage] = await Promise.all([result.text, result.toolCalls, result.usage]);
+      deadline.check();
+      return { text: text ?? "", toolCalls: (toolCalls ?? []).map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })), usage: usageCounts(usage) };
+    } catch (error) { deadline.check(); throw error; }
+    finally { deadline.dispose(); }
+  }
+
+  async probe(options: { capability?: "connection" | "streaming" | "tools" | "vision"; refresh?: boolean } = {}): Promise<ProviderCapabilities> {
+    const capability = options.capability ?? "connection";
+    const key = JSON.stringify(this.config);
+    const previous = probeCache.get(key);
+    if (!options.refresh && previous && (capability === "connection" || previous.verified?.[capability === "tools" ? "tools" : capability] !== "unknown")) return previous;
+    const deadline = modelDeadline(undefined, Math.min(this.config.modelTimeoutMs ?? 30_000, 30_000), this.config.modelIdleTimeoutMs);
+    const verified = { streaming: "unknown", tools: "unknown", vision: "unknown", ...previous?.verified } as NonNullable<ProviderCapabilities["verified"]>;
+    try {
+      let passed = true;
+      if (capability === "streaming") {
+        const result = streamText({ model: this.model, providerOptions: this.providerOptions, messages: [{ role: "user", content: "Reply exactly OK" }], maxOutputTokens: 32, maxRetries: 0, abortSignal: deadline.signal });
+        let received = false;
+        for await (const text of result.textStream) { deadline.activity(); if (text) received = true; }
+        passed = received;
+      } else {
+        const result = await generateText({ model: this.model, providerOptions: this.providerOptions,
+          messages: capability === "vision"
+            ? [{ role: "user", content: [{ type: "text", text: "What color fills this image? Reply with only one basic color word." }, { type: "image", image: new URL("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR4nO3NMQ0AAAwDoPo33arYsQQMkB6LQCAQCAQCgUAg+BIMi1X0pjxKe0gAAAAASUVORK5CYII=") }] }]
+            : [{ role: "user", content: capability === "tools" ? "Call the connection_check tool with ok:true." : "Reply OK" }],
+          ...(capability === "tools" ? { tools: { connection_check: tool({ inputSchema: jsonSchema({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false }) }) }, toolChoice: { type: "tool" as const, toolName: "connection_check" } } : {}),
+          maxOutputTokens: 64, maxRetries: 0, abortSignal: deadline.signal });
+        if (capability === "tools") passed = result.toolCalls.some(call => call.toolName === "connection_check" && (call.input as { ok?: unknown }).ok === true);
+        if (capability === "vision") passed = /^white[.!]?$/i.test(result.text.trim());
+      }
+      deadline.check();
+      if (capability !== "connection") verified[capability] = passed ? "verified" : "unsupported";
+      const result: ProviderCapabilities = { reachable: true, supportsStreaming: verified.streaming === "verified", supportsToolCalls: verified.tools === "verified", supportsImageInput: verified.vision === "verified", verified };
+      if (probeCache.size >= 50) probeCache.delete(probeCache.keys().next().value!);
+      probeCache.set(key, result);
+      return result;
+    } catch (error) {
+      try { deadline.check(); } catch (timeout) { error = timeout; }
+      if (capability !== "connection" && previous?.reachable) {
+        verified[capability] = "unknown";
+        const result = { ...previous, verified, supportsStreaming: verified.streaming === "verified", supportsToolCalls: verified.tools === "verified", supportsImageInput: verified.vision === "verified", error: classifyProbeError(error).error ?? "Capability test failed" };
+        probeCache.set(key, result);
+        return result;
+      }
+      return classifyProbeError(error);
+    } finally { deadline.dispose(); }
+  }
+
 }
 
 /** Turn a probe failure into actionable capabilities (CORS, auth, etc.). */

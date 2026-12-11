@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { GroupStore, ProjectStore } from "@galley/shared";
 import type { ServiceTokenVerifier } from "@galley/auth";
+import { createOperationMetrics, operationalResponse, type OperationalEndpoints } from "@galley/persistence";
 import { createInternalMembershipRouter } from "./internal-membership-router.js";
 
 /**
@@ -34,6 +35,10 @@ export interface StaticFiles {
 
 export interface WebServerAppOptions {
   files: StaticFiles;
+  /** Required enabled storage; separate from shallow process liveness. */
+  checkReadiness?: () => Promise<boolean>;
+  isDraining?: () => boolean;
+  operations?: OperationalEndpoints;
   /**
    * Content-Security-Policy header value. Defaults to `DEFAULT_CSP` (WASM-/worker-
    * safe defense-in-depth). Pass `null` to omit the header, or a string to override
@@ -371,6 +376,19 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
   // Health = "can I actually serve the SPA?" — a misconfigured WEB_ROOT or a
   // missing index.html reports 503, so readiness/orchestration won't route to a
   // pod that would only 404. (The Code-Reviewer's no-false-healthy guard.)
+  const metrics = createOperationMetrics();
+  app.use("*", async (c, next) => {
+    const finish = metrics.begin();
+    try { await next(); finish(c.res.status < 500); } catch (error) { finish(false); throw error; }
+  });
+  app.get("/readyz", async (c) => {
+    const ok = !options.isDraining?.() && (await files.read(INDEX)) !== null &&
+      (options.checkReadiness ? await options.checkReadiness().catch(() => false) : true);
+    return c.json({ ok }, ok ? 200 : 503);
+  });
+  for (const path of ["/metrics", "/internal/installation"]) app.get(path, async (c) =>
+    (await operationalResponse(path, c.req.header("authorization"), { ...options.operations, metrics: metrics.snapshot }))!);
+
   app.get("/healthz", async (c) => {
     const ok = (await files.read(INDEX)) !== null;
     return c.json({ ok }, ok ? 200 : 503);

@@ -134,6 +134,12 @@ export function createHttpCompileService(
   const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return {
     async check(input: CompileInput): Promise<CheckResult> {
+      const wire = typeof input === "string" ? input : {
+        ...input,
+        ...(input.binaryFiles ? { binaryFiles: input.binaryFiles.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString("base64") })) } : {}),
+      };
+      const body = JSON.stringify({ op: "check", input: wire });
+      if (Buffer.byteLength(body, "utf8") > 8 * 1024 * 1024) throw new Error("compile request exceeds 8 MiB; no request was sent");
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       (timer as { unref?: () => void }).unref?.();
@@ -142,7 +148,7 @@ export function createHttpCompileService(
         res = await fetchImpl(`${baseUrl}/compile`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ op: "check", input }),
+          body,
           redirect: "error",
           signal: controller.signal,
         });

@@ -12,7 +12,11 @@ import {
 import { CollabProject, restoreDoc } from "@galley/collab";
 import { FsCrdtStore } from "@galley/persistence";
 import type { CapabilityRoomRecord } from "@galley/shared";
-import { createNamedLibraryProject, skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
+import {
+  createNamedLibraryProject,
+  skipDemoSeed,
+  suppressCoachOverlay,
+} from "./app-helpers.js";
 
 /**
  * Server copies by default (ADR-0035), through the real doors: the real
@@ -99,14 +103,19 @@ async function localProjectSnapshot(page: Page, projectId: string) {
     try {
       return await new Promise<number[][]>((resolve, reject) => {
         const req = db.transaction("updates").objectStore("updates").getAll();
-        req.onsuccess = () => resolve(req.result.map((update) => Array.from(new Uint8Array(update))));
+        req.onsuccess = () =>
+          resolve(
+            req.result.map((update) => Array.from(new Uint8Array(update))),
+          );
         req.onerror = () => reject(req.error);
       });
     } finally {
       db.close();
     }
   }, projectId);
-  const project = new CollabProject(restoreDoc(updates.map((update) => Uint8Array.from(update))));
+  const project = new CollabProject(
+    restoreDoc(updates.map((update) => Uint8Array.from(update))),
+  );
   try {
     return project.snapshot();
   } finally {
@@ -126,7 +135,9 @@ async function openAndType(page: Page, projectId: string, text: string) {
   // browser actually holds the whole source before testing copy or recovery.
   await expect
     .poll(async () =>
-      (await localProjectSnapshot(page, projectId)).files.map((file) => file.text).join("\n"),
+      (await localProjectSnapshot(page, projectId)).files
+        .map((file) => file.text)
+        .join("\n"),
     )
     .toContain(text);
 }
@@ -168,7 +179,9 @@ test("a signed-in person's project survives a wiped browser", async ({
   await expect(
     second.page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText(marker);
-  expect(await readBrowserFigure(second.page, projectId)).toEqual([...figureBytes]);
+  expect(await readBrowserFigure(second.page, projectId)).toEqual([
+    ...figureBytes,
+  ]);
   await second.page.goto("/");
   await expect(card(second.page, projectId)).toContainText("Thesis");
   await second.context.close();
@@ -191,7 +204,11 @@ async function uploadFigure(page: Page) {
 
 async function expectHostedFigure(roomId: string) {
   await expect
-    .poll(() => readFile(join(CRDT_DIR, "assets", roomId, figureHash + ".bin")).catch(() => null))
+    .poll(() =>
+      readFile(join(CRDT_DIR, "assets", roomId, figureHash + ".bin")).catch(
+        () => null,
+      ),
+    )
     .toEqual(figureBytes);
 }
 
@@ -220,6 +237,61 @@ async function readBrowserFigure(page: Page, projectId: string) {
     { projectId, hash: figureHash },
   );
 }
+
+test("a deleted project never reappears in the open library's server list", async ({
+  browser,
+}) => {
+  const { context, page } = await signedIn(browser);
+  try {
+    const projectId = await createProject(page, "Delete from this library");
+    await openAndType(page, projectId, "Delete this server copy");
+    await expect(page.getByTestId("server-copy-status")).toHaveAttribute(
+      "data-state",
+      "server",
+    );
+    const [replica] = await liveRoomsOf(projectId);
+    if (replica?.kind !== "copy")
+      throw new Error("Expected a live server copy");
+
+    await page.goto("/");
+    const held = card(page, projectId);
+    // The library has loaded its own server list before the user deletes the row.
+    await expect(held.getByTestId("server-copy-state")).toHaveAttribute(
+      "data-state",
+      "server",
+    );
+    const elsewhere = page.locator(
+      `[data-testid="connected-project-card"][data-project-id="${projectId}"]`,
+    );
+    await held.getByTestId("project-menu").click();
+    await held.getByTestId("archive-project").click();
+    await page.getByTestId("show-archived").check();
+    const confirmDeletion = async () => {
+      if (!(await held.getByTestId("delete-confirm").isVisible())) {
+        await held.getByTestId("project-menu").click();
+        await held.getByTestId("delete-project").click();
+      }
+      await held.getByTestId("delete-project-confirm").click();
+    };
+
+    const revokePath = "**/auth/capability-rooms/shares/revoke";
+    await page.route(revokePath, (route) => route.fulfill({ status: 503 }));
+    await confirmDeletion();
+    await expect(page.getByTestId("library-notice")).toContainText(
+      /Project kept|was not deleted/,
+    );
+    await expect(held).toBeVisible();
+    expect(await liveRoomsOf(projectId)).toHaveLength(1);
+    await page.unroute(revokePath);
+
+    await confirmDeletion();
+    await expect(held).toHaveCount(0);
+    expect(await liveRoomsOf(projectId)).toHaveLength(0);
+    await expect(elsewhere).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
 
 test("a project kept only in this browser is never written to the server", async ({
   browser,
@@ -297,12 +369,19 @@ test("the first library backup preserves an already deleted asset for recovery",
     "unconfirmed",
   );
   await uploadFigure(first.page);
-  const binary = first.page.locator('[data-testid="project-binary-file"][data-path="/figure.png"]');
+  const binary = first.page.locator(
+    '[data-testid="project-binary-file"][data-path="/figure.png"]',
+  );
   await expect(binary).toBeVisible();
-  await first.page.locator('[data-testid="delete-binary"][data-path="/figure.png"]').click();
+  await first.page
+    .locator('[data-testid="delete-binary"][data-path="/figure.png"]')
+    .click();
   await expect(binary).toHaveCount(0);
   await expect
-    .poll(async () => (await localProjectSnapshot(first.page, projectId)).binaryFiles)
+    .poll(
+      async () =>
+        (await localProjectSnapshot(first.page, projectId)).binaryFiles,
+    )
     .toEqual([expect.objectContaining({ hash: figureHash, deleted: true })]);
   expect(await liveRoomsOf(projectId)).toEqual([]);
   await first.context.unroute("**/auth/project-replicas");
@@ -327,9 +406,14 @@ test("the first library backup preserves an already deleted asset for recovery",
   await kept.getByTestId("open-connected-project").click();
   await expect(second.page).toHaveURL(new RegExp(`/p/${projectId}$`));
   await expect
-    .poll(async () => (await localProjectSnapshot(second.page, projectId)).binaryFiles)
+    .poll(
+      async () =>
+        (await localProjectSnapshot(second.page, projectId)).binaryFiles,
+    )
     .toEqual([expect.objectContaining({ hash: figureHash, deleted: true })]);
-  expect(await readBrowserFigure(second.page, projectId)).toEqual([...figureBytes]);
+  expect(await readBrowserFigure(second.page, projectId)).toEqual([
+    ...figureBytes,
+  ]);
   await second.context.close();
 });
 
@@ -400,4 +484,80 @@ test("without an account nothing reaches a server", async ({ page }) => {
   expect(authCalls).toEqual([]);
   expect((await registeredRooms()).length).toBe(before);
   expect(await everythingStored()).not.toContain(marker);
+});
+
+test("a stale server listing cannot recreate a permanently deleted project or enqueue its upload", async ({
+  browser,
+}) => {
+  const { context, page } = await signedIn(browser);
+  try {
+    const projectId = await createProject(page, "Late deleted listing");
+    await openAndType(page, projectId, "Persist before deletion");
+    await expect(page.getByTestId("server-copy-status")).toHaveAttribute(
+      "data-state",
+      "server",
+    );
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let captured!: () => void;
+    const listed = new Promise<void>((resolve) => {
+      captured = resolve;
+    });
+    let first = true;
+    let uploadsAfterDeletion = 0;
+    let deleting = false;
+    await page.route("**/auth/capability-rooms", (route) => {
+      if (
+        deleting &&
+        route.request().method() === "POST" &&
+        route.request().postDataJSON()?.projectId === projectId
+      )
+        uploadsAfterDeletion++;
+      return route.continue();
+    });
+    await page.route("**/auth/project-replicas", async (route) => {
+      if (!first) {
+        await route.continue();
+        return;
+      }
+      first = false;
+      const response = await route.fetch();
+      captured();
+      await delayed;
+      await route.fulfill({ response });
+    });
+    await page.goto("/library");
+    await listed;
+    const held = card(page, projectId);
+    await held.getByTestId("project-menu").click();
+    await held.getByTestId("archive-project").click();
+    await page.getByTestId("show-archived").check();
+    deleting = true;
+    await held.getByTestId("project-menu").click();
+    await held.getByTestId("delete-project").click();
+    await held.getByTestId("delete-project-confirm").click();
+    await expect(held).toHaveCount(0);
+    const delivered = page.waitForResponse((response) =>
+      response.url().endsWith("/auth/project-replicas"),
+    );
+    release();
+    await delivered;
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+    await expect(
+      page.locator(
+        `[data-testid="connected-project-card"][data-project-id="${projectId}"]`,
+      ),
+    ).toHaveCount(0);
+    expect(await liveRoomsOf(projectId)).toHaveLength(0);
+    expect(uploadsAfterDeletion).toBe(0);
+  } finally {
+    await context.close();
+  }
 });

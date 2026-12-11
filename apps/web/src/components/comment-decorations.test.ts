@@ -2,8 +2,20 @@ import { describe, it, expect } from "vitest";
 import * as Y from "yjs";
 import { EditorState } from "@codemirror/state";
 import type { Author } from "@galley/shared";
-import { CollabDocument, createThread, setThreadStatus, getThreads, getComments, SINGLE_FILE_ID } from "@galley/collab";
-import { commentsToRanges, commentRefreshEffect, gutterMarkerChanged } from "./comment-decorations.js";
+import {
+  CollabDocument,
+  createThread,
+  setThreadStatus,
+  getThreads,
+  getComments,
+  SINGLE_FILE_ID,
+} from "@galley/collab";
+import {
+  commentRangeIndex,
+  commentsToRanges,
+  commentRefreshEffect,
+  gutterMarkerChanged,
+} from "./comment-decorations.js";
 
 /**
  * Unit tests for the PURE thread->range mapper that feeds the CodeMirror comment
@@ -29,10 +41,19 @@ describe("commentsToRanges", () => {
     const doc = freshDoc("hello world");
     const id = createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 6, to: 11, anchorText: "world", body: "look" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 6,
+        to: 11,
+        anchorText: "world",
+        body: "look",
+      },
       human,
     );
-    expect(commentsToRanges(getThreads(doc), doc.doc)).toEqual([{ from: 6, to: 11, threadId: id }]);
+    expect(commentsToRanges(getThreads(doc), doc.doc)).toEqual([
+      { from: 6, to: 11, threadId: id },
+    ]);
   });
 
   it("returns an empty array when there are no threads", () => {
@@ -44,7 +65,14 @@ describe("commentsToRanges", () => {
     const doc = freshDoc("hello world");
     const id = createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 0, to: 5, anchorText: "hello", body: "x" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 0,
+        to: 5,
+        anchorText: "hello",
+        body: "x",
+      },
       human,
     );
     expect(commentsToRanges(getThreads(doc), doc.doc)).toHaveLength(1);
@@ -56,19 +84,35 @@ describe("commentsToRanges", () => {
     const doc = freshDoc("hello world");
     const id = createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 6, to: 11, anchorText: "world", body: "x" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 6,
+        to: 11,
+        anchorText: "world",
+        body: "x",
+      },
       human,
     );
     // Insert 3 chars at the very start; the anchored "world" range moves right by 3.
     doc.source.insert(0, "XYZ");
-    expect(commentsToRanges(getThreads(doc), doc.doc)).toEqual([{ from: 9, to: 14, threadId: id }]);
+    expect(commentsToRanges(getThreads(doc), doc.doc)).toEqual([
+      { from: 9, to: 14, threadId: id },
+    ]);
   });
 
   it("drops an ORPHANED thread whose anchored span was fully deleted", () => {
     const doc = freshDoc("hello world");
     createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 6, to: 11, anchorText: "world", body: "x" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 6,
+        to: 11,
+        anchorText: "world",
+        body: "x",
+      },
       human,
     );
     // Delete the whole anchored "world" range -> range collapses -> dropped.
@@ -82,12 +126,26 @@ describe("commentsToRanges", () => {
     const doc = freshDoc("aaaa bbbb cccc");
     createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 10, to: 14, anchorText: "cccc", body: "x" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 10,
+        to: 14,
+        anchorText: "cccc",
+        body: "x",
+      },
       human,
     );
     createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 0, to: 4, anchorText: "aaaa", body: "y" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 0,
+        to: 4,
+        anchorText: "aaaa",
+        body: "y",
+      },
       human,
     );
     // The mapper does NOT reorder: each input thread maps to a range at the same
@@ -106,7 +164,14 @@ describe("commentsToRanges", () => {
     const doc = freshDoc("hello world");
     const ok = createThread(
       doc,
-      { fileId: SINGLE_FILE_ID, ytext: doc.source, from: 6, to: 11, anchorText: "world", body: "x" },
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: 6,
+        to: 11,
+        anchorText: "world",
+        body: "x",
+      },
       human,
     );
     // A truncated/hostile sync record: structurally valid thread, garbage anchors.
@@ -150,18 +215,55 @@ describe("comment gutter — remote arrival repaints the marker (no local edit)"
     const state = EditorState.create({ doc: "hello world" });
     const tr = state.update({ effects: commentRefreshEffect.of(null) });
     expect(tr.docChanged).toBe(false); // it really is a no-op edit
-    expect(gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] })).toBe(true);
+    expect(
+      gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] }),
+    ).toBe(true);
   });
 
   it("gutterMarkerChanged stays true for a real local doc edit", () => {
     const state = EditorState.create({ doc: "hello world" });
     const tr = state.update({ changes: { from: 0, insert: "x" } });
-    expect(gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] })).toBe(true);
+    expect(
+      gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] }),
+    ).toBe(true);
   });
 
   it("gutterMarkerChanged is false for an unrelated effect-free no-op", () => {
     const state = EditorState.create({ doc: "hello world" });
     const tr = state.update({ selection: { anchor: 1 } });
-    expect(gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] })).toBe(false);
+    expect(
+      gutterMarkerChanged({ docChanged: tr.docChanged, transactions: [tr] }),
+    ).toBe(false);
   });
+});
+
+it("resolves 1,000 comment anchors once across 200 gutter rows and refreshes after edits", () => {
+  const doc = freshDoc("body text".repeat(1000));
+  for (let i = 0; i < 1000; i++)
+    createThread(
+      doc,
+      {
+        fileId: SINGLE_FILE_ID,
+        ytext: doc.source,
+        from: i * 9,
+        to: i * 9 + 4,
+        anchorText: "body",
+        body: "Review",
+      },
+      human,
+    );
+  let passes = 0;
+  const index = commentRangeIndex(() => {
+    passes++;
+    return commentsToRanges(getThreads(doc), doc.doc);
+  });
+  const before = index.get();
+  for (let row = 0; row < 200; row++) expect(index.get()).toBe(before);
+  expect(passes).toBe(1);
+  expect(before).toHaveLength(1000);
+  doc.source.insert(0, "NEW ");
+  index.invalidate();
+  const after = index.get();
+  expect(after[0]!.from).toBe(before[0]!.from + 4);
+  expect(passes).toBe(2);
 });

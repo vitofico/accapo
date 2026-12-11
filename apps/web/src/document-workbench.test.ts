@@ -197,3 +197,25 @@ describe("literal imported and reviewer replacements", () => {
     });
   }
 });
+
+it("exposes bounded CSV cells and JSON scalar choices using the exact accepted selectors", async () => {
+  const { sourceValueChoices } = await import("./document-workbench.js");
+  const csv = 'name,value\n"a,b",12\nsecond,24\n';
+  const choices = sourceValueChoices(csv, "/data.csv");
+  expect(choices.find((c) => c.selector === "2.value")).toMatchObject({
+    value: "24",
+    type: "CSV text",
+  });
+  for (const choice of choices)
+    expect(importedValue(csv, "/data.csv", choice.selector)).toBe(choice.value);
+  const json = JSON.stringify({ values: [1, true, "text"], "dot.key": 2 });
+  const scalars = sourceValueChoices(json, "/data.json");
+  expect(scalars.map((c) => c.type)).toEqual(["number", "boolean", "string"]);
+  for (const choice of scalars)
+    expect(importedValue(json, "/data.json", choice.selector)).toBe(
+      choice.value,
+    );
+  expect(sourceValueChoices(csv, "/data.csv", 2)).toHaveLength(2);
+  expect(() => sourceValueChoices('a\n"unterminated', "/data.csv")).toThrow();
+  expect(sourceValueChoices("same,same\n1,2", "/ambiguous.csv")).toEqual([]);
+});

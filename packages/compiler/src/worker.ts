@@ -10,7 +10,11 @@
 
 import { TypstEngine } from "./typst-engine.js";
 import { handleCompile } from "./worker-protocol.js";
-import type { CompileRequest, WorkerRequest, WorkerResponse } from "./worker-protocol.js";
+import type {
+  CompileRequest,
+  WorkerRequest,
+  WorkerResponse,
+} from "./worker-protocol.js";
 
 /** The slice of a worker global scope `serveWorker` needs. */
 export interface WorkerScope {
@@ -20,6 +24,8 @@ export interface WorkerScope {
 
 export function serveWorker(scope: WorkerScope): void {
   let enginePromise: Promise<TypstEngine> | null = null;
+  const assets = new Map<number, Uint8Array>();
+  let jobs: Promise<void> = Promise.resolve();
 
   const fetchBytes = async (url: string): Promise<Uint8Array> => {
     const res = await fetch(url);
@@ -37,7 +43,9 @@ export function serveWorker(scope: WorkerScope): void {
           compilerModule,
           rendererModule,
           // Omit (not `undefined`) when absent — `exactOptionalPropertyTypes`.
-          ...(data.fontAssetPrefix !== undefined ? { fontAssetPrefix: data.fontAssetPrefix } : {}),
+          ...(data.fontAssetPrefix !== undefined
+            ? { fontAssetPrefix: data.fontAssetPrefix }
+            : {}),
         });
       })();
       try {
@@ -45,7 +53,10 @@ export function serveWorker(scope: WorkerScope): void {
         scope.postMessage({ type: "ready" });
       } catch (err) {
         enginePromise = null;
-        scope.postMessage({ type: "init_error", message: err instanceof Error ? err.message : String(err) });
+        scope.postMessage({
+          type: "init_error",
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
       return;
     }
@@ -55,10 +66,70 @@ export function serveWorker(scope: WorkerScope): void {
     if (data.type === "cancel") return;
 
     if (!enginePromise) {
-      scope.postMessage({ type: "error", jobId: data.jobId, message: "compiler not initialized" });
+      scope.postMessage({
+        type: "error",
+        jobId: data.jobId,
+        message: "compiler not initialized",
+      });
       return;
     }
-    const engine = await enginePromise;
-    scope.postMessage(await handleCompile(engine, data as CompileRequest));
+    const readyEngine = enginePromise;
+    jobs = jobs
+      .then(async () => {
+        if (data.resetAssets) assets.clear();
+        for (const asset of data.newAssets ?? [])
+          assets.set(asset.id, asset.bytes);
+        if (data.assetRefs && typeof data.input !== "string") {
+          const binaries = data.assetRefs.map(({ path, id }) => ({
+            path,
+            bytes: assets.get(id),
+          }));
+          if (binaries.some((b) => !b.bytes)) {
+            scope.postMessage({
+              type: "error",
+              jobId: data.jobId,
+              message: "compiler asset registration missing",
+            });
+            return;
+          }
+          data.input = {
+            ...data.input,
+            binaryFiles: binaries as Array<{ path: string; bytes: Uint8Array }>,
+          };
+        }
+        const engine = await readyEngine;
+        const deferred = data.type === "render" && data.deferSourceMap;
+        let proofSent = false;
+        const result = await handleCompile(
+          engine,
+          data as CompileRequest,
+          deferred
+            ? (proof) => {
+                proofSent = true;
+                scope.postMessage({
+                  type: "render_result",
+                  jobId: data.jobId,
+                  result: proof,
+                  sourceMapPending: true,
+                });
+              }
+            : undefined,
+        );
+        if (proofSent && result.type === "render_result") {
+          scope.postMessage({
+            type: "source_map_result",
+            jobId: data.jobId,
+            sourceMap: result.result.sourceMap ?? null,
+          });
+        } else scope.postMessage(result);
+      })
+      .catch((error: unknown) => {
+        scope.postMessage({
+          type: "error",
+          jobId: data.jobId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+    await jobs;
   };
 }

@@ -12,6 +12,7 @@
  * the change on the server under the safeguards in auto-apply.ts, when the
  * deployment is set up for it; otherwise it is reviewed like any other.
  */
+import { resolveHostedCompileInput, type HostedAssetReader } from "./compile-assets.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ConnectedProject } from "@galley/auth";
@@ -62,6 +63,7 @@ export interface HostedToolDeps {
   withProject: ProjectRunner;
   /** Absent → `compile` reports `not_configured`. */
   compileService?: CompileService;
+  readAsset?: HostedAssetReader;
   /** Absent → this server never applies a change itself; Auto is reviewed like Ask. */
   auto?: AutoApply;
 }
@@ -269,9 +271,9 @@ export function registerHostedTools(
       title: "Compile a project for diagnostics",
       description:
         "Type-checks a connected project on the server and returns its diagnostics " +
-        "(errors/warnings and page count); never modifies the document. Text files only: " +
-        "the server compile cannot see a project's images or other binary files, so a " +
-        "document that includes them reports them as missing.",
+        "(errors/warnings and page count); never modifies the document. Resolves authorized " +
+        "project assets from hosted storage with a 4 MiB input budget. Missing or invalid assets " +
+        "return incomplete_inputs separately from Typst diagnostics.",
       inputSchema: { project: projectParam },
       annotations: READ_ONLY,
     },
@@ -283,9 +285,11 @@ export function registerHostedTools(
           message:
             "This server has no compile service for the hosted connector.",
         });
-      return onProject("compile", project, (b) =>
-        compileServiceResult(b, compileService, "server"),
-      );
+      return onProject("compile", project, async (b, replica, grant) => {
+        const prepared = await resolveHostedCompileInput(replica, grant.roomId, deps.readAsset);
+        if (!prepared.ok) return jsonResult(prepared);
+        return compileServiceResult(b, { check: () => compileService.check(prepared.input) }, "server");
+      });
     },
   );
 

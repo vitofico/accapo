@@ -288,3 +288,55 @@ describe("agent-apply-seam — servable-provenance grant (create-binary Accept)"
     expect(await store.isServable(asset.hash)).toBe(false);
   });
 });
+
+it("foreground and headless mutation adapters recheck identical state after byte verification", async () => {
+  const { acceptFileProposal } = await import("@galley/agent-apply");
+  for (const mode of ["foreground", "headless"] as const) {
+    const p = project();
+    const store = new InMemoryBlobStore();
+    const { id } = await publishBinaryProposal(p, store, "/late.png");
+    const record = getFileProposal(p, id)!;
+    const originalGet = store.get.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    store.get = async hash => { await gate; return originalGet(hash); };
+    const running = mode === "foreground"
+      ? acceptFileProposal(record, { project: p, blobStore: store, canMutate: () => true })
+      : makeHeadlessApplySeam(p, store)(frozenFile(record));
+    resolveFileProposal(p, id, "rejected", HUMAN);
+    release();
+    const result = await running;
+    expect(typeof result === "boolean" ? result : result.applied).toBe(false);
+    expect(p.snapshot().binaryFiles?.some(file => file.path === "/late.png") ?? false).toBe(false);
+    expect(getFileProposal(p, id)?.status).toBe("rejected");
+    p.destroy();
+  }
+});
+
+it("both adapters preserve a human edit made while binary verification is pending", async () => {
+  const { acceptFileProposal } = await import("@galley/agent-apply");
+  for (const mode of ["foreground", "headless"] as const) {
+    const p = project();
+    const store = new InMemoryBlobStore();
+    const asset = await store.put(new Uint8Array([1, 2, 3]));
+    const id = await publishFileProposal(p, { request: "image and text", ops: [
+      { kind: "create-binary", path: "/late.png", baseText: "", proposedText: "", blocks: [], binaryAsset: asset },
+      { kind: "edit", path: "/main.typ", baseText: "body\n", proposedText: "agent\n", blocks: [{ search: "body\n", replace: "agent\n" }] },
+    ] }, MCP);
+    const record = getFileProposal(p, id)!;
+    const originalGet = store.get.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    store.get = async hash => { await gate; return originalGet(hash); };
+    const running = mode === "foreground" ? acceptFileProposal(record, { project: p, blobStore: store, canMutate: () => true }) : makeHeadlessApplySeam(p, store)(frozenFile(record));
+    const file = p.snapshot().files[0]!;
+    p.transactFile(file.fileId, text => { text.delete(0, text.length); text.insert(0, "human\n"); }, HUMAN);
+    release();
+    const result = await running;
+    expect(typeof result === "boolean" ? result : result.applied).toBe(false);
+    expect(p.snapshot().files[0]!.text).toBe("human\n");
+    expect(p.snapshot().binaryFiles?.length ?? 0).toBe(0);
+    expect(getFileProposal(p, id)?.status).toBe("pending");
+    p.destroy();
+  }
+});

@@ -202,20 +202,16 @@ describe("pushSnapshot", () => {
     { path: "chapters/intro.typ", text: "Intro." },
   ];
 
-  function pushRoutes(opts: { refStatus?: number } = {}) {
+  function pushRoutes(opts: { refStatus?: number; updateStatus?: number } = {}) {
     let blobCount = 0;
-    let bootstrapped = false;
+
     return fakeFetch({
       "GET /repos/octocat/paper/git/ref/heads/main": () => {
         if (opts.refStatus === undefined) return jsonResponse(200, { object: { sha: "base-sha" } });
-        // An empty repo (409) answers 409 until the Contents-API bootstrap
-        // gives it a commit; then the re-probe returns the bootstrap parent.
-        if (opts.refStatus === 409 && bootstrapped)
-          return jsonResponse(200, { object: { sha: "init-sha" } });
         return jsonResponse(opts.refStatus, { message: "nope" });
       },
       "PUT /repos/octocat/paper/contents/.galley-init": () => {
-        bootstrapped = true;
+
         return jsonResponse(201, { commit: { sha: "init-sha" } });
       },
       "POST /repos/octocat/paper/git/blobs": () =>
@@ -223,13 +219,25 @@ describe("pushSnapshot", () => {
       "POST /repos/octocat/paper/git/trees": () => jsonResponse(201, { sha: "tree-sha" }),
       "POST /repos/octocat/paper/git/commits": () => jsonResponse(201, { sha: "commit-sha" }),
       "PATCH /repos/octocat/paper/git/refs/heads/main": () =>
-        jsonResponse(200, { object: { sha: "commit-sha" } }),
+        jsonResponse(opts.updateStatus ?? 200, { object: { sha: "commit-sha" } }),
       "POST /repos/octocat/paper/git/refs": () =>
         jsonResponse(201, { object: { sha: "commit-sha" } }),
     });
   }
 
   const REQ = { owner: "octocat", repo: "paper", message: "snapshot", files: FILES };
+
+  it("stops before uploading blobs when the reviewed tip changed", async () => {
+    const {fetchImpl,calls} = pushRoutes();
+    await expect(pushSnapshot(TOKEN, {...REQ, reviewedTip:"older"}, {fetchImpl})).rejects.toThrow(/Fetch/);
+    expect(calls.map(c=>c.method)).toEqual(["GET"]);
+  });
+
+  it("offers reconciliation without a forced retry after concurrent publication", async () => {
+    const {fetchImpl,calls} = pushRoutes({updateStatus:422});
+    await expect(pushSnapshot(TOKEN, {...REQ,reviewedTip:"base-sha"}, {fetchImpl})).rejects.toThrow(/Fetch/);
+    expect(calls.filter(c=>c.method==="PATCH").map(c=>c.body)).toEqual([{sha:"commit-sha",force:false}]);
+  });
 
   it("walks ref → blobs → tree → commit → ref-update, in order, on an existing branch", async () => {
     const { fetchImpl, calls } = pushRoutes();
@@ -255,8 +263,8 @@ describe("pushSnapshot", () => {
       { path: "chapters/intro.typ", mode: "100644", type: "blob", sha: "blob-1" },
     ]);
     expect(calls[4]!.body).toMatchObject({ tree: "tree-sha", parents: ["base-sha"] });
-    // The ref move is a forced fast-forward-or-not — git is a one-way mirror.
-    expect(calls[5]!.body).toMatchObject({ sha: "commit-sha", force: true });
+    // The ref move is fast-forward only.
+    expect(calls[5]!.body).toMatchObject({ sha: "commit-sha", force: false });
   });
 
   it("sends EXACTLY {message, tree, parents} — never an author or committer (#12)", async () => {
@@ -273,19 +281,18 @@ describe("pushSnapshot", () => {
     expect(body).not.toHaveProperty("committer");
   });
 
-  it("BOOTSTRAPS the wholly-EMPTY repo (409): Contents-API init → re-probe → snapshot push", async () => {
+  it("BOOTSTRAPS the wholly-EMPTY repo (409): Contents-API init → snapshot push", async () => {
     const { fetchImpl, calls } = pushRoutes({ refStatus: 409 });
     const res = await pushSnapshot(TOKEN, REQ, { fetchImpl });
     expect(res.createdBranch).toBe(true);
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
       "GET /repos/octocat/paper/git/ref/heads/main", // 409: repo is empty
       "PUT /repos/octocat/paper/contents/.galley-init", // bootstrap the first commit
-      "GET /repos/octocat/paper/git/ref/heads/main", // re-probe → the bootstrap parent
       "POST /repos/octocat/paper/git/blobs",
       "POST /repos/octocat/paper/git/blobs",
       "POST /repos/octocat/paper/git/trees",
       "POST /repos/octocat/paper/git/commits",
-      "PATCH /repos/octocat/paper/git/refs/heads/main", // force-move past the placeholder
+      "PATCH /repos/octocat/paper/git/refs/heads/main", // advance past the placeholder
     ]);
     // The bootstrap writes a base64 placeholder on the target branch.
     const init = calls.find((c) => c.url.endsWith("/contents/.galley-init"))!;
@@ -294,9 +301,9 @@ describe("pushSnapshot", () => {
     // The snapshot commit parents on the bootstrap commit (no longer parentless).
     const commit = calls.find((c) => c.url.endsWith("/git/commits"))!;
     expect(commit.body).toMatchObject({ parents: ["init-sha"] });
-    // The branch already exists (bootstrap created it), so the ref MOVES (force).
+    // The branch already exists (bootstrap created it), so the ref advances.
     const refMove = calls.at(-1)!;
-    expect(refMove.body).toMatchObject({ sha: "commit-sha", force: true });
+    expect(refMove.body).toMatchObject({ sha: "commit-sha", force: false });
   });
 
   it("treats a 404 ref probe (missing branch) the same as a new branch", async () => {
@@ -447,6 +454,15 @@ describe("fetchSnapshot", () => {
       ),
     } as Record<string, (call: RecordedCall) => GithubResponseLike | Promise<GithubResponseLike>>;
   }
+
+  it("refuses binary content before offering an import and preserves empty UTF-8 files",async()=>{
+    const binary = fakeFetch(happyRoutes({"main.typ":"= A","image.png":"png\0binary"}));
+    await expect(fetchSnapshot(TOKEN,TARGET,{fetchImpl:binary.fetchImpl})).rejects.toThrow(/binary content/);
+    const empty = fakeFetch(happyRoutes({"blank.typ":"","note.typ":"\uFEFFNote"}));
+    await expect(fetchSnapshot(TOKEN,TARGET,{fetchImpl:empty.fetchImpl})).resolves.toEqual([
+      {path:"blank.typ",text:""},{path:"note.typ",text:"\uFEFFNote"},
+    ]);
+  });
 
   it("reads ref → commit → tree → blobs and decodes base64 to UTF-8 text", async () => {
     const { fetchImpl, calls } = fakeFetch(

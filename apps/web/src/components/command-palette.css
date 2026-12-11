@@ -124,3 +124,11 @@
   font-size: 0.85rem;
   padding: 0.75rem 0.55rem;
 }
+.cmd-palette-unavailable {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  white-space: normal;
+}
+.cmd-palette-item[aria-disabled="true"] { opacity: 0.8; }
+.cmd-palette-setup { margin: 0.75rem; min-height: 2.5rem; }

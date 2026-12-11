@@ -7,10 +7,8 @@ name: Demo
 # the WASM + fonts are served from the bundle (never a CDN), and the offline Demo
 # agent needs no provider or key — so a static host is all this needs. The sync
 # relay, model proxy and server-side compile service are opt-in and simply
-# absent here; clicking Share sits on "Connecting…" forever, because
-# `resolveSyncUrl` derives `wss://vitofico.github.io:1234` from the page origin
-# — that passes the `wss?://` validation, so no refusal notice fires, but no
-# relay is reachable at that host. A known rough edge, tracked for follow-up.
+# absent here. VITE_GALLEY_CONNECTED_SERVICES=none makes sharing explain the
+# missing relay immediately, rather than deriving a nonexistent endpoint.
 #
 # Pages serves a PROJECT site from a subpath, so the bundle is built with
 # `--base=/accapo/`. Everything else in the repo builds at the default base `/`
@@ -125,6 +123,7 @@ jobs:
       - name: Build the SPA for the /accapo/ subpath
         env:
           VITE_GALLEY_PUBLIC_URL: https://vitofico.github.io/accapo/
+          VITE_GALLEY_CONNECTED_SERVICES: none
         run: pnpm --filter @galley/web exec vite build --base=/accapo/
 
       # Pages has no SPA rewrite: a deep link like /accapo/settings is a miss,

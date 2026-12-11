@@ -11,6 +11,7 @@
  * Every create path routes through here: blank (the library / new-project
  * actions), Einstein (the template entry), and import (its own new project).
  */
+import type { PortableHistory } from "./project-backup.js";
 import { recordLibraryEdit, libraryOwnerScope } from "./library-activity.js";
 import type { ProjectStore } from "@galley/shared";
 import type { SeedFile } from "@galley/collab";
@@ -64,6 +65,7 @@ export function projectNameFromZipFilename(
 
 /** A request to create a new project. `name` defaults per kind when omitted. */
 export interface CreateProjectSeed {
+  portableHistory?: PortableHistory;
   kind: SeedKind;
   focusEditor?: boolean;
   files: SeedFile[];

@@ -42,6 +42,10 @@ export interface AgentAccessAuditRow {
 }
 
 export interface AgentAccessPanelProps {
+  localMode?:AgentMode;
+  background?:boolean;
+  hosted?:boolean;
+  readOnly?:React.ReactNode;
   /** The EFFECTIVE mode to display (parent-computed from both stores). */
   mode: AgentMode;
   /** Write capability; a viewer (false) never sees the controls. */
@@ -136,13 +140,21 @@ export function AgentAccessPanel(props: AgentAccessPanelProps): JSX.Element | nu
         </div>
       </div>
 
+      <details className="agent-access-caption">
+        <summary>Who can change this project?</summary>
+        <p>In-app agent · {(props.localMode??mode)==="auto"?"Auto while this project is open":"Ask before applying"}.</p>
+        <p>Paired editor · {props.grantActive?(grantAuto?"Auto for signed changes":"Ask before applying"):"No active editing grant"}.
+          {props.grantActive&&(props.background?" Background access requires an open tab and expires after seven idle days.":" Changes require this open project.")}</p>
+        <p>Hosted connector · {props.hosted?"Connected. Separately approved work can run with all tabs closed.":"No active link detected in this tab."} Manage server access in Settings. Ask controls in-app and paired changes only.</p>
+      </details>
+      {props.readOnly}
       <p className="agent-access-caption">
         {isAuto ? (
           <>
             <span className="agent-access-bolt" aria-hidden="true">
               ⚡
             </span>{" "}
-            Auto — finished runs apply without a click
+            Auto — authorized changes apply without a click
             {grantAuto ? " (including the paired agent's signed proposals)" : ""}. Every
             change is checkpointed and revertable.
           </>

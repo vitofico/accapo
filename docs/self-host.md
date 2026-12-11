@@ -410,3 +410,7 @@ under PodSecurity `restricted`.
   integrity manifest (ADR-0016).
 - The static server adds a WASM-safe CSP + `X-Frame-Options`/`Referrer-Policy`/
   `Permissions-Policy`; tune via the `CSP` env.
+
+For installation compatibility checks, content-free diagnostics, coherent offline
+backups, restore quarantine/activation and candidate image verification, see
+[operations](operations.md).

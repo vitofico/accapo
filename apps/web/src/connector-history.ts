@@ -10,6 +10,7 @@
  * it (a change that hit a conflict applied nothing) and while the server still
  * keeps it. If the server cannot be asked, the local versions are listed alone.
  */
+import type { IdbVersionStore } from "./idb-version-store.js";
 import type { CollabProject } from "@galley/collab";
 import type { Author, Version, VersionStore } from "@galley/shared";
 import type { CapabilityFetch } from "./capability-rooms-client.js";
@@ -22,9 +23,10 @@ import { restoreTreeAndBinaries } from "./hosted-history.js";
 const PREFIX = "connector:";
 
 type DatedVersion = Version & { createdAt?: number };
-type DatedStore = VersionStore & {
-  listVersionMetadata?: (projectId: string) => Promise<DatedVersion[]>;
-};
+type DatedStore = VersionStore &
+  Partial<Pick<IdbVersionStore, "listVersionPage">> & {
+    listVersionMetadata?: (projectId: string) => Promise<DatedVersion[]>;
+  };
 
 const checkpointOf = (versionId: string): string | null =>
   versionId.startsWith(PREFIX) ? versionId.slice(PREFIX.length) : null;
@@ -61,7 +63,10 @@ export function createConnectorHistoryVersionStore(
         version: {
           id: `${PREFIX}${change.checkpointId}`,
           projectId,
-          name: `Before the connector's change: ${change.request}`.slice(0, 200),
+          name: `Before the connector's change: ${change.request}`.slice(
+            0,
+            200,
+          ),
           // The checkpoint's own time (the first 13 digits of its id).
           createdAt: Number(change.checkpointId.slice(0, 13)),
         },
@@ -77,6 +82,36 @@ export function createConnectorHistoryVersionStore(
     createVersion: (projectId, input, files) =>
       local.createVersion(projectId, input, files),
     listVersionMetadata: dated,
+    ...(local.listVersionPage
+      ? ({
+          listVersionPage: async (projectId, options = {}) => {
+            if (getRoom() === undefined)
+              return local.listVersionPage!(projectId, options);
+            // Connector history merges remote checkpoints by time; it requires the complete merge.
+            const all = await dated(projectId);
+            const reversed = options.direction === "prev";
+            const rows = all.map((item, seq) => ({ item, seq }));
+            if (reversed) rows.reverse();
+            const eligible = rows.filter(
+              (row) =>
+                options.after === undefined ||
+                (reversed
+                  ? row.seq < options.after.seq
+                  : row.seq > options.after.seq),
+            );
+            const limit = options.limit ?? 50;
+            const page = eligible.slice(0, limit);
+            const last = page.at(-1);
+            return {
+              items: page.map((row) => row.item),
+              nextCursor:
+                eligible.length > limit && last
+                  ? { seq: last.seq, id: last.item.id }
+                  : null,
+            };
+          },
+        } satisfies Partial<Pick<IdbVersionStore, "listVersionPage">>)
+      : {}),
     listVersions: async (projectId) =>
       (await dated(projectId)).map(({ createdAt: _, ...version }) => version),
     async getVersionTree(versionId) {
@@ -84,7 +119,9 @@ export function createConnectorHistoryVersionStore(
       const room = getRoom();
       if (id === null) return local.getVersionTree(versionId);
       if (room === undefined) return null;
-      return (await fetchConnectorCheckpoint(room, id, fetchImpl))?.files ?? null;
+      return (
+        (await fetchConnectorCheckpoint(room, id, fetchImpl))?.files ?? null
+      );
     },
   };
 }
@@ -100,6 +137,7 @@ export async function restoreConnectorCheckpoint(
   room: string | undefined,
   author: Author,
   fetchImpl?: CapabilityFetch,
+  beforeApply?: () => void,
 ): Promise<boolean> {
   const id = checkpointOf(versionId);
   if (id === null) return false;
@@ -109,6 +147,7 @@ export async function restoreConnectorCheckpoint(
       : await fetchConnectorCheckpoint(room, id, fetchImpl);
   if (checkpoint === null)
     throw new Error("The server no longer keeps this checkpoint");
+  beforeApply?.();
   restoreTreeAndBinaries(
     project,
     checkpoint.files,

@@ -81,7 +81,7 @@
  *                                      startup. See server-config.ts.
  */
 import { Server as HttpServer } from "node:http";
-import { readFile, access } from "node:fs/promises";
+import { readFile, access, mkdir } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -94,6 +94,10 @@ import {
   createAccountResourcePolicyReader,
 } from "@galley/auth";
 import {
+  assertStorageNotQuarantined,
+  cachedReadiness,
+  storageReady,
+  storageIdentity,
   FsCapabilityRoomRegistry,
   FsConnectorActivityLog,
   FsConnectorCheckpoints,
@@ -392,13 +396,30 @@ Promise.all(
       buildAccountLifecycle(),
     ] as const),
   )
-  .then(([authRouter, internalMembership, accountLifecycleRouter]) => {
+  .then(async ([authRouter, internalMembership, accountLifecycleRouter]) => {
+    let draining = false;
+    const storage = [
+      ...(authRouter && process.env.GALLEY_SESSION_DIR ? [{ path: process.env.GALLEY_SESSION_DIR, writable: true }] : []),
+      ...(authRouter && process.env.GALLEY_DATA_DIR ? [{ path: process.env.GALLEY_DATA_DIR, writable: true }] : []),
+      ...(process.env.GALLEY_CONNECTOR_STATE_DIR ? [{ path: process.env.GALLEY_CONNECTOR_STATE_DIR }] : []),
+    ];
+    await assertStorageNotQuarantined(storage.map(({ path }) => path));
+    for (const dependency of storage) if (dependency.writable) await mkdir(dependency.path, { recursive: true });
+    const checkReadiness = cachedReadiness(() => storageReady(storage));
     const base =
       csp === undefined
         ? { files, compileUrl, syncUrl }
         : { files, csp, compileUrl, syncUrl };
     const app = createWebServerApp({
       ...base,
+      checkReadiness,
+      isDraining: () => draining,
+      operations: {
+        ...(process.env.GALLEY_METRICS_TOKEN ? { token: process.env.GALLEY_METRICS_TOKEN } : {}),
+        installation: async () => ({ protocol: 1, service: "web", ready: await checkReadiness(),
+          storageIdentity: await storageIdentity(process.env.GALLEY_DATA_DIR),
+          features: { auth: Boolean(authRouter), hostedConnector, serverCopy, managedSharing } }),
+      },
       hostedRunsApiPath,
       hostedAccountPath,
       hostedStorage: process.env.GALLEY_SYNC_HOSTED_BLOBS === "1",
@@ -438,8 +459,10 @@ Promise.all(
     // Graceful shutdown on SIGTERM/SIGINT (k8s / `docker stop`): drain in-flight
     // requests then exit; safety timeout forces exit if close hangs.
     for (const sig of ["SIGTERM", "SIGINT"]) {
-      process.on(sig, () => {
-        setTimeout(() => process.exit(0), 10_000).unref();
+      process.once(sig, () => {
+        if (draining) return;
+        draining = true;
+        setTimeout(() => process.exit(1), 65_000).unref();
         server.close(() => process.exit(0));
       });
     }

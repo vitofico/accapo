@@ -29,7 +29,10 @@ export type SvgToPngCapture = (svg: string) => Promise<string | null>;
  * @param svg   the inline `<svg>…</svg>` markup of the live preview.
  * @param scale optional device-pixel multiplier for a crisper capture (default 1).
  */
-export function svgToPngDataUrl(svg: string, scale = 1): Promise<string | null> {
+export function svgToPngDataUrl(
+  svg: string,
+  scale = 1,
+): Promise<string | null> {
   // Guard 1: input must look like SVG markup. A blank or non-SVG string can
   // never rasterize — fail closed before touching any browser API.
   if (typeof svg !== "string" || !/<svg[\s>]/i.test(svg)) {
@@ -83,8 +86,19 @@ export function svgToPngDataUrl(svg: string, scale = 1): Promise<string | null> 
 
     img.onload = () => {
       try {
-        const width = Math.max(1, Math.round((img.naturalWidth || img.width || 0) * scale));
-        const height = Math.max(1, Math.round((img.naturalHeight || img.height || 0) * scale));
+        const width = Math.max(
+          1,
+          Math.round((img.naturalWidth || img.width || 0) * scale),
+        );
+        const height = Math.max(
+          1,
+          Math.round((img.naturalHeight || img.height || 0) * scale),
+        );
+        if (!Number.isFinite(width * height) || width * height > 4_000_000) {
+          cleanup();
+          done(null);
+          return;
+        }
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
@@ -97,9 +111,22 @@ export function svgToPngDataUrl(svg: string, scale = 1): Promise<string | null> 
         ctx.drawImage(img, 0, 0, width, height);
         // toDataURL throws a SecurityError if the canvas is tainted (e.g. the SVG
         // referenced a cross-origin raster). Fail closed on that path too.
-        const url = canvas.toDataURL("image/png");
-        cleanup();
-        done(typeof url === "string" && url.startsWith("data:image/png") ? url : null);
+        canvas.toBlob((blob) => {
+          cleanup();
+          if (!blob) {
+            done(null);
+            return;
+          }
+          void blob
+            .arrayBuffer()
+            .then(async (buffer) => {
+              const { bytesToBase64 } = await import("@galley/compiler");
+              done(
+                `data:image/png;base64,${bytesToBase64(new Uint8Array(buffer))}`,
+              );
+            })
+            .catch(() => done(null));
+        }, "image/png");
       } catch {
         cleanup();
         done(null);
@@ -113,4 +140,63 @@ export function svgToPngDataUrl(svg: string, scale = 1): Promise<string | null> 
       done(null);
     }
   });
+}
+
+/** Explicit selection only: page numbers are 1-based and the total bitmap budget
+ * is shared across the selection. Unselected page markup never reaches rasterize. */
+export async function captureSelectedPages(
+  svg: string,
+  pageNumbers: number[],
+  options: {
+    maxPixels?: number;
+    rasterize?: import("../export-raster.js").RasterizeDeps["rasterize"];
+  } = {},
+): Promise<Array<{ pageNumber: number; png: Uint8Array }>> {
+  if (!/<g\b[^>]*class="typst-page"/.test(svg)) {
+    throw new Error(
+      "Per-page geometry is unavailable; selected-page review cannot capture this proof.",
+    );
+  }
+  const { splitSvgPages, browserRasterize } =
+    await import("../export-raster.js");
+  const pages = splitSvgPages(svg);
+  const selection = [...new Set(pageNumbers)];
+  const maxPixels = options.maxPixels ?? 8_000_000;
+  if (
+    !selection.length ||
+    selection.length > 20 ||
+    !Number.isFinite(maxPixels) ||
+    maxPixels < selection.length ||
+    maxPixels > 20_000_000 ||
+    selection.some((n) => !Number.isInteger(n) || n < 1 || n > pages.length)
+  ) {
+    throw new Error(
+      "Choose 1–20 available pages within the capture pixel budget.",
+    );
+  }
+  const perPage = Math.floor(maxPixels / selection.length);
+  const out: Array<{ pageNumber: number; png: Uint8Array }> = [];
+  for (const pageNumber of selection) {
+    const page = pages[pageNumber - 1]!;
+    if (!(page.widthPt > 0 && page.heightPt > 0))
+      throw new Error("Page geometry is unavailable.");
+    const scale = Math.min(
+      2,
+      Math.sqrt(perPage / (page.widthPt * page.heightPt)),
+    );
+    const width = Math.max(1, Math.floor(page.widthPt * scale));
+    const height = Math.max(
+      1,
+      Math.min(Math.floor(perPage / width), Math.floor(page.heightPt * scale)),
+    );
+    out.push({
+      pageNumber,
+      png: await (options.rasterize ?? browserRasterize)(
+        page.svg,
+        width,
+        height,
+      ),
+    });
+  }
+  return out;
 }

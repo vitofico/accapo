@@ -370,13 +370,17 @@ describe("latexToTypst — unmatched environments are bounded (SEC-22.2-7)", () 
   });
 
   it("scales roughly linearly, not quadratically, in the unmatched count", () => {
-    // Warm up the JIT, then compare 2N vs N. A quadratic algorithm would make
-    // the ratio ~4x; linear should stay well under. Generous bound to stay
-    // non-flaky on a loaded CI box while still catching an O(k²) regression.
+    // Interleave input sizes so a single GC pause or worker preemption
+    // cannot dominate the measurement. 4× input separates linear (4×)
+    // from quadratic (16×) growth with a useful margin.
     elapsed(2000);
-    const small = Math.max(elapsed(4000), 0.5);
-    const big = elapsed(8000); // 2x the input
-    expect(big / small).toBeLessThan(8); // linear ⇒ ~2x; quadratic ⇒ ~4-16x
+    elapsed(8000);
+    const ratios = Array.from({ length: 7 }, (_, index) => {
+      const first = elapsed(index % 2 ? 8000 : 2000);
+      const second = elapsed(index % 2 ? 2000 : 8000);
+      return index % 2 ? first / Math.max(second, 0.5) : second / Math.max(first, 0.5);
+    }).sort((a,b) => a - b);
+    expect(ratios[3]).toBeLessThan(8);
   });
 
   // DISTINCT unmatched env names: the GPT-round gap. A per-name lazy full-file

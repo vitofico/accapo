@@ -1,3 +1,4 @@
+import { runSnippetCorrection } from "./snippet-correction.js";
 /**
  * Agent-assisted import REPAIR loop (roadmap #15).
  *
@@ -93,49 +94,10 @@ export async function repairImportedTypst(
     { role: "user", content: buildInitialPrompt(req) },
   ];
 
-  let bestDraft = draft;
-  let lastDiagnostics: Diagnostic[] = [];
-  let attempts = 0;
-
-  for (let round = 0; round < maxAttempts; round++) {
-    const step = await model.step({
-      system: REPAIR_SYSTEM_PROMPT,
-      messages,
-      tools: [],
-    });
-
-    // Record the assistant reply so retries see it.
-    messages.push({ role: "assistant", content: step.text });
-
-    // Extract the repaired source; fall back to the input draft unchanged if the
-    // model produced nothing usable (deterministic offline fallback).
-    const candidate = extractTypst(step.text) || draft;
-    bestDraft = candidate;
-
-    const check = await compiler.check(candidate);
-    attempts = round + 1;
-    lastDiagnostics = check.diagnostics;
-
-    if (check.ok) {
-      return { typst: candidate, ok: true, attempts, diagnostics: [] };
-    }
-
-    // Not clean — feed the diagnostics (and the offending source) back so the
-    // next turn can self-correct. Skip on the last round (no retry follows).
-    if (round < maxAttempts - 1) {
-      messages.push({
-        role: "user",
-        content: buildRetryPrompt(candidate, check.diagnostics),
-      });
-    }
-  }
-
-  return {
-    typst: bestDraft,
-    ok: false,
-    attempts,
-    diagnostics: lastDiagnostics,
-  };
+  return runSnippetCorrection({
+    model, compiler, messages, system: REPAIR_SYSTEM_PROMPT, maxAttempts,
+    extract: extractTypst, fallback: draft, retry: buildRetryPrompt,
+  });
 }
 
 function buildInitialPrompt(req: ImportRepairRequest): string {

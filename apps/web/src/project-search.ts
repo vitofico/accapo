@@ -58,6 +58,11 @@ export interface SearchResult {
 }
 
 export interface SearchOptions {
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  /** Literal path fragment, e.g. chapters/ or .typ */
+  pathContains?: string;
+  extension?: string;
   /** Cap on matches kept per file (default 50). */
   maxMatchesPerFile?: number;
   /** Cap on files returned (default 30). */
@@ -101,7 +106,9 @@ export function searchProjectFiles(
   // matched span is exactly `needleLen` code units of the ORIGINAL text whose
   // lowercase equals the needle, so `from`/`columnEnd` are always valid
   // original-string indices (the invariant replace and highlighting rely on).
-  const needle = trimmed.toLowerCase();
+  const needle = opts?.caseSensitive ? trimmed : trimmed.toLowerCase();
+  const path = opts?.pathContains?.trim().toLowerCase();
+  const extension = opts?.extension?.trim().toLowerCase().replace(/^\./,"");
   const needleLen = needle.length;
 
   const results: SearchFileResult[] = [];
@@ -110,9 +117,11 @@ export function searchProjectFiles(
   let truncated = false;
 
   for (const file of files) {
+    if(path&&!file.path.toLowerCase().includes(path)) continue;
+    if(extension&&!file.path.toLowerCase().endsWith("."+extension)) continue;
     const text = file.text;
     if (text.length === 0) continue;
-    const hay = text.toLowerCase();
+    const hay = opts?.caseSensitive ? text : text.toLowerCase();
     // OFFSET SAFETY: lowercasing can EXPAND some characters ('İ' U+0130 →
     // "i̇", two code units), which would shift every later offset of the
     // lowercased haystack relative to the original. Lowercase mappings never
@@ -144,6 +153,11 @@ export function searchProjectFiles(
 
     let at = findNext(0);
     while (at !== -1) {
+      if (opts?.wholeWord && (/[\p{L}\p{M}\p{N}_]$/u.test(text.slice(Math.max(0,at-2),at)) ||
+          /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(at+needleLen,at+needleLen+2)))) {
+        at = findNext(at+1);
+        continue;
+      }
       fileMatchCount++;
       if (keepFile && matches.length < maxMatchesPerFile) {
         // Advance to the line containing `at` (matches are found in ascending

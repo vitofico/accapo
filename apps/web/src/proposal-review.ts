@@ -5,6 +5,7 @@ export interface ProposalRun {
   baseSource: string;
   finalSource: string;
   blocks: EditBlock[];
+  editBatches?: EditBlock[][];
 }
 
 export interface ProposalProject {
@@ -46,6 +47,7 @@ export function planProposalReview(
     run.baseSource,
     run.finalSource,
     run.blocks,
+    run.editBatches,
   );
   if (!resolved.applied || resolved.source === undefined) {
     return {
@@ -96,6 +98,7 @@ export function reviewedProposalSource(
     run.baseSource,
     run.finalSource,
     run.blocks,
+    run.editBatches,
   );
   return resolved.applied && resolved.source === plan.next
     ? resolved.source

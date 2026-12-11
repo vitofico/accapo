@@ -112,3 +112,47 @@ test("failed layout scratch compiles cannot be selected or accepted", async ({
     page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText("#missing-function()");
 });
+
+test("saved submission profile inspects the exact exported PDF after reopening", async ({
+  page,
+}) => {
+  await gotoEditor(page, { id: "saved-pdf-submission" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await replaceSource(
+    page,
+    '#set page(paper: "a4")\nFirst page.\n#pagebreak()\n#set page(paper: "us-letter")\nSecond page.',
+  );
+  await openDocumentTools(page);
+  const panel = page.getByTestId("before-send");
+  await panel.locator("summary").click();
+  await panel.getByLabel("Maximum pages").fill("1");
+  await panel.getByLabel("Paper size", { exact: true }).selectOption("a4");
+  await panel
+    .getByRole("button", { name: "Save submission profile", exact: true })
+    .click();
+  await expect(panel).toContainText("Submission profile saved");
+  await expect(page.getByTestId("save-state")).toContainText(/Saved/);
+  await page.reload();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await openDocumentTools(page);
+  await panel.locator("summary").click();
+  await expect(panel.getByLabel("Maximum pages")).toHaveValue("1");
+  await expect(panel.getByLabel("Paper size", { exact: true })).toHaveValue(
+    "a4",
+  );
+  const downloaded = page.waitForEvent("download");
+  await panel
+    .getByRole("button", { name: "Inspect and download PDF", exact: true })
+    .click();
+  await downloaded;
+  const checks = panel.getByRole("list", { name: "Exported PDF checks" });
+  await expect(checks).toContainText("failed: PDF page cap");
+  await expect(checks).toContainText("failed: PDF paper size");
+  await expect(checks).toContainText("Pages: 2");
+  await expect(checks).toContainText("passed: PDF embedded font streams");
+  await expect(checks).toContainText("unavailable: PDF accessibility");
+});

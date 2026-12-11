@@ -16,11 +16,17 @@ import { gotoEditor } from "./app-helpers.js";
  *       checking surface nor the sign-in card (byte-for-byte today's boot).
  */
 
-const ME = { authenticated: true, userId: "oidc:e2e-user", display: "Ada Lovelace" };
+const ME = {
+  authenticated: true,
+  userId: "oidc:e2e-user",
+  display: "Ada Lovelace",
+};
 
 async function enableAuth(page: Page) {
   await page.addInitScript(() => {
-    (window as unknown as { __GALLEY_CONFIG__?: { auth: boolean } }).__GALLEY_CONFIG__ = {
+    (
+      window as unknown as { __GALLEY_CONFIG__?: { auth: boolean } }
+    ).__GALLEY_CONFIG__ = {
       auth: true,
     };
   });
@@ -47,7 +53,9 @@ test("auth on, no session: the sign-in screen renders and routes to /auth/login"
 
   await page.getByTestId("auth-signin-button").click();
   await expect.poll(() => loginRequests.length).toBeGreaterThan(0);
-  expect(loginRequests[0]).toContain(`/auth/login?returnTo=${encodeURIComponent("/")}`);
+  expect(loginRequests[0]).toContain(
+    `/auth/login?returnTo=${encodeURIComponent("/")}`,
+  );
 });
 
 test("auth on, session present: the app renders with the account chip; sign-out returns to the gate", async ({
@@ -79,17 +87,23 @@ test("auth on, session present: the app renders with the account chip; sign-out 
   await chip.click();
   await expect(page.getByTestId("account-popover")).toBeVisible();
   await page.getByTestId("auth-signout").click();
-  await expect(page.getByTestId("auth-signin")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("auth-signin")).toBeVisible({
+    timeout: 30_000,
+  });
 });
 
 test("auth on: the /settings page carries the same account chip + popover (no self-referential Settings entry)", async ({
   page,
 }) => {
   await enableAuth(page);
-  await page.route("**/auth/me", (route) => route.fulfill({ status: 200, json: ME }));
+  await page.route("**/auth/me", (route) =>
+    route.fulfill({ status: 200, json: ME }),
+  );
 
   await page.goto("/settings");
-  await expect(page.getByTestId("settings-page")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("settings-page")).toBeVisible({
+    timeout: 60_000,
+  });
 
   // The same chip as the editor / Projects header, showing the display name.
   const chip = page.getByTestId("account-chip");
@@ -110,4 +124,40 @@ test("no flag: a default run never shows the gate", async ({ page }) => {
   await expect(page.getByTestId("auth-checking")).toHaveCount(0);
   await expect(page.getByTestId("auth-signin")).toHaveCount(0);
   await expect(page.getByTestId("account-chip")).toHaveCount(0);
+});
+
+test("offline sign-out reports failure, preserves device data and can be retried", async ({
+  page,
+}) => {
+  await enableAuth(page);
+  let loggedOut = false;
+  await page.route("**/auth/me", (route) =>
+    loggedOut
+      ? route.fulfill({ status: 401, json: { authenticated: false } })
+      : route.fulfill({ json: ME }),
+  );
+  await page.route("**/auth/logout", (route) =>
+    route.abort("internetdisconnected"),
+  );
+  await gotoEditor(page);
+  await page.evaluate(() => localStorage.setItem("e2e-kept-draft", "unsynced"));
+  await page.getByTestId("account-chip").click();
+  await page.getByTestId("auth-signout").click();
+  await expect(page.getByTestId("signout-error")).toContainText("offline");
+  await expect(page.getByTestId("auth-signout")).toBeEnabled();
+  expect(
+    await page.evaluate(() => localStorage.getItem("e2e-kept-draft")),
+  ).toBe("unsynced");
+  await page.unroute("**/auth/logout");
+  await page.route("**/auth/logout", (route) => {
+    loggedOut = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.getByTestId("auth-signout").click();
+  await expect(page.getByTestId("auth-signin")).toContainText(
+    "Sign-out confirmed",
+  );
+  expect(
+    await page.evaluate(() => localStorage.getItem("e2e-kept-draft")),
+  ).toBe("unsynced");
 });

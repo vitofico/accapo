@@ -109,7 +109,7 @@ test("a per-result Replace changes just that match", async ({ page }) => {
   );
 });
 
-test("undo invalidates once an affected file changes", async ({ page }) => {
+test("undo survives panel closure and preserves unrelated typing", async ({ page }) => {
   await page.goto("/?seed=einstein");
   await settle(page);
   await openSearch(page);
@@ -122,16 +122,19 @@ test("undo invalidates once an affected file changes", async ({ page }) => {
   const undo = page.getByTestId("search-replace-undo");
   await expect(undo).toBeEnabled();
 
-  // Manually edit /main.typ (an affected file): the held inverse is no longer
-  // safe to apply, so the button disables and says why.
+  await page.getByTestId("search-overlay").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByTestId("search-panel")).toBeHidden();
+  // Append outside the reviewed spans, then undo only the search transaction.
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.type("X");
-  await expect(undo).toBeDisabled();
-  await expect(page.getByTestId("search-panel")).toContainText(
-    "A file changed since this replace",
-  );
+  await page.keyboard.insertText("Kept after undo");
+  await openSearch(page);
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await page.getByTestId("search-input").fill(QUERY);
+  await expect(page.getByTestId("search-count")).toContainText("2 matches in 2 files");
+  await expect(editor).toContainText("Kept after undo");
 });
 
 test("a read-only viewer gets no replace affordances", async ({ browser }) => {

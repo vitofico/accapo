@@ -33,6 +33,7 @@ export interface InlineGithubConnectProps {
 
 export function InlineGithubConnect({ onConnected, busy }: InlineGithubConnectProps) {
   // Write-only: the token draft starts empty and is wiped after every attempt.
+  const [remember,setRemember]=useState(true);
   const [tokenDraft, setTokenDraft] = useState("");
   const [validating, setValidating] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -48,7 +49,7 @@ export function InlineGithubConnect({ onConnected, busy }: InlineGithubConnectPr
     try {
       const { login } = await validateToken(draft);
       setTokenDraft(""); // write-only: the secret never lingers in component state
-      if (!saveGithubConnection({ token: draft, login })) {
+      if (!saveGithubConnection({ token: draft, login },undefined,remember)) {
         setNote({ ok: false, text: "Could not save the connection in this browser." });
         return;
       }
@@ -69,6 +70,7 @@ export function InlineGithubConnect({ onConnected, busy }: InlineGithubConnectPr
         stored in this browser only and is sent to <code>api.github.com</code> directly — never
         to any Accapo server.
       </p>
+      <label><input type="checkbox" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember GitHub on this device</label>
       <div className="git-sync-connect-row">
         <input
           className="authoring-input git-sync-input"

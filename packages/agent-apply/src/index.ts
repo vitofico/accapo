@@ -8,3 +8,4 @@ export * from "./apply-accepted-files.js";
 export * from "./find-proposal-target.js";
 export * from "./session-store.js";
 export * from "./auto-applier-lock.js";
+export * from "./proposal-mutation.js";

@@ -324,6 +324,8 @@ export interface SnapshotFile {
 }
 
 export interface PushSnapshotRequest {
+  /** Null means the branch was absent during review. */
+  reviewedTip?: string | null;
   owner: string;
   repo: string;
   /** Default `"main"`. */
@@ -387,7 +389,7 @@ function assertSafeSnapshotPath(path: string): void {
  *      the snapshot REPLACES the branch contents, because the CRDT is the
  *      source of truth and git is a one-way projection);
  *   4. `POST /git/commits` — parented on (1) when it existed;
- *   5. `PATCH /git/refs/heads/<branch>` with `force:true`, or `POST /git/refs`
+ *   5. `PATCH /git/refs/heads/<branch>` with `force:false`, or `POST /git/refs`
  *      when the branch is new.
  */
 export async function pushSnapshot(
@@ -452,23 +454,24 @@ export async function pushSnapshot(
   // Did the branch already exist? (Only then do we PATCH instead of POST the
   // ref, and report createdBranch:false.) Captured BEFORE the bootstrap below
   // gives the empty repo a parent commit of its own.
+  if (req.reviewedTip !== undefined && req.reviewedTip !== parentSha) {
+    throw new GithubApiError("conflict", "The branch changed. Fetch and review it before pushing again.");
+  }
   const branchExisted = parentSha !== null;
 
   // 1b. Bootstrap a wholly-empty repo. The Contents API creates an initial
   //     commit even on an empty repo (the Git Data API cannot), unblocking the
   //     blob/tree/commit flow below. The placeholder it writes is transient:
-  //     the snapshot tree carries NO base_tree, so the force-push that follows
+  //     the snapshot tree carries NO base_tree, so the next commit
   //     replaces the whole branch — the placeholder never survives.
   if (repoEmpty) {
-    await request(o, "PUT", `${repoPath}/contents/.galley-init`, {
+    const init = await request(o, "PUT", `${repoPath}/contents/.galley-init`, {
       message: "chore: initialize repository",
       content: base64Utf8("Initialized by Galley — replaced by the first snapshot push.\n"),
       branch,
     });
-    const ref = await request(o, "GET", `${repoPath}/git/ref/heads/${branchPath}`);
-    const obj =
-      typeof ref === "object" && ref !== null ? (ref as { object?: unknown }).object : undefined;
-    parentSha = stringField(obj, "sha", "ref");
+    // Parent exactly our bootstrap commit, even if a concurrent writer pushed next.
+    parentSha = stringField((init as {commit?: unknown})?.commit, "sha", "bootstrap");
   }
 
   // 2. Blobs — sequential, so the call order is deterministic and we stop at
@@ -503,18 +506,22 @@ export async function pushSnapshot(
   });
   const commitSha = stringField(commit, "sha", "commit");
 
-  // 5. Move (or create) the branch ref. `force` is honest: the remote is a
-  //    one-way mirror of the CRDT, not a merge participant (ADR-0018).
-  if (parentSha) {
-    await request(o, "PATCH", `${repoPath}/git/refs/heads/${branchPath}`, {
-      sha: commitSha,
-      force: true,
-    });
-  } else {
-    await request(o, "POST", `${repoPath}/git/refs`, {
-      ref: `refs/heads/${branch}`,
-      sha: commitSha,
-    });
+  // A new remote commit must never be displaced between review and publication.
+  try {
+    if (parentSha) {
+      await request(o, "PATCH", `${repoPath}/git/refs/heads/${branchPath}`, {
+        sha: commitSha, force: false,
+      });
+    } else {
+      await request(o, "POST", `${repoPath}/git/refs`, {
+        ref: `refs/heads/${branch}`, sha: commitSha,
+      });
+    }
+  } catch (error) {
+    if (error instanceof GithubApiError && error.kind === "conflict") {
+      throw new GithubApiError("conflict", "GitHub declined the update. Fetch and review the branch before retrying.", error.status);
+    }
+    throw error;
   }
 
   return { commitSha, branch, createdBranch: !branchExisted, filesPushed: req.files.length };
@@ -524,6 +531,7 @@ export async function pushSnapshot(
 
 /** Where a fetch reads from: owner/repo on a branch. Mirrors the push target. */
 export interface FetchSnapshotTarget {
+  onFetchedTip?: (oid: string) => void;
   owner: string;
   repo: string;
   /** Default `"main"`. */
@@ -547,7 +555,11 @@ function utf8FromBase64(input: string): string {
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.includes("\0")) return text;
+  } catch { /* Invalid UTF-8 is not a text snapshot. */ }
+  throw new GithubApiError("invalid", "Cannot review binary content in this Git snapshot. Use a project archive instead.");
 }
 
 /** Pure base64 → binary (Latin-1) string — fallback when `atob` is absent. */
@@ -651,6 +663,7 @@ export async function fetchSnapshot(
     throw err;
   }
 
+  target.onFetchedTip?.(commitSha);
   // 2. The commit's tree sha.
   const commit = await request(o, "GET", `${repoPath}/git/commits/${encodeURIComponent(commitSha)}`);
   const treeRef =
@@ -709,7 +722,7 @@ export async function fetchSnapshot(
   const files: SnapshotFile[] = [];
   for (const entry of entries) {
     const blob = await request(o, "GET", `${repoPath}/git/blobs/${encodeURIComponent(entry.sha)}`);
-    const content = stringField(blob, "content", "blob");
+    const content = entry.size === 0 ? "" : stringField(blob, "content", "blob");
     files.push({ path: entry.path, text: utf8FromBase64(content) });
   }
   return files;

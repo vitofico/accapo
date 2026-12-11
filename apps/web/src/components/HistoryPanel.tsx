@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { IdbVersionStore, VersionCursor } from "../idb-version-store.js";
 import type { ProjectId, Version, VersionStore } from "@galley/shared";
 import "./history-panel.css";
+import type { RestoreSettings } from "../complete-version.js";
 
 /**
  * Version-history timeline (roadmap #12.6).
@@ -16,10 +18,10 @@ import "./history-panel.css";
  * directly.
  */
 export interface HistoryPanelProps {
-  store: VersionStore;
+  store: VersionStore & Partial<Pick<IdbVersionStore, "listVersionPage">>;
   projectId: ProjectId;
   /** Emit the version id to restore. (Host applies it; the panel does not.) */
-  onRestore: (versionId: string) => void;
+  onRestore: (versionId: string, settings?: RestoreSettings) => void;
   /** When supplied, the panel offers selecting exactly two versions to compare. */
   onCompare?: (aId: string, bId: string) => void;
   /** When supplied, the panel offers a "save version" form. */
@@ -80,20 +82,35 @@ export function HistoryPanel({
   onToggleAutoSnapshot,
 }: HistoryPanelProps) {
   const [versions, setVersions] = useState<Version[]>([]);
+  const [nextCursor, setNextCursor] = useState<VersionCursor | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [restoreInstructions, setRestoreInstructions] = useState(false);
+  const [restoreWorkbench, setRestoreWorkbench] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setError(false);
-    void store
-      .listVersions(projectId)
-      .then((list) => {
-        if (alive) setVersions(orderVersions(list));
+    setNextCursor(null);
+    setSelected([]);
+    setMoreError(false);
+    const request = store.listVersionPage
+      ? store.listVersionPage(projectId, { direction: "prev", limit: 50 })
+      : store
+          .listVersions(projectId)
+          .then((list) => ({ items: orderVersions(list), nextCursor: null }));
+    void request
+      .then((page) => {
+        if (alive) {
+          setVersions(page.items);
+          setNextCursor(page.nextCursor);
+        }
       })
       .catch(() => {
         if (alive) setError(true);
@@ -105,6 +122,25 @@ export function HistoryPanel({
       alive = false;
     };
   }, [store, projectId]);
+
+  const loadMore = async () => {
+    if (!store.listVersionPage || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError(false);
+    try {
+      const page = await store.listVersionPage(projectId, {
+        direction: "prev",
+        after: nextCursor,
+        limit: 50,
+      });
+      setVersions((previous) => [...previous, ...page.items]);
+      setNextCursor(page.nextCursor);
+    } catch {
+      setMoreError(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const toggleSelected = useCallback((id: string) => {
     setSelected((prev) => {
@@ -140,13 +176,24 @@ export function HistoryPanel({
   );
 
   return (
-    <section className="history-panel" data-testid="history-panel" aria-label="Version history">
+    <section
+      className="history-panel"
+      data-testid="history-panel"
+      aria-label="Version history"
+    >
       <header className="history-header">
         <span className="history-title">History</span>
       </header>
 
+      <p>New versions include text, figures, fonts and project settings. Restore replaces the saved manuscript and file list; a complete pre-restore checkpoint provides Undo. Agent instructions and workbench settings change only when selected below.</p>
+      <label><input type="checkbox" data-testid="restore-version-instructions" checked={restoreInstructions} onChange={(event) => setRestoreInstructions(event.target.checked)} />Restore saved agent instructions</label>
+      <label><input type="checkbox" data-testid="restore-version-workbench" checked={restoreWorkbench} onChange={(event) => setRestoreWorkbench(event.target.checked)} />Restore saved workbench settings</label>
       {onSaveVersion && (
-        <form className="history-save" data-testid="save-version-form" onSubmit={handleSave}>
+        <form
+          className="history-save"
+          data-testid="save-version-form"
+          onSubmit={handleSave}
+        >
           <input
             className="history-save-name"
             data-testid="save-version-name"
@@ -177,7 +224,10 @@ export function HistoryPanel({
       )}
 
       {onToggleAutoSnapshot && (
-        <label className="history-auto-snapshot" data-testid="auto-snapshot-row">
+        <label
+          className="history-auto-snapshot"
+          data-testid="auto-snapshot-row"
+        >
           <input
             type="checkbox"
             data-testid="auto-snapshot-toggle"
@@ -236,18 +286,21 @@ export function HistoryPanel({
                 <div className="history-version-main">
                   <span className="history-version-name">{version.name}</span>
                   {version.message != null && version.message.length > 0 && (
-                    <span className="history-version-message">{version.message}</span>
+                    <span className="history-version-message">
+                      {version.message}
+                    </span>
                   )}
                   {/* Author-attributed versioning (#11): who contributed to this
                       snapshot. Older/empty versions lack the field → render nothing. */}
-                  {version.contributors != null && version.contributors.length > 0 && (
-                    <span
-                      className="history-version-contributors"
-                      data-testid="version-contributors"
-                    >
-                      by {version.contributors.join(", ")}
-                    </span>
-                  )}
+                  {version.contributors != null &&
+                    version.contributors.length > 0 && (
+                      <span
+                        className="history-version-contributors"
+                        data-testid="version-contributors"
+                      >
+                        by {version.contributors.join(", ")}
+                      </span>
+                    )}
                 </div>
                 <div className="history-version-actions">
                   {onCompare && (
@@ -267,7 +320,7 @@ export function HistoryPanel({
                     data-testid="restore-version"
                     type="button"
                     aria-label={`Restore ${version.name}`}
-                    onClick={() => onRestore(version.id)}
+                    onClick={() => onRestore(version.id, { instructions: restoreInstructions, workbench: restoreWorkbench })}
                   >
                     Restore
                   </button>
@@ -276,6 +329,19 @@ export function HistoryPanel({
             );
           })}
         </ol>
+      )}
+      {nextCursor && (
+        <button
+          type="button"
+          data-testid="history-load-more"
+          disabled={loadingMore}
+          onClick={() => void loadMore()}
+        >
+          {loadingMore ? "Loading…" : "Load older versions"}
+        </button>
+      )}
+      {moreError && (
+        <p role="alert">Couldn't load older versions. Try again.</p>
       )}
     </section>
   );

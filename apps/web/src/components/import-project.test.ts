@@ -13,7 +13,6 @@ import {
   MAX_ENTRY_COUNT,
   MAX_ZIP_BYTES,
 } from "./import-project.js";
-import { takeImportedBinaries } from "../binary-files.js";
 
 /**
  * The zip reader is the risky part: a hand-rolled, deliberately narrow parser
@@ -227,27 +226,16 @@ describe("readProjectZip — valid archives", () => {
     expect(input.files.find((f) => f.path === "main.tex")?.text).toBe("");
   });
 
-  // #7 7D: the reader records the picked archive's binary bytes into the
-  // in-process handoff slot so the Accept handler can persist them into the new
-  // project's BlobStore. (The new project navigates away; ImportPanel is frozen,
-  // so the bytes cross via this side channel — mirroring the text pending-seed.)
-  it("records binary entries into the imported-binaries handoff slot", async () => {
+  it("keeps binary bytes with their own review across later picks", async () => {
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const zip = await buildZip([
       { name: "figs/plot.png", data: png, method: 0 },
       { name: "main.tex", data: bytes("\\documentclass{article}\\begin{document}x\\end{document}"), method: 8 },
     ]);
-    await readProjectZip(zip);
-    const recorded = takeImportedBinaries();
-    expect(recorded).toEqual([{ path: "figs/plot.png", bytes: png }]);
-    // consume-once: a second take is empty
-    expect(takeImportedBinaries()).toEqual([]);
-  });
-
-  it("records an EMPTY handoff for a text-only archive (no binaries dropped in)", async () => {
-    const zip = await buildZip([{ name: "main.tex", data: bytes("\\documentclass{article}"), method: 8 }]);
-    await readProjectZip(zip);
-    expect(takeImportedBinaries()).toEqual([]);
+    const first = await readProjectZip(zip);
+    const second = await readProjectZip(await buildZip([{ name: "main.tex", data: bytes("text"), method: 8 }]));
+    expect(first.files.filter(f => f.binary)).toEqual([{path: "figs/plot.png", bytes: png, binary: true}]);
+    expect(second.files.some(f => f.binary)).toBe(false);
   });
 });
 
@@ -484,13 +472,13 @@ describe("summarizeDroppedPaths", () => {
     const ctrlPath = "/bad" + String.fromCharCode(1) + "name.typ";
     const files = [
       { path: "/main.typ", text: "ok" },
-      { path: "/.galley/instructions", text: "reserved" },
+      { path: "/.galley/device.json", text: "reserved" },
       { path: ctrlPath, text: "ctrl" },
     ];
     const groups = summarizeDroppedPaths(files, emptyReport());
     expect(groups.map((g) => g.reason)).toEqual(["unsafe-path", "reserved-namespace"]);
     expect(groups.find((g) => g.reason === "reserved-namespace")!.paths).toEqual([
-      "/.galley/instructions",
+      "/.galley/device.json",
     ]);
     expect(groups.find((g) => g.reason === "unsafe-path")!.paths).toEqual([ctrlPath]);
   });
@@ -526,18 +514,18 @@ describe("summarizeDroppedPaths", () => {
         { path: "main.tex", text: "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n" },
         { path: "logo.png", binary: true },
         { path: "thesis.sty", text: "% style" },
-        { path: ".galley/instructions", text: "smuggled" },
+        { path: ".galley/device.json", text: "private device config" },
+        { path: ".galley/instructions", text: "reviewed project steering" },
       ],
     });
     const groups = summarizeDroppedPaths(result.files, result.report);
     const byReason = new Map(groups.map((g) => [g.reason, g.paths]));
     expect(byReason.get("binary-asset")).toEqual(["/logo.png"]);
     expect(byReason.get("latex-style")).toEqual(["/thesis.sty"]);
-    // `.galley/instructions` passes through the converter as text but is dropped
-    // by the VFS gate — the reserved namespace never lands from an archive.
-    expect(byReason.get("reserved-namespace")).toEqual(["/.galley/instructions"]);
-    // And the kept set (what Accept will actually add) excludes it.
-    expect(toSafeProjectFiles(result.files).kept.map((f) => f.path)).toEqual(["/main.typ"]);
+    // Private internal data still fails the VFS gate; the exact instruction
+    // file is now reviewable project configuration and survives Accept.
+    expect(byReason.get("reserved-namespace")).toEqual(["/.galley/device.json"]);
+    expect(toSafeProjectFiles(result.files).kept.map((f) => f.path).sort()).toEqual(["/.galley/instructions", "/main.typ"]);
   });
 
   it("is deterministic: groups in fixed reason order, paths deduped + sorted", () => {

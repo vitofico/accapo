@@ -72,3 +72,30 @@ Browser acceptance exercises real local scratch compilation, failed and stale
 proposals, page-cap changes, reviewed refreshes, evidence states, reviewer exports
 and source-bundle import through the explicit review gate. Validation used
 synthetic projects and disposable local services.
+
+## Saved submission profiles and actual PDF inspection
+
+**Before you send → Save submission profile** stores page cap, portrait paper
+requirement, file-byte cap and embedded-font requirement in the project's portable
+workbench record. The optional profile uses the same strict allowlist and follows
+validated source/Git roundtrips. Saving compares current metadata before writing.
+
+**Inspect and download PDF** compiles once and inspects those exact bytes locally
+in a dedicated worker, loading pdf-lib only on demand. Checks use PDF page count,
+MediaBox plus page rotation, actual file length and page/form font dictionaries
+(including descendant font descriptors). Failures list page numbers. The download
+contains the same inspected bytes. A changed document, binary resolution or profile
+invalidates the result; old preview geometry cannot certify a new PDF.
+
+Embedded font streams do not prove glyph coverage or reading order. Type 3 and
+unsupported resources report unavailable. Invalid/encrypted PDFs, parser failures,
+64 MiB inputs and inspection timeouts produce unavailable/error states. PDF/A,
+PDF/UA, accessibility and external publisher rules remain explicitly unverified.
+These deterministic PDF results are not currently attached to AI review prompts.
+
+Living-number source selection now offers a table of up to 200 scalar cells/paths
+(JSON depth up to 12) with exact selector, type and value. CSV headers must be
+unambiguous; dot-containing JSON keys cannot be represented by the existing dot
+selector syntax. Expert selectors remain available. No number formatting transform
+is applied. Existing bindings show old/current values; source refreshes retain the
+same scratch compile and explicit Accept/Reject path.

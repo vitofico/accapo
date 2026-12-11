@@ -1,3 +1,5 @@
+import { isTemporaryConnection } from "../connection-storage.js";
+import { PROVIDER_KEY } from "../provider-storage.js";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   createModelClient,
@@ -55,9 +57,10 @@ export function ProviderSettings({
   onUseDemo,
 }: {
   config: ProviderConfig | null;
-  onSave: (config: ProviderConfig) => void;
+  onSave: (config: ProviderConfig, remember:boolean) => void;
   onUseDemo: () => void;
 }) {
+  const [remember,setRemember]=useState(!isTemporaryConnection(PROVIDER_KEY));
   const [kind, setKind] = useState<ProviderKind>(
     config?.kind ?? "openai-compatible",
   );
@@ -139,6 +142,8 @@ export function ProviderSettings({
     label: label || kind,
     baseUrl: effectiveBaseUrl,
     model: model.trim(),
+    modelTimeoutMs: totalTimeout,
+    modelIdleTimeoutMs: idleTimeout,
     isLocal:
       mode === "direct" &&
       endpointDestination(effectiveBaseUrl).scope === "loopback",
@@ -151,12 +156,14 @@ export function ProviderSettings({
       : {}),
   });
 
-  const testConnection = async () => {
+  const [totalTimeout, setTotalTimeout] = useState(config?.modelTimeoutMs ?? 300_000);
+  const [idleTimeout, setIdleTimeout] = useState(config?.modelIdleTimeoutMs ?? 60_000);
+  const testConnection = async (capability: "connection" | "streaming" | "tools" | "vision" = "connection") => {
     const request = ++probeRequest.current;
     setProbing(true);
     setProbe(null);
     try {
-      const result = await createModelClient(build()).probe();
+      const result = await createModelClient(build()).probe({ capability, refresh: true });
       if (request === probeRequest.current) setProbe(result);
     } catch (err) {
       if (request === probeRequest.current)
@@ -330,6 +337,10 @@ export function ProviderSettings({
         {privacyStatement(build())}
       </p>
 
+      <label>Model total timeout (seconds)<input type="number" min="1" max="900" value={totalTimeout / 1000} onChange={event => setTotalTimeout(Math.max(1000, Math.min(900000, Number(event.target.value) * 1000 || 300000)))} /></label>
+      <label><input type="checkbox" data-testid="provider-remember" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember on this device</label>
+      {!remember && <p>Use in memory until reload. This keeps any earlier saved settings.</p>}
+      <label>Stream idle timeout (seconds)<input type="number" min="1" max="900" value={idleTimeout / 1000} onChange={event => setIdleTimeout(Math.max(1000, Math.min(900000, Number(event.target.value) * 1000 || 60000)))} /></label>
       <div className="settings-actions">
         <button
           onClick={() => void testConnection()}
@@ -338,8 +349,12 @@ export function ProviderSettings({
         >
           {probing ? "Testing…" : "Test connection"}
         </button>
+        {(["streaming", "tools", "vision"] as const).map(capability => (
+          <button key={capability} disabled={probing} onClick={() => void testConnection(capability)}>Test {capability}</button>
+        ))}
+        <p>Tests send tiny sample requests to this endpoint and may incur provider charges. Vision stays unknown until tested.</p>
         <button
-          onClick={() => onSave(build())}
+          onClick={() => onSave(build(),remember)}
           disabled={!model.trim()}
           data-testid="provider-save"
         >
@@ -356,7 +371,7 @@ export function ProviderSettings({
           data-testid="provider-probe-result"
         >
           {probe.reachable
-            ? `✓ Reachable${probe.supportsToolCalls ? " · tool calls" : ""}${probe.supportsStreaming ? " · streaming" : ""}`
+            ? `✓ Reachable · tools: ${probe.verified?.tools ?? "unknown"} · streaming: ${probe.verified?.streaming ?? "unknown"} · vision: ${probe.verified?.vision ?? "unknown"}`
             : `✗ ${probe.error ?? "unreachable"}`}
         </p>
       )}

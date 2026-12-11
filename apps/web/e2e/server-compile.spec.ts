@@ -90,3 +90,37 @@ test("a failed remote preview surfaces an error instead of cached success", asyn
   });
   await expect(page.getByTestId("diagnostics")).toContainText("413");
 });
+
+test("server capacity retry is visible and completes without another edit", async ({
+  page,
+}) => {
+  await gotoEditor(page, {
+    id: "remote-capacity-retry",
+    query: "serverCompile=1&compileUrl=http://localhost:3001/compile",
+  });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  let requests = 0;
+  await page.route("http://localhost:3001/compile", async (route) => {
+    requests++;
+    if (requests === 1)
+      await route.fulfill({
+        status: 503,
+        headers: { "Retry-After": "2" },
+        contentType: "application/json",
+        body: '{"error":"server busy"}',
+      });
+    else await route.continue();
+  });
+  await page.getByTestId("status-chip").click();
+  await page.getByTestId("compiler-mode-server").click();
+  await page.getByTestId("status-chip").click();
+  await expect(page.getByTestId("workspace-compile-cue")).toContainText(
+    "Server busy — retrying",
+  );
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  expect(requests).toBe(2);
+});

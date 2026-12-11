@@ -1,23 +1,16 @@
+import type { PortableHistory } from "../project-backup.js";
+import type { ImportedBinary } from "../binary-files.js";
 import type { RefObject } from "react";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { summarizeDroppedPaths, toSafeProjectFiles } from "./import-project.js";
 import { Notice } from "./Notice.js";
 import "./import-project.css";
 
-/**
- * The presentational review UI for a multi-file project (.zip) import (roadmap
- * #17.3) — the zip picker, the honest per-file migration report, and Accept.
- *
- * Extracted from `ImportPanel` so it can be shared between the document's Insert
- * panel (paste-text import) and the **Projects page** import flow, where a zip —
- * being a whole project — now lives. Purely presentational + controlled: it owns
- * no zip-reading or project-creation logic; the host drives `onPickZip` /
- * `onAccept`.
- */
-
 /** The result of unpacking + migrating a project zip, held for review. */
 export interface ProjectImport {
+  portableHistory?: PortableHistory;
   files: ProjectTextFile[];
+  binaryFiles: ImportedBinary[];
   report: LatexProjectReport;
   mainPath: string | null;
   /** The picked zip's filename, carried so the new project can be named after it. */
@@ -131,10 +124,12 @@ function ProjectReport({
   const droppedCount = droppedGroups.reduce((n, g) => n + g.paths.length, 0);
   return (
     <div className="import-project-report" data-testid="import-project-report">
+      {files.some((file) => file.path === "/.galley/instructions") && <details data-testid="import-instructions-review"><summary>Agent instructions from this archive — imported when you Accept</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
       <div
         className="import-project-summary"
         data-testid="import-project-summary"
       >
+        {projectImport.portableHistory && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
         <strong>{kept.length}</strong> file(s) ready · {counts.converted}{" "}
         converted · {counts.passthrough} passed through · {counts.skipped}{" "}
         skipped · {report.assets.length} asset(s)

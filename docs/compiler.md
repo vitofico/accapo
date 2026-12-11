@@ -119,7 +119,6 @@ additive (the original message is preserved) and lives in `diagnostics.ts`
   smoke test that a known-bad document yields the expected error and a known-good
   one yields a page count.
 
-
 ## Binary inputs over HTTP and project fonts
 
 HTTP compile requests encode each binary as `{ path, base64 }`; the server
@@ -137,3 +136,49 @@ Preview diagnostics are tagged with the current input/mode key. MCP browser
 compile refuses while those diagnostics are stale. Transport failures become
 visible diagnostics; an old SVG or a selected server route does not imply a
 successful current compile.
+
+## Bounded incremental preview delivery
+
+The first-party browser client keeps one physical render active and one replaceable
+waiting render. Cancelling a consumer does not remove the active render's watchdog.
+A timed-out worker is replaced and immutable asset registrations are discarded.
+Workers serialize all engine jobs, including PDF exports, so navigation analysis
+cannot inspect a VFS changed by another request.
+
+Binary inputs use generation-scoped immutable byte identities: unchanged asset
+arrays are registered once without detaching the UI buffers. The registry is
+bounded to 64 MiB and reset before exceeding that budget; larger inputs use the
+ordinary full-input path. Callers must retain the existing immutable-byte contract.
+
+A local render may pass `onSourceMap` with `sourceMap: true`. The complete SVG
+result arrives first; a later generation-correlated metadata message delivers the
+map. The physical job remains leased until metadata finishes. Clients cancel or
+ignore superseded metadata. Ordinary render callers still receive a single full
+result. Unchanged source AST extraction is cached; its alignment remains heuristic.
+
+Project compiles retain a manifest of mapped paths and content. With the same
+manifest only changed sources/assets are remapped. Main/path/type changes,
+removals and font rebuilds reset the entire shadow filesystem. Bare-string input
+also resets it. These boundaries preserve cross-project stale-file isolation.
+
+Controlled measurements live in `apps/compile/src/compile-paths.bench.test.ts`
+(`BENCH=1`, optional `BENCH_SAMPLES` and `BENCH_OUTPUT`). Browser edit-to-proof is
+an opt-in Playwright benchmark; its JS heap samples exclude worker WASM and full
+browser-process RSS. No machine-dependent wall-clock assertion is in the unit gate.
+# Evaluated document metadata
+
+When a local render requests `sourceMap`, `PreviewSourceMap.document` optionally
+carries evaluated heading text/levels and table cell/header/span data from the
+exact compiled input. The installed typst.ts query API requires a compiled
+snapshot; the engine queries that snapshot after delivering the visual proof.
+It does not inject source or change layout. Metadata is bounded to 2,000 headings,
+200 tables and 5,000 cells per table and exposes a truncation flag. Query failures
+leave the proof valid and retain the existing source-map fallback.
+
+Query results do not expose source/page positions. The app associates evaluated
+headings with rendered text and source-map entries only when the match is unique,
+or a unique literal source heading identifies the body occurrence rather than a
+generated contents entry. Missing or ambiguous destinations remain unavailable.
+Implicit table cells and spans can form semantic HTML tables; explicitly positioned
+or unsupported cell layouts use a labeled text fallback. Rendered paragraph order
+and mathematical semantics are still best-effort.

@@ -40,6 +40,14 @@ function normalizePath(path: string): string {
  */
 export function buildProjectToolsSeam(getFiles: () => SearchInputFile[]): ProjectToolsSeam {
   return {
+    snapshot: (overlay) => {
+      const files = getFiles().map((file) => ({ ...file }));
+      return buildProjectToolsSeam(() => files.map((file) =>
+        overlay && normalizePath(file.path) === normalizePath(overlay.path)
+          ? { ...file, text: overlay.readText() }
+          : file,
+      ));
+    },
     listFiles: () => getFiles().map((f) => ({ fileId: f.fileId, path: f.path })),
     readFile: (path) => {
       const wanted = normalizePath(path);

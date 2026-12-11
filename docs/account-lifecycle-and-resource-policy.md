@@ -203,3 +203,31 @@ When an account policy is configured together with static sync limits, CRDT room
 content uses the smaller of `GALLEY_SYNC_MAX_CONTENT_BYTES` and the owner budget.
 `GALLEY_SYNC_MAX_LOG_BYTES` and `GALLEY_SYNC_COMPACT_FLOOR_BYTES` remain effective;
 aggregate owner accounting does not discard these independent per-room bounds.
+
+## Browser device-data and account checklist
+
+Settings → Identity includes a device-data checklist. It inventories projects
+visible in this browser profile (including archived rows), downloads native
+project recovery archives with complete local named history and assets, and
+includes a receipt listing every completed or failed project. A failed or
+256-MiB-limited device export is explicitly incomplete. Server-only data, other
+devices, credentials and provider secrets are outside that download. The user
+can also download a metadata checklist for the deployment administrator.
+
+The core's lifecycle router remains service-only and rejects cookie-authenticated
+browser calls. There is no browser host gateway for server exports, administration
+transfer, close/purge requests or verified progress receipts. The checklist says
+these operations require this deployment's administrator and records them as
+unrequested, never completed. The host must run preflight, arrange transfers,
+produce and validate the server export, and deliver its durable lifecycle receipt.
+This is the material limit of the current browser journey; no service key is
+exposed to the app. Account-free self-hosted mode offers device export/removal
+and states that there is no account to close.
+
+Sign-out now checks the logout response and verifies session absence with a fresh
+uncached `/auth/me` request. Offline, refused and timed-out attempts show failure
+and allow retry or a separate account-state check. Only verified session absence
+causes a reload and confirmed sign-out receipt. The screen explains that local
+documents, assets, history and pending edits remain, and that the identity-provider
+session can remain active. Device removal requires explicit per-project permanent
+deletion after backup; sign-out never clears it automatically.

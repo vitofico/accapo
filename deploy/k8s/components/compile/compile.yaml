@@ -23,6 +23,8 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: compile }
     spec:
+      # Keep above the application drain deadline; increase both with compile timeout.
+      terminationGracePeriodSeconds: 35
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true

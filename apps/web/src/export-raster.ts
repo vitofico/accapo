@@ -44,7 +44,11 @@ export interface RasterizeDeps {
    * The only impure step; injected so the pure planning/packing logic above is
    * fully unit-testable and this is exercised by the e2e instead.
    */
-  rasterize: (svg: string, widthPx: number, heightPx: number) => Promise<Uint8Array>;
+  rasterize: (
+    svg: string,
+    widthPx: number,
+    heightPx: number,
+  ) => Promise<Uint8Array>;
 }
 
 /**
@@ -68,7 +72,10 @@ export function pngPageName(index0: number): string {
  * more than one → `<base>.tar` packing `page-1.png …`. `base` defaults to the
  * conventional document stem. PURE.
  */
-export function planRasterExport(pageCount: number, base = "document"): RasterPlan {
+export function planRasterExport(
+  pageCount: number,
+  base = "document",
+): RasterPlan {
   if (pageCount <= 1) {
     return { kind: "png", filename: `${base}.png` };
   }
@@ -83,7 +90,11 @@ export function planRasterExport(pageCount: number, base = "document"): RasterPl
  */
 export function packPngTar(pngs: Uint8Array[]): Uint8Array {
   return writeUstar(
-    pngs.map((bytes, i) => ({ type: "file" as const, path: pngPageName(i), bytes })),
+    pngs.map((bytes, i) => ({
+      type: "file" as const,
+      path: pngPageName(i),
+      bytes,
+    })),
   );
 }
 
@@ -136,18 +147,11 @@ function numAttr(attrs: string, name: string): number | null {
 function rootViewBox(svg: string): { w: number; h: number } | null {
   const attrs = svgOpenAttrs(svg);
   if (!attrs) return null;
-  const m = /viewBox="([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)"/.exec(attrs);
+  const m = /viewBox="([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)"/.exec(
+    attrs,
+  );
   if (!m) return null;
   return { w: Number(m[3]), h: Number(m[4]) };
-}
-
-/** Extract the shared, non-page children (defs/style/etc.) of the root svg. */
-function sharedDefs(svg: string): string {
-  // Everything between the root <svg …> and </svg>, with every typst-page group
-  // removed, is the shared prelude (defs, style, gradients) referenced by glyph
-  // <use>s on every page.
-  const inner = innerSvg(svg);
-  return inner.replace(PAGE_GROUP_RE, "").trim();
 }
 
 /**
@@ -193,6 +197,33 @@ function innerSvg(svg: string): string {
 const PAGE_GROUP_RE =
   /<g class="typst-page"[^>]*?transform="translate\(([-\d.]+),\s*([-\d.]+)\)"[^>]*?data-page-width="([\d.]+)"[^>]*?data-page-height="([\d.]+)"[^>]*?>([\s\S]*?)(?=<g class="typst-page"|$)/g;
 
+/** Parsed page fragments reference one shared prelude. They are never
+ * standalone images. Preview callers must pass their sanitized SVG. */
+export function svgPageLayout(svg: string, limit = Infinity) {
+  // Scan the ROOT'S INNER markup (not the whole string) so the last page group's
+  // `(?=…|$)` terminator stops at the end of the children — never swallowing the
+  // root's closing `</svg>` (which would yield a nested, malformed page SVG).
+  const inner = innerSvg(svg);
+  const groups: ParsedPageGroup[] = [];
+  PAGE_GROUP_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  let shared = "";
+  while ((m = PAGE_GROUP_RE.exec(inner)) !== null) {
+    if (!groups.length) shared = inner.slice(0, m.index);
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    const widthPt = Number(m[3]);
+    const heightPt = Number(m[4]);
+    // Re-slice the full group markup including its open tag (the captured body
+    // in m[5] omits the `</g>`s; we re-extract from the match start to its end).
+    const markup = m[0];
+    groups.push({ markup, x, y, widthPt, heightPt });
+    if (groups.length >= limit) break;
+  }
+
+  return { groups, shared };
+}
+
 /**
  * Split the combined typst-doc SVG into standalone per-page SVGs. Each result is
  * a self-contained `<svg>` carrying the shared defs/style and exactly one page
@@ -207,24 +238,7 @@ export function splitSvgPages(svg: string, limit = Infinity): RasterPage[] {
   const openAttrs = svgOpenAttrs(svg);
   if (openAttrs === null) return [];
 
-  // Scan the ROOT'S INNER markup (not the whole string) so the last page group's
-  // `(?=…|$)` terminator stops at the end of the children — never swallowing the
-  // root's closing `</svg>` (which would yield a nested, malformed page SVG).
-  const inner = innerSvg(svg);
-  const groups: ParsedPageGroup[] = [];
-  PAGE_GROUP_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = PAGE_GROUP_RE.exec(inner)) !== null) {
-    const x = Number(m[1]);
-    const y = Number(m[2]);
-    const widthPt = Number(m[3]);
-    const heightPt = Number(m[4]);
-    // Re-slice the full group markup including its open tag (the captured body
-    // in m[5] omits the `</g>`s; we re-extract from the match start to its end).
-    const markup = m[0];
-    groups.push({ markup, x, y, widthPt, heightPt });
-    if (groups.length >= limit) break;
-  }
+  const { groups, shared } = svgPageLayout(svg, limit);
 
   // Fail-soft fallback: no recognizable page groups → one PNG of the whole doc.
   if (groups.length === 0) {
@@ -242,7 +256,7 @@ export function splitSvgPages(svg: string, limit = Infinity): RasterPage[] {
 
   // Strip the canvas-tainting foreignObjects up front (see stripForeignObjects);
   // they live in both the shared defs and the page groups.
-  const defs = stripForeignObjects(sharedDefs(svg));
+  const defs = stripForeignObjects(shared);
   // Preserve the root's namespace/class attrs but force a per-page viewBox +
   // explicit size so each rasterized page is exactly its own box. We carry over
   // EVERY `xmlns`/`xmlns:*` declaration from the root (typst's SVG uses
@@ -253,13 +267,22 @@ export function splitSvgPages(svg: string, limit = Infinity): RasterPage[] {
 
   return groups.map((g, index) => {
     const viewBox = `${g.x} ${g.y} ${g.widthPt} ${g.heightPt}`;
-    const pageSvg =
-      `<svg ${ns} class="${rootClass}" ` +
-      `viewBox="${viewBox}" width="${g.widthPt}" height="${g.heightPt}">` +
-      defs +
-      stripForeignObjects(g.markup) +
-      `</svg>`;
-    return { index, svg: pageSvg, widthPt: g.widthPt, heightPt: g.heightPt };
+    // Build a standalone copy only for a page the caller actually exports.
+    // Thumbnails and selected-page captures should not copy the full glyph
+    // dictionary once for every page in a book.
+    return {
+      index,
+      widthPt: g.widthPt,
+      heightPt: g.heightPt,
+      get svg() {
+        return (
+          `<svg ${ns} class="${rootClass}" viewBox="${viewBox}" width="${g.widthPt}" height="${g.heightPt}">` +
+          defs +
+          stripForeignObjects(g.markup) +
+          "</svg>"
+        );
+      },
+    };
   });
 }
 
@@ -304,7 +327,11 @@ export async function buildRasterExport(
   if (plan.kind === "png") {
     return { filename: plan.filename, bytes: pngs[0]!, type: "image/png" };
   }
-  return { filename: plan.filename, bytes: packPngTar(pngs), type: "application/x-tar" };
+  return {
+    filename: plan.filename,
+    bytes: packPngTar(pngs),
+    type: "application/x-tar",
+  };
 }
 
 /**
@@ -343,7 +370,8 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("raster export: SVG image failed to load"));
+    img.onerror = () =>
+      reject(new Error("raster export: SVG image failed to load"));
     img.src = url;
   });
 }

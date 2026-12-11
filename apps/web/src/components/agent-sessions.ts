@@ -63,6 +63,8 @@ export interface AgentSession {
   title: string;
   /** Optional model preference for this session. */
   modelId?: string;
+  /** Optional conversation text is kept only in memory for private sessions. */
+  ephemeral?: boolean;
   /** Messages in chronological order (oldest first). */
   messages: SessionMessage[];
   /** Unix-ms timestamp of session creation. */
@@ -357,6 +359,7 @@ function normalizeSession(s: AgentSession): AgentSession {
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     ...(s.modelId !== undefined ? { modelId: s.modelId } : {}),
+    ...(s.ephemeral === true ? { ephemeral: true } : {}),
   };
 }
 
@@ -504,10 +507,24 @@ export function saveSessions(
     // Re-cap on the way out
     const bounded: SessionsState = {
       ...state,
-      sessions: state.sessions.slice(0, MAX_SESSIONS),
+      sessions: state.sessions.filter(session => !session.ephemeral).slice(0, MAX_SESSIONS),
     };
+    if (bounded.sessions.length === 0) { s.removeItem(sessionsKey(id)); return; }
+    if (!bounded.sessions.some(session => session.id === bounded.activeId)) bounded.activeId = bounded.sessions[0]!.id;
     s.setItem(sessionsKey(id), JSON.stringify(bounded));
   } catch {
     /* persistence is best-effort */
   }
+}
+
+/** Purge optional conversation text only; provenance/checkpoints use separate stores. */
+export function purgeConversationText(state: SessionsState, before = Infinity): SessionsState {
+  return { ...state, sessions: state.sessions.map(session => {
+    const messages = session.messages.filter(message => message.at >= before);
+    return { ...session, messages, ...(messages.length ? {} : { title: "New chat" }) };
+  }) };
+}
+
+export function historyInventory(state: Pick<SessionsState, "sessions">) {
+  return { sessions: state.sessions.length, messages: state.sessions.reduce((n, session) => n + session.messages.length, 0), characters: state.sessions.reduce((n, session) => n + session.messages.reduce((total, message) => total + message.text.length, 0), 0) };
 }

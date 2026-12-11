@@ -13,6 +13,7 @@ import {
   fetchAuthState,
   signInUrl,
   signOut,
+  verifySignedOut,
   type AuthFetch,
 } from "./auth-gate.js";
 
@@ -50,7 +51,11 @@ describe("fetchAuthState (injected fetch)", () => {
       // The boot authority must NEVER be answered from a cache — a stale
       // `authenticated: true` would render the app after logout/expiry.
       expect(init?.cache).toBe("no-store");
-      return jsonResponse(200, { authenticated: true, userId: "oidc:abc", display: "Ada Lovelace" });
+      return jsonResponse(200, {
+        authenticated: true,
+        userId: "oidc:abc",
+        display: "Ada Lovelace",
+      });
     };
     expect(await fetchAuthState(fetchImpl)).toEqual({
       kind: "authenticated",
@@ -59,30 +64,47 @@ describe("fetchAuthState (injected fetch)", () => {
   });
 
   it("authenticated without a display claim → falls back to the userId", async () => {
-    const state = await fetchAuthState(() => jsonResponse(200, { authenticated: true, userId: "oidc:abc" }));
-    expect(state).toEqual({ kind: "authenticated", user: { userId: "oidc:abc", display: "oidc:abc" } });
+    const state = await fetchAuthState(() =>
+      jsonResponse(200, { authenticated: true, userId: "oidc:abc" }),
+    );
+    expect(state).toEqual({
+      kind: "authenticated",
+      user: { userId: "oidc:abc", display: "oidc:abc" },
+    });
   });
 
   it("401 → unauthenticated", async () => {
-    expect(await fetchAuthState(() => jsonResponse(401, { authenticated: false }))).toEqual({
+    expect(
+      await fetchAuthState(() => jsonResponse(401, { authenticated: false })),
+    ).toEqual({
       kind: "unauthenticated",
     });
   });
 
   it("fails CLOSED to unauthenticated: network error, malformed JSON, wrong shape", async () => {
-    expect(await fetchAuthState(() => Promise.reject(new Error("offline")))).toEqual({
+    expect(
+      await fetchAuthState(() => Promise.reject(new Error("offline"))),
+    ).toEqual({
       kind: "unauthenticated",
     });
     expect(
       await fetchAuthState(() =>
-        Promise.resolve({ ok: true, status: 200, json: () => Promise.reject(new Error("not json")) }),
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.reject(new Error("not json")),
+        }),
       ),
     ).toEqual({ kind: "unauthenticated" });
     // A 200 that is NOT a real /auth/me payload (e.g. some other JSON) → signed out.
-    expect(await fetchAuthState(() => jsonResponse(200, { hello: "world" }))).toEqual({
+    expect(
+      await fetchAuthState(() => jsonResponse(200, { hello: "world" })),
+    ).toEqual({
       kind: "unauthenticated",
     });
-    expect(await fetchAuthState(() => jsonResponse(200, { authenticated: true }))).toEqual({
+    expect(
+      await fetchAuthState(() => jsonResponse(200, { authenticated: true })),
+    ).toEqual({
       kind: "unauthenticated", // no userId → not a valid session
     });
   });
@@ -93,31 +115,53 @@ describe("signInUrl (returnTo = the current same-origin path)", () => {
     expect(signInUrl("/p/proj-1", "?a=1&b=2")).toBe(
       `/auth/login?returnTo=${encodeURIComponent("/p/proj-1?a=1&b=2")}`,
     );
-    expect(signInUrl("/", "")).toBe(`/auth/login?returnTo=${encodeURIComponent("/")}`);
+    expect(signInUrl("/", "")).toBe(
+      `/auth/login?returnTo=${encodeURIComponent("/")}`,
+    );
   });
 
   it("defensively collapses non-path inputs to / (the server re-validates anyway)", () => {
-    expect(signInUrl("", "")).toBe(`/auth/login?returnTo=${encodeURIComponent("/")}`);
-    expect(signInUrl("//evil.example", "")).toBe(`/auth/login?returnTo=${encodeURIComponent("/")}`);
+    expect(signInUrl("", "")).toBe(
+      `/auth/login?returnTo=${encodeURIComponent("/")}`,
+    );
+    expect(signInUrl("//evil.example", "")).toBe(
+      `/auth/login?returnTo=${encodeURIComponent("/")}`,
+    );
   });
 });
 
 describe("signOut", () => {
-  it("POSTs /auth/logout with credentials", async () => {
-    const calls: Array<{ input: string; method?: string; credentials?: string }> = [];
-    const fetchImpl: AuthFetch = (input, init) => {
-      calls.push({
-        input,
-        ...(init?.method !== undefined ? { method: init.method } : {}),
-        ...(init?.credentials !== undefined ? { credentials: init.credentials } : {}),
-      });
-      return jsonResponse(204, null);
-    };
-    await signOut(fetchImpl);
-    expect(calls).toEqual([{ input: "/auth/logout", method: "POST", credentials: "same-origin" }]);
+  it("confirms logout using a fresh uncached session check", async () => {
+    const calls: string[] = [];
+    const result = await signOut((input, init) => {
+      calls.push(input);
+      if (input === "/auth/me") expect(init?.cache).toBe("no-store");
+      return jsonResponse(input === "/auth/logout" ? 204 : 401, null);
+    });
+    expect(calls).toEqual(["/auth/logout", "/auth/me"]);
+    expect(result).toEqual({ kind: "confirmed" });
   });
-
-  it("never throws — a failed logout still lets the caller reload to the gate", async () => {
-    await expect(signOut(() => Promise.reject(new Error("offline")))).resolves.toBeUndefined();
+  it("reports offline failure without claiming session absence", async () => {
+    expect(
+      (await signOut(() => Promise.reject(new Error("offline")))).kind,
+    ).toBe("failed");
+  });
+  it("does not claim success if logout is refused or the session remains active", async () => {
+    expect((await signOut(() => jsonResponse(503, null))).kind).toBe("failed");
+    expect(
+      (
+        await signOut((input) =>
+          jsonResponse(
+            200,
+            input === "/auth/me" ? { authenticated: true } : {},
+          ),
+        )
+      ).kind,
+    ).toBe("failed");
+  });
+  it("can verify session absence after connectivity returns", async () => {
+    expect((await verifySignedOut(() => jsonResponse(401, null))).kind).toBe(
+      "confirmed",
+    );
   });
 });

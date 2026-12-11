@@ -1,3 +1,4 @@
+import { runSnippetCorrection } from "./snippet-correction.js";
 /**
  * Figure/sketch → Typst (CeTZ) core (roadmap #8).
  *
@@ -93,49 +94,10 @@ export async function figureToTypst(
     { role: "user", content: buildInitialPrompt(req.description, kind) },
   ];
 
-  let bestSnippet = cetzScaffold(req.description);
-  let lastDiagnostics: Diagnostic[] = [];
-  let attempts = 0;
-
-  for (let round = 0; round < maxAttempts; round++) {
-    const step = await model.step({
-      system: FIGURE_SYSTEM_PROMPT,
-      messages,
-      tools: [],
-    });
-
-    // Record the assistant's reply in the conversation so retries see it.
-    messages.push({ role: "assistant", content: step.text });
-
-    // Extract the snippet; fall back to the deterministic scaffold if the model
-    // produced nothing usable (keeps the loop offline-deterministic).
-    const snippet = extractSnippet(step.text) || cetzScaffold(req.description);
-    bestSnippet = snippet;
-
-    const check = await compiler.check(snippet);
-    attempts = round + 1;
-    lastDiagnostics = check.diagnostics;
-
-    if (check.ok) {
-      return { typst: snippet, ok: true, attempts, diagnostics: [] };
-    }
-
-    // Not clean — feed the diagnostics (and the offending snippet) back so the
-    // next turn can self-correct. Skip on the last round (no retry follows).
-    if (round < maxAttempts - 1) {
-      messages.push({
-        role: "user",
-        content: buildRetryPrompt(snippet, check.diagnostics),
-      });
-    }
-  }
-
-  return {
-    typst: bestSnippet,
-    ok: false,
-    attempts,
-    diagnostics: lastDiagnostics,
-  };
+  return runSnippetCorrection({
+    model, compiler, messages, system: FIGURE_SYSTEM_PROMPT, maxAttempts,
+    extract: extractSnippet, fallback: cetzScaffold(req.description), retry: buildRetryPrompt,
+  });
 }
 
 function buildInitialPrompt(description: string, kind: FigureRequest["kind"]): string {

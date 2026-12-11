@@ -49,7 +49,7 @@
 Why so strict: `compiler` and `agent` are framework-agnostic so they can run
 **server-side without a rewrite** — the optional compile service
 ([`server-side-compile.md`](server-side-compile.md)) runs the same engine in
-Node. One caveat: `shared` stays *only* literal cross-package types, or it
+Node. One caveat: `shared` stays _only_ literal cross-package types, or it
 becomes a dumping ground.
 
 ## The worker model
@@ -136,7 +136,7 @@ provider (`ProviderConfig.transport`, a discriminated union in
    repeat until clean or `MAX_ITERS`.
 5. On finish, `web` computes a unified diff (base → final scratch) and shows the
    **diff review UI**.
-6. **Accept** → re-apply blocks to *current* live source (conflict-aware) →
+6. **Accept** → re-apply blocks to _current_ live source (conflict-aware) →
    update live state → trigger a `render()`. **Reject** → discard the scratch.
 
 ## State management (web)
@@ -159,3 +159,23 @@ accommodation in the core: **search/replace + conflict-aware Accept** degrades
 gracefully under concurrent (CRDT) editing — a diff may be stale by the time it
 is accepted, and search/replace fails safe where line numbers would silently
 corrupt.
+
+### Publishing an imported project locally
+
+The reviewed import owns its text and asset bytes together. The import
+persists the asset bodies, writes the text and pointers in one document
+transaction, waits for the draft store to confirm commit, and restores any
+included history before publishing the registry entry. The editor can then
+open the stored project after a reload without a pending binary handoff.
+
+### File-tree editing controller
+
+The web file tree has one ephemeral `FileTreeController` action at a time:
+text rename, binary rename, folder rename, or subfolder creation. Each action
+carries a generation token. Cancel and commit consume it synchronously, so
+Escape followed by blur cannot apply an edit and Enter followed by blur commits
+once. Starting another action replaces the previous input; stale events cannot
+cancel or edit its replacement. Pointer-down on another tree edit action cancels
+the previous input before focus changes. Text, binary-pointer and folder mutations
+keep their separate existing domain handlers and the same human attribution;
+viewer checks guard beginning and consuming actions as well as each mutation.

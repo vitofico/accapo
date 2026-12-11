@@ -1,13 +1,6 @@
 /**
- * Multi-file PROJECT session wiring for the web app (roadmap #2, ADR-0013).
- * FLAG-GATED behind `?project=1` (default OFF), so the single-file and `?collab=1`
- * paths are untouched.
- *
- * This is the single-file `createCollabSession` generalized to a `CollabProject`
- * (many files in one `Y.Doc`). It reuses the SAME seams: the `DraftStore`
- * persistence seam (y-indexeddb) over the project doc, the `CollabConnection`
- * sync (which already syncs a whole `Y.Doc`), and per-peer `registerAuthor`. Seed
- * order matches single-file: persistence loads → `seedIfPristine` → `registerAuthor`.
+ * One Y.Doc backs the entire project. Restore the local draft before
+ * checking whether a new seed is needed, then register the local author.
  */
 import {
   CollabProject,
@@ -38,6 +31,7 @@ import {
   type BlobChannelSession,
 } from "./blob-session.js";
 import { scheduleBlobSweep } from "./blob-gc.js";
+import { localProjectDbName } from "./project-db-name.js";
 import {
   isReservedProjectPath,
   isSafeProjectPath,
@@ -56,6 +50,7 @@ import {
   createIndexeddbDraftStore,
   type CollabConfig,
   type CollabDeps,
+  type DraftStore,
 } from "./collab-session.js";
 import { applyMinimalDiff } from "@galley/agent-apply";
 import { IdbVersionStore } from "./idb-version-store.js";
@@ -136,11 +131,12 @@ export interface ProjectSession {
   /**
    * The raw local-persistence load — REJECTS if the draft store failed to
    * initialize (vs `whenReady`, which catches it so seeding proceeds). Present
-   * only in LOCAL mode (where IndexedDB is the sole durability); undefined in
-   * CONNECTED mode (the relay is authoritative, the cache only an optimization).
-   * Drives the save badge's C1 `at-risk` state.
+   * in both LOCAL and CONNECTED modes. Cache health is independent of the
+   * current relay durability acknowledgement.
    */
   whenPersisted?: Promise<void>;
+  /** Local persistence is independent of relay connectivity in both modes. */
+  persistence?: DraftStore;
   destroy(): void;
 }
 
@@ -161,7 +157,7 @@ function mintHumanAuthor(displayName: string | undefined): Author {
 }
 
 /**
- * Create a multi-file project session. Mirrors `createCollabSession`:
+ * Create a multi-file project session.
  *  - LOCAL (no `?sync=`): a `CollabProject` persisted to IndexedDB; the doc starts
  *    EMPTY and is seeded with `initialFiles` ONLY after the store loads and ONLY
  *    if the doc is pristine (no re-seed of a restored draft).
@@ -185,7 +181,7 @@ export function createProjectSession(
     const project = new CollabProject();
     const awareness = new Awareness(project.doc);
     const author: Author = mintHumanAuthor(deps.displayName);
-    const dbName = `galley-local-project-v1-${config.room ?? "default"}`;
+    const dbName = localProjectDbName(config.room ?? "default");
     const store = (deps.draftStore ?? createIndexeddbDraftStore)(
       dbName,
       project.doc,
@@ -210,11 +206,14 @@ export function createProjectSession(
           await seedDemoHistory(versionStore, config.room ?? "default");
         }
       });
-    // GC (wave-13): reclaim orphan blobs once the CRDT is HYDRATED — a local session
-    // is hydrated after `whenReady` (persistence loaded + seed run). Never before:
+    // Cleanup requires successful raw hydration as well as session readiness.
+    // A fail-soft fallback seed is not an authoritative reference set. Never
+    // clean up after a rejected load or before its stored pointers arrive:
     // sweeping a pristine/pre-load doc would wrongly delete blobs referenced by
     // about-to-load pointers. A no-op unless a sweepable blob store was supplied.
-    scheduleBlobSweep(whenReady, deps.blobStore, () => project.snapshot());
+    const whenHydrated = store.whenSynced.then(() => whenReady);
+    void whenHydrated.catch(() => undefined);
+    scheduleBlobSweep(whenHydrated, deps.blobStore, () => project.snapshot());
     const session: ProjectSession = {
       project,
       awareness,
@@ -225,6 +224,7 @@ export function createProjectSession(
       // `whenReady` already attached a `.catch`, so this shared promise's
       // rejection is handled — no unhandled-rejection warning.
       whenPersisted: store.whenSynced,
+      persistence: store,
       destroy() {
         // Close a connection added by a later Share upgrade, too.
         session.blobChannel?.destroy();
@@ -347,6 +347,8 @@ export function createProjectSession(
     // Surface the cache load so a caller can await a restored replica instead of
     // assuming an empty doc. Fail-soft: a cache error must never block the join.
     whenReady: store.whenSynced.catch(() => undefined),
+    whenPersisted: store.whenSynced,
+    persistence: store,
     destroy() {
       destroyed = true;
       // Tear down blob-sync FIRST (while the connection's awareness is still live) so

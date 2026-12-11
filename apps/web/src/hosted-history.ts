@@ -17,6 +17,7 @@ import {
 } from "@galley/shared";
 import { restoreProjectFromTree } from "./project-session.js";
 import { hostedStorageEnabled } from "./blob-session.js";
+import { documentVersionTree } from "./complete-version.js";
 export interface HostedHistoryTarget {
   syncUrl: string;
   room: string;
@@ -119,7 +120,7 @@ export function createHostedHistoryVersionStore(
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             expectedTreeHash: await sha256Hex(
-              new TextEncoder().encode(JSON.stringify(files)),
+              new TextEncoder().encode(JSON.stringify(documentVersionTree(files))),
             ),
           }),
         });
@@ -222,6 +223,7 @@ export async function restoreHostedHistoryVersion(
   target: HostedHistoryTarget | undefined,
   author: Author,
   request: typeof fetch = fetch,
+  beforeApply?: () => void,
 ): Promise<boolean> {
   if (!hostedStorageEnabled() || !target || !versionId.startsWith("hosted:"))
     return false;
@@ -239,6 +241,7 @@ export async function restoreHostedHistoryVersion(
         .files.filter((f) => !f.deleted)
         .map((f) => f.path),
     );
+    beforeApply?.();
     restoreTreeAndBinaries(project, files, binaries, paths, author);
     return true;
   } finally {

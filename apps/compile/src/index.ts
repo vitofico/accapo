@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { bytesToBase64 } from "@galley/compiler";
 import { decodeCompileInput } from "./compile-input-wire.js";
+import { RegistryBusyError } from "./registry-resolver.js";
 import { CompileUnavailableError } from "./isolated-backend.js";
 import type {
   CheckResult,
@@ -28,10 +29,21 @@ import type {
 } from "@galley/shared";
 
 /** What the service needs from a compiler — the engine satisfies this structurally. */
+export interface CompileJobOptions {
+  signal?: AbortSignal;
+  sourceMap?: boolean;
+}
+
 export interface CompileBackend {
-  check(input: CompileInput): Promise<CheckResult>;
-  render(input: CompileInput): Promise<RenderResult>;
-  export(input: CompileInput): Promise<ExportResult>;
+  check(input: CompileInput, options?: CompileJobOptions): Promise<CheckResult>;
+  render(
+    input: CompileInput,
+    options?: CompileJobOptions,
+  ): Promise<RenderResult>;
+  export(
+    input: CompileInput,
+    options?: CompileJobOptions,
+  ): Promise<ExportResult>;
 }
 
 /**
@@ -97,6 +109,9 @@ export function parseMaxConcurrentCompiles(
 
 export interface CompileAppOptions {
   backend: CompileBackend;
+  isDraining?: () => boolean;
+  /** Operator-only aggregate metrics; no route is registered when absent. */
+  metricsToken?: string;
   /** Browser origins allowed by CORS (the web app). Empty = same-origin only. */
   allowedOrigins?: string[];
   /** Request size/shape caps (defaults to `DEFAULT_COMPILE_LIMITS`). */
@@ -219,7 +234,30 @@ export function createCompileApp(options: CompileAppOptions): Hono {
   // check-then-increment below has no `await` between the test and the bump, so
   // it is atomic on the single JS thread — no lock needed.
   let inFlight = 0;
+  const metrics = {
+    admitted: 0,
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    rejected: 0,
+    totalDurationMs: 0,
+    maxDurationMs: 0,
+    latencyBuckets: [0, 0, 0, 0, 0],
+  };
   const app = new Hono();
+  if (options.metricsToken) {
+    app.get("/metrics", (c) => {
+      if (c.req.header("authorization") !== `Bearer ${options.metricsToken}`)
+        return c.json({ error: "unauthorized" }, 401);
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        ...metrics,
+        active: inFlight,
+        maxConcurrent,
+        latencyBucketUpperBoundsMs: [100, 500, 1000, 5000, null],
+      });
+    });
+  }
 
   app.use(
     "*",
@@ -246,12 +284,18 @@ export function createCompileApp(options: CompileAppOptions): Hono {
   // stops routing traffic, while /healthz keeps the pod alive. With no probe
   // wired, it reports ready (contract-preserving default).
   app.get("/readyz", async (c) => {
+    if (options.isDraining?.()) return c.json({ ready: false }, 503);
     if (!checkReadiness) return c.json({ ready: true });
     const ready = await checkReadiness();
     return ready ? c.json({ ready: true }) : c.json({ ready: false }, 503);
   });
 
   app.post("/compile", async (c) => {
+    if (options.isDraining?.()) {
+      metrics.rejected++;
+      c.header("Retry-After", "1");
+      return c.json({ error: "server draining" }, 503);
+    }
     // Cap the raw body BEFORE parsing, so a huge payload can't exhaust memory.
     let raw: string;
     try {
@@ -284,14 +328,27 @@ export function createCompileApp(options: CompileAppOptions): Hono {
     // existing client already knows to back off and retry. Acquire the slot only
     // after the cheap validation above so a malformed request never holds one.
     if (inFlight >= maxConcurrent) {
+      metrics.rejected++;
       c.header("Retry-After", "1");
       return c.json({ error: "server busy" }, 503);
     }
     inFlight++;
+    metrics.admitted++;
+    const started = performance.now();
+    const jobOptions = { signal: c.req.raw.signal };
     try {
-      if (op === "check") return c.json(await backend.check(input));
-      if (op === "render") return c.json(await backend.render(input));
-      const result = await backend.export(input);
+      if (op === "check") {
+        const result = await backend.check(input, jobOptions);
+        metrics.completed++;
+        return c.json(result);
+      }
+      if (op === "render") {
+        const result = await backend.render(input, jobOptions);
+        metrics.completed++;
+        return c.json(result);
+      }
+      const result = await backend.export(input, jobOptions);
+      metrics.completed++;
       const wire: ExportResultWire = {
         ok: result.ok,
         diagnostics: result.diagnostics,
@@ -299,6 +356,19 @@ export function createCompileApp(options: CompileAppOptions): Hono {
       };
       return c.json(wire);
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        metrics.cancelled++;
+        return c.json({ error: "compile cancelled" }, 408);
+      }
+      if (
+        err instanceof RegistryBusyError ||
+        (err instanceof CompileUnavailableError && err.reason === "capacity")
+      ) {
+        metrics.rejected++;
+        c.header("Retry-After", "1");
+        return c.json({ error: "server busy" }, 503);
+      }
+      metrics.failed++;
       // A killed/faulted isolated worker (timeout or thread crash) is an
       // availability failure, not a bad document → 503 so clients can retry while
       // the service stays up. Everything else is an opaque 500 (never leak the
@@ -311,6 +381,13 @@ export function createCompileApp(options: CompileAppOptions): Hono {
       // Release the slot whether the compile resolved, threw, or the worker was
       // killed — otherwise a faulting backend would permanently leak capacity.
       inFlight--;
+      const duration = performance.now() - started;
+      metrics.totalDurationMs += duration;
+      metrics.maxDurationMs = Math.max(metrics.maxDurationMs, duration);
+      const bucket = [100, 500, 1000, 5000].findIndex(
+        (upper) => duration <= upper,
+      );
+      metrics.latencyBuckets[bucket < 0 ? 4 : bucket]!++;
     }
   });
 

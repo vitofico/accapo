@@ -1,3 +1,5 @@
+import { isTemporaryConnection } from "../connection-storage.js";
+import { gitRemoteKey } from "../git-remote-config.js";
 import { useEffect, useState } from "react";
 import {
   loadRedactedConfig,
@@ -43,6 +45,7 @@ export function GenericGitDestination({
   onBack,
   setStatus,
 }: GenericGitDestinationProps) {
+  const [remember,setRemember]=useState(!isTemporaryConnection(gitRemoteKey(projectId)));
   const [url, setUrl] = useState("");
   const [ref, setRef] = useState("");
   // Write-only: never seeded from storage.
@@ -66,6 +69,7 @@ export function GenericGitDestination({
       projectId,
       { url, ...(ref.trim() ? { ref } : {}), ...(token.trim() ? { token } : {}) },
       storage,
+      remember,
     );
     if (!result.ok) {
       // Validation failure (e.g. credentials in the URL) — keep inputs, show why.
@@ -79,7 +83,7 @@ export function GenericGitDestination({
     // store (a stale GitHub target must not survive a switch to git).
     saveSyncDestination(projectId, "git");
     clearRepoTarget(projectId);
-    setStatus({ ok: true, text: "Remote saved in this browser." });
+    setStatus({ ok: true, text: remember ? "Remote saved in this browser." : "Remote active only until reload." });
     onSaved();
   };
 
@@ -130,6 +134,7 @@ export function GenericGitDestination({
         />
       </label>
 
+      <label><input type="checkbox" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember this remote on this device</label>
       <p className="git-sync-disclosure" data-testid="git-sync-disclosure">
         Your token is stored in this browser only and is never sent to any Accapo server —
         pushes and fetches go directly from your browser to the git remote.

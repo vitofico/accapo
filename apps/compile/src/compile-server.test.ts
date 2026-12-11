@@ -473,7 +473,20 @@ describe("JSON-safe binary compile requests", () => {
       }) as typeof fetch,
     });
     expect((await client.check(input)).ok).toBe(true);
-    expect(received).toEqual(input);
+    // Compare every byte in native code. Deep-equality walking millions of
+    // individual array indices dominated the transport test on loaded runners.
+    const decoded = received as ProjectInput;
+    const describeInput = (project: ProjectInput) => ({
+      ...project,
+      binaryFiles: project.binaryFiles?.map(({bytes, ...file}) => ({
+        ...file, length: bytes.byteLength,
+      })),
+    });
+    expect(describeInput(decoded)).toEqual(describeInput(input));
+    for (const [index, file] of decoded.binaryFiles!.entries()) {
+      expect(file.bytes).toBeInstanceOf(Uint8Array);
+      expect(Buffer.compare(file.bytes, input.binaryFiles![index]!.bytes)).toBe(0);
+    }
   });
 
   it("rejects malformed bytes, duplicate paths, and decoded-size overflow before the backend", async () => {

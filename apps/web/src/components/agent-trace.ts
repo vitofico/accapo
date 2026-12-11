@@ -66,6 +66,7 @@ export function stepRole(event: StepEvent): StepRole {
     case "edit_failed":
     case "error":
       return "error";
+    case "usage":
     case "run_started":
     case "iteration":
     case "edit_applied":
@@ -161,6 +162,8 @@ export function describe(event: StepEvent): string {
       return `✎ applied ${event.blocks.length} edit(s)`;
     case "edit_failed":
       return `✗ ${event.failures.length} edit failure(s)`;
+    case "usage":
+      return `Usage: ${event.totalTokens} reported tokens (${event.inputTokens} in / ${event.outputTokens} out)`;
     case "run_finished":
       return `■ finished: ${event.outcome}`;
     case "error":

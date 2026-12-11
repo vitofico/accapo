@@ -201,3 +201,12 @@
   background: color-mix(in srgb, var(--ink, #1c140d) 8%, transparent);
   color: var(--ink, #1c140d);
 }
+.template-filters, .template-personalize, .universe-template-setup { padding: 0.75rem 1.1rem; }
+.template-filters { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.template-filters label, .template-personalize label, .universe-template-setup label { display: flex; flex-direction: column; gap: 0.3rem; margin-block: 0.5rem; }
+.template-filters input, .template-personalize input, .universe-template-setup input, .universe-template-setup textarea { font: inherit; max-width: 100%; }
+.template-proof .preview-host, .universe-template-setup .preview-host { height: 28rem; max-height: 55dvh; flex: none; }
+.template-proof .preview-page-nav { display: none; }
+.template-panel { max-height: calc(100dvh - 5rem); overflow: auto; }
+.template-footer { position: sticky; bottom: 0; background: var(--chrome); z-index: 1; }
+.template-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }

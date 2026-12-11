@@ -80,13 +80,20 @@ function errorAt(message: string): Diagnostic {
   return {
     severity: "error",
     message,
-    span: { offset: 0, endOffset: 0, start: { line: 1, column: 1 }, end: { line: 1, column: 1 } },
+    span: {
+      offset: 0,
+      endOffset: 0,
+      start: { line: 1, column: 1 },
+      end: { line: 1, column: 1 },
+    },
   };
 }
 
 class FakeCompiler implements VerifyCompiler {
   calls = 0;
-  constructor(private readonly diagnose: (s: string) => Diagnostic[] = () => []) {}
+  constructor(
+    private readonly diagnose: (s: string) => Diagnostic[] = () => [],
+  ) {}
   async check(source: string): Promise<CheckResult> {
     this.calls += 1;
     const diagnostics = this.diagnose(source);
@@ -138,7 +145,9 @@ describe("runSketchToFigure (#8)", () => {
 
 describe("runSuggestAltText (alt-text)", () => {
   it("returns a single suggestion string (never writes it anywhere)", async () => {
-    const model = new ScriptedModel("Alt text: A bar chart of quarterly revenue.");
+    const model = new ScriptedModel(
+      "Alt text: A bar chart of quarterly revenue.",
+    );
     const text = await runSuggestAltText({
       image: { data: "data:image/png;base64,AAAA", mimeType: "image/png" },
       context: "= Results\nRevenue grew each quarter.",
@@ -180,8 +189,16 @@ describe("runJudgeLayout (#10)", () => {
     expect(fb!.observations.length).toBe(2);
     expect(fb!.suggestedEdits).toContain("Rewrap");
     // The judged image was the STUBBED capture's PNG (a multimodal image part).
-    const content = model.seen[0]!.messages[0]!.content as Array<{ type: string; image?: unknown }>;
-    expect(content.some((p) => p.type === "image" && p.image === "data:image/png;base64,STUBPNG")).toBe(true);
+    const content = model.seen[0]!.messages[0]!.content as Array<{
+      type: string;
+      image?: unknown;
+    }>;
+    expect(
+      content.some(
+        (p) =>
+          p.type === "image" && p.image === "data:image/png;base64,STUBPNG",
+      ),
+    ).toBe(true);
   });
 
   it("FAIL-CLOSED: returns null and NEVER calls the model when capture fails", async () => {
@@ -195,5 +212,37 @@ describe("runJudgeLayout (#10)", () => {
     });
     expect(fb).toBeNull();
     // NeverCalledModel.step would have thrown — reaching here proves no call.
+  });
+});
+
+describe("selected page layout review", () => {
+  it("sends only requested page images with page labels and no manuscript source", async () => {
+    const { runJudgeSelectedPages } = await import("./figure-vision-tools.js");
+    const model = new ScriptedModel(
+      "SUMMARY: Readable.\nOBSERVATIONS:\n- Balanced.",
+    );
+    const result = await runJudgeSelectedPages({
+      previewSvg: "unused",
+      pageNumbers: [2, 40],
+      model,
+      capturePages: async (_svg, pages) =>
+        pages.map((pageNumber) => ({
+          pageNumber,
+          png: new Uint8Array([pageNumber]),
+        })),
+    });
+    expect(model.calls).toBe(2);
+    expect(result.summary).toContain("Page 40");
+    expect(JSON.stringify(model.seen)).toContain(
+      "Manuscript source is not included",
+    );
+    const images = model.seen.flatMap((turn) =>
+      turn.messages.flatMap((message) =>
+        typeof message.content === "string"
+          ? []
+          : message.content.filter((part) => part.type === "image"),
+      ),
+    );
+    expect(images).toHaveLength(2);
   });
 });

@@ -72,7 +72,14 @@ function isManifestPath(path: string): boolean {
 /** Build a `path -> text` lookup; on a duplicate path the last write wins. */
 function toMap(tree: VersionedFile[]): Map<string, string> {
   const map = new Map<string, string>();
-  for (const file of tree) map.set(file.path, file.text);
+  for (const file of tree) {
+    if (file.path === ".galley/version.json") {
+      const metadata = JSON.parse(file.text) as { schema?: string; binaries?: { path: string; mime: string; size: number; hash: string }[] };
+      if (metadata.schema !== "accapo.version/v1" || !Array.isArray(metadata.binaries)) throw new Error("Invalid complete version");
+      for (const binary of metadata.binaries)
+        map.set(binary.path.replace(/^\/+/, ""), `Binary asset: ${binary.mime} (${binary.size} bytes)\nContent: ${binary.hash}`);
+    } else map.set(file.path, file.text);
+  }
   return map;
 }
 

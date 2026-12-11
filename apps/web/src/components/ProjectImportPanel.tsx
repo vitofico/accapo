@@ -31,6 +31,8 @@ export interface ProjectImportPanelProps {
     report: LatexProjectReport,
     filename: string,
     mainPath: string | null,
+    binaryFiles: ProjectImport["binaryFiles"],
+    portableHistory?: ProjectImport["portableHistory"],
   ) => boolean | Promise<boolean>;
 }
 
@@ -43,6 +45,7 @@ export function ProjectImportPanel({
     null,
   );
   const [zipError, setZipError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [unpacking, setUnpacking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -60,14 +63,14 @@ export function ProjectImportPanel({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (!saving && e.key === "Escape") {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, saving]);
 
   if (!open) return null;
 
@@ -97,9 +100,11 @@ export function ProjectImportPanel({
       const result = await readProjectArchive(buf, file.name);
       setProjectImport({
         files: result.files,
+        binaryFiles: result.binaryFiles,
         report: result.report,
         mainPath: result.mainPath,
         filename: file.name,
+        ...(result.portableHistory ? { portableHistory: result.portableHistory } : {}),
       });
     } catch (err) {
       const msg =
@@ -115,7 +120,9 @@ export function ProjectImportPanel({
   };
 
   const onAccept = () => {
-    if (!projectImport) return;
+    if (!projectImport || saving) return;
+    setSaving(true);
+    setZipError(null);
     // Creating the new project is async (registry write + navigate). On success
     // the host navigates away (this page unmounts); on failure surface the error
     // and stay put so a half-created project is never opened.
@@ -126,6 +133,8 @@ export function ProjectImportPanel({
           projectImport.report,
           projectImport.filename,
           projectImport.mainPath,
+          projectImport.binaryFiles,
+          projectImport.portableHistory,
         );
         if (ok) {
           reset();
@@ -133,6 +142,8 @@ export function ProjectImportPanel({
         }
       } catch (err) {
         setZipError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSaving(false);
       }
     })();
   };
@@ -144,7 +155,7 @@ export function ProjectImportPanel({
       aria-modal="true"
       aria-label="Import a project"
       data-testid="project-import-panel"
-      onClick={onClose}
+      onClick={saving ? undefined : onClose}
     >
       <div
         ref={dialogRef}
@@ -157,7 +168,8 @@ export function ProjectImportPanel({
             type="button"
             className="authoring-close"
             aria-label="Close"
-            onClick={onClose}
+            disabled={saving}
+            onClick={saving ? undefined : onClose}
           >
             ✕
           </button>
@@ -182,6 +194,8 @@ export function ProjectImportPanel({
               commands.
             </p>
           </details>
+          {saving && <p role="status">Saving project and assets…</p>}
+          <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <ProjectImportBody
             projectImport={projectImport}
             zipError={zipError}
@@ -191,6 +205,7 @@ export function ProjectImportPanel({
             onClear={reset}
             onAccept={onAccept}
           />
+          </fieldset>
         </div>
       </div>
     </div>

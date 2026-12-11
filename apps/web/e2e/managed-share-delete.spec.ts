@@ -21,15 +21,16 @@ test("a project stays in the library until its share revocation is confirmed", a
 
   const name = "Shared deletion test";
   const card = page.getByTestId("project-card").filter({ hasText: name });
-  const { projectId, staleTab } = await test.step("Create a project and leave an editor tab open", async () => {
-    await createNamedLibraryProject(page, name);
-    const projectId = (await card.getAttribute("data-project-id"))!;
-    const staleTab = await context.newPage();
-    await staleTab.goto(`/p/${encodeURIComponent(projectId)}`);
-    await staleTab.getByTestId("share-button").click();
-    await expect(staleTab.getByTestId("start-share")).toBeVisible();
-    return { projectId, staleTab };
-  });
+  const { projectId, staleTab } =
+    await test.step("Create a project and leave an editor tab open", async () => {
+      await createNamedLibraryProject(page, name);
+      const projectId = (await card.getAttribute("data-project-id"))!;
+      const staleTab = await context.newPage();
+      await staleTab.goto(`/p/${encodeURIComponent(projectId)}`);
+      await staleTab.getByTestId("share-button").click();
+      await expect(staleTab.getByTestId("start-share")).toBeVisible();
+      return { projectId, staleTab };
+    });
 
   await test.step("Create a live invitation in the other tab", async () => {
     await card.getByTestId("open-project").click();
@@ -39,9 +40,15 @@ test("a project stays in the library until its share revocation is confirmed", a
     await page.getByTestId("open-library").click();
   });
 
+  await card.getByTestId("project-menu").click();
+  await card.getByTestId("archive-project").click();
+  await page.getByTestId("show-archived").check();
+
   const deleteFromLibrary = async () => {
-    await card.getByTestId("project-menu").click();
-    await card.getByTestId("delete-project").click();
+    if (!(await card.getByTestId("delete-confirm").isVisible())) {
+      await card.getByTestId("project-menu").click();
+      await card.getByTestId("delete-project").click();
+    }
     await card.getByTestId("delete-project-confirm").click();
   };
   const revokePath = "**/auth/capability-rooms/shares/revoke";
@@ -58,9 +65,8 @@ test("a project stays in the library until its share revocation is confirmed", a
     await page.unroute(revokePath);
   });
 
-  await test.step("Remove the project after the server confirms revocation", async () => {
+  await test.step("Revoke the server copy before completing local removal", async () => {
     await deleteFromLibrary();
-    await expect(card).toHaveCount(0);
     const response = await page.request.get(
       `/auth/capability-rooms/shares?projectId=${encodeURIComponent(projectId)}`,
     );
@@ -72,5 +78,15 @@ test("a project stays in the library until its share revocation is confirmed", a
     await expect(staleTab.getByTestId("share-error")).toContainText(/deleted/i);
     await expect(staleTab.getByTestId("share-link")).toHaveCount(0);
     await expect(staleTab.getByTestId("start-share")).toHaveCount(0);
+  });
+  await test.step("Close the stale tab and finish any pending cleanup", async () => {
+    await staleTab.close();
+    if (await card.count()) {
+      await expect(page.getByTestId("library-notice")).toContainText(
+        "Close other tabs",
+      );
+      await deleteFromLibrary();
+    }
+    await expect(card).toHaveCount(0);
   });
 });
