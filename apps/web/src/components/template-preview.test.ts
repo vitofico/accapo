@@ -19,6 +19,8 @@ it("personalizes exactly the source that will be created and safely quotes Typst
     ],
   };
   expect(personalizeTemplate(template, "", "")).toBe(template);
+  const blank = { ...template, id: "blank", files: [] };
+  expect(personalizeTemplate(blank, "Prior title", "Prior author")).toBe(blank);
   const result = personalizeTemplate(template, 'New "Title"', "Vito");
   expect(result.files[0]!.text).toContain('title: "New \\"Title\\""');
   expect(result.files[0]!.text).toContain('author: "Vito"');

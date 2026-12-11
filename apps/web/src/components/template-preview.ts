@@ -20,6 +20,7 @@ export function personalizeTemplate(
   title: string,
   author: string,
 ): ProjectTemplate {
+  if (!template.files.length) return template;
   if (!title.trim() && !author.trim()) return template;
   const files = template.files.map((file) => {
     if (file.path !== template.main) return file;

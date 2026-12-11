@@ -120,7 +120,12 @@ export function UniverseTemplateSetup({
         Exported template function
         <input
           value={entry}
-          onChange={(event) => setEntry(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            const prefix = `#show: ${entry}.with()`;
+            setBody(current => current.startsWith(prefix) ? `#show: ${next}.with()${current.slice(prefix.length)}` : current);
+            setEntry(next);
+          }}
         />
       </label>
       <label>
