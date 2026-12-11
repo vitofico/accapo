@@ -36,6 +36,10 @@ interface ThemeRoot {
 
 const DATA_ATTR = "data-theme";
 
+export function readAppliedTheme(): ThemeMode {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
 function isThemeMode(value: unknown): value is ThemeMode {
   return value === "light" || value === "dark";
 }
@@ -99,13 +103,10 @@ function defaultStorage(): ThemeStorage | null {
  */
 export function setTheme(mode: ThemeMode, opts: SetThemeOptions = {}): void {
   applyTheme(mode, opts.root);
-  const storage = opts.storage ?? defaultStorage();
-  if (storage) {
-    try {
-      storage.setItem(STORAGE_KEY, mode);
-    } catch {
-      /* persistence is best-effort */
-    }
+  try {
+    (opts.storage ?? defaultStorage())?.setItem(STORAGE_KEY, mode);
+  } catch {
+    /* persistence is best-effort */
   }
 }
 

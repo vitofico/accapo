@@ -216,6 +216,7 @@
   flex-wrap: wrap;
 }
 .settings-theme-option {
+  position: relative;
   flex: 1 1 14rem;
   display: flex;
   flex-direction: column;
@@ -224,6 +225,7 @@
   text-align: left;
   font: inherit;
   padding: 0.7rem 0.9rem;
+  padding-inline-end: 2rem;
   color: var(--ink);
   background: transparent;
   border: 1px solid var(--line-strong);
@@ -237,6 +239,22 @@
 .settings-theme-option[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--accent-soft);
+}
+.settings-theme-option[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.8rem;
+  inset-inline-end: 0.9rem;
+  width: 0.38rem;
+  height: 0.67rem;
+  border: solid var(--accent-deep);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.settings-theme-option:focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 3px;
 }
 .settings-theme-name {
   font-weight: 600;

@@ -1,16 +1,17 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, suppressCoachOverlay } from "./app-helpers.js";
 
 test.use({ colorScheme: "light" });
 
-test("fresh installs offer Golden Ochre and Studio, with Golden Ochre active", async ({ page }) => {
+test("fresh installs offer Golden Ochre, Studio and Press, with Golden Ochre active", async ({ page }) => {
   await page.goto("/library");
   await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(246, 241, 231)");
   await page.goto("/settings#appearance");
   const choices = page.getByRole("group", { name: "Colour palette" });
-  await expect(choices.getByRole("button")).toHaveCount(2);
+  await expect(choices.getByRole("button")).toHaveCount(3);
   await expect(page.getByTestId("settings-skin-golden-ochre")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 241, 231)");
 });
 
@@ -46,12 +47,96 @@ test("previously saved Press keeps its original palette and stored mode", async 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/settings#appearance");
   await page.reload();
-  await expect(page.getByText("This device uses your saved Press palette.")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Colour palette" }).getByRole("button")).toHaveCount(2);
+  await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-theme-light")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-skin", "press");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(244, 239, 228)");
 
   await page.goto("/library");
   await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(244, 239, 228)");
+});
+
+test("choosing Press keeps its original dark palette alongside a separate background", async ({ page }) => {
+  await page.goto("/settings#appearance");
+  await page.getByTestId("settings-skin-press").click();
+  await page.getByTestId("settings-background-plain").click();
+  await page.getByTestId("settings-theme-dark").click();
+  await page.reload();
+  await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-background-plain")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(13, 15, 20)");
+  expect(await page.evaluate(() => localStorage.getItem("galley.skin"))).toBe("press");
+});
+
+test("keyboard focus and the active check mark identify different options", async ({ page }) => {
+  await page.goto("/settings#appearance");
+  for (const [activeId, nextId] of [
+    ["settings-background-paper-layers", "settings-background-ochre-corner"],
+    ["settings-skin-golden-ochre", "settings-skin-studio"],
+    ["settings-theme-light", "settings-theme-dark"],
+  ] as const) {
+    const active = page.getByTestId(activeId);
+    const next = page.getByTestId(nextId);
+    await active.focus();
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+    await expect(next).toHaveCSS("outline-style", "solid");
+    await expect(next).toHaveCSS("outline-offset", "3px");
+    await expect(next).toHaveAttribute("aria-pressed", "false");
+    await expect(active).toHaveAttribute("aria-pressed", "true");
+    expect(await active.evaluate((el) => getComputedStyle(el, "::after").borderRightWidth))
+      .toBe("2px");
+    expect(await next.evaluate((el) => getComputedStyle(el, "::after").content)).toBe("none");
+    await page.keyboard.press("Space");
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    await expect(active).toHaveAttribute("aria-pressed", "false");
+  }
+});
+
+test("applied settings survive route changes when storage reads work and writes are denied", async ({ page }) => {
+  await suppressCoachOverlay(page);
+  await page.addInitScript(() => {
+    const saved = new Map([
+      ["galley.backgroundStyle", "artwork"],
+      ["galley.skin", "studio"],
+      ["galley.theme", "light"],
+    ]);
+    for (const [key, value] of saved) localStorage.setItem(key, value);
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && saved.has(key)) {
+        throw new DOMException("Appearance storage is read-only", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+  });
+
+  await page.goto("/settings#appearance");
+  await page.getByTestId("settings-background-ochre-corner").click();
+  await page.getByTestId("settings-skin-press").click();
+  await page.getByTestId("settings-theme-dark").click();
+  expect(await page.evaluate(() => [
+    localStorage.getItem("galley.backgroundStyle"),
+    localStorage.getItem("galley.skin"),
+    localStorage.getItem("galley.theme"),
+  ])).toEqual(["artwork", "studio", "light"]);
+
+  await page.getByTestId("settings-back").click();
+  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(13, 15, 20)");
+  await page.getByTestId("library-new-project").click();
+  await expect(page.getByTestId("editor")).toBeVisible();
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-skin", "press");
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(root).toHaveAttribute("data-background-style", "ochre-corner");
+
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(page.getByTestId("settings-background-ochre-corner")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-theme-dark")).toHaveAttribute("aria-pressed", "true");
+
+  await page.reload();
+  await expect(page.getByTestId("settings-background-paper-layers")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-theme-light")).toHaveAttribute("aria-pressed", "true");
 });

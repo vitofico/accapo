@@ -85,7 +85,7 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   await unread.press("Enter");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeFocused();
   await expect(
-    page.getByRole("heading", { name: "Three workspace backgrounds" }),
+    page.getByRole("heading", { name: "The Press palette returns" }),
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -101,7 +101,7 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   await expect(unread).toBeVisible();
   await unread.click();
   await page.reload();
-  await page.getByRole("link", { name: "Open Appearance" }).click();
+  await page.getByRole("region", { name: "Latest" }).getByRole("link", { name: "Open Appearance" }).click();
   await expect(page).toHaveURL(`${settingsUrl}#appearance`);
   const appearance = page.getByTestId("settings-section-appearance");
   await expect(appearance).toBeInViewport();

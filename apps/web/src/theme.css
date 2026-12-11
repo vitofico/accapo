@@ -68,7 +68,7 @@
   --chrome: #1c1e22; --chrome-opaque: #1c1e22; --chrome-border: rgba(255, 255, 255, 0.12);
 }
 
-/* Press remains available to devices that saved it before Golden Ochre. */
+/* Press retains its original parchment and gold. */
 :root[data-skin="press"] {
   color-scheme: light;
   --paper: #f4efe4; --paper-raised: #fbf8f2; --paper-sunk: #eae3d4; --paper-hi: #ffffff;

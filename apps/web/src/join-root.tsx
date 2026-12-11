@@ -11,7 +11,7 @@
  * override (carried by the route) wins; otherwise the build-time override /
  * same-origin derivation — so a clean `/join/<room>` link works out of the box.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ProjectApp } from "./ProjectApp.js";
 import type { CollabConfig } from "./collab-session.js";
 import { JoinNamePrompt } from "./components/JoinNamePrompt.js";
@@ -19,9 +19,6 @@ import { capabilityAuthActive, managedSharingActive } from "./capability-rooms-c
 import { loadLocalProfile, updateLocalProfile } from "./local-profile.js";
 import { navigate } from "./router.js";
 import { resolveSyncUrl, configuredSyncUrlOverride } from "./share.js";
-import { applyTheme, resolveInitialTheme, STORAGE_KEY } from "./theme.js";
-import { applySkin, resolveInitialSkin, SKIN_STORAGE_KEY } from "./skin.js";
-import "./theme.css";
 import "./components/join-prompt.css";
 
 export function JoinRoot({
@@ -38,25 +35,6 @@ export function JoinRoot({
     const profile = loadLocalProfile();
     return profile.displayName === undefined && profile.namePromptSeen !== true;
   });
-
-  // The prompt renders before ProjectApp mounts, so this route must resolve +
-  // reflect the theme itself (same pattern as LibraryRoot).
-  useEffect(() => {
-    let stored: string | null = null;
-    try {
-      stored = localStorage.getItem(STORAGE_KEY);
-    } catch {
-      /* storage unavailable */
-    }
-    const prefersDark =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        : false;
-    applyTheme(resolveInitialTheme({ stored, prefersDark }));
-    let storedSkin: string | null = null;
-    try { storedSkin = localStorage.getItem(SKIN_STORAGE_KEY); } catch { /* storage off */ }
-    applySkin(resolveInitialSkin({ stored: storedSkin }));
-  }, []);
 
   if (prompting) {
     return (
