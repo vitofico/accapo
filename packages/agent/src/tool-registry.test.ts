@@ -247,9 +247,9 @@ describe("tool registry — derivation pins (byte-for-byte with the pre-registry
 describe("tool registry — access invariant", () => {
   it("every entry is readonly EXCEPT propose_edit (the only mutating tool)", () => {
     const mutating = TOOL_REGISTRY.filter((e) => e.access === "mutating");
-    expect(mutating.map((e) => e.spec.name)).toEqual(["propose_edit"]);
+    expect(mutating.map((e) => e.spec.name)).toEqual(["propose_edit", "propose_files"]);
     for (const entry of TOOL_REGISTRY) {
-      expect(entry.access).toBe(entry.spec.name === "propose_edit" ? "mutating" : "readonly");
+      expect(entry.access).toBe(["propose_edit", "propose_files"].includes(entry.spec.name) ? "mutating" : "readonly");
     }
   });
 

@@ -14,12 +14,14 @@
  * With the second form the whole address is the secret. This service never
  * logs a request line, and answers `Referrer-Policy: no-referrer`.
  */
+import { createOperationMetrics, operationalResponse, type OperationalEndpoints } from "@galley/persistence";
 import { Hono, type Context } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { ConnectedProject } from "@galley/auth";
 import { isConnectorToken } from "@galley/shared";
 import type { CompileService } from "../compile-client.js";
+import type { HostedAssetReader } from "./compile-assets.js";
 import type { AutoApply } from "./auto-apply.js";
 import type { ProjectRunner } from "./room.js";
 import { registerHostedTools } from "./tools.js";
@@ -37,12 +39,16 @@ export interface ConnectorAppDeps {
   listProjects: (userId: string) => Promise<ConnectedProject[]>;
   withProject: ProjectRunner;
   compileService?: CompileService;
+  readAsset?: HostedAssetReader;
   /**
    * Where Auto mode keeps its checkpoints and activity trail. Absent → the
    * connector never applies a change itself.
    */
   auto?: Pick<AutoApply, "checkpoints" | "activity" | "serialize">;
   maxConcurrent?: number;
+  checkReadiness?: () => Promise<boolean>;
+  isDraining?: () => boolean;
+  operations?: OperationalEndpoints;
 }
 
 const BASE_HEADERS = {
@@ -75,10 +81,18 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
   const app = new Hono();
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   let inFlight = 0;
+  const metrics = createOperationMetrics();
 
   app.get("/healthz", (c) => c.text("ok"));
+  app.get("/readyz", async (c) => {
+    const ok = !deps.isDraining?.() && (deps.checkReadiness ? await deps.checkReadiness().catch(() => false) : true);
+    return c.json({ ok }, ok ? 200 : 503);
+  });
+  for (const path of ["/metrics", "/internal/installation"]) app.get(path, async (c) =>
+    (await operationalResponse(path, c.req.header("authorization"), { ...deps.operations, metrics: metrics.snapshot }))!);
 
   const handle = async (c: Context): Promise<Response> => {
+    if (deps.isDraining?.()) { metrics.refuse(); return json(503, { error: "draining" }, { "retry-after": "2" }); }
     // POST only: with no session there is no server-to-client stream to open
     // (GET) and nothing to end (DELETE).
     if (c.req.method !== "POST")
@@ -95,14 +109,17 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
         { "www-authenticate": 'Bearer realm="galley-connector"' },
       );
 
-    if (inFlight >= maxConcurrent)
-      return json(503, { error: "busy" }, { "retry-after": "2" });
+    if (inFlight >= maxConcurrent) { metrics.refuse();
+      return json(503, { error: "busy" }, { "retry-after": "2" }); }
     inFlight++;
+    const finish = metrics.begin();
+    let succeeded = false;
     const server = new McpServer({ name: "galley", version: "0.0.0" });
     try {
       registerHostedTools(server, {
         listProjects: () => deps.listProjects(who.userId),
         withProject: deps.withProject,
+        ...(deps.readAsset ? { readAsset: deps.readAsset } : {}),
         ...(deps.compileService !== undefined
           ? { compileService: deps.compileService }
           : {}),
@@ -126,8 +143,10 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
       await server.connect(transport);
       const res = await transport.handleRequest(c.req.raw);
       for (const [k, v] of Object.entries(BASE_HEADERS)) res.headers.set(k, v);
+      succeeded = res.status < 500;
       return res;
     } finally {
+      finish(succeeded);
       inFlight--;
       void server.close().catch(() => {});
     }

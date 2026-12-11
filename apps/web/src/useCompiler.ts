@@ -14,10 +14,9 @@
  *     server compiler ONCE and VISIBLY (never silent) via the returned status
  *     fields, which the toggle/shell can surface.
  *
- * SCOPE (E2 review C4): the `mode` here governs the PREVIEW compiler ONLY. The
- * agent loop (useAgent) and the figure generator (FigurePanel) deliberately keep
- * using the local worker in this wave — mode is NOT threaded into them. The
- * toggle's honest "applies to preview" labelling is Lane S's job.
+ * The agent driver independently owns a scratch compiler using the same mode
+ * and trusted package policy. It never shares this preview worker. Figure
+ * snippet verification continues to use its explicitly supplied compiler.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CompileCancelledError } from "@galley/compiler";
@@ -97,6 +96,7 @@ export interface UseCompiler {
    * Warm sub-threshold compiles never flip it, so a normal edit stays calm.
    */
   busy: boolean;
+  retryingServer: boolean;
   svg: string | null;
   diagnostics: Diagnostic[];
   pageCount: number | null;
@@ -175,6 +175,7 @@ export function useCompiler(
   // recompile and flips `busy` true only if the compile is still running, so a
   // warm edit (resolving sooner) never shows the cue.
   const [busy, setBusy] = useState(false);
+  const [retryingServer, setRetryingServer] = useState(false);
   const busyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -289,7 +290,7 @@ export function useCompiler(
           return;
         }
         compilerRef.current = compiler;
-        setCompilerGeneration(value => value + 1);
+        setCompilerGeneration((value) => value + 1);
         setReady(true);
       })
       .catch((err) => {
@@ -344,6 +345,7 @@ export function useCompiler(
   }
 
   useEffect(() => {
+    setRetryingServer(false);
     if (!ready) return;
     const compiler = compilerRef.current;
     if (!compiler) return;
@@ -420,9 +422,22 @@ export function useCompiler(
     // remote/package route stays 1-arg — the server returns no map, so preview-sync
     // stays inert there. `render(input)` (no opts) is byte-for-byte historical.
     const renderOnce = (c: Compiler): Promise<RenderResult> =>
-      route.requestSourceMap
-        ? c.render(input, { sourceMap: true })
-        : c.render(input);
+      c.render(input, {
+        ...(route.requestSourceMap
+          ? {
+              sourceMap: true,
+              onSourceMap: (map: PreviewSourceMap | null) => {
+                if (fresh()) setSourceMap(map);
+              },
+            }
+          : {}),
+        onBusyChange: (status) => {
+          if (fresh()) {
+            setRetryingServer(status !== null);
+            setBusy(status !== null);
+          }
+        },
+      });
 
     // H1: arm/clear the busy cue for THIS compile. Armed when the render fires;
     // flips `busy` true only if the compile outlasts the threshold; cleared on any
@@ -432,7 +447,10 @@ export function useCompiler(
         clearTimeout(busyTimerRef.current);
         busyTimerRef.current = undefined;
       }
-      if (fresh()) setBusy(false);
+      if (fresh()) {
+        setBusy(false);
+        setRetryingServer(false);
+      }
     };
 
     const handle = setTimeout(() => {
@@ -506,7 +524,14 @@ export function useCompiler(
               if (!remote) return;
               // The fallback compiler is the remote server client → no source map.
               remote
-                .render(input)
+                .render(input, {
+                  onBusyChange: (status) => {
+                    if (fresh()) {
+                      setRetryingServer(status !== null);
+                      setBusy(status !== null);
+                    }
+                  },
+                })
                 .then((res) => {
                   if (!fresh()) return;
                   setDiagnostics(res.diagnostics);
@@ -636,6 +661,7 @@ export function useCompiler(
     renderFresh:
       ready && svg !== null && renderedKey === `${mode}\0${inputKey}`,
     busy,
+    retryingServer,
     svg,
     diagnostics,
     pageCount,

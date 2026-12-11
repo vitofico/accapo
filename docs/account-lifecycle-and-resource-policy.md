@@ -203,3 +203,82 @@ When an account policy is configured together with static sync limits, CRDT room
 content uses the smaller of `GALLEY_SYNC_MAX_CONTENT_BYTES` and the owner budget.
 `GALLEY_SYNC_MAX_LOG_BYTES` and `GALLEY_SYNC_COMPACT_FLOOR_BYTES` remain effective;
 aggregate owner accounting does not discard these independent per-room bounds.
+
+## Browser device-data and account checklist
+
+Settings → Identity includes a device-data checklist. It inventories projects
+visible in this browser profile (including archived rows), downloads native
+project recovery archives with complete local named history and assets, and
+includes a receipt listing every completed or failed project. A failed or
+256-MiB-limited device export is explicitly incomplete. Server-only data, other
+devices, credentials and provider secrets are outside that download. The user
+can also download a metadata checklist for the deployment administrator.
+
+The core's lifecycle router remains service-only and rejects cookie-authenticated
+browser calls. There is no browser host gateway for server exports, administration
+transfer, close/purge requests or verified progress receipts. The checklist says
+these operations require this deployment's administrator and sends no lifecycle
+requests itself. Host-supplied records can be explicitly reviewed and tracked
+locally as described below, without claiming an authenticated live status. The
+host must run preflight, arrange transfers, produce and validate the server export,
+and deliver its durable lifecycle receipt. This is the material limit of the
+current browser journey; no service key is exposed to the app. Account-free self-hosted mode offers device export/removal
+and states that there is no account to close.
+
+Sign-out now checks the logout response and verifies session absence with a fresh
+uncached `/auth/me` request. Offline, refused and timed-out attempts show failure
+and allow retry or a separate account-state check. Only verified session absence
+causes a reload and confirmed sign-out receipt. The screen explains that local
+documents, assets, history and pending edits remain, and that the identity-provider
+session can remain active. Device removal requires explicit per-project permanent
+deletion after backup; sign-out never clears it automatically.
+
+### Owner tracking of host-supplied lifecycle records
+
+Settings → Identity → Device data accepts a host JSON preflight/status/closure
+record for **local review and tracking only**. The app computes lower-case hex
+SHA-256 of the signed-in stable `userId` (UTF-8), matching the existing service's
+`subjectHash`. A mismatched account, unsupported version, invalid identifiers or
+timestamps, and inputs over 64 KiB are rejected. Only recognized fields are
+retained. A matching hash establishes identity binding, **not authenticity**:
+these records are not signed, authenticated by the browser or checked live.
+
+The owner previews sharing and team-transfer blockers, explicitly confirms they
+checked the report with the host, then retains it on this device. The last 20
+reviewed records form a downloadable timeline. Closure and purge receipts must
+keep the same operation ID and closure timestamp; an old closed receipt cannot
+replace a tracked purge report. Closed means purge is not yet confirmed. A null
+status means no closure receipt was returned, not that a request completed.
+Device export/removal and host progress remain distinct. Download the timeline
+before sign-out/closure: closed accounts may not be able to reopen settings.
+
+The administrator uses the **existing** service-authenticated protocol described
+above, outside the browser: preflight for the stable subject, resolve required
+administration transfers, deliver the complete server NDJSON export (including
+its terminal `core-export-complete` record), then close/purge/status using one
+stable operation ID and any required explicit shared-data deletion consent.
+The browser neither sends those requests nor handles the service key. Raw v1
+closed/purged receipts from close, purge or status can be imported directly.
+Because preflight and null status do not themselves carry identity, the host
+must bind their existing response for handoff, for example:
+
+```json
+{
+  "version": 1,
+  "subjectHash": "<64 lower-case hex SHA-256 characters for the stable userId>",
+  "preflight": {
+    "shared": ["project-id"],
+    "transferGroups": ["team-id"],
+    "closed": false
+  }
+}
+```
+
+A null-status handoff uses `{ "version": 1, "subjectHash": "<hash>", "status": null }`;
+a non-null `status` may wrap the unchanged v1 receipt, whose hash must also match.
+This envelope is an owner handoff convention, not a new server endpoint or grant.
+There is currently no Teams administration screen/route in this app; required
+transfers remain host-assisted. Server export, ownership transfer, closure/purge,
+identity-provider closure and authenticated progress verification are **not user
+self-service** here. Tracking a receipt creates no authority and changes no
+account, shared project or local draft.

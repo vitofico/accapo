@@ -1,27 +1,8 @@
-/**
- * Collaboration session wiring for the web app (Phase 2c, ADR-0009/0010).
- * FLAG-GATED: off unless `?collab=1` is present, so the default single-user path
- * is untouched.
- *
- * - LOCAL (no `?sync=`): a `CollabDocument` + a bare `Awareness`, bound to
- *   CodeMirror via y-codemirror.next; the agent applies into the live doc.
- * - CONNECTED (`?sync=ws://…&room=…`): the doc joins a real `apps/sync` room via
- *   a `WebSocketTransport`, with author presence + remote cursors (Phase 2c-2).
- */
-import {
-  CollabDocument,
-  CollabConnection,
-  WebSocketTransport,
-  seedIfPristine,
-  registerAuthor,
-  type WebSocketLike,
-} from "@galley/collab";
-import { applyMinimalDiff } from "@galley/agent-apply";
-import type { Author } from "@galley/shared";
+/** Shared boot configuration and injectable storage/transport seams for project sessions. */
+import type { WebSocketLike } from "@galley/collab";
 import type * as Y from "yjs";
-import { Awareness } from "y-protocols/awareness";
-import { authorColor, authorLabel } from "./attribution-style.js";
 import { joinShareRole, type ShareRole } from "./share.js";
+import { openIndexeddbDraftStore } from "./indexeddb-draft-store.js";
 
 export interface CollabConfig {
   enabled: boolean;
@@ -62,38 +43,32 @@ export function readCollabConfig(search: string = window.location.search): Colla
   };
 }
 
-export interface CollabSession {
-  doc: CollabDocument;
-  awareness: Awareness;
-  /** Present only in CONNECTED mode. */
-  connection: CollabConnection | undefined;
-  /**
-   * Resolves once the session is ready to edit: in LOCAL mode, after the draft
-   * store has loaded any persisted content and the seed-if-empty has run. Tests
-   * await this; the app does not need to (the editor mirrors the live Y.Text).
-   */
-  whenReady: Promise<void>;
-  /**
-   * The raw local-persistence load — REJECTS if the draft store failed to
-   * initialize (vs `whenReady`, which catches it so seeding proceeds). Present
-   * only when this session owns a local draft store (LOCAL mode); undefined in
-   * CONNECTED mode (the relay is authoritative). Drives the save badge's C1
-   * `at-risk` state.
-   */
-  whenPersisted?: Promise<void>;
+export interface DraftPersistenceState {
+  hydrated: boolean;
+  /** Latest local/inbound update observed by this store. */
+  revision: number;
+  /** Highest revision whose IndexedDB transaction completed. */
+  committedRevision: number;
+  error: string | null;
+}
+
+export interface DraftStore {
+  /** Resolves only after stored content has been loaded successfully. */
+  whenSynced: Promise<void>;
+  /** Optional for legacy injected stores; the browser adapter implements all four. */
+  getState?(): DraftPersistenceState;
+  subscribe?(listener: () => void): () => void;
+  flush?(): Promise<void>;
+  retry?(): Promise<void>;
+  /** Detach the persistence provider. Does NOT wipe stored data. */
   destroy(): void;
 }
 
-/**
- * A persistence backend for a local draft — the seam over `y-indexeddb`. Kept
- * injectable so the Node unit gate (no `indexedDB`) can pass a fake; the real
- * factory dynamic-imports `y-indexeddb` so it is never loaded outside a browser.
- */
-export interface DraftStore {
-  /** Resolves once persisted content (if any) has been loaded into the doc. */
-  whenSynced: Promise<void>;
-  /** Detach the persistence provider. Does NOT wipe stored data. */
-  destroy(): void;
+export interface CommittedDraftStore extends DraftStore {
+  getState(): DraftPersistenceState;
+  subscribe(listener: () => void): () => void;
+  flush(): Promise<void>;
+  retry(): Promise<void>;
 }
 
 export type DraftStoreFactory = (dbName: string, doc: Y.Doc) => DraftStore;
@@ -106,163 +81,9 @@ export interface CollabDeps {
 }
 
 /**
- * The default draft store: `y-indexeddb`, loaded via a dynamic import so the
- * static module graph (and the Node unit gate) never pulls in a browser-only
- * dependency. Resolves `whenSynced` on the provider's `synced` event — which
- * fires after the persisted content is loaded, including the no-content case.
+ * Reads and writes y-indexeddb's unchanged v1 updates/custom layout. Unlike the
+ * upstream provider, this adapter exposes transaction completion and failures.
  */
-export function createIndexeddbDraftStore(dbName: string, doc: Y.Doc): DraftStore {
-  let provider: { destroy(): Promise<void> } | undefined;
-  let destroyed = false;
-  const whenSynced = import("y-indexeddb").then(({ IndexeddbPersistence }) => {
-    // The session may have been torn down before this async import resolved;
-    // don't attach a provider that would then leak (and seed late).
-    if (destroyed) return;
-    return new Promise<void>((resolve) => {
-      const p = new IndexeddbPersistence(dbName, doc);
-      provider = p;
-      p.once("synced", () => resolve());
-    });
-  });
-  return {
-    whenSynced,
-    destroy() {
-      // destroy() detaches the provider but PRESERVES stored data (only
-      // clearData() would wipe it) — exactly what a draft should do.
-      destroyed = true;
-      void provider?.destroy();
-    },
-  };
-}
-
-/** A short, stable-ish random id for this browser tab's human identity. */
-function randomId(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-/** A y-codemirror.next `user` field (name + cursor color) derived from an author. */
-function userField(author: Author): { name: string; color: string } {
-  return { name: authorLabel(author), color: authorColor(author) };
-}
-
-/**
- * Apply an accepted source string into the shared `Y.Text` as a single
- * author-tagged transaction — the agent-as-peer move. Rather than clobbering the
- * whole text (which would discard a concurrent peer's edit), it replaces only the
- * minimal differing middle span (shared prefix + shared suffix), so disjoint
- * concurrent edits merge. The accepted `target` already comes from the
- * conflict-aware `resolveAccept`, so this only commits a change known to apply.
- */
-export function applyAcceptedSource(doc: CollabDocument, target: string, author: Author): void {
-  if (doc.getSource() === target) return;
-  doc.transact((text) => applyMinimalDiff(text, target), author);
-}
-
-/**
- * Apply an accepted source as the AGENT acting as a DISTINCT peer, so the change
- * attributes to the agent (not the human's clientID). Cross-peer attribution keys
- * off each item's originating Yjs `clientID`, and a `Y.Doc` has exactly one — so
- * an agent-tagged transaction on the human's own doc would still carry the human's
- * id (ADR-0012). Instead we spin up a transient agent `Y.Doc` mirroring the main
- * doc, register it as the agent, apply the (conflict-aware, minimal-diff) edit
- * there — minting items under the agent's clientID — then merge just that delta
- * back into the main doc. The merge also carries the agent's author-map entry, so
- * the new spans resolve to the agent on every peer. No clobber: it reuses the same
- * minimal prefix/suffix diff as `applyAcceptedSource`.
- */
-export function applyAcceptedSourceAsAgent(
-  mainDoc: CollabDocument,
-  target: string,
-  runId: string,
-): void {
-  if (mainDoc.getSource() === target) return;
-  const agent: Author = { kind: "agent", runId };
-  const agentDoc = new CollabDocument();
-  agentDoc.applyUpdate(mainDoc.encodeState());
-  registerAuthor(agentDoc, agent);
-  applyAcceptedSource(agentDoc, target, agent);
-  mainDoc.applyUpdate(agentDoc.encodeStateSince(mainDoc.stateVector()));
-  agentDoc.destroy();
-}
-
-/**
- * Create a collaboration session. Seed-once invariant: seed with `initial` ONLY
- * when there is no sync server (pure local) — when a server is the authority the
- * client joins empty, or two independent seeds would duplicate the text.
- *
- * In connected mode the session sets its `{ author, user }` presence ONCE (before
- * the editor binds), so y-codemirror.next can later merge its `cursor` field in
- * without `setLocalState` clobbering it.
- */
-export function createCollabSession(
-  initial: string,
-  config: CollabConfig,
-  deps: CollabDeps = {},
-): CollabSession {
-  const connected = config.syncUrl !== undefined;
-
-  if (!connected) {
-    // LOCAL mode: persist the draft to IndexedDB so it survives a refresh.
-    // The doc starts EMPTY and is seeded ONLY after the store has loaded, so a
-    // restored draft is never duplicated by a second seed (the seed-once footgun).
-    const doc = new CollabDocument("");
-    const awareness = new Awareness(doc.doc);
-    const author: Author = { kind: "human", userId: randomId() };
-    const dbName = `galley-local-draft-v1-${config.room ?? "default"}`;
-    const store = (deps.draftStore ?? createIndexeddbDraftStore)(dbName, doc.doc);
-    // Always settle, then seed: if persistence fails to load, degrade to an
-    // in-memory doc rather than leaving the editor blank. Seeding is gated on the
-    // doc being pristine, so a *late* load can never duplicate the seed.
-    const whenReady = store.whenSynced
-      .catch(() => undefined)
-      .then(() => {
-        // Order matters: seed FIRST (registering an author writes the authors map,
-        // which would make a pristine doc look used and suppress the seed), then
-        // record this peer's clientID -> author for cross-peer attribution.
-        seedIfPristine(doc, initial, author);
-        registerAuthor(doc, author);
-      });
-    return {
-      doc,
-      awareness,
-      connection: undefined,
-      whenReady,
-      // C1: surface the RAW load (rejects on failure) so the save badge can read
-      // at-risk. `whenReady` already attached a `.catch` above, so this shared
-      // promise's rejection is handled — no unhandled-rejection warning.
-      whenPersisted: store.whenSynced,
-      destroy() {
-        store.destroy();
-        awareness.destroy();
-        doc.destroy();
-      },
-    };
-  }
-
-  // CONNECTED mode: the sync server is the authority; join empty, no local
-  // persistence (offline caching here tangles with server-authority + auth — a
-  // later slice). See ADR-0011.
-  const doc = new CollabDocument("");
-  const author: Author = { kind: "human", userId: randomId() };
-  const url = `${config.syncUrl!.replace(/\/+$/, "")}/${encodeURIComponent(config.room ?? "default")}`;
-  const makeSocket = deps.socketFactory ?? ((u: string) => new WebSocket(u) as unknown as WebSocketLike);
-  const connection = new CollabConnection(
-    doc,
-    new WebSocketTransport(() => makeSocket(url)),
-    { author, user: userField(author) },
-  );
-  connection.connect();
-  // Record this peer's clientID -> author in the shared (replicated) authors map
-  // so remote peers can attribute our spans. CRDT-merges with other peers' entries.
-  registerAuthor(doc, author);
-  return {
-    doc,
-    awareness: connection.awareness,
-    connection,
-    whenReady: Promise.resolve(),
-    destroy() {
-      connection.destroy();
-      doc.destroy();
-    },
-  };
+export function createIndexeddbDraftStore(dbName: string, doc: Y.Doc): CommittedDraftStore {
+  return openIndexeddbDraftStore(dbName, doc);
 }

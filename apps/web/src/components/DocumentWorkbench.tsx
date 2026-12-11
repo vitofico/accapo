@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LivingNumberPicker } from "./LivingNumberPicker.js";
 import { DiffReview } from "./DiffReview.js";
 import {
   bindingStatus,
@@ -10,11 +11,14 @@ import {
   readWorkbench,
   refreshedBinding,
   responseLetter,
+  reviewerCompleteness,
+  reviewerQueue,
   uniquePassage,
   type Workbench,
   type WorkbenchFile,
 } from "../document-workbench.js";
 import "./document-workbench.css";
+import type { WorkbenchAnchorRange } from "../workbench-anchors.js";
 import type { CompileInput, RenderResult } from "@galley/shared";
 import type { Compiler } from "@galley/compiler";
 import { initCompiler } from "../compiler-assets.js";
@@ -52,8 +56,14 @@ export function DocumentWorkbench({
   onAccept,
   buildInput,
   onImportSource,
+  captureSelection,
+  captureAnchor,
+  resolveAnchor,
 }: {
   onImportSource: (name: string, text: string) => boolean;
+  captureSelection?: () => { text: string; anchor: string } | null;
+  captureAnchor?: (fileId: string, from: number, to: number) => string;
+  resolveAnchor?: (anchor: string) => WorkbenchAnchorRange | null;
   buildInput: (scratch: string) => CompileInput;
   files: WorkbenchFile[];
   activePath: string;
@@ -67,6 +77,18 @@ export function DocumentWorkbench({
   const [message, setMessage] = useState("");
   const [compiled, setCompiled] = useState(false);
   const [pending, setPending] = useState<Proposal | null>(null);
+  const [reviewerFilter, setReviewerFilter] = useState("");
+  const [reviewStateFilter, setReviewStateFilter] = useState<
+    "all" | "unanswered" | "open" | "addressed" | "declined"
+  >("unanswered");
+  const [reviewPage, setReviewPage] = useState(0);
+  const [selectedReview, setSelectedReview] = useState<string | null>(null);
+  const [draftLetter, setDraftLetter] = useState(false);
+  const [sourceSelectionPath, setSourceSelectionPath] = useState("");
+  useEffect(() => {
+    if (selectedReview)
+      document.getElementById(`review-${selectedReview}`)?.focus();
+  }, [selectedReview, reviewPage]);
   let data = emptyWorkbench();
   let invalid = false;
   try {
@@ -105,9 +127,19 @@ export function DocumentWorkbench({
       const f = new FormData(form);
       const text = (key: string) => String(f.get(key) ?? "").trim();
       const passage = text("passage");
-      if (!uniquePassage(source, passage))
+      const targetAnchor = text("targetAnchor");
+      const targetRange = targetAnchor ? resolveAnchor?.(targetAnchor) : null;
+      if (
+        kind === "binding"
+          ? !uniquePassage(source, passage)
+          : targetAnchor
+            ? !targetRange ||
+              targetRange.path !== activePath ||
+              targetRange.text !== passage
+            : !uniquePassage(source, passage)
+      )
         throw new Error(
-          "Paste a passage occurring exactly once in the current document.",
+          "Use a current document selection, or paste a passage occurring exactly once.",
         );
       const id = crypto.randomUUID();
       if (kind === "review") {
@@ -121,6 +153,8 @@ export function DocumentWorkbench({
               {
                 id,
                 comment,
+                reviewer: text("reviewer") || "Unassigned",
+                ...(targetAnchor ? { targetAnchor } : {}),
                 passage,
                 targetPath: activePath,
                 revision: text("revision"),
@@ -169,6 +203,17 @@ export function DocumentWorkbench({
           form.reset();
       } else {
         const excerpt = text("excerpt");
+        const sourceAnchor = text("sourceAnchor");
+        const sourceRange = sourceAnchor ? resolveAnchor?.(sourceAnchor) : null;
+        if (
+          sourceAnchor &&
+          (!sourceRange ||
+            sourceRange.fileId !== origin.fileId ||
+            sourceRange.text !== excerpt)
+        )
+          throw new Error(
+            "The source selection changed. Select the intended source passage again.",
+          );
         if (excerpt && !origin.text.includes(excerpt))
           throw new Error("The excerpt must occur in the source version.");
         if (
@@ -182,6 +227,8 @@ export function DocumentWorkbench({
                 targetPath: activePath,
                 sourcePath: origin.path,
                 sourceVersion: origin.text,
+                ...(targetAnchor ? { targetAnchor } : {}),
+                ...(sourceAnchor ? { sourceAnchor } : {}),
                 excerpt,
                 reviewed: false,
               },
@@ -196,13 +243,27 @@ export function DocumentWorkbench({
     replace: string,
     metadata: Workbench,
     sources: Proposal["sources"] = [],
+    targetAnchor?: string,
   ) => {
-    if (!uniquePassage(source, search))
+    const range = targetAnchor ? resolveAnchor?.(targetAnchor) : null;
+    if (
+      targetAnchor
+        ? !range || range.path !== activePath || range.text !== search
+        : !uniquePassage(source, search)
+    )
       throw new Error(
         "Linked passage changed or ambiguous. Relink it before proposing.",
       );
     readWorkbench(JSON.stringify(metadata));
-    const next = replaceLinkedPassage(source, search, replace);
+    const next = range
+      ? source.slice(0, range.from) + replace + source.slice(range.to)
+      : replaceLinkedPassage(source, search, replace);
+    // Duplicate selected passages use a full-base conflict guard. The final
+    // write remains a minimal CRDT diff; unrelated live edits require re-review.
+    if (range) {
+      search = source;
+      replace = next;
+    }
     const input = workbenchScratchInput(
       buildInput(next),
       activePath,
@@ -243,11 +304,74 @@ export function DocumentWorkbench({
     </label>
   );
   const passageInput = (
-    <label>
-      Exact linked passage in {activePath}
-      <textarea name="passage" required />
-    </label>
+    <div>
+      <label>
+        Exact linked passage in {activePath}
+        <textarea name="passage" required />
+      </label>
+      <input type="hidden" name="targetAnchor" defaultValue="" />
+      {captureSelection && (
+        <button
+          type="button"
+          onClick={(event) =>
+            act(() => {
+              const selected = captureSelection();
+              if (!selected)
+                throw new Error(
+                  "Select a passage in the document editor first.",
+                );
+              const form = event.currentTarget.form!;
+              (
+                form.elements.namedItem("passage") as HTMLTextAreaElement
+              ).value = selected.text;
+              (
+                form.elements.namedItem("targetAnchor") as HTMLInputElement
+              ).value = selected.anchor;
+              setMessage(
+                "Document selection attached. Identical sentences remain distinct.",
+              );
+            })
+          }
+        >
+          Use selected document passage
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={(event) => {
+          (
+            event.currentTarget.form!.elements.namedItem(
+              "targetAnchor",
+            ) as HTMLInputElement
+          ).value = "";
+          setMessage("Using pasted passage matching instead.");
+        }}
+      >
+        Use pasted passage
+      </button>
+    </div>
   );
+  const completion = reviewerCompleteness(data.reviews);
+  const reviewers = [
+    ...new Set(data.reviews.map((item) => item.reviewer ?? "Unassigned")),
+  ].sort();
+  const filteredReviews = reviewerQueue(
+    data.reviews,
+    reviewerFilter,
+    reviewStateFilter,
+  );
+  useEffect(() => {
+    setReviewPage((page) =>
+      Math.min(page, Math.max(0, Math.ceil(filteredReviews.length / 20) - 1)),
+    );
+  }, [filteredReviews.length]);
+  const pageReviews = filteredReviews.slice(
+    reviewPage * 20,
+    reviewPage * 20 + 20,
+  );
+  const letterItems = draftLetter ? data.reviews : completion.complete;
+  const selectedOrigin =
+    origins.find((file) => file.path === sourceSelectionPath) ?? origins[0];
   return (
     <details className="document-workbench" data-testid="document-workbench">
       <summary>
@@ -320,15 +444,7 @@ export function DocumentWorkbench({
                 Value name
                 <input name="name" required />
               </label>
-              {sourcePicker}
-              <label>
-                JSON dot path or CSV row.header
-                <input
-                  name="selector"
-                  placeholder="totals.revenue or 1.revenue"
-                  required
-                />
-              </label>
+              <LivingNumberPicker files={origins} />
               {passageInput}
               <button type="submit">Bind current value</button>
             </form>
@@ -342,6 +458,25 @@ export function DocumentWorkbench({
                   {binding.selector}
                 </p>
                 <p>{bindingStatus(binding, files)}</p>
+                <p>
+                  Linked value: {binding.value} →{" "}
+                  {(() => {
+                    try {
+                      const matches = files.filter(
+                        (f) => f.path === binding.sourcePath,
+                      );
+                      return matches.length === 1
+                        ? importedValue(
+                            matches[0]!.text,
+                            binding.sourcePath,
+                            binding.selector,
+                          )
+                        : "Source unavailable";
+                    } catch {
+                      return "Value unavailable";
+                    }
+                  })()}
+                </p>
                 <blockquote>{binding.passage}</blockquote>
                 <RelinkForm
                   files={origins}
@@ -436,7 +571,58 @@ export function DocumentWorkbench({
               }}
             >
               {passageInput}
-              {sourcePicker}
+              <label>
+                Source project file
+                <select
+                  name="origin"
+                  aria-label="Source project file"
+                  value={selectedOrigin?.path ?? ""}
+                  onChange={(event) =>
+                    setSourceSelectionPath(event.target.value)
+                  }
+                >
+                  {origins.map((file) => (
+                    <option key={file.fileId} value={file.path}>
+                      {file.path}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <input type="hidden" name="sourceAnchor" defaultValue="" />
+              {selectedOrigin && captureAnchor && (
+                <label>
+                  Select a passage in this source
+                  <textarea
+                    readOnly
+                    aria-label="Evidence source selection"
+                    value={selectedOrigin.text.slice(0, MAX_SOURCE_VERSION)}
+                    onSelect={(event) => {
+                      const field = event.currentTarget;
+                      if (field.selectionStart === field.selectionEnd) return;
+                      act(() => {
+                        const anchor = captureAnchor(
+                          selectedOrigin.fileId,
+                          field.selectionStart,
+                          field.selectionEnd,
+                        );
+                        (
+                          field.form!.elements.namedItem(
+                            "excerpt",
+                          ) as HTMLTextAreaElement
+                        ).value = field.value.slice(
+                          field.selectionStart,
+                          field.selectionEnd,
+                        );
+                        (
+                          field.form!.elements.namedItem(
+                            "sourceAnchor",
+                          ) as HTMLInputElement
+                        ).value = anchor;
+                      });
+                    }}
+                  />
+                </label>
+              )}
               <label>
                 Exact source excerpt (optional until selected)
                 <textarea name="excerpt" />
@@ -446,10 +632,15 @@ export function DocumentWorkbench({
             {data.evidence.map((item) => (
               <article key={item.id}>
                 <p>
-                  {evidenceStatus(item, files)} · {item.targetPath} ←{" "}
-                  {item.sourcePath}
+                  {evidenceStatus(item, files, resolveAnchor)} ·{" "}
+                  {item.targetPath} ← {item.sourcePath}
                 </p>
                 <blockquote>{item.passage}</blockquote>
+                {captureSelection && <button type="button" onClick={() => act(() => {
+                  const selected = captureSelection();
+                  if (!selected) throw new Error("Select the intended claim in the editor first.");
+                  save({ ...data, evidence: data.evidence.map((entry) => entry.id === item.id ? { ...entry, targetPath: activePath, passage: selected.text, targetAnchor: selected.anchor, reviewed: false } : entry) });
+                })}>Relink claim using editor selection</button>}
                 <RelinkForm
                   files={origins}
                   activePath={activePath}
@@ -473,6 +664,8 @@ export function DocumentWorkbench({
                                 sourceVersion: selected.text,
                                 excerpt: "",
                                 reviewed: false,
+                                targetAnchor: "",
+                                sourceAnchor: "",
                               }
                             : e,
                         ),
@@ -481,6 +674,16 @@ export function DocumentWorkbench({
                   }
                 />
                 <blockquote>{item.excerpt || "No excerpt selected"}</blockquote>
+                {captureSelection && <button type="button" onClick={() => act(() => {
+                  const selected = captureSelection();
+                  const range = selected ? resolveAnchor?.(selected.anchor) : null;
+                  const origin = files.find((file) => file.fileId === range?.fileId);
+                  if (!selected || !range || !origin || (range.path !== item.sourcePath && range.fileId !== (item.sourceAnchor ? resolveAnchor?.(item.sourceAnchor)?.fileId : undefined)))
+                    throw new Error("Open this evidence source and select its intended excerpt in the editor first.");
+                  if (origin.text.length > MAX_SOURCE_VERSION) throw new Error("Source exceeds the retained-version limit.");
+                  save({ ...data, evidence: data.evidence.map((entry) => entry.id === item.id ? { ...entry, sourcePath: origin.path, sourceVersion: origin.text, excerpt: selected.text, sourceAnchor: selected.anchor, reviewed: false } : entry) });
+                })}>Use editor selection as source excerpt</button>}
+
                 <details>
                   <summary>Retained source version</summary>
                   <pre>{item.sourceVersion}</pre>
@@ -501,7 +704,12 @@ export function DocumentWorkbench({
                         ...data,
                         evidence: data.evidence.map((e) =>
                           e.id === item.id
-                            ? { ...e, excerpt, reviewed: false }
+                            ? {
+                                ...e,
+                                excerpt,
+                                sourceAnchor: "",
+                                reviewed: false,
+                              }
                             : e,
                         ),
                       });
@@ -521,10 +729,17 @@ export function DocumentWorkbench({
                 <button
                   disabled={
                     !item.excerpt ||
-                    evidenceStatus(item, files) === "Source changed" ||
-                    evidenceStatus(item, files) === "Source unavailable" ||
-                    evidenceStatus(item, files).startsWith("Claim") ||
-                    evidenceStatus(item, files).startsWith(
+                    evidenceStatus(item, files, resolveAnchor).startsWith(
+                      "Source passage changed",
+                    ) ||
+                    evidenceStatus(item, files, resolveAnchor) ===
+                      "Source changed" ||
+                    evidenceStatus(item, files, resolveAnchor) ===
+                      "Source unavailable" ||
+                    evidenceStatus(item, files, resolveAnchor).startsWith(
+                      "Claim",
+                    ) ||
+                    evidenceStatus(item, files, resolveAnchor).startsWith(
                       "File path ambiguous",
                     )
                   }
@@ -553,6 +768,7 @@ export function DocumentWorkbench({
                             ? {
                                 ...e,
                                 sourceVersion: current.text,
+                                sourceAnchor: "",
                                 excerpt: "",
                                 reviewed: false,
                               }
@@ -587,6 +803,10 @@ export function DocumentWorkbench({
               }}
             >
               <label>
+                Reviewer or editor
+                <input name="reviewer" placeholder="Reviewer 1" />
+              </label>
+              <label>
                 Pasted reviewer comment
                 <textarea name="comment" required />
               </label>
@@ -601,20 +821,123 @@ export function DocumentWorkbench({
               </label>
               <button type="submit">Add reviewer comment</button>
             </form>
-            {data.reviews.map((item) => (
-              <article key={item.id}>
+            <div className="review-queue-controls" data-testid="reviewer-queue">
+              <p>
+                {completion.unanswered.length} unanswered / unresolved ·{" "}
+                {completion.complete.length} complete
+              </p>
+              <label>
+                Reviewer filter
+                <select
+                  value={reviewerFilter}
+                  onChange={(event) => {
+                    setReviewerFilter(event.target.value);
+                    setReviewPage(0);
+                  }}
+                >
+                  <option value="">All reviewers</option>
+                  {reviewers.map((reviewer) => (
+                    <option key={reviewer} value={reviewer}>
+                      {reviewer} (
+                      {
+                        data.reviews.filter(
+                          (item) =>
+                            (item.reviewer ?? "Unassigned") === reviewer,
+                        ).length
+                      }
+                      )
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Response status
+                <select
+                  value={reviewStateFilter}
+                  onChange={(event) => {
+                    setReviewStateFilter(
+                      event.target.value as typeof reviewStateFilter,
+                    );
+                    setReviewPage(0);
+                  }}
+                >
+                  <option value="unanswered">Unanswered or unresolved</option>
+                  <option value="all">All</option>
+                  <option value="open">Open</option>
+                  <option value="addressed">Addressed</option>
+                  <option value="declined">Declined</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                disabled={!completion.unanswered.length}
+                onClick={() => {
+                  const index = completion.unanswered.findIndex(
+                    (item) => item.id === selectedReview,
+                  );
+                  const next =
+                    completion.unanswered[
+                      (index + 1) % completion.unanswered.length
+                    ];
+                  if (!next) return;
+                  setReviewerFilter("");
+                  setReviewStateFilter("unanswered");
+                  setReviewPage(
+                    Math.floor(
+                      ((index + 1) % completion.unanswered.length) / 20,
+                    ),
+                  );
+                  setSelectedReview(next.id);
+                }}
+              >
+                Next unanswered comment
+              </button>
+              <button
+                type="button"
+                disabled={reviewPage === 0}
+                onClick={() => setReviewPage((page) => page - 1)}
+              >
+                Previous comments
+              </button>
+              <button
+                type="button"
+                disabled={(reviewPage + 1) * 20 >= filteredReviews.length}
+                onClick={() => setReviewPage((page) => page + 1)}
+              >
+                More comments
+              </button>
+              <p>
+                Showing {pageReviews.length} of {filteredReviews.length}{" "}
+                filtered comments.
+              </p>
+            </div>
+            {pageReviews.map((item) => (
+              <article
+                key={item.id}
+                id={`review-${item.id}`}
+                tabIndex={-1}
+                data-testid="reviewer-queue-item"
+              >
+                <h4>{item.reviewer ?? "Unassigned"}</h4>
                 <blockquote>{item.comment}</blockquote>
                 <p>
                   {item.targetPath} · {item.state} ·{" "}
                   {files.some(
                     (f) =>
                       f.path === item.targetPath &&
-                      uniquePassage(f.text, item.passage),
+                      (item.targetAnchor && resolveAnchor
+                        ? !!resolveAnchor(item.targetAnchor)
+                        : uniquePassage(f.text, item.passage)),
                   )
                     ? "Passage linked"
                     : "Passage changed — relink before revision"}
                 </p>
                 <blockquote>{item.passage}</blockquote>
+                {captureSelection && <button type="button" onClick={() => act(() => {
+                  const selected = captureSelection();
+                  if (!selected) throw new Error("Select the intended review passage first.");
+                  save({ ...data, reviews: data.reviews.map((entry) => entry.id === item.id ? { ...entry, targetPath: activePath, passage: selected.text, targetAnchor: selected.anchor } : entry) });
+                })}>Relink review using editor selection</button>}
                 <RelinkForm
                   activePath={activePath}
                   onLink={(passage) =>
@@ -627,7 +950,7 @@ export function DocumentWorkbench({
                         ...data,
                         reviews: data.reviews.map((r) =>
                           r.id === item.id
-                            ? { ...r, targetPath: activePath, passage }
+                            ? { ...r, targetPath: activePath, passage, targetAnchor: "" }
                             : r,
                         ),
                       });
@@ -646,6 +969,9 @@ export function DocumentWorkbench({
                         r.id === item.id
                           ? {
                               ...r,
+                              reviewer: String(
+                                f.get("reviewer") ?? "Unassigned",
+                              ),
                               response: String(f.get("response")),
                               revision: String(f.get("revision")),
                               state: String(f.get("state")) as typeof r.state,
@@ -655,6 +981,13 @@ export function DocumentWorkbench({
                     });
                   }}
                 >
+                  <label>
+                    Reviewer or editor
+                    <input
+                      name="reviewer"
+                      defaultValue={item.reviewer ?? "Unassigned"}
+                    />
+                  </label>
                   <label>
                     Draft response
                     <textarea name="response" defaultValue={item.response} />
@@ -677,12 +1010,20 @@ export function DocumentWorkbench({
                   disabled={item.targetPath !== activePath || !item.revision}
                   onClick={() =>
                     act(() =>
-                      propose(item.passage, item.revision, {
-                        ...data,
-                        reviews: data.reviews.map((r) =>
-                          r.id === item.id ? { ...r, passage: r.revision } : r,
-                        ),
-                      }),
+                      propose(
+                        item.passage,
+                        item.revision,
+                        {
+                          ...data,
+                          reviews: data.reviews.map((r) =>
+                            r.id === item.id
+                              ? { ...r, passage: r.revision, targetAnchor: "" }
+                              : r,
+                          ),
+                        },
+                        [],
+                        item.targetAnchor,
+                      ),
                     )
                   }
                 >
@@ -701,13 +1042,35 @@ export function DocumentWorkbench({
               </article>
             ))}
           </fieldset>
+          <p data-testid="response-completeness">
+            {completion.unanswered.length
+              ? `${completion.unanswered.length} comments still need a response or resolution before a complete letter can be exported.`
+              : "Every comment has a response and a resolution."}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={draftLetter}
+              onChange={(event) => setDraftLetter(event.target.checked)}
+            />
+            Export an explicitly incomplete draft including unanswered comments
+          </label>
           <label>
             Response letter (copy or download)
-            <textarea readOnly value={responseLetter(data.reviews)} />
+            <textarea readOnly value={responseLetter(letterItems)} />
           </label>
           <a
             download="reviewer-response.md"
-            href={`data:text/markdown;charset=utf-8,${encodeURIComponent(responseLetter(data.reviews))}`}
+            aria-disabled={!draftLetter && completion.unanswered.length > 0}
+            onClick={(event) => {
+              if (!draftLetter && completion.unanswered.length)
+                event.preventDefault();
+            }}
+            href={
+              !draftLetter && completion.unanswered.length
+                ? undefined
+                : `data:text/markdown;charset=utf-8,${encodeURIComponent(responseLetter(letterItems))}`
+            }
           >
             Download response letter
           </a>

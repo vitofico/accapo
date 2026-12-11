@@ -157,7 +157,9 @@ describe("TypstEngine.render", () => {
   // entry for the whole document, so `pages.length` is NOT the page count. The
   // result must carry the document's REAL page count separately.
   it("reports the real page count for a multi-page document", async () => {
-    const res = await engine.render("First\n#pagebreak()\nSecond\n#pagebreak()\nThird");
+    const res = await engine.render(
+      "First\n#pagebreak()\nSecond\n#pagebreak()\nThird",
+    );
     expect(res.ok).toBe(true);
     expect(res.pages).toHaveLength(1); // MVP: one combined <svg> entry
     expect(res.pageCount).toBe(3); // …but the count is the document's, not the array's
@@ -285,7 +287,9 @@ describe("TypstEngine project compile", () => {
       binaryFiles: [{ path: "/logo.png", bytes: png }],
     });
     expect(ok.ok).toBe(true);
-    expect(ok.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(ok.diagnostics.filter((d) => d.severity === "error")).toHaveLength(
+      0,
+    );
     expect(ok.pageCount).toBeGreaterThanOrEqual(1);
 
     // Without the binary channel the same source can't find the image → error.
@@ -480,3 +484,55 @@ it.runIf(stagedFonts.length > 0)(
   },
   60_000,
 );
+
+describe("incremental project manifest", () => {
+  it("updates one changed source in 200 files and resets after deletions and switching to a string", async () => {
+    const instance = await TypstEngine.create({
+      compilerModule: wasmFor(
+        "@myriaddreamin/typst-ts-web-compiler",
+        "typst_ts_web_compiler_bg.wasm",
+      ),
+      rendererModule: wasmFor(
+        "@myriaddreamin/typst-ts-renderer",
+        "typst_ts_renderer_bg.wasm",
+      ),
+    });
+    const driver = (
+      instance as unknown as {
+        compiler: {
+          addSource: (path: string, text: string) => void;
+          resetShadow: () => void;
+        };
+      }
+    ).compiler;
+    const add = vi.spyOn(driver, "addSource");
+    const reset = vi.spyOn(driver, "resetShadow");
+    const files = Array.from({ length: 200 }, (_, i) => ({
+      path: i === 0 ? "/main.typ" : `/file${i}.typ`,
+      text: i === 0 ? '#include "/file1.typ"' : `File ${i}`,
+    }));
+    expect(
+      (await instance.check({ kind: "project", main: "/main.typ", files })).ok,
+    ).toBe(true);
+    add.mockClear();
+    reset.mockClear();
+    files[1] = { ...files[1]!, text: "Changed file" };
+    expect(
+      (await instance.check({ kind: "project", main: "/main.typ", files })).ok,
+    ).toBe(true);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
+    const removed = files.filter((f) => f.path !== "/file1.typ");
+    expect(
+      (
+        await instance.check({
+          kind: "project",
+          main: "/main.typ",
+          files: removed,
+        })
+      ).ok,
+    ).toBe(false);
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect((await instance.check('#include "/file1.typ"')).ok).toBe(false);
+  }, 60_000);
+});

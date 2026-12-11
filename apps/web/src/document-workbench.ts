@@ -1,3 +1,5 @@
+import type { SubmissionProfile } from "@galley/shared";
+import type { WorkbenchAnchorRange } from "./workbench-anchors.js";
 import { validPortableWorkbench } from "@galley/collab";
 /** Explicit, offline provenance. These records track human decisions, not truth. */
 export const MAX_WORKBENCH_BYTES = 2_000_000;
@@ -20,6 +22,8 @@ export interface Binding {
   passage: string;
 }
 export interface Evidence {
+  targetAnchor?: string;
+  sourceAnchor?: string;
   id: string;
   targetPath: string;
   passage: string;
@@ -29,6 +33,8 @@ export interface Evidence {
   reviewed: boolean;
 }
 export interface ReviewerItem {
+  targetAnchor?: string;
+  reviewer?: string;
   id: string;
   comment: string;
   targetPath: string;
@@ -39,6 +45,7 @@ export interface ReviewerItem {
 }
 export interface Workbench {
   version: 1;
+  submissionProfile?: SubmissionProfile;
   bindings: Binding[];
   evidence: Evidence[];
   reviews: ReviewerItem[];
@@ -160,6 +167,78 @@ export function importedValue(
     throw new Error("CSV selector must be row.header, e.g. 1.revenue");
   return rows[row]![index]!;
 }
+export interface SourceValueChoice {
+  selector: string;
+  value: string;
+  type: string;
+}
+/** Bounded preview; values retain exact source formatting and expert selectors. */
+export function sourceValueChoices(
+  text: string,
+  path: string,
+  limit = 200,
+): SourceValueChoice[] {
+  if (new TextEncoder().encode(text).byteLength > MAX_SOURCE_VERSION)
+    throw new Error("Source exceeds the 500 KB preview limit.");
+  const maximum = Math.max(1, Math.min(200, limit));
+  const out: SourceValueChoice[] = [];
+  if (path.toLowerCase().endsWith(".csv")) {
+    const rows = parseCsv(text);
+    const headers = rows[0] ?? [];
+    for (let row = 1; row < rows.length && out.length < maximum; row++) {
+      for (
+        let column = 0;
+        column < headers.length && out.length < maximum;
+        column++
+      ) {
+        const header = headers[column]!;
+        if (
+          !header ||
+          headers.filter((candidate) => candidate === header).length !== 1 ||
+          rows[row]![column] === undefined
+        )
+          continue;
+        out.push({
+          selector: `${row}.${header}`,
+          value: rows[row]![column]!,
+          type: "CSV text",
+        });
+      }
+    }
+    return out;
+  }
+  if (!path.toLowerCase().endsWith(".json")) return out;
+  const visit = (value: unknown, parts: string[], depth: number) => {
+    if (out.length >= maximum || depth > 12) return;
+    if (
+      value !== null &&
+      ["string", "number", "boolean"].includes(typeof value) &&
+      parts.length
+    ) {
+      out.push({
+        selector: parts.join("."),
+        value: String(value),
+        type: typeof value,
+      });
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const key of Object.keys(value)) {
+        if (out.length >= maximum) break;
+        // The established precise selector syntax has no dot-key escaping.
+        if (key.includes(".") || key === "") continue;
+        visit(
+          (value as Record<string, unknown>)[key],
+          [...parts, key],
+          depth + 1,
+        );
+      }
+    }
+  };
+  visit(JSON.parse(text), [], 0);
+  return out;
+}
+
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [],
@@ -210,21 +289,50 @@ export function bindingStatus(
     return "Source changed — prose may be stale; review refresh";
   return "Source version retained — linked passage unchanged";
 }
-export function evidenceStatus(item: Evidence, files: WorkbenchFile[]): string {
-  if (
-    files.filter((f) => f.path === item.sourcePath).length > 1 ||
-    files.filter((f) => f.path === item.targetPath).length > 1
-  )
+export function evidenceStatus(
+  item: Evidence,
+  files: WorkbenchFile[],
+  resolveAnchor?: (anchor: string) => WorkbenchAnchorRange | null,
+): string {
+  const targetRange =
+    item.targetAnchor && resolveAnchor
+      ? resolveAnchor(item.targetAnchor)
+      : null;
+  const sourceRange =
+    item.sourceAnchor && resolveAnchor
+      ? resolveAnchor(item.sourceAnchor)
+      : null;
+  if (item.targetAnchor && resolveAnchor && !targetRange)
+    return "Claim passage changed — repair anchor";
+  if (item.sourceAnchor && resolveAnchor && !sourceRange)
+    return "Source passage changed — repair anchor";
+  const sourceMatches = files.filter((file) =>
+    sourceRange
+      ? file.fileId === sourceRange.fileId
+      : file.path === item.sourcePath,
+  );
+  const targetMatches = files.filter((file) =>
+    targetRange
+      ? file.fileId === targetRange.fileId
+      : file.path === item.targetPath,
+  );
+  if (sourceMatches.length > 1 || targetMatches.length > 1)
     return "File path ambiguous — relink";
-  const source = files.find((f) => f.path === item.sourcePath),
-    target = files.find((f) => f.path === item.targetPath);
-  if (!source) return "Source unavailable";
-  if (source.text !== item.sourceVersion) return "Source changed";
-  if (!target || !uniquePassage(target.text, item.passage))
+  const origin = sourceMatches[0],
+    target = targetMatches[0];
+  if (!origin) return "Source unavailable";
+  if (!target || (!targetRange && !uniquePassage(target.text, item.passage)))
     return "Claim passage changed or ambiguous";
+  if (origin.text !== item.sourceVersion && !sourceRange)
+    return "Source changed";
+  if (sourceRange && sourceRange.text !== item.excerpt)
+    return "Source passage changed — repair anchor";
+  if (origin.text !== item.sourceVersion)
+    return item.reviewed ? "Reviewed selected excerpt; source changed outside selection" : "Linked excerpt unchanged; source changed outside selection";
   if (!item.excerpt) return "Source attached";
   return item.reviewed ? "Reviewed by you" : "Passage selected";
 }
+
 export function refreshedBinding(
   binding: Binding,
   files: WorkbenchFile[],
@@ -255,7 +363,7 @@ export function responseLetter(items: ReviewerItem[]): string {
     "# Response to reviewers",
     ...items.map(
       (r, i) =>
-        `## Comment ${i + 1} (${r.state})\n\n${r.comment}\n\nLocation: ${r.targetPath}\nPassage: ${r.passage}\n\nResponse: ${r.response || "[Response pending]"}\n\nProposed revision: ${r.revision || "[No revision]"}`,
+        `## ${r.reviewer ? `${r.reviewer} · ` : ""}Comment ${i + 1} (${r.state})\n\n${r.comment}\n\nLocation: ${r.targetPath}\nPassage: ${r.passage}\n\nResponse: ${r.response || "[Response pending]"}\n\nProposed revision: ${r.revision || "[No revision]"}`,
     ),
   ].join("\n\n");
 }
@@ -271,4 +379,39 @@ export function replaceLinkedPassage(
       "Linked passage changed or ambiguous. Relink it before proposing.",
     );
   return source.replace(search, () => replacement);
+}
+
+export function reviewerCompleteness(items: readonly ReviewerItem[]): {
+  complete: ReviewerItem[];
+  unanswered: ReviewerItem[];
+} {
+  const seen = new Set<string>();
+  const complete: ReviewerItem[] = [],
+    unanswered: ReviewerItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    (item.state !== "open" && item.response.trim()
+      ? complete
+      : unanswered
+    ).push(item);
+  }
+  return { complete, unanswered };
+}
+export function reviewerQueue(
+  items: readonly ReviewerItem[],
+  reviewer: string,
+  filter: "all" | "unanswered" | "open" | "addressed" | "declined",
+): ReviewerItem[] {
+  const unanswered = new Set(
+    reviewerCompleteness(items).unanswered.map((item) => item.id),
+  );
+  return items.filter(
+    (item) =>
+      (!reviewer || (item.reviewer ?? "Unassigned") === reviewer) &&
+      (filter === "all" ||
+        (filter === "unanswered"
+          ? unanswered.has(item.id)
+          : item.state === filter)),
+  );
 }

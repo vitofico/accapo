@@ -230,3 +230,11 @@ describe("share links under a subpath deploy", () => {
     );
   });
 });
+
+
+describe("static deployment capabilities", () => {
+  it("refuses an invented relay in static mode while honoring an explicit configured relay", () => {
+    expect(configuredSyncUrlOverride(undefined, "none")).toBe("unavailable:static");
+    expect(configuredSyncUrlOverride("wss://operator.test/sync", "none")).toBe("wss://operator.test/sync");
+  });
+});

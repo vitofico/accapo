@@ -5,6 +5,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
+const previewPort = Number(process.env.GALLEY_E2E_PORT ?? 4173);
+if (!Number.isInteger(previewPort) || previewPort < 1 || previewPort > 65535) {
+  throw new Error("GALLEY_E2E_PORT must be a valid TCP port");
+}
+const previewOrigin = `http://localhost:${previewPort}`;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const junitDirectory = process.env.GALLEY_JUNIT_DIR;
 // The built SPA bundle, served by BOTH `vite preview` and the real web-server below.
@@ -52,6 +57,12 @@ const SMOKE = [
   // IndexedDB persistence end-to-end (y-indexeddb): the save-state badge settles
   // to Saved, flips to Saving on an edit, then back to Saved.
   "**/save-state.spec.ts",
+  // Native picker + reload, reviewed proposals, server restore, and real export bytes.
+  "**/cross-browser-workflow.spec.ts",
+  "**/proposal-review-workspace.spec.ts",
+  "**/server-copy.spec.ts",
+  "**/export-png.spec.ts",
+  "**/inverse-sync-export.spec.ts",
 ];
 
 /**
@@ -87,13 +98,13 @@ export default defineConfig({
       ]
     : "list",
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: previewOrigin,
     trace: "retain-on-failure",
   },
   webServer: [
     {
-      command: "pnpm preview --port 4173 --strictPort",
-      port: 4173,
+      command: `pnpm preview --port ${previewPort} --strictPort`,
+      port: previewPort,
       reuseExistingServer: false,
       timeout: 120_000,
     },
@@ -111,7 +122,7 @@ export default defineConfig({
       // Wait on /healthz (it loads WASM on boot); CORS-allow the preview origin.
       command: "pnpm --filter @galley/compile start",
       url: "http://localhost:3001/healthz",
-      env: { PORT: "3001", ALLOWED_ORIGINS: "http://localhost:4173" },
+      env: { PORT: "3001", ALLOWED_ORIGINS: previewOrigin },
       reuseExistingServer: false,
       timeout: 120_000,
     },
@@ -141,7 +152,7 @@ export default defineConfig({
       url: "http://localhost:3002/healthz",
       env: {
         PORT: "3002",
-        ALLOWED_ORIGINS: "http://localhost:4173",
+        ALLOWED_ORIGINS: previewOrigin,
         REGISTRY_BASE_URL: "http://localhost:3101",
         REGISTRY_INTEGRITY_FILE: REGISTRY_INTEGRITY,
         // Registry mode requires inline isolation: since worker became the default

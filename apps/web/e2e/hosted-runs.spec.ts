@@ -39,7 +39,7 @@ type Run = {
 async function fixture(
   page: Page,
   projectId: string,
-  mode: "draft" | "queued" | "quota" | "uncertain" = "draft",
+  mode: "draft" | "queued" | "quota" | "uncertain" | "malformed" = "draft",
 ) {
   await page.addInitScript((id) => {
     (window as unknown as { __GALLEY_CONFIG__: unknown }).__GALLEY_CONFIG__ = {
@@ -121,7 +121,7 @@ async function fixture(
       updatedAt: Date.now(),
     };
     runs.unshift(run);
-    if (mode === "draft" || mode === "uncertain") {
+    if (mode === "draft" || mode === "uncertain" || mode === "malformed") {
       const { syncUrl, room } = input.draftTarget;
       const project = new CollabProject();
       const connection = new CollabConnection(
@@ -142,7 +142,7 @@ async function fixture(
           { timeout: 30_000 },
         )
         .toBe(snapshot.text);
-      const proposed = `${snapshot.text}\nHosted change awaiting Accept.\n`;
+      const proposed = mode === "malformed" ? "#let broken = (" : `${snapshot.text}\nHosted change awaiting Accept.\n`;
       const proposalId = await publishFileProposal(
         project,
         {
@@ -160,7 +160,7 @@ async function fixture(
         },
         AUTHOR,
       );
-      if (mode === "draft") run.draftRef = `doc:test-fingerprint:${proposalId}`;
+      if (mode === "draft" || mode === "malformed") run.draftRef = `doc:test-fingerprint:${proposalId}`;
     }
     return json({ runId: run.id }, 201);
   });
@@ -481,4 +481,26 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
   } finally {
     f.close();
   }
+});
+
+
+test("a malformed hosted draft is checked in scratch while the live document stays valid", async ({ page }) => {
+  const f = await fixture(page, "hosted-check-malformed", "malformed");
+  try {
+    await gotoEditor(page, { id: "hosted-check-malformed" });
+    await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+    const editor = page.locator('[data-testid="editor"] .cm-content');
+    const lines = editor.locator(".cm-line");
+    const before = await lines.allTextContents();
+    expect(before.length).toBeGreaterThan(0);
+    await start(page);
+    await page.getByRole("button", { name: "Review pending drafts" }).click();
+    const check = page.getByTestId("mailbox-compile-check");
+    await check.getByTestId("check-mailbox-proposal").click();
+    await expect(check).toContainText("Proposed changes have compile errors.", { timeout: 60_000 });
+    await expect(check.locator("li").first()).toContainText("error:");
+    expect(await lines.allTextContents()).toEqual(before);
+    await expect(page.getByTestId("status")).toHaveText(/page\(s\)/);
+    await expect(page.getByTestId("mcp-file-proposal")).toBeVisible();
+  } finally { f.close(); }
 });

@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useRef, useState, useEffect } from "react";
+import { completionKey } from "./completion-key.js";
 import type { ProviderConfig } from "@galley/shared";
 import {
   formatUsage,
@@ -45,6 +46,12 @@ export function AgentComposer(props: {
     tokenBudget,
   } = props;
   const destinationId = useId();
+  const suggestionsId = useId();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [activeSuggestion, setActiveSuggestion] = useState(0);
+  const [dismissedRequest, setDismissedRequest] = useState<string | null>(null);
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
+  useEffect(() => { setActiveSuggestion(0); }, [request]);
   const destinationDescription = provider === undefined ? undefined : destinationId;
 
   // Only compute mention state when a mentionFiles seam is wired AND the textarea
@@ -52,7 +59,7 @@ export function AgentComposer(props: {
   const mentionQuery = mentionFiles ? activeMentionQuery(request) : null;
   const mentionOptions =
     mentionQuery !== null && mentionFiles
-      ? suggestMentions(mentionQuery, mentionFiles())
+      && dismissedRequest !== request && caretAtEnd ? suggestMentions(mentionQuery, mentionFiles())
       : [];
 
   // Slash quick-actions: a static catalog, so no host seam. Never competes with
@@ -61,7 +68,13 @@ export function AgentComposer(props: {
   // never both be open.
   const slashQuery = activeSlashQuery(request);
   const slashOptions =
-    slashQuery !== null ? suggestSlash(slashQuery, SLASH_ACTIONS) : [];
+    slashQuery !== null && dismissedRequest !== request && caretAtEnd ? suggestSlash(slashQuery, SLASH_ACTIONS) : [];
+  const suggestionCount = mentionOptions.length || slashOptions.length;
+  const selectedSuggestion = Math.min(activeSuggestion, Math.max(0, suggestionCount - 1));
+  useEffect(() => {
+    if (suggestionCount) document.getElementById(`${suggestionsId}-${selectedSuggestion}`)
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedSuggestion, suggestionCount, suggestionsId]);
 
   const budget = checkBudget(usage, tokenBudget);
 
@@ -104,12 +117,34 @@ export function AgentComposer(props: {
 
       <div className="agent-input">
         <textarea
+          ref={textareaRef}
+          aria-label="Request to the agent"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={suggestionCount > 0}
+          aria-controls={suggestionCount > 0 ? suggestionsId : undefined}
+          aria-activedescendant={suggestionCount > 0 ? `${suggestionsId}-${selectedSuggestion}` : undefined}
           value={request}
-          onChange={(e) => onRequestChange(e.target.value)}
+          onChange={(e) => { setCaretAtEnd(e.target.selectionStart === e.target.value.length); onRequestChange(e.target.value); }}
+          onSelect={(e) => setCaretAtEnd(e.currentTarget.selectionStart === request.length)}
           onFocus={onFocus}
           // Enter sends; Shift+Enter inserts a newline. Skip while an IME
           // composition is active so confirming a candidate never fires a send.
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const completion = completionKey(e.key, suggestionCount, selectedSuggestion, false, e.shiftKey);
+            if (completion) {
+              e.preventDefault(); e.stopPropagation();
+              if (completion.action === "move") setActiveSuggestion(completion.index);
+              if (completion.action === "dismiss") setDismissedRequest(request);
+              if (completion.action === "choose") {
+                const file = mentionOptions[completion.index];
+                const action = slashOptions[completion.index];
+                if (file) insertMention(file.path);
+                else if (action) chooseSlash(action);
+              }
+              return;
+            }
             if (
               e.key === "Enter" &&
               !e.shiftKey &&
@@ -124,22 +159,30 @@ export function AgentComposer(props: {
           data-testid="agent-request"
           rows={2}
         />
+        <span className="sr-only" role="status">{suggestionCount ? `${suggestionCount} suggestions. Use arrows to choose, Enter to insert, Escape to dismiss.` : ""}</span>
         {mentionOptions.length > 0 && (
           <ul
+            id={suggestionsId}
+            role="listbox"
+            aria-label="Project file suggestions"
             className="agent-mention-list"
             data-testid="agent-mention-suggestions"
           >
-            {mentionOptions.map((f) => (
+            {mentionOptions.map((f, index) => (
               <li key={f.path}>
                 <button
                   type="button"
+                  id={`${suggestionsId}-${index}`}
+                  role="option"
+                  aria-selected={selectedSuggestion === index}
+                  tabIndex={-1}
                   className="agent-mention-option"
                   data-testid={`agent-mention-option-${f.path}`}
                   onMouseDown={(e) => {
                     // mousedown (not click) so the textarea doesn't blur first.
                     e.preventDefault();
                   }}
-                  onClick={() => insertMention(f.path)}
+                  onClick={() => { insertMention(f.path); textareaRef.current?.focus(); }}
                 >
                   {f.path}
                 </button>
@@ -149,20 +192,27 @@ export function AgentComposer(props: {
         )}
         {slashOptions.length > 0 && (
           <ul
+            id={suggestionsId}
+            role="listbox"
+            aria-label="Agent action suggestions"
             className="agent-slash-list"
             data-testid="agent-slash-suggestions"
           >
-            {slashOptions.map((a) => (
+            {slashOptions.map((a, index) => (
               <li key={a.id}>
                 <button
                   type="button"
+                  id={`${suggestionsId}-${index}`}
+                  role="option"
+                  aria-selected={selectedSuggestion === index}
+                  tabIndex={-1}
                   className="agent-slash-option"
                   data-testid={`agent-slash-option-${a.id}`}
                   onMouseDown={(e) => {
                     // mousedown (not click) so the textarea doesn't blur first.
                     e.preventDefault();
                   }}
-                  onClick={() => chooseSlash(a)}
+                  onClick={() => { chooseSlash(a); textareaRef.current?.focus(); }}
                 >
                   <span className="agent-slash-token">/{a.id}</span>
                   <span className="agent-slash-label">{a.label}</span>

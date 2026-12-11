@@ -10,8 +10,8 @@ import {
   portableWorkbenchFromTree,
   PORTABLE_WORKBENCH_PATH,
 } from "@galley/collab";
+import { readPortableHistory, verifyBackupFiles, type PortableHistory } from "../project-backup.js";
 import { isSafeProjectPath, isReservedProjectPath } from "@galley/shared";
-import { rememberImportedBinaries } from "../binary-files.js";
 import {
   MAX_ENTRY_BYTES,
   MAX_ENTRY_COUNT,
@@ -196,11 +196,12 @@ function preserveNativeProject(
       throw new Error("Native text manifest has unsafe or duplicate paths");
     declared.add(entry.path);
   }
-  const result: ImportLatexProjectResult = {
+  const result: ImportLatexProjectResult & { report: { nativeSource: true } } = {
     files: [],
     mainPath: data.main,
     binaryFiles: [],
     report: {
+      nativeSource: true,
       outcomes: [],
       unconverted: [],
       unresolvedIncludes: [],
@@ -214,7 +215,8 @@ function preserveNativeProject(
   for (const file of files) {
     const path = file.path.startsWith("/") ? file.path : `/${file.path}`;
     const workbench = path === `/${PORTABLE_WORKBENCH_PATH}`;
-    if (!isSafeProjectPath(path) && !workbench) {
+    const instructions = path === "/.galley/instructions";
+    if (!isSafeProjectPath(path) && !workbench && !instructions) {
       report.outcomes.push({
         sourcePath: path,
         outputPath: null,
@@ -227,7 +229,7 @@ function preserveNativeProject(
     if (seen.has(path))
       throw new Error("Native project has duplicate file paths");
     seen.add(path);
-    if (declared.has(path) || workbench) {
+    if (declared.has(path) || workbench || instructions) {
       const text = file.bytes ? decode.decode(file.bytes) : file.text;
       if (typeof text !== "string")
         throw new Error(`Native text body is unavailable: ${path}`);
@@ -276,18 +278,12 @@ function preserveNativeProject(
 export async function readProjectArchive(
   input: ArrayBuffer | Uint8Array,
   filename: string,
-): Promise<ImportLatexProjectResult> {
-  // Clear the cross-navigation slot before any parse so a failed pick cannot reuse old bytes.
-  rememberImportedBinaries([]);
-  try {
-    const tree = /\.tar$/i.test(filename)
-      ? readNativeProjectTar(input)
-      : await readProjectZip(input, { preserveTextBytes: true });
-    const result = prepareProjectImport(tree, /\.tar$/i.test(filename));
-    rememberImportedBinaries(result.binaryFiles);
-    return result;
-  } catch (error) {
-    rememberImportedBinaries([]);
-    throw error;
-  }
+): Promise<ImportLatexProjectResult & { portableHistory?: PortableHistory }> {
+  const native = /\.tar$/i.test(filename);
+  const tree = native
+    ? readNativeProjectTar(input)
+    : await readProjectZip(input, { preserveTextBytes: true });
+  await verifyBackupFiles(tree.files);
+  const portableHistory = await readPortableHistory(tree.files);
+  return { ...prepareProjectImport(tree, native), ...(portableHistory ? { portableHistory } : {}) };
 }

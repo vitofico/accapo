@@ -29,7 +29,11 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { type Extension, RangeSetBuilder, StateEffect } from "@codemirror/state";
+import {
+  type Extension,
+  RangeSetBuilder,
+  StateEffect,
+} from "@codemirror/state";
 import {
   observeComments,
   getThreads,
@@ -73,7 +77,9 @@ export function gutterMarkerChanged(update: {
 }): boolean {
   return (
     update.docChanged ||
-    update.transactions.some((tr) => tr.effects.some((e) => e.is(commentRefreshEffect)))
+    update.transactions.some((tr) =>
+      tr.effects.some((e) => e.is(commentRefreshEffect)),
+    )
   );
 }
 
@@ -83,7 +89,10 @@ export function gutterMarkerChanged(update: {
  * `resolveThreadRange` returns null) are dropped, since they have nothing live to
  * paint. Output order mirrors input order; callers SORT before a RangeSetBuilder.
  */
-export function commentsToRanges(threads: ThreadView[], doc: Y.Doc): CommentRange[] {
+export function commentsToRanges(
+  threads: ThreadView[],
+  doc: Y.Doc,
+): CommentRange[] {
   const out: CommentRange[] = [];
   // resolveThreadRange only reads `host.doc`, so a bare `{ doc }` host suffices.
   const host: DocHost = { doc };
@@ -104,6 +113,17 @@ function rangesForFile(host: DocHost, fileId: string): CommentRange[] {
   );
   ranges.sort((a, b) => a.from - b.from || a.to - b.to);
   return ranges;
+}
+
+/** One transaction-level snapshot shared by paint and all visible gutter rows. */
+export function commentRangeIndex(read: () => CommentRange[]) {
+  let current: CommentRange[] | null = null;
+  return {
+    get: () => (current ??= read()),
+    invalidate: () => {
+      current = null;
+    },
+  };
 }
 
 const commentMark = Decoration.mark({ class: "cm-comment-highlight" });
@@ -136,7 +156,8 @@ class CommentGutterMarker extends GutterMarker {
 const commentsTheme = EditorView.baseTheme({
   // Subtle accent wash over the anchored span — readable, never a destructive cue.
   ".cm-comment-highlight": {
-    backgroundColor: "color-mix(in srgb, var(--accent, #ff6a3d) 14%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--accent, #ff6a3d) 14%, transparent)",
     borderRadius: "2px",
   },
   ".cm-comment-gutter": {
@@ -167,6 +188,12 @@ export function commentDecorations(
   fileId: string,
   { onOpenThread }: { onOpenThread?: OpenThreadHandler } = {},
 ): Extension {
+  // Shared by paint and every gutter line; resolve CRDT anchors once per refresh.
+  const rangeIndex = commentRangeIndex(() => rangesForFile(host, fileId));
+  const refreshRanges = () => {
+    rangeIndex.invalidate();
+    return rangeIndex.get();
+  };
   const highlightPlugin = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
@@ -175,7 +202,7 @@ export function commentDecorations(
       private destroyed = false;
 
       constructor(private readonly view: EditorView) {
-        this.decorations = buildHighlights(rangesForFile(host, fileId));
+        this.decorations = buildHighlights(rangeIndex.get());
         // A comment arriving/flipping/replying over the wire needs an out-of-band
         // refresh; local doc edits are handled by update() (anchors decode live).
         this.off = observeComments(host, () => this.scheduleRefresh());
@@ -187,7 +214,7 @@ export function commentDecorations(
         queueMicrotask(() => {
           this.scheduled = false;
           if (this.destroyed) return;
-          this.decorations = buildHighlights(rangesForFile(host, fileId));
+          this.decorations = buildHighlights(refreshRanges());
           // Carry a marker effect so the gutter's `lineMarkerChange` repaints too
           // (a bare dispatch is docChanged=false, which the gutter ignores). Safe:
           // runs after any in-progress update unwinds.
@@ -197,7 +224,8 @@ export function commentDecorations(
 
       update(update: ViewUpdate): void {
         // A relative-position anchor's decoded offset shifts as the doc changes.
-        if (update.docChanged) this.decorations = buildHighlights(rangesForFile(host, fileId));
+        if (update.docChanged)
+          this.decorations = buildHighlights(refreshRanges());
       }
 
       destroy(): void {
@@ -211,7 +239,7 @@ export function commentDecorations(
   const commentGutter = gutter({
     class: "cm-comment-gutter",
     lineMarker(view, line) {
-      const ranges = rangesForFile(host, fileId);
+      const ranges = rangeIndex.get();
       if (ranges.length === 0) return null;
       // First thread whose range touches this line wins the marker (one per line).
       for (const r of ranges) {
@@ -237,7 +265,9 @@ export function commentDecorations(
         }
         if (threadId === null) return false;
         const target = event.target as HTMLElement | null;
-        const rect = (target?.closest(".cm-comment-gutter-marker") ?? target)?.getBoundingClientRect();
+        const rect = (
+          target?.closest(".cm-comment-gutter-marker") ?? target
+        )?.getBoundingClientRect();
         onOpenThread?.(threadId, rect ?? new DOMRect(0, 0, 0, 0));
         return true; // handled: don't let it also move the cursor
       },

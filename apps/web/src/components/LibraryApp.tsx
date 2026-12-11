@@ -1,3 +1,10 @@
+import {
+  applyLibraryBulkAction,
+  readLibraryViews,
+  selectedLibraryProjects,
+  type BulkProgress,
+  type LibrarySavedView,
+} from "../library-bulk.js";
 import { hostedStorageEnabled } from "../blob-session.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, ProjectId, ProjectStore, UserId } from "@galley/shared";
@@ -68,7 +75,8 @@ export interface LibraryAppProps {
   /** Confirm project access has been revoked before removing its local entry. */
   beforeDelete?: (projectId: ProjectId) => Promise<string | null>;
   /** Called after a project was deleted, to drop what this browser held for it. */
-  onDeleted?: (projectId: ProjectId) => void;
+  onDeleted?: (projectId: ProjectId) => void | Promise<void>;
+  deletionPending?: readonly string[];
 }
 
 /** Where a held project's content is, as its card says it. */
@@ -101,11 +109,15 @@ export interface LibraryServerCopies {
     localOnly: boolean,
   ) => Promise<string | null>;
   /** Write a project this browser does not hold into it, from the server copy. */
-  restore: (copy: { projectId: string; name?: string }) => Promise<
+  restore: (copy: {
+    projectId: string;
+    name?: string;
+  }) => Promise<
     { status: "restored" | "incomplete" } | { status: "failed"; error: string }
   >;
   /** Erase a project's server copy, ahead of deleting the project. */
   erase: (projectId: string) => Promise<string | null>;
+  cancelUpload?: (projectId: string) => void;
 }
 
 const SERVER_COPY_LABELS: Record<ServerCopyState, string> = {
@@ -263,6 +275,7 @@ export function LibraryApp({
   serverCopies,
   beforeDelete,
   onDeleted,
+  deletionPending = [],
 }: LibraryAppProps) {
   // What a server-copy action or a refused delete has to tell the person.
   const scope = useMemo(() => libraryOwnerScope(), []);
@@ -280,6 +293,24 @@ export function LibraryApp({
   const [query, setQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [bulkTag, setBulkTag] = useState("");
+  const [bulkProgress, setBulkProgress] = useState<BulkProgress | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmBulkArchive, setConfirmBulkArchive] = useState(false);
+  const viewsKey = `galley.library.views.${userId}`;
+  const [savedViews, setSavedViews] = useState<LibrarySavedView[]>(() => {
+    try {
+      return readLibraryViews(localStorage.getItem(viewsKey));
+    } catch {
+      return [];
+    }
+  });
+  const [viewName, setViewName] = useState("");
+  useEffect(() => {
+    setSelection(new Set());
+    setConfirmBulkArchive(false);
+  }, [query, activeTag, showArchived]);
 
   // Template picker — opens the TemplatePicker overlay; on pick, creates a new
   // project from the chosen template and navigates to it (never replaces anything;
@@ -363,6 +394,9 @@ export function LibraryApp({
       .then((list) => {
         if (alive) setProjects(withLocalEdits(list, scope));
       })
+      .catch(() => {
+        if (alive) setNotice("Could not open the project library. Close other Accapo tabs and reload. Your existing projects have not been deleted.");
+      })
       .finally(() => {
         if (alive) setLoading(false);
       });
@@ -398,31 +432,115 @@ export function LibraryApp({
 
   // Inline delete confirm — clicking "Delete" first enters a per-project confirm
   // state (no `window.confirm`). Confirming calls the store; Cancel/Escape aborts.
+  const [deleteServerToo, setDeleteServerToo] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmingDeleteId, setConfirmingDeleteId] =
     useState<ProjectId | null>(null);
 
   const handleDelete = useCallback(
     async (id: ProjectId) => {
-      setConfirmingDeleteId(null);
+      if (deletingId !== null) return;
       setNotice(null);
-      const shareError = (await beforeDelete?.(id)) ?? null;
-      if (shareError !== null) {
-        setNotice(shareError);
-        return;
+      setDeletingId(id);
+      try {
+        const project = projects.find((p) => p.id === id);
+        if (project?.archived !== true) {
+          await store.updateProject(id, {
+            archived: true,
+            updatedAt: Date.now(),
+          });
+          setNotice(
+            "Moved to trash. Show archived projects and restore it to recover the document and its history. Trash is kept until you explicitly delete it permanently.",
+          );
+        } else {
+          if (deleteServerToo) {
+            const shareError = (await beforeDelete?.(id)) ?? null;
+            if (shareError !== null) throw new Error(shareError);
+            const refused = (await serverCopies?.erase(id)) ?? null;
+            if (refused !== null) throw new Error(refused);
+          }
+          serverCopies?.cancelUpload?.(id);
+          await onDeleted?.(id);
+          await store.deleteProject(id);
+          setNotice(
+            deleteServerToo
+              ? "Project permanently deleted from this browser and its server copy, where enabled."
+              : "Local project permanently deleted. Its server copy is kept.",
+          );
+        }
+        setConfirmingDeleteId(null);
+        await reload();
+      } catch (error) {
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "Deletion did not finish. Retry to complete cleanup.",
+        );
+      } finally {
+        setDeletingId(null);
       }
-      // The server copy goes first: a project deleted here while the server
-      // still held it would come back in "On the server".
-      const refused = (await serverCopies?.erase(id)) ?? null;
-      if (refused !== null) {
-        setNotice(refused);
-        return;
-      }
-      await store.deleteProject(id);
-      onDeleted?.(id);
-      await reload();
     },
-    [beforeDelete, onDeleted, reload, serverCopies, store],
+    [
+      beforeDelete,
+      onDeleted,
+      reload,
+      serverCopies,
+      store,
+      projects,
+      deleteServerToo,
+      deletingId,
+    ],
   );
+
+  const runBulk = async (
+    action: Parameters<typeof applyLibraryBulkAction>[2],
+  ) => {
+    if (bulkBusy || selection.size === 0) return;
+    setBulkBusy(true);
+    setBulkProgress(null);
+    setNotice(null);
+    setConfirmBulkArchive(false);
+    try {
+      const result = await applyLibraryBulkAction(
+        store,
+        [...selection],
+        action,
+        setBulkProgress,
+      );
+      const updated = result.completed - result.failures.length;
+      const summary = `${updated} of ${result.total} selected projects updated.`;
+      const failures = result.failures.length
+        ? ` ${result.failures.length} failed: ${result.failures.map((f) => `${f.id}: ${f.error}`).join("; ")}`
+        : "";
+      // Publish completion only when the refreshed cards and their final
+      // selection are ready. Keep failed items selected for a retry.
+      let refreshWarning = "";
+      try {
+        await reload();
+      } catch {
+        refreshWarning = " Reload to refresh this project list.";
+      }
+      setSelection(new Set(result.failures.map((f) => f.id)));
+      setNotice(summary + failures + refreshWarning);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+  const saveView = () => {
+    const name = viewName.trim();
+    if (!name) return;
+    const next = [
+      ...savedViews.filter((v) => v.name !== name),
+      { name, query, tag: activeTag, showArchived, order },
+    ];
+    try {
+      localStorage.setItem(viewsKey, JSON.stringify(next));
+      setSavedViews(next);
+      setViewName("");
+    } catch {
+      setNotice("This browser could not save the view.");
+    }
+  };
 
   const handleRestore = async (copy: { projectId: string; name?: string }) => {
     if (serverCopies === undefined || restoringId !== null) return;
@@ -468,12 +586,27 @@ export function LibraryApp({
     });
   }, [confirmingDeleteId]);
 
+  const saveMetadata = useCallback(async (id: ProjectId, patch: Parameters<typeof store.updateProject>[1]) => {
+    try {
+      await store.updateProject(id, patch);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message.includes("newer")
+        ? "This project needs a newer version of Accapo. Its record was left unchanged."
+        : "Could not update this project. Check local storage and try again.");
+      return;
+    }
+    try {
+      await reload();
+    } catch {
+      setNotice("The update was saved. Reload to refresh this project list.");
+    }
+  }, [store, reload]);
+
   const handleSetArchived = useCallback(
     async (id: ProjectId, archived: boolean) => {
-      await store.updateProject(id, { archived, updatedAt: Date.now() });
-      await reload();
+      await saveMetadata(id, { archived, updatedAt: Date.now() });
     },
-    [store, reload],
+    [saveMetadata],
   );
 
   // B11 — begin / commit / cancel an inline project rename. Commit trims (reusing
@@ -503,13 +636,12 @@ export function LibraryApp({
       setRenamingId(null);
       setRenameValue("");
       if (clean === null || clean === project.name) return;
-      await store.updateProject(project.id, {
+      await saveMetadata(project.id, {
         name: clean,
         updatedAt: Date.now(),
       });
-      await reload();
     },
-    [renameValue, store, reload],
+    [renameValue, saveMetadata],
   );
 
   const handleAddTag = useCallback(
@@ -518,24 +650,22 @@ export function LibraryApp({
       if (tag === null) return;
       const tags = project.tags ?? [];
       if (tags.includes(tag)) return;
-      await store.updateProject(project.id, {
+      await saveMetadata(project.id, {
         tags: [...tags, tag],
         updatedAt: Date.now(),
       });
-      await reload();
     },
-    [store, reload],
+    [saveMetadata],
   );
 
   const handleRemoveTag = useCallback(
     async (project: Project, tag: string) => {
-      await store.updateProject(project.id, {
+      await saveMetadata(project.id, {
         tags: (project.tags ?? []).filter((t) => t !== tag),
         updatedAt: Date.now(),
       });
-      await reload();
     },
-    [store, reload],
+    [saveMetadata],
   );
 
   const allTags = useMemo(() => collectTags(projects), [projects]);
@@ -724,6 +854,40 @@ export function LibraryApp({
             <option value="name">Name (A–Z)</option>
           </select>
         </label>
+        <div className="library-saved-views">
+          <label>
+            Saved view{" "}
+            <select
+              aria-label="Saved view"
+              value=""
+              onChange={(event) => {
+                const view = savedViews.find(
+                  (v) => v.name === event.target.value,
+                );
+                if (view) {
+                  setQuery(view.query);
+                  setActiveTag(view.tag);
+                  setShowArchived(view.showArchived);
+                  setOrder(view.order);
+                }
+              }}
+            >
+              <option value="">Choose a view</option>
+              {savedViews.map((view) => (
+                <option key={view.name}>{view.name}</option>
+              ))}
+            </select>
+          </label>
+          <input
+            aria-label="New view name"
+            value={viewName}
+            onChange={(event) => setViewName(event.target.value)}
+            placeholder="Name this view"
+          />
+          <button type="button" disabled={!viewName.trim()} onClick={saveView}>
+            Save view
+          </button>
+        </div>
         <label className="library-archived-toggle">
           <input
             type="checkbox"
@@ -841,6 +1005,85 @@ export function LibraryApp({
                 : "No projects to show."}
             </p>
           ) : null}
+          <div
+            className="library-bulk"
+            role="group"
+            aria-label="Organize selected projects"
+          >
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => setSelection(new Set(visible.map((p) => p.id)))}
+            >
+              Select all {visible.length} shown
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selection.size === 0}
+              onClick={() => setSelection(new Set())}
+            >
+              Clear selection
+            </button>
+            <span role="status">
+              {selection.size} selected
+              {bulkBusy && bulkProgress
+                ? ` · ${bulkProgress.completed}/${bulkProgress.total} updated`
+                : ""}
+            </span>
+            <input
+              aria-label="Tag selected projects"
+              placeholder="Tag selected"
+              value={bulkTag}
+              onChange={(event) => setBulkTag(event.target.value)}
+            />
+            <button
+              type="button"
+              disabled={bulkBusy || !selection.size || !bulkTag.trim()}
+              onClick={() => void runBulk({ kind: "tag", tag: bulkTag })}
+            >
+              Add tag
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || !selection.size}
+              onClick={() => setConfirmBulkArchive(true)}
+            >
+              Move selected to trash
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || !selection.size}
+              onClick={() => void runBulk({ kind: "archive", archived: false })}
+            >
+              Restore selected
+            </button>
+            {confirmBulkArchive && (
+              <div role="group" aria-label="Confirm selected trash">
+                <p>
+                  Move {selection.size} selected projects to recoverable trash:{" "}
+                  {selectedLibraryProjects(projects, selection)
+                    .map((p) => p.name)
+                    .join(", ")}
+                  . Their documents and history are kept until permanent
+                  deletion.
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runBulk({ kind: "archive", archived: true })
+                  }
+                >
+                  Confirm move to trash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkArchive(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
           <div className="library-grid" data-testid="library-grid">
             {visible.map((project) => (
               <article
@@ -850,6 +1093,26 @@ export function LibraryApp({
                 data-project-id={project.id}
                 data-archived={project.archived === true ? "true" : undefined}
               >
+                <label className="library-card-selection">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${project.name}`}
+                    data-testid="select-project"
+                    checked={selection.has(project.id)}
+                    disabled={bulkBusy}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSelection((previous) => {
+                        const next = new Set(previous);
+                        if (checked) next.add(project.id);
+                        else next.delete(project.id);
+                        return next;
+                      });
+                    }}
+                  />{" "}
+                  Select
+                </label>
+
                 <div className="library-card-body">
                   {scope && <ProjectThumbnail id={project.id} scope={scope} />}
                   <div className="library-card-copy">
@@ -1017,10 +1280,13 @@ export function LibraryApp({
                         aria-label={`Delete ${project.name}`}
                         onClick={() => {
                           setMenuProjectId(null);
+                          setDeleteServerToo(true);
                           setConfirmingDeleteId(project.id);
                         }}
                       >
-                        Delete
+                        {project.archived
+                          ? "Delete permanently"
+                          : "Move to trash"}
                       </button>
                       <div className="library-tag-editor">
                         <span className="library-menu-label">Tags</span>
@@ -1054,18 +1320,43 @@ export function LibraryApp({
                     }}
                   >
                     <span className="library-card-confirm-text">
-                      Delete this project? This can’t be undone.
+                      {project.archived
+                        ? `Permanently remove “${project.name}”, including this browser’s document, assets and saved history? This cannot be undone.`
+                        : `Move “${project.name}” to recoverable trash? Its document and history will be kept.`}
                     </span>
+                    {project.archived && serverCopies && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={deleteServerToo}
+                          onChange={(event) =>
+                            setDeleteServerToo(event.target.checked)
+                          }
+                        />
+                        Also delete its server copy and revoke sharing
+                      </label>
+                    )}
+                    {deletionPending.includes(project.id) && (
+                      <p role="status">
+                        Local cleanup is pending. Close other tabs with this
+                        project and retry permanent deletion.
+                      </p>
+                    )}
                     <div className="library-card-confirm-buttons">
                       <button
                         className="library-card-delete-confirm"
                         data-testid="delete-project-confirm"
                         type="button"
                         autoFocus
+                        disabled={deletingId !== null}
                         aria-label={`Confirm delete ${project.name}`}
                         onClick={() => void handleDelete(project.id)}
                       >
-                        Delete
+                        {deletingId === project.id
+                          ? "Deleting…"
+                          : project.archived
+                            ? "Delete permanently"
+                            : "Move to trash"}
                       </button>
                       <button
                         className="library-card-delete-cancel"

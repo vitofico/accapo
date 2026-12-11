@@ -78,6 +78,7 @@ export interface ModelStep {
   text: string;
   /** Tool calls to execute; an empty array means this is the final turn. */
   toolCalls: ModelToolCall[];
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
 }
 
 /**
@@ -106,7 +107,7 @@ export interface ModelTurnInput {
 export interface LanguageModelClient {
   readonly config: ProviderConfig;
   /** Probe the endpoint before first use (the "Test connection" button). */
-  probe(): Promise<ProviderCapabilities>;
+  probe(options?: { capability?: "connection" | "streaming" | "tools" | "vision"; refresh?: boolean }): Promise<ProviderCapabilities>;
   /** Execute one model turn over the conversation + tools. */
   step(input: ModelTurnInput): Promise<ModelStep>;
   /**

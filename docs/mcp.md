@@ -298,3 +298,20 @@ exclusively, so log noise never corrupts the stream.
 
 Longer diagnoses live in
 [`mcp-kernel-setup.md`](mcp-kernel-setup.md#troubleshooting).
+
+### Hosted project builds with assets
+
+The hosted connector's `compile` tool resolves only binary pointers in the
+currently authorized connected project's snapshot. Bytes come from the relay's
+registered-room hosted blob channel, never a direct read of relay files. Each
+asset is checked against its declared SHA-256 and length. Inputs are short-lived:
+a 4 MiB aggregate asset budget, a 10-second retrieval deadline and the existing
+8 MiB encoded compile-request ceiling apply. Binary data uses the same base64
+wire contract as browser remote compilation.
+
+An unavailable, corrupt or unconfigured asset returns `status: incomplete_inputs`
+with its project path and reason. This is separate from Typst syntax/layout
+errors; the connector does not claim that a text-only build proves an illustrated
+project will publish. Hosted storage must be enabled and the browser must finish
+copying the referenced assets before it closes. Text-only projects keep the same
+compile behavior.

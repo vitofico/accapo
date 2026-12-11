@@ -1,4 +1,10 @@
+import { checkMailboxReview } from "./mailbox-review.js";
+import { registerProjectRetirement } from "./project-session-retirement.js";
+import { useFileTreeController } from "./components/use-file-tree-controller.js";
 import { modelDisplayName } from "./model-display-name.js";
+import { EditorSessions, relativePosition, resolvePosition } from "./editor-session.js";
+import { WritingNavigation, type WritingLocation } from "./writing-navigation.js";
+import { WritingPractice } from "./components/WritingPractice.js";
 /**
  * `ProjectApp` — the minimal multi-file project shell (roadmap #2, slice 6),
  * rendered INSTEAD of `App` when `?project=1` is set (see `main.tsx`). The
@@ -39,7 +45,6 @@ import {
   distinctAuthors,
   textAttributedRanges,
   materializeProject,
-  bundleProject,
   getPendingProposals,
   getProposal,
   observeProposals,
@@ -50,6 +55,7 @@ import {
   resolveFileProposal,
   getPendingRunGroups,
   publishFileProposal,
+  fileProposalSizeViolation,
   sha256Hex,
   createThreadAnchored,
   addMessage,
@@ -75,12 +81,15 @@ import type {
   CompileInput,
   ProviderCapabilities,
   SourceLineCol,
+  PreviewRect,
 } from "@galley/shared";
 import { type CollabConfig } from "./collab-session.js";
 import { applyMinimalDiff } from "@galley/agent-apply";
 import { authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
+import { ReadOnlyAgentGrant } from "./components/ReadOnlyAgentGrant.js";
+import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
-import { omittedBinariesNotice, exportFailureNotice } from "./export-notice.js";
+import { exportFailureNotice } from "./export-notice.js";
 import { versionErrorNotice } from "./version-error-notice.js";
 import { paletteAffordance } from "./palette-affordance.js";
 import { errorNotice, infoNotice, type AppNotice } from "./app-notice.js";
@@ -179,6 +188,10 @@ import {
   type VersionComparison,
 } from "./version-compare.js";
 import { IdbVersionStore } from "./idb-version-store.js";
+import { applyCompleteVersion, captureCompleteVersion, completeVersion, verifyVersionAssets, type RestoreSettings } from "./complete-version.js";
+import { buildRecoveryBackup, verifyRecoveryBackup, type PortableVersion } from "./project-backup.js";
+import { captureWorkbenchAnchor, resolveWorkbenchAnchor } from "./workbench-anchors.js";
+import { registerLiveProjectSession } from "./project-live-sessions.js";
 import {
   createHostedHistoryVersionStore,
   restoreHostedHistoryVersion,
@@ -216,6 +229,7 @@ import {
   type ResolvedCitation,
 } from "./components/CitationPanel.js";
 import { bibEntryText } from "./components/citation-library.js";
+import { reviewImport, reviewPush, type ImportReview, type PushReview } from "./git-review.js";
 import { GitSyncPanel } from "./components/GitSyncPanel.js";
 import {
   pushGitRemote,
@@ -262,6 +276,7 @@ import {
   composeReviseRequest,
   selectionFromEditor,
 } from "./revise-selection.js";
+import { snapshotAgentInput, substituteAgentScratch } from "./agent-check-input.js";
 import { buildProjectToolsSeam } from "./agent-project-tools.js";
 import { ReviseSelectionPrompt } from "./components/ReviseSelectionPrompt.js";
 import { explainForDiagnostic } from "./components/explain-error.js";
@@ -269,7 +284,8 @@ import {
   appendSnippet,
   wholeSourceBlock,
 } from "./components/authoring-insert.js";
-import { findProposalTarget } from "@galley/agent-apply";
+import { acceptSingleProposal, acceptFileProposal, runAgentApply } from "@galley/agent-apply";
+import { proposalMutationMessage } from "./agent-apply-seam.js";
 import { PendingReviewBadge } from "./components/PendingReviewBadge.js";
 import { RunReviewCard } from "./components/RunReviewCard.js";
 import { applyRunAccepts } from "./run-accept-all.js";
@@ -279,9 +295,6 @@ import {
   type AgentAccessAuditRow,
 } from "./components/AgentAccessPanel.js";
 import {
-  decideAutoAcceptSingle,
-  decideAutoAcceptFile,
-  passesFinalApplyGate,
   newAutoEligibility,
   observeAutoEligibility,
   promotePendingToEligible,
@@ -289,8 +302,8 @@ import {
 } from "@galley/agent-apply";
 import {
   maintainAutoApplierClaim,
+  defaultLockManager,
   isAutoApplierOwner,
-  withAutoApplierLock,
 } from "./auto-applier-ownership.js";
 import {
   planFileProposalAccept,
@@ -359,7 +372,7 @@ import {
 } from "./components/files-dock-pref.js";
 import "./components/rail-and-pills.css";
 import { initialPaneTab, useResponsive, type PaneTab } from "./use-responsive.js";
-import { useSaveState, type SaveStateTarget } from "./use-save-state.js";
+import { useSaveStateDetails, type SaveStateTarget } from "./use-save-state.js";
 import "./components/save-state-badge.css";
 import "./components/authoring-panels.css";
 import "./components/agent-access-panel.css";
@@ -375,7 +388,6 @@ import {
 import {
   pendingHashes,
   buildBinaryFilesInput,
-  takePendingBinarySeed,
   formatBytes,
   type ResolvedBinaryCache,
 } from "./binary-files.js";
@@ -415,7 +427,7 @@ import type { CommentSelection } from "./components/comment-create-tooltip.js";
 import { Preview } from "./components/Preview.js";
 import { AgentPanel } from "./components/AgentPanel.js";
 import { HostedRunsPanel } from "./components/HostedRunsPanel.js";
-import { hostedRunsConfig } from "./hosted-runs-client.js";
+import { hostedRunsConfig, hostedSelectionSnapshot } from "./hosted-runs-client.js";
 import { compileInputKey } from "./useCompiler.js";
 import { LayoutAuditions } from "./components/LayoutAuditions.js";
 import {
@@ -457,7 +469,6 @@ import { loadWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./work
 import "./components/workspace-shell.css";
 import { SplitPanes } from "./components/SplitPanes.js";
 import {
-  jumpToDiagnostic,
   jumpToOffset,
 } from "./components/diagnostics-extension.js";
 import { labelCompletionSource } from "./components/label-complete.js";
@@ -493,7 +504,6 @@ import { readAppliedTheme, toggleTheme } from "./theme.js";
 const AGENT_RUN_ID = "agent";
 
 /** UTF-8 byte sizing for the auto-accept volume backstop. */
-const utf8 = new TextEncoder();
 /**
  * Per-session anomalous-burst backstop for auto-accept (ADR-0023 §2): once
  * cumulative auto-applied ops/bytes exceed these, the decision core returns
@@ -616,6 +626,13 @@ function obtainProjectSession(
       ...(blobStore ? { blobStore } : {}),
     });
     SESSION_CACHE.set(key, session);
+    const cached = session;
+    const releaseLiveSession = registerLiveProjectSession(config.connectedProjectId ?? config.room ?? "default", cached);
+    registerProjectRetirement(config.connectedProjectId ?? config.room ?? "default", () => {
+      if (SESSION_CACHE.get(key) === cached) SESSION_CACHE.delete(key);
+      releaseLiveSession();
+      cached.destroy();
+    });
   }
   return session;
 }
@@ -670,9 +687,9 @@ export function ProjectApp({
   const blobStore = useMemo(() => {
     try {
       if (typeof indexedDB === "undefined") return null;
-      return new PersistentBlobStore(
-        new IndexeddbBlobBackend(blobDbName(projectId)),
-      );
+      const backend = new IndexeddbBlobBackend(blobDbName(projectId));
+      registerProjectRetirement(projectId, () => backend.close());
+      return new PersistentBlobStore(backend);
     } catch {
       return null;
     }
@@ -692,6 +709,9 @@ export function ProjectApp({
   }
   const session = sessionRef.current!;
   const project = session.project;
+  const [practiceOpen, setPracticeOpen] = useState(false);
+  const editorSessions = useMemo(() => new EditorSessions(), [project]);
+  useEffect(() => () => editorSessions.destroy(), [editorSessions]);
 
   // Save-state surfacing (#18.2): the local draft is persisted to IndexedDB by
   // the session's DraftStore, but silently. Read that existing seam — the
@@ -701,10 +721,9 @@ export function ProjectApp({
   const saveTarget = useMemo<SaveStateTarget>(
     () => ({
       whenSynced: session.whenReady,
-      // C1: the raw load (rejects if IndexedDB never initialized) → the at-risk
-      // save state. Local sessions only; connected joiners omit it (relay-backed).
-      // Conditional spread keeps `exactOptionalPropertyTypes` happy (no explicit
-      // `undefined` value) and leaves the target inert when there's no local store.
+      ...(session.persistence ? { persistence: session.persistence } : {}),
+      // Initial cache errors are visible in both local and joined sessions;
+      // relay confirmation is a separate durability guarantee.
       ...(session.whenPersisted
         ? { whenPersisted: session.whenPersisted }
         : {}),
@@ -721,13 +740,11 @@ export function ProjectApp({
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
   const [newFilePath, setNewFilePath] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  // #7 7D binary assets: the binary row being inline-renamed (a SEPARATE id from
-  // `renamingId` — a text `rename` on a binary id throws; `renameValue` is shared
-  // since only one inline input is ever open). Drop-highlight targets (the whole
-  // pane, or one folder row). And the asset currently open in the preview modal.
-  const [renamingBinaryId, setRenamingBinaryId] = useState<string | null>(null);
+  const { controller: treeEditor, edit: treeEdit } = useFileTreeController(() => !isViewer);
+  const renamingId = treeEdit?.kind === "text" ? treeEdit.target : null;
+  const renamingBinaryId = treeEdit?.kind === "binary" ? treeEdit.target : null;
+  const renameValue = treeEdit?.value ?? "";
+  const setRenameValue = (value: string) => treeEditor.change(value, treeEdit?.token);
   const [dropActive, setDropActive] = useState(false);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
   const [binaryPreviewId, setBinaryPreviewId] = useState<string | null>(null);
@@ -748,23 +765,12 @@ export function ProjectApp({
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(
     () => new Set(),
   );
-  const [folderRenaming, setFolderRenaming] = useState<string | null>(null);
-  const [folderRenameValue, setFolderRenameValue] = useState("");
-  // The per-folder "New subfolder…" inline input: the parent prefix currently
-  // accepting a subfolder name (null = no input open) + its draft value. Mirrors
-  // the folder-rename pattern above — purely ephemeral VIEW state, never in the
-  // CRDT; one inline input open at a time.
-  const [subfolderParent, setSubfolderParent] = useState<string | null>(null);
-  const [subfolderValue, setSubfolderValue] = useState("");
-  // Guards the Escape cancel path against the input's trailing onBlur (see
-  // commitSubfolder); a ref so the blur sees the cancel synchronously.
-  const cancelSubfolderRef = useRef(false);
-  // The same guard for the file-rename and folder-rename inline inputs: Escape
-  // clears the renaming state, but the input's trailing onBlur (as it unmounts)
-  // would otherwise re-fire commit with the stale draft and APPLY the rename the
-  // user just cancelled. The ref makes that blur a no-op.
-  const cancelRenameRef = useRef(false);
-  const cancelFolderRenameRef = useRef(false);
+  const folderRenaming = treeEdit?.kind === "folder" ? treeEdit.target : null;
+  const folderRenameValue = treeEdit?.kind === "folder" ? treeEdit.value : "";
+  const setFolderRenameValue = (value: string) => treeEditor.change(value, treeEdit?.token);
+  const subfolderParent = treeEdit?.kind === "subfolder" ? treeEdit.target : null;
+  const subfolderValue = treeEdit?.kind === "subfolder" ? treeEdit.value : "";
+  const setSubfolderValue = (value: string) => treeEditor.change(value, treeEdit?.token);
   // Right-click context menu over a tree row: the target + the anchor point.
   // Pure VIEW state — the menu only dispatches to the existing file-op handlers.
   const [treeMenu, setTreeMenu] = useState<{
@@ -835,9 +841,26 @@ export function ProjectApp({
   >(null);
   // M8: a live connection means a SHARED session, where `offline` is a real
   // signal (edits aren't reaching peers); solo-local sessions suppress it.
-  const saveState = useSaveState(saveTarget, {
+  const [relaySave, setRelaySave] = useState<ServerCopyTextState | null>(null);
+  useEffect(() => {
+    setRelaySave(null);
+    if (!connection || config.syncUrl === undefined) return;
+    return watchServerCopyText(project.doc, connection, setRelaySave);
+  }, [connection, project, config.syncUrl]);
+  const serverConfirmed = (config.syncUrl === undefined ? serverCopy : relaySave) === "server";
+  const { saveState, persistence: draftPersistence } = useSaveStateDetails(saveTarget, {
     shared: connection !== undefined,
+    serverConfirmed,
   });
+  const [reloadDraftConfirm, setReloadDraftConfirm] = useState(false);
+  const reloadDraftRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(reloadDraftRef, reloadDraftConfirm);
+  const retryDraftSave = () => {
+    if (!draftPersistence?.hydrated) { setReloadDraftConfirm(true); return; }
+    void session.persistence?.retry?.().catch((error) => {
+      setNotice(errorNotice(error instanceof Error ? error.message : "Local draft retry failed."));
+    });
+  };
   const [activeAwareness, setActiveAwareness] = useState<Awareness>(
     () => session.awareness,
   );
@@ -1148,6 +1171,8 @@ export function ProjectApp({
   }
   // The active-file editor view, for click-a-diagnostic-to-jump.
   const editorViewRef = useRef<EditorView | null>(null);
+  const [selectedSourceText, setSelectedSourceText] = useState("");
+  const [previewJump, setPreviewJump] = useState<{ rect: PreviewRect; token: number } | undefined>();
   // Tier E #2 in-doc search: the imperative focus handle for the docked panel's
   // input, and a PENDING cross-file jump. Clicking a search result may need to
   // switch the active file first; the editor remounts on a file switch (it is
@@ -1157,6 +1182,38 @@ export function ProjectApp({
   const [pendingJumpOffset, setPendingJumpOffset] = useState<number | null>(
     null,
   );
+  const writingNavigation = useMemo(() => new WritingNavigation(), [project]);
+  const [, refreshNavigation] = useState(0);
+  const currentWritingLocation = (): WritingLocation | null => {
+    const text = activeFileId ? project.fileText(activeFileId) : undefined;
+    return text && activeFileId ? {
+      fileId: activeFileId,
+      position: relativePosition(text, editorViewRef.current?.state.selection.main.head ?? 0),
+    } : null;
+  };
+  const navigateToWritingLocation = (fileId: string, from?: number, record = true) => {
+    const file = project.getFile(fileId);
+    if (!file || file.deleted) return;
+    if (record) writingNavigation.record(currentWritingLocation());
+    refreshNavigation(n => n + 1);
+    if (fileId !== activeFileId) setActiveFileId(fileId);
+    // Source actions may switch from Page to Write even in the current
+    // file. Defer focus until React has made the editor visible.
+    if (from !== undefined) setPendingJumpOffset(from);
+  };
+  const moveWritingLocation = (direction: "back" | "forward") => {
+    const next = writingNavigation.move(direction, currentWritingLocation(), location => {
+      const file = project.getFile(location.fileId);
+      const text = file && !file.deleted && project.fileText(location.fileId);
+      return Boolean(text && resolvePosition(text, location.position) !== null);
+    });
+    if (next) {
+      const text = project.fileText(next.fileId)!;
+      navigateToWritingLocation(next.fileId, resolvePosition(text, next.position) ?? 0, false);
+      if (narrow) setActiveTab("editor");
+      else if (workspaceView === "preview") selectWorkspaceView("write");
+    } else refreshNavigation(n => n + 1);
+  };
   // Comments Phase A (Layers 3-5). The live thread set is mirrored from the CRDT
   // comments map by an effect keyed on [project] (NOT gated on a connection —
   // comments persist + render locally via y-indexeddb). `activeThread` is the
@@ -1202,19 +1259,11 @@ export function ProjectApp({
   // to it and STASH the offset — the editor remounts on the switch, so the
   // effect below fires `jumpToOffset` once the new view is live. Same-file jumps
   // go straight through (the existing view is already current).
-  const onSearchJump = useCallback(
-    ({ fileId, from }: { fileId: string; from: number }) => {
-      setActiveFileId((cur) => {
-        if (cur === fileId) {
-          jumpToOffset(editorViewRef.current, from);
-          return cur;
-        }
-        setPendingJumpOffset(from);
-        return fileId;
-      });
-    },
-    [],
-  );
+  const onSearchJump = ({ fileId, from }: { fileId: string; from: number }) => {
+    navigateToWritingLocation(fileId, from);
+    if (narrow) { closePanel("search"); setActiveTab("editor"); }
+    else if (workspaceView === "preview") selectWorkspaceView("write");
+  };
   // Feature #4 search replace: land a set of full-file target texts in ONE
   // author-tagged Y.Doc transaction — the whole replace-all (or its undo) is a
   // single atomic unit, so a peer never observes a half-replaced project.
@@ -1228,9 +1277,10 @@ export function ProjectApp({
   // `authorOrigin(HUMAN)`, identical to the folder-rename batch pattern, so
   // attribution lands on the local user. SEC: a viewer fails closed here too
   // (the panel's affordances are also disabled).
+  const [replaceUndo, setReplaceUndo] = useState<ReplaceUndo | null>(null);
   const onSearchReplace = useCallback(
     (changes: readonly ReplaceChange[]): boolean => {
-      if (!canMutate) return false;
+      if (!canMutateRef.current) return false;
       return applyReplaceChanges(
         {
           transact: (fn) => project.doc.transact(fn, authorOrigin(HUMAN)),
@@ -1272,6 +1322,7 @@ export function ProjectApp({
      * explicit CRDT transaction. Absent for the read-only version-compare (#12.6).
      */
     onImport?: () => void;
+    refreshed?: boolean;
   } | null>(null);
   const historyTarget = useRef<HostedHistoryTarget | undefined>(undefined);
   historyTarget.current =
@@ -1717,41 +1768,6 @@ export function ProjectApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blobStore, project, refreshTick, binaryArrivalTick]);
 
-  // #7 7D: consume this project's PENDING binary pointers (stashed by an import's
-  // Accept handler, which already wrote the bytes into THIS project's BlobStore).
-  // Run ONLY after `session.whenReady` so the text `seedIfPristine` has already
-  // landed — creating these pointers writes CRDT history, which would otherwise
-  // suppress the pristine-gated text seed. Consume-once (`takePendingBinarySeed`)
-  // so a StrictMode double-invoke can't double-create. Default-safe: a project
-  // with no pending pointers is a no-op.
-  useEffect(() => {
-    if (!canMutate) return; // a viewer never seeds binaries
-    let cancelled = false;
-    void session.whenReady
-      .catch(() => undefined)
-      .then(async () => {
-        if (cancelled) return;
-        const pending = takePendingBinarySeed(projectId);
-        if (!pending || pending.length === 0) return;
-        project.doc.transact(() => {
-          for (const p of pending) project.createBinary(p.path, p.asset, HUMAN);
-        }, authorOrigin(HUMAN));
-        // Servable-provenance: the reviewed import's binary pointers have now
-        // COMMITTED into this project's doc (the user Accepted the import; the
-        // import-create staging `put` left the bytes NEUTRAL). Grant each imported
-        // hash ONLY now — after the pointers land, never at that staging `put`.
-        if (blobStore) {
-          for (const p of pending) {
-            await blobStore.markServable(p.asset.hash).catch(() => undefined);
-          }
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, project, projectId]);
-
   // #7 7D window-level drag guard. Two jobs, both independent of any dropzone:
   //  1. NAVIGATION guard — a Files drop that misses every registered dropzone
   //     (top bar, preview, a viewer pane) would otherwise make the browser
@@ -1859,8 +1875,11 @@ export function ProjectApp({
   // remount commit; `jumpToOffset` clamps the offset, so a stale target is safe.
   useEffect(() => {
     if (pendingJumpOffset == null) return;
-    jumpToOffset(editorViewRef.current, pendingJumpOffset);
-    setPendingJumpOffset(null);
+    const frame = requestAnimationFrame(() => {
+      jumpToOffset(editorViewRef.current, pendingJumpOffset);
+      setPendingJumpOffset(null);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [activeFileId, pendingJumpOffset]);
 
   // Comments reactivity bridge (Comments Phase A, Layer 4): mirror the CRDT
@@ -2408,7 +2427,9 @@ export function ProjectApp({
     );
     if (!/^wss?:\/\//.test(syncUrl)) {
       return {
-        refused: "sharing is unavailable: the sync server URL is misconfigured",
+        refused: syncUrl === "unavailable:static"
+          ? "Sharing needs a configured relay. This deployment keeps projects in your browser."
+          : "sharing is unavailable: the sync server URL is misconfigured",
       };
     }
     // The main file path the handoff hands back (kernel scopes its tools to it).
@@ -2609,7 +2630,7 @@ export function ProjectApp({
         }
         const syncUrl = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
         replica = openConnectorReplica(session.project, syncUrl, found.roomId);
-        const includeAssets = copies && hostedStorageEnabled();
+        const includeAssets = hostedStorageEnabled();
         let text: ServerCopyTextState = "uploading";
         let assets: "server" | "assets" = includeAssets ? "assets" : "server";
         const render = () => setServerCopy(text === "server" ? assets : text);
@@ -3259,6 +3280,7 @@ export function ProjectApp({
       unregisterCompile();
       unregisterExpectBlob();
       unregisterReleaseBlob();
+      manager.endReadOnly(projectId);
       unregisterRestore();
       // C1a: drop every armed lease timer so a reservation's auto-release never
       // fires against a torn-down channel (and no timer leaks across re-mounts).
@@ -3304,10 +3326,10 @@ export function ProjectApp({
    * the map → the export omits it and reports it. A text-only project (or no
    * BlobStore) yields an empty map and the exports stay byte-for-byte unchanged.
    */
-  const collectBlobBytes = async (): Promise<Map<string, Uint8Array>> => {
+  const collectBlobBytes = async (saved = project.snapshot()): Promise<Map<string, Uint8Array>> => {
     const map = new Map<string, Uint8Array>();
     if (!blobStore) return map;
-    for (const b of project.snapshot().binaryFiles ?? []) {
+    for (const b of saved.binaryFiles ?? []) {
       if (b.deleted || map.has(b.hash)) continue;
       try {
         const bytes = await blobStore.get(b.hash);
@@ -3319,54 +3341,65 @@ export function ProjectApp({
     return map;
   };
 
-  /** Download the whole project as a `.typ` tar bundle (binaries included). */
-  const onExportBundle = () => {
-    void (async () => {
-      const r = bundleProject(project.snapshot(), await collectBlobBytes());
-      if ("bytes" in r) {
-        downloadBytes(r.bytes, r.filename);
-        if (r.omitted?.length) {
-          console.warn(
-            "export bundle: binary bytes unavailable, omitted:",
-            r.omitted,
-          );
-          setNotice(infoNotice(omittedBinariesNotice(r.omitted)));
-        }
-      } else {
-        // H4: surface the failure (the C3 banner), not just console.
-        console.error("export bundle failed:", r.error);
-        setNotice(errorNotice(exportFailureNotice("source bundle")));
-      }
-    })();
+  const [backupProblem, setBackupProblem] = useState<{ missing: string[]; download: () => void; retry: () => void } | null>(null);
+  const [backupWorking, setBackupWorking] = useState(false);
+  const backupDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(backupDialogRef, backupProblem !== null);
+  useEffect(() => {
+    if (backupProblem) backupDialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [backupProblem]);
+  const localBackupHistory = async (): Promise<PortableVersion[]> => {
+    const local = new IdbVersionStore();
+    const versions = await local.listVersionMetadata(projectId);
+    return Promise.all(versions.map(async (version) => {
+      const tree = await local.getVersionTree(version.id);
+      if (!tree) throw new Error(`Saved version is unavailable: ${version.name}`);
+      return { name: version.name, tree,
+        ...(version.message === undefined ? {} : { message: version.message }),
+        ...(version.contributors === undefined ? {} : { contributors: version.contributors }),
+        ...(version.createdAt === undefined ? {} : { createdAt: version.createdAt }),
+      };
+    }));
   };
-
-  /**
-   * Download the project as a bare git repo tar (clone-ready:
-   * `git clone project.git my-project`). The export core is pure and defaults
-   * to an epoch-0 commit time for determinism; a user-gesture export stamps
-   * the real wall-clock time instead.
-   */
-  const onExportGitRepo = () => {
+  const exportRecovery = (includeHistory = false, verify = false) => {
+    if (backupWorking) return;
+    setBackupWorking(true);
+    setBackupProblem(null);
     void (async () => {
-      const r = await exportProjectAsGitRepo(project.snapshot(), {
-        timestampSec: Math.floor(Date.now() / 1000),
-        blobsByHash: await collectBlobBytes(),
-      });
-      if ("bytes" in r) {
-        downloadBytes(r.bytes, r.filename);
-        if (r.omitted?.length) {
-          console.warn(
-            "export git repo: binary bytes unavailable, omitted:",
-            r.omitted,
-          );
-          setNotice(infoNotice(omittedBinariesNotice(r.omitted)));
-        }
-      } else {
-        // H4: surface the failure (the C3 banner) in addition to the console.
-        console.error("export git repo failed:", r.error);
-        setNotice(errorNotice(exportFailureNotice("git repository")));
+      const saved = project.snapshot();
+      const history = includeHistory ? await localBackupHistory() : [];
+      const recovery = await buildRecoveryBackup(saved, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), history);
+      const download = () => { downloadBytes(recovery.bytes, includeHistory ? "project-with-history.tar" : "project.tar"); setBackupProblem(null); };
+      if (recovery.missing.length) {
+        setBackupProblem({ missing: recovery.missing, download, retry: () => exportRecovery(includeHistory, verify) });
+        return;
       }
-    })();
+      if (verify) {
+        const compiler = await initCompiler("local");
+        try {
+          const result = await verifyRecoveryBackup(recovery.bytes, (input) => compiler.check(input));
+          setNotice(infoNotice(`Recovery verified in isolation: ${result.files} text files, ${result.assets} assets and ${result.versions} named versions. ${result.check.ok ? "The restored source compiles." : "All bytes verified; the restored source has compile errors."}`));
+        } finally { compiler.dispose(); }
+      } else download();
+    })().catch((error) => setNotice(errorNotice(error instanceof Error ? error.message : "Backup could not be prepared.")))
+      .finally(() => setBackupWorking(false));
+  };
+  const onExportBundle = () => exportRecovery();
+  const onExportGitRepo = () => {
+    if (backupWorking) return;
+    setBackupWorking(true);
+    setBackupProblem(null);
+    void (async () => {
+      const saved = project.snapshot();
+      const blobs = await collectBlobBytes(saved);
+      const recovery = await buildRecoveryBackup(saved, (hash) => Promise.resolve(blobs.get(hash)));
+      const result = await exportProjectAsGitRepo(saved, { timestampSec: Math.floor(Date.now() / 1000), blobsByHash: blobs });
+      if (!("bytes" in result)) throw new Error(result.error);
+      const download = () => { downloadBytes(result.bytes, result.filename); setBackupProblem(null); };
+      if (recovery.missing.length) setBackupProblem({ missing: recovery.missing, download, retry: onExportGitRepo });
+      else download();
+    })().catch((error) => setNotice(errorNotice(error instanceof Error ? error.message : exportFailureNotice("git repository"))))
+      .finally(() => setBackupWorking(false));
   };
 
   // NOTE: the session deliberately lives for the page lifetime (like App's collab
@@ -3374,14 +3407,20 @@ export function ProjectApp({
   // mount→unmount→remount would otherwise destroy the project doc (the lazy ref
   // reuses the same session on remount), leaving a dead doc that never recompiles.
 
-  const snapshot = project.snapshot();
-  const allLiveFiles = snapshot.files.filter((f) => !f.deleted);
+  const projectRevision = project.revision();
+  const snapshot = useMemo(() => project.snapshot(), [project, projectRevision, refreshTick]);
+  const allLiveFiles = useMemo(() => snapshot.files.filter((f) => !f.deleted), [snapshot]);
+  useEffect(() => {
+    editorSessions.prune(new Set(allLiveFiles.flatMap(file => {
+      const text = project.fileText(file.fileId); return text ? [text] : [];
+    })));
+  }, [project, allLiveFiles, editorSessions]);
   // 14-D / architect requirement: HIDE the reserved `.galley/*` namespace (config,
   // not document) from the file TREE and the file-open commands ONLY — so the
   // instructions file can't be renamed, set-as-main, or opened as a doc. The
   // snapshot, compile input, `agentInstructions` read, and `.bib` feed all still
   // see EVERY file (they use `snapshot`/`allLiveFiles`, never this filtered list).
-  const liveFiles = allLiveFiles.filter((f) => !isReservedProjectPath(f.path));
+  const liveFiles = useMemo(() => allLiveFiles.filter((f) => !isReservedProjectPath(f.path)), [allLiveFiles]);
   // The instructions editor reads from the FULL live set (it edits the hidden file).
   const instructionsText = readInstructionsText(
     allLiveFiles.map((f) => ({
@@ -3528,7 +3567,7 @@ export function ProjectApp({
   // stale handler reference or a keyboard path can't write. The owner/editor path
   // is byte-for-byte unchanged (`isViewer` is false).
   const openTreeFile = (fileId: string) => {
-    setActiveFileId(fileId);
+    navigateToWritingLocation(fileId);
     if (narrow) {
       closeContents();
       setActiveTab("editor");
@@ -3559,8 +3598,7 @@ export function ProjectApp({
     setActiveFileId(id);
     // Drop the new starter file straight into rename mode (the same inline input
     // a file rename uses), so naming the real first file is one keystroke away.
-    setRenamingId(id);
-    setRenameValue(plan.starterPath);
+    treeEditor.begin("text", id, plan.starterPath);
   };
 
   const addFolder = () => {
@@ -3571,60 +3609,18 @@ export function ProjectApp({
   // The per-folder "New subfolder…" affordance: reveal an inline text input on
   // the folder row (mirroring the inline folder-rename), prefilled empty. The
   // actual create happens in `commitSubfolder` once a name is entered.
-  const newSubfolder = (parentPrefix: string) => {
-    if (isViewer) return;
-    cancelSubfolderRef.current = false;
-    setSubfolderParent(parentPrefix);
-    setSubfolderValue("");
-  };
-
-  // Submit the inline subfolder input: prepend the parent's prefix so the new
-  // folder lands inside it (`<prefix>/<name>/<starter>`) and reuse the existing
-  // `createFolder` materialize logic. Empty/blank → cancel (no-op). The cancel
-  // ref guards the Escape path: Escape clears state, but the input's onBlur (it
-  // loses focus as it unmounts) would otherwise re-fire a create with the stale
-  // closure values — the ref makes that blur a no-op.
-  const cancelSubfolder = () => {
-    cancelSubfolderRef.current = true;
-    setSubfolderParent(null);
-    setSubfolderValue("");
-  };
+  const newSubfolder = (parentPrefix: string) => treeEditor.begin("subfolder", parentPrefix, "");
+  const cancelSubfolder = () => treeEditor.cancel(treeEdit?.token);
   const commitSubfolder = () => {
-    if (cancelSubfolderRef.current) {
-      cancelSubfolderRef.current = false;
-      return; // a just-fired Escape cancellation; ignore the trailing blur
-    }
-    const parent = subfolderParent;
-    const name = subfolderValue.trim();
-    setSubfolderParent(null);
-    setSubfolderValue("");
-    if (isViewer || !parent || name === "") return; // cancelled / empty → no-op
-    createFolder(`${parent}/${name}`);
+    const edit = treeEditor.take("subfolder", treeEdit?.token);
+    if (!edit || isViewer || !edit.value.trim()) return;
+    createFolder(`${edit.target}/${edit.value.trim()}`);
   };
-
-  const beginRename = (fileId: string, path: string) => {
-    if (isViewer) return;
-    cancelRenameRef.current = false;
-    setRenamingId(fileId);
-    setRenameValue(path);
-  };
-
-  // Escape cancels the rename: set the guard BEFORE clearing state so the trailing
-  // onBlur (commitRename) becomes a no-op instead of applying the cancelled edit.
-  const cancelRename = () => {
-    cancelRenameRef.current = true;
-    setRenamingId(null);
-  };
-
+  const beginRename = (fileId: string, path: string) => treeEditor.begin("text", fileId, path);
+  const cancelRename = () => treeEditor.cancel(treeEdit?.token);
   const commitRename = () => {
-    if (cancelRenameRef.current) {
-      cancelRenameRef.current = false;
-      return; // a just-fired Escape cancellation; ignore the trailing blur
-    }
-    const path = renameValue.trim();
-    if (!isViewer && renamingId && path !== "")
-      project.rename(renamingId, path, HUMAN);
-    setRenamingId(null);
+    const edit = treeEditor.take("text", treeEdit?.token);
+    if (edit && !isViewer && edit.value.trim()) project.rename(edit.target, edit.value.trim(), HUMAN);
   };
 
   const deleteFile = (fileId: string) => {
@@ -3878,36 +3874,16 @@ export function ProjectApp({
     if (files.length > 0) void uploadBinaryFiles(files, folderPath);
   };
 
-  // Inline rename for a binary row — a SEPARATE state/handler from the text
-  // rename because `project.rename` throws on a binary id (`renameBinary` is the
-  // pointer-only path). Same Escape/blur cancel-ref discipline as the text row.
-  const beginRenameBinary = (fileId: string, path: string) => {
-    if (isViewer) return;
-    cancelRenameRef.current = false;
-    setRenamingBinaryId(fileId);
-    setRenameValue(path);
-  };
-  const cancelRenameBinary = () => {
-    cancelRenameRef.current = true;
-    setRenamingBinaryId(null);
-  };
+  // Binary actions share the editing controller, but retain their pointer-only mutation.
+  const beginRenameBinary = (fileId: string, path: string) => treeEditor.begin("binary", fileId, path);
+  const cancelRenameBinary = () => treeEditor.cancel(treeEdit?.token);
   const commitRenameBinary = () => {
-    if (cancelRenameRef.current) {
-      cancelRenameRef.current = false;
-      return; // a just-fired Escape cancellation; ignore the trailing blur
-    }
-    const raw = renameValue.trim();
-    setRenamingBinaryId(null);
-    if (isViewer || !renamingBinaryId || raw === "") return;
-    // Safety-gate the target the SAME way the upload path does (createBinary /
-    // renameBinary don't gate): reject a traversal / reserved / control-char
-    // path with a Notice rather than minting an unsafe VFS pointer.
+    const edit = treeEditor.take("binary", treeEdit?.token);
+    if (!edit || isViewer || !edit.value.trim()) return;
+    const raw = edit.value.trim();
     const path = raw.startsWith("/") ? raw : `/${raw}`;
-    if (!isSafeProjectPath(path)) {
-      setNotice(infoNotice("That isn't a valid asset path."));
-      return;
-    }
-    project.renameBinary(renamingBinaryId, path, HUMAN);
+    if (!isSafeProjectPath(path)) { setNotice(infoNotice("That isn't a valid asset path.")); return; }
+    project.renameBinary(edit.target, path, HUMAN);
   };
   const deleteBinary = (fileId: string) => {
     if (isViewer) return;
@@ -3974,19 +3950,8 @@ export function ProjectApp({
       return next;
     });
 
-  const beginFolderRename = (folderPath: string) => {
-    cancelFolderRenameRef.current = false;
-    setFolderRenaming(folderPath);
-    setFolderRenameValue(folderPath);
-  };
-
-  // Escape cancels the folder rename — guard before clearing state so the input's
-  // trailing onBlur (commitFolderRename) doesn't re-path every file under the
-  // prefix with the cancelled draft.
-  const cancelFolderRename = () => {
-    cancelFolderRenameRef.current = true;
-    setFolderRenaming(null);
-  };
+  const beginFolderRename = (folderPath: string) => treeEditor.begin("folder", folderPath, folderPath);
+  const cancelFolderRename = () => treeEditor.cancel(treeEdit?.token);
 
   // Re-path EVERY live file under the old prefix to the new prefix, as ONE
   // transaction so the batch is a single undo unit and the observer settles once
@@ -3998,14 +3963,10 @@ export function ProjectApp({
   // double-stamped or lost. fileId/history/attribution and the mainFileId
   // pointer all survive (paths are metadata; nothing is deleted+recreated).
   const commitFolderRename = () => {
-    if (cancelFolderRenameRef.current) {
-      cancelFolderRenameRef.current = false;
-      return; // a just-fired Escape cancellation; ignore the trailing blur
-    }
-    const oldPrefix = folderRenaming;
-    const newPrefix = folderRenameValue.trim();
-    setFolderRenaming(null);
-    if (!canMutate || !oldPrefix || newPrefix === "") return;
+    const edit = treeEditor.take("folder", treeEdit?.token);
+    if (!canMutate || !edit || !edit.value.trim()) return;
+    const oldPrefix = edit.target;
+    const newPrefix = edit.value.trim();
     const steps = planFolderRename(liveFiles, oldPrefix, newPrefix);
     if (steps.length === 0) return;
     project.doc.transact(() => {
@@ -4040,6 +4001,7 @@ export function ProjectApp({
     // Keep the browser's native text-edit menu on the inline rename input.
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
+    treeEditor.cancel();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setTreeMenu({ target, anchor: menuAnchor(e.clientX, e.clientY, rect) });
   };
@@ -4129,42 +4091,18 @@ export function ProjectApp({
     })(),
   });
 
-  // Save: project the live CRDT snapshot to a git-shaped tree (materializeProject)
-  // and store it as a named version. Fails closed on a duplicate/unsafe path.
+  // Named versions include immutable binary references and selected configuration.
   const onSaveVersion = (input: { name: string; message?: string }) => {
-    const outcome = materializeProject(project.snapshot());
-    if (!outcome.ok) {
-      setNotice(
-        errorNotice(
-          `Cannot save a version: ${outcome.reason} (${outcome.detail}).`,
-        ),
-      );
-      return;
-    }
-    // Applies to BOTH manual saves and #10 auto-snapshots (this is the one path).
+    const savedSnapshot = project.snapshot();
     const { contributors, author } = commitAttribution();
-    void versionStore
-      .createVersion(
-        projectId,
-        {
-          ...input,
-          author,
-          ...(contributors.length > 0 ? { contributors } : {}),
-        },
-        outcome.result.files,
-      )
+    void captureCompleteVersion(savedSnapshot, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), author)
+      .then((tree) => versionStore.createVersion(projectId, {
+        ...input, author, ...(contributors.length ? { contributors } : {}),
+      }, tree))
       .then(() => setHistoryEpoch((n) => n + 1))
-      .catch((err) => {
-        // L8: keep the raw error in the console; show the user plain, reassuring copy.
-        console.error("version save failed:", err);
-        setNotice(
-          errorNotice(
-            err instanceof Error &&
-              err.message.startsWith("Local version saved;")
-              ? "The version is saved on this device, but the hosted checkpoint could not be saved. Refresh and try again."
-              : versionErrorNotice("save"),
-          ),
-        );
+      .catch((error) => {
+        setHistoryEpoch((n) => n + 1);
+        setNotice(errorNotice(error instanceof Error ? error.message : versionErrorNotice("save")));
       });
   };
 
@@ -4228,39 +4166,42 @@ export function ProjectApp({
     saveAutoSnapshotPolicy(policy);
   };
 
-  // Restore: load the version's tree and apply it as an explicit CRDT transaction
-  // (minimal-diff / create / soft-delete — never a destructive wipe; ADR-0018).
-  const onRestoreVersion = (versionId: string) => {
-    if (!canMutate) return; // restore rewrites the live CRDT — viewers can't
+  const [restoreUndo, setRestoreUndo] = useState<string | null>(null);
+  const restoreInProgress = useRef(false);
+  // Every restore first commits a complete local checkpoint. A changed live
+  // revision while history/assets load cancels the operation rather than clobbering.
+  const onRestoreVersion = (versionId: string, settings: RestoreSettings = {}) => {
+    if (!canMutate || restoreInProgress.current) return;
+    restoreInProgress.current = true;
     setNotice(null);
-    void restoreHostedHistoryVersion(
-      project,
-      versionId,
-      historyTarget.current,
-      HUMAN,
-    )
-      .then(
-        async (restored) =>
-          restored ||
-          restoreConnectorCheckpoint(
-            project,
-            versionId,
-            connectorRoom.current,
-            HUMAN,
-          ),
-      )
-      .then((restored) =>
-        restored ? null : versionStore.getVersionTree(versionId),
-      )
-      .then((tree) => {
-        if (tree) restoreProjectFromTree(project, tree, HUMAN);
-        setActiveFileId(project.mainFileId());
-        closePanel("history");
-      })
-      .catch((err) => {
-        console.error("version restore failed:", err);
-        setNotice(errorNotice(versionErrorNotice("restore")));
-      });
+    const revision = project.revision();
+    const guard = () => {
+      if (!canMutateRef.current || project.revision() !== revision)
+        throw new Error("The project changed while preparing restore. Review it and restore again.");
+    };
+    void (async () => {
+      const before = await captureCompleteVersion(project.snapshot(), (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
+      const checkpoint = await new IdbVersionStore().createVersion(projectId, {
+        name: `Before restore ${new Date().toLocaleString()}`,
+        message: "Automatic complete checkpoint before restoring a version",
+      }, before);
+      guard();
+      const hosted = await restoreHostedHistoryVersion(project, versionId, historyTarget.current, HUMAN, undefined, guard);
+      const connected = hosted || await restoreConnectorCheckpoint(project, versionId, connectorRoom.current, HUMAN, undefined, guard);
+      if (!connected) {
+        const tree = await versionStore.getVersionTree(versionId);
+        if (!tree) throw new Error("This saved version is no longer available.");
+        const complete = completeVersion(tree);
+        if (complete) await verifyVersionAssets(complete.binaries, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined));
+        guard();
+        applyCompleteVersion(project, tree, HUMAN, settings);
+      }
+      setRestoreUndo(checkpoint.id);
+      setHistoryEpoch((n) => n + 1);
+      setActiveFileId(project.mainFileId());
+      closePanel("history");
+    })().catch((error) => setNotice(errorNotice(error instanceof Error ? error.message : versionErrorNotice("restore"))))
+      .finally(() => { restoreInProgress.current = false; });
   };
 
   // Compare two saved versions (#12.6): load both already-materialized trees and
@@ -4331,25 +4272,27 @@ export function ProjectApp({
   // GitHub repo (REST snapshot via api.github.com) or a generic git remote (the
   // BROWSER RemoteSync, smart-HTTP). The token stays in this browser; the ops
   // layer redacts every error.
-  const onGitPush = async () => {
+  const onGitPush = async (): Promise<PushReview> => {
     if (resolveSyncKind() === "github") {
-      // Record the SAME contributors the local version store does (#11/#12), as
-      // commit-message trailers. `author` is passed for ONE reason: so the pusher
-      // isn't co-authored to a commit they already author. It is NOT sent to
-      // GitHub — the remote author stays the authenticated PAT owner, which is
-      // this same person but as a real, LINKED identity (see git-sync-ops).
+      const connection = loadGithubConnection();
+      const repo = loadRepoTarget(projectId);
       const { contributors, author } = commitAttribution();
-      return pushGithubSnapshot(async () => materializeLiveTree(), {
-        connection: loadGithubConnection(),
-        repo: loadRepoTarget(projectId),
-        author,
-        ...(contributors.length > 0 ? { contributors } : {}),
-      });
+      return reviewPush(
+        materializeLiveTree,
+        (onFetchedTip) => fetchGithubSnapshot({ connection, repo, onFetchedTip }),
+        (files, reviewedTip) => pushGithubSnapshot(async () => ({ ok: true, files }), {
+          connection, repo, author, contributors, reviewedTip,
+        }),
+      );
     }
     const cfg = loadRemoteConfig(projectId);
-    if (!cfg)
-      return { ok: false, error: "No remote configured — save a URL first." };
-    return pushGitRemote(createBrowserRemoteSync(), cfg, materializeLiveTree);
+    if (!cfg) return { ok: false, error: "Save a remote URL first." };
+    const sync = createBrowserRemoteSync();
+    return reviewPush(
+      materializeLiveTree,
+      (onFetchedTip) => fetchGitRemote(sync, { ...cfg, onFetchedTip }),
+      (files, reviewedTip) => pushGitRemote(sync, { ...cfg, reviewedTip }, () => ({ ok: true, files })),
+    );
   };
 
   // Fetch: pull the destination ref as an import CANDIDATE and route it through
@@ -4371,33 +4314,34 @@ export function ProjectApp({
       result = await fetchGitRemote(createBrowserRemoteSync(), cfg);
     }
     if (result.ok && result.candidate) {
-      // Include instructions in the BASE too, so the compare overlay is honest:
-      // an identical remote `.galley/instructions` shows unchanged, not "added".
-      const current = materializeProject(project.snapshot(), {
-        includeInstructions: true,
-        includeWorkbench: true,
-      });
-      const base = current.ok ? current.result.files : [];
       const candidate = result.candidate;
-      setCompareData({
-        comparison: compareVersionTrees(base, candidate),
-        baseLabel: "This project",
-        otherLabel: kind === "github" ? "GitHub" : "Remote",
-        onImport: () => {
-          if (!canMutate) return; // importing a remote tree mutates the CRDT
-          try {
-            restoreProjectFromTree(project, candidate, HUMAN);
-            setActiveFileId(project.mainFileId());
-            setCompareData(null);
-          } catch (error) {
-            setNotice(
-              errorNotice(
-                error instanceof Error ? error.message : String(error),
-              ),
-            );
-          }
-        },
+      const review = reviewImport(materializeLiveTree, candidate, () => {
+        restoreProjectFromTree(project, candidate, HUMAN);
+        setActiveFileId(project.mainFileId());
       });
+      if (!review.ok) return { ok: false, error: review.error };
+      const show = (next: ImportReview | null) => {
+        if (!next?.ok) {
+          setCompareData(null);
+          if (next) setNotice(errorNotice(next.error));
+          return;
+        }
+        setCompareData({
+          comparison: next.comparison,
+          refreshed: next.refreshed,
+          baseLabel: "This project",
+          otherLabel: kind === "github" ? "GitHub" : "Remote",
+          onImport: () => {
+            if (!canMutateRef.current) return;
+            try {
+              show(next.accept());
+            } catch (error) {
+              setNotice(errorNotice(error instanceof Error ? error.message : String(error)));
+            }
+          },
+        });
+      };
+      show(review);
       closePanel("git");
     }
     return result;
@@ -4408,17 +4352,23 @@ export function ProjectApp({
   // The agent edits the ACTIVE file but self-corrects against the WHOLE project,
   // so its `check` sees cross-file imports + project-wide diagnostics. We
   // substitute the agent's scratch for the active file in the project input.
-  const buildCheckInput = (scratch: string): CompileInput => {
+  const captureAgentInput = () => {
     const input = project.toProjectInput();
-    if (!input || !activeFile) return scratch;
-    return {
-      kind: "project",
-      main: input.main,
-      files: input.files.map((f) =>
-        f.path === activeFile.path ? { path: f.path, text: scratch } : f,
-      ),
-    };
+    if (!input) return null;
+    const binaryFiles = buildBinaryFilesInput(project.snapshot().binaryFiles, binaryCacheRef.current);
+    return snapshotAgentInput(binaryFiles.length ? { ...input, binaryFiles } : input);
   };
+  const buildCheckInput = Object.assign(
+    (scratch: string): CompileInput => {
+      const input = captureAgentInput();
+      return input && activeFile ? substituteAgentScratch(input, activeFile.path, scratch) : scratch;
+    },
+    { snapshot: () => {
+      const input = captureAgentInput();
+      const path = activeFile?.path;
+      return (scratch: string): CompileInput => input && path ? substituteAgentScratch(input, path, scratch) : scratch;
+    } },
+  );
 
   const readReviewProject = useCallback((): ProposalProject | null => {
     const fileId = activeFileIdRef.current;
@@ -4501,6 +4451,7 @@ export function ProjectApp({
     baseSource: string;
     finalSource: string;
     blocks: { search: string; replace: string }[];
+    editBatches?: { search: string; replace: string }[][];
   }): boolean => {
     setNotice(null);
     // SEC: accepting an agent edit writes the agent's span into the shared doc.
@@ -4511,6 +4462,7 @@ export function ProjectApp({
       run.baseSource,
       run.finalSource,
       run.blocks,
+      run.editBatches,
     );
     if (outcome.applied) {
       applyAcceptedFileAsAgent(
@@ -4542,6 +4494,7 @@ export function ProjectApp({
     baseSource: string;
     finalSource: string;
     blocks: { search: string; replace: string }[];
+    editBatches?: { search: string; replace: string }[][];
   }): boolean => {
     // LIVE re-reads (post-checkpoint): never the captured render values.
     const liveMode = getProjectAcceptanceMode(projectId);
@@ -4560,6 +4513,7 @@ export function ProjectApp({
       run.baseSource,
       run.finalSource,
       run.blocks,
+      run.editBatches,
     );
     // The single final gate: still Auto, still able to mutate, and no conflict.
     if (
@@ -4589,41 +4543,9 @@ export function ProjectApp({
   // proposal card's Accept button.
   const onAcceptProposal = (p: ProposalRecord): boolean => {
     setNotice(null);
-    // SEC: accepting an MCP proposal lands the agent's edit AND records a verdict
-    // in the shared mailbox — both shared-doc writes a viewer must not make.
-    if (!canMutate) return false;
-    // STRICT target resolution (finding 3): paths can duplicate during a CRDT
-    // conflict; Accept must know exactly which file it would mutate. Zero or
-    // multiple live matches block the apply — never guess a winner.
-    const target = findProposalTarget(project.snapshot().files, p.filePath);
-    if (!target.ok) {
-      setNotice(
-        errorNotice(
-          target.reason === "missing"
-            ? `Could not apply the proposal — ${p.filePath} is no longer in the project.`
-            : `Could not apply the proposal — ${target.count} files share the path ${p.filePath}. Resolve the duplicate-path conflict first.`,
-        ),
-      );
-      return false;
-    }
-    const file = target.file;
-    const outcome = resolveAccept(
-      file.text,
-      p.baseText,
-      p.proposedText,
-      p.blocks,
-    );
-    if (!outcome.applied) {
-      setNotice(
-        errorNotice(
-          `Could not apply cleanly — the file changed since the proposal (${outcome.conflicts} block(s) no longer match). Ask the agent to re-propose.`,
-        ),
-      );
-      return false;
-    }
-    applyAcceptedFileAsAgent(project, file.fileId, outcome.source!, "mcp");
-    resolveProposal(project, p.id, "accepted", HUMAN);
-    return true;
+    const outcome = acceptSingleProposal(p, { project, blobStore, canMutate: () => canMutateRef.current, author: HUMAN });
+    if (!outcome.applied) setNotice(errorNotice(proposalMutationMessage(outcome)));
+    return outcome.applied;
   };
 
   const onRejectProposal = (p: ProposalRecord) => {
@@ -4641,102 +4563,15 @@ export function ProjectApp({
   // its body as the agent peer, rewrite each edit as the agent peer, and record
   // the verdict. Returns true when applied. NEVER auto-applies on its own — the
   // card's "Accept all" button drives it.
-  const onAcceptFileProposal = async (
-    p: FileProposalRecord,
-  ): Promise<boolean> => {
+  const onAcceptFileProposal = async (p: FileProposalRecord): Promise<boolean> => {
     setNotice(null);
-    // SEC: applies agent edits AND records a verdict in the shared mailbox —
-    // both shared-doc writes a viewer must not make.
-    if (!canMutate) return false;
-    // B1: settle EXACTLY ONCE per id — a concurrent re-entry (double-click, the run
-    // batcher, the auto path) for the same proposal returns false immediately while
-    // the first accept's async blob gate is still pending, so the plan can't apply
-    // twice. Released in `finally`.
-    if (fileAcceptInFlight.current.has(p.id)) return false;
+    if (!canMutateRef.current || fileAcceptInFlight.current.has(p.id)) return false;
     fileAcceptInFlight.current.add(p.id);
     try {
-      // A2 — the ACCEPT-TIME blob-presence gate (the dangling-pointer guard): every
-      // create-binary op's bytes MUST be present + uncorrupt in the blob store
-      // (verify-on-read), else leave the WHOLE proposal pending and apply NOTHING.
-      // We plan ONCE to discover the binary creates, run the async gate, then —
-      // because the gate awaited and the world may have moved (B1) — RE-CHECK the
-      // proposal is still pending and RE-PLAN against a FRESH snapshot, applying
-      // ONLY the fresh plan. This is the SAME gate the auto path drives (under the
-      // applier lock), so a signed create-binary proposal can never auto-create a
-      // CRDT pointer to absent bytes either.
-      const probe = planFileProposalAccept(project.snapshot(), p.ops);
-      if (!probe.ok) {
-        setNotice(
-          errorNotice(`Could not apply the proposal — ${probe.reason}`),
-        );
-        return false;
-      }
-      if (probe.plan.binaryCreates.length > 0) {
-        if (!blobStore) {
-          setNotice(
-            errorNotice(
-              "Could not apply the proposal — the binary store is unavailable, so its image bytes can't be verified.",
-            ),
-          );
-          return false;
-        }
-        const present = await verifyBinaryBlobsPresent(
-          probe.plan.binaryCreates,
-          blobStore,
-        );
-        if (!present.ok) {
-          setNotice(
-            errorNotice(
-              `Could not apply the proposal — the bytes for ${present.missingPath} have not arrived yet. Nothing was applied; try Accept again once the upload finishes.`,
-            ),
-          );
-          return false;
-        }
-      }
-      // B1 — TOCTOU guard after the await: the proposal must STILL be pending (a
-      // peer/tab may have resolved it during the gate), and the plan must be
-      // RE-COMPUTED against the LIVE snapshot (paths may have changed → a stale
-      // plan could create a duplicate). Apply only this fresh plan.
-      if (getFileProposal(project, p.id)?.status !== "pending") return false;
-      const planned = planFileProposalAccept(project.snapshot(), p.ops);
-      if (!planned.ok) {
-        setNotice(
-          errorNotice(`Could not apply the proposal — ${planned.reason}`),
-        );
-        return false;
-      }
-      try {
-        // ATOMIC: the whole validated plan is staged on a transient agent clone and
-        // merged back as ONE update — no partial landing, no empty-file
-        // intermediate, and a throw leaves the live project untouched.
-        applyAcceptedFileSetAsAgent(project, planned.plan, "mcp");
-        resolveFileProposal(project, p.id, "accepted", HUMAN);
-        // Servable-provenance: the Accept has LANDED the create-binary pointer(s)
-        // through the normal conflict-gated Accept seam (manual OR foreground
-        // auto-accept — both drive this handler). Grant each accepted binary hash
-        // ONLY now — strictly AFTER the pointer applied, NEVER at the pre-Accept
-        // `verifyBinaryBlobsPresent` presence gate above. Best-effort: a mark
-        // failure only leaves the asset temporarily non-servable (fail-closed).
-        if (blobStore) {
-          for (const b of planned.plan.binaryCreates) {
-            await blobStore.markServable(b.asset.hash).catch(() => undefined);
-          }
-        }
-        return true;
-      } catch (err) {
-        // An unexpected failure: surface it and leave the proposal PENDING (never
-        // silently half-resolved). The validated plan makes this near-impossible,
-        // but we never claim success we didn't achieve.
-        setNotice(
-          errorNotice(
-            `Could not finish applying the proposal — ${String(err)}`,
-          ),
-        );
-        return false;
-      }
-    } finally {
-      fileAcceptInFlight.current.delete(p.id);
-    }
+      const outcome = await acceptFileProposal(p, { project, blobStore, canMutate: () => canMutateRef.current, author: HUMAN });
+      if (!outcome.applied) setNotice(errorNotice(proposalMutationMessage(outcome)));
+      return outcome.applied;
+    } finally { fileAcceptInFlight.current.delete(p.id); }
   };
 
   const onRejectFileProposal = (p: FileProposalRecord) => {
@@ -4925,216 +4760,54 @@ export function ProjectApp({
   // EXISTING accept handler, which re-validates the conflict gate against the live
   // snapshot (the verify→apply TOCTOU guard) and is the sole apply chokepoint.
   const runAutoAccept = useCallback(
-    async (
-      kind: "single" | "file",
-      record: ProposalRecord | FileProposalRecord,
-    ): Promise<void> => {
-      // A cheap synchronous re-entrancy backstop. NOTE: auto-applies are now
-      // serialized through `autoAcceptChain`, so a concurrent double-fire for the
-      // same record can't happen (the prior task's `finally` releases this id
-      // before the next chain link runs). Double-apply is actually prevented by
-      // the CRDT `status !== "pending"` gate and the `started` audit tombstone
-      // (replay gate) in gateCommon. This set stays as a harmless backstop that
-      // keeps the apply body re-entrancy-safe if the serialization ever changes.
-      if (autoApplyInFlight.current.has(record.id)) return;
-      autoApplyInFlight.current.add(record.id);
-      try {
-        const manager = getControlResponderManager();
-        // H1: read the grant SCOPED to this project — a grant for a different
-        // project never authorizes an auto-apply under this ProjectApp.
-        const grant = manager.getActiveGrantForProject(projectId);
-        // FAIL CLOSED: unarmed, viewer, joined session, no verifier/audit → manual.
-        if (!canMutate || grant === null || grant.mode !== "auto") return;
-        if (config.syncUrl !== undefined) return; // a joined session never auto-applies
-        const verifier = manager.getProposalVerifier();
-        const audit = manager.getAudit();
-        if (verifier === null || audit === null) return;
-
-        const vol = appliedVolumeRef.current;
-        const ctx: AutoAcceptCtx = {
-          armed: true,
-          canMutate,
-          joinedSession: config.syncUrl !== undefined,
-          verify: verifier.verifyFor,
-          scopeFor: verifier.scopeFor,
-          audit,
-          snapshot: project.snapshot(),
-          lastAppliedSeq: lastAppliedSeqRef.current,
-          // (per-mailbox: the decision core reads the slot for THIS mailbox)
-          volume: {
-            opsThisWindow: vol.ops,
-            bytesThisWindow: vol.bytes,
-            maxOps: AUTO_ACCEPT_MAX_OPS,
-            maxBytes: AUTO_ACCEPT_MAX_BYTES,
-          },
-          // A2/B3: verify create-binary bytes BEFORE any tombstone is written, so a
-          // not-yet-arrived blob never replay-blocks the proposal (it stays cleanly
-          // auto-eligible for the next wake). Absent store ⇒ undefined ⇒ the decision
-          // fails closed (a binary proposal won't auto-apply without a store).
-          ...(blobStore
-            ? {
-                binaryPresent: (
-                  binaryCreates: { path: string; asset: { hash: string } }[],
-                ) =>
-                  verifyBinaryBlobsPresent(
-                    binaryCreates as { path: string; asset: BinaryAsset }[],
-                    blobStore,
-                  ),
-              }
-            : {}),
-        };
-        const decision =
-          kind === "single"
-            ? await decideAutoAcceptSingle(record as ProposalRecord, ctx)
-            : await decideAutoAcceptFile(record as FileProposalRecord, ctx);
-        if ("manual" in decision) return; // not eligible → leave it for the human card
-        const digest = decision.apply.digest;
-        const fileCount =
-          kind === "single" ? 1 : (record as FileProposalRecord).ops.length;
-        // A2: charge the applied-volume window with proposed-TEXT bytes PLUS every
-        // create-binary op's blob `size`, so a binary auto-apply consumes the byte
-        // burst-budget (mirrors `proposedBytes` in the decision gate — without the
-        // binary term a large signed image would cost 0 bytes and slip the limiter).
-        const proposedBytes =
-          kind === "single"
-            ? utf8.encode((record as ProposalRecord).proposedText).length
-            : (record as FileProposalRecord).ops.reduce(
-                (n, o) =>
-                  n +
-                  utf8.encode(o.proposedText).length +
-                  (o.kind === "create-binary" && o.binaryAsset !== undefined
-                    ? o.binaryAsset.size
-                    : 0),
-                0,
-              );
-
-        // `started` BEFORE the checkpoint/apply: a crash mid-apply still leaves a
-        // tombstone that blocks any replay of this digest on the next load.
-        audit.mark(record.id, digest, "started", {
-          request: record.request,
-          fileCount,
-        });
-        if (audit.corrupt() || audit.overflowed()) {
-          disarmAutoAccept(
-            "Auto-accept paused: its audit log is full or unreadable. Review what landed, then re-arm.",
-          );
-          refreshAutoAcceptAudit();
-          return;
-        }
-        // DURABILITY (review High-2): only proceed if the `started` tombstone was
-        // actually persisted — `mark` swallows write failures (quota/privacy), so
-        // re-read it. If it didn't stick, applying would have no replay barrier on
-        // reload: pause instead.
-        if (audit.state(record.id, digest) !== "started") {
-          disarmAutoAccept(
-            "Auto-accept paused: the audit log could not be written, so the replay guard is not durable.",
-          );
-          return;
-        }
-        const checkpointId = await checkpointBeforeApply(record.request);
-        if (checkpointId === null) {
-          disarmAutoAccept(
-            "Auto-accept paused: a pre-apply checkpoint could not be written.",
-          );
-          return;
-        }
-        // THE FINAL PRE-APPLY GATE (ADR-0025 §8.1) — the LAST thing before apply,
-        // AFTER the async checkpoint and the TOCTOU pending re-check. Every input is
-        // RE-READ LIVE here, per record, so a flip to Ask / kill-switch / role drop
-        // / lost ownership election wins IMMEDIATELY and this record stays pending:
-        //   - mode: re-read from the grant store (not the decision-time value);
-        //   - canMutate: the live role;
-        //   - stillPending: the TOCTOU status re-check against the live doc;
-        //   - ownsAutoApplier: this tab won the single-auto-applier election for
-        //     the grant (ADR-0025 §8.2) — FAIL CLOSED to Ask when ambiguous, so two
-        //     resumed tabs never race the same signed record.
-        // (The accept handler additionally re-plans against the live snapshot — the
-        // conflict-aware TOCTOU guard — as a further backstop after this gate.)
-        const liveMode =
-          getControlResponderManager().getActiveGrantForProject(projectId)
-            ?.mode ?? null;
-        const stillPending =
-          (kind === "single"
-            ? getProposal(project, record.id)
-            : getFileProposal(project, record.id)
-          )?.status === "pending";
-        const ownsAutoApplier = isAutoApplierOwner(
-          activeAwarenessRef.current,
-          grant.grantId,
-        );
-        if (
-          !passesFinalApplyGate({
-            mode: liveMode,
-            canMutate,
-            stillPending,
-            ownsAutoApplier,
-          })
-        ) {
-          audit.mark(record.id, digest, "failed", {
-            request: record.request,
-            fileCount,
-          });
-          refreshAutoAcceptAudit();
-          return;
-        }
-        // H3 — the HARD single-applier guarantee: run the ACTUAL apply under a
-        // same-origin Web Lock keyed by the grant id. The awareness election above
-        // is only a coarse hint (awareness is peer-writable, and two tabs can each
-        // see only their own claim and both "win"); the lock is the real mutual
-        // exclusion among same-origin tabs. FAIL CLOSED: when the lock is already
-        // held (another tab is applying) OR the Web Locks API is unavailable
-        // (jsdom/old runtime), `ranWithLock` is false and we DO NOT apply — the
-        // record stays for manual review.
-        const lockOutcome = await withAutoApplierLock(
-          grant.grantId,
-          async () =>
-            kind === "single"
-              ? onAcceptProposal(record as ProposalRecord)
-              : onAcceptFileProposal(record as FileProposalRecord),
-        );
-        if (!lockOutcome.ranWithLock) {
-          audit.mark(record.id, digest, "failed", {
-            request: record.request,
-            fileCount,
-          });
-          refreshAutoAcceptAudit();
-          return;
-        }
-        const applied = lockOutcome.result === true;
-        if (applied) {
-          audit.mark(record.id, digest, "applied", {
-            request: record.request,
-            fileCount,
-            checkpointVersionId: checkpointId,
-          });
-          lastAppliedSeqRef.current[
-            kind === "single" ? "mcpProposals" : "mcpFileProposals"
-          ] = record.seq;
-          vol.ops += fileCount;
-          vol.bytes += proposedBytes;
-        } else {
-          // The handler re-validated against the live snapshot and declined (a
-          // TOCTOU conflict): mark it and leave the human card to take over.
-          audit.mark(record.id, digest, "failed", {
-            request: record.request,
-            fileCount,
-          });
-        }
-        refreshAutoAcceptAudit();
-      } finally {
-        autoApplyInFlight.current.delete(record.id);
-      }
+    async (kind: "single" | "file", record: ProposalRecord | FileProposalRecord): Promise<void> => {
+      const manager = getControlResponderManager();
+      const grant = manager.getActiveGrantForProject(projectId);
+      if (!canMutateRef.current || grant?.mode !== "auto" || config.syncUrl !== undefined) return;
+      const verifier = manager.getProposalVerifier();
+      const audit = manager.getAudit();
+      if (!verifier || !audit) return;
+      await runAgentApply(kind === "single" ? { kind, record: record as ProposalRecord } : { kind, record: record as FileProposalRecord }, {
+        grantId: grant.grantId,
+        audit,
+        inFlight: autoApplyInFlight.current,
+        locks: defaultLockManager(),
+        buildCtx: (): AutoAcceptCtx => {
+          const vol = appliedVolumeRef.current;
+          return {
+            armed: manager.getActiveGrantForProject(projectId)?.mode === "auto",
+            canMutate: canMutateRef.current,
+            joinedSession: config.syncUrl !== undefined,
+            verify: verifier.verifyFor,
+            scopeFor: verifier.scopeFor,
+            audit,
+            snapshot: project.snapshot(),
+            lastAppliedSeq: lastAppliedSeqRef.current,
+            volume: { opsThisWindow: vol.ops, bytesThisWindow: vol.bytes, maxOps: AUTO_ACCEPT_MAX_OPS, maxBytes: AUTO_ACCEPT_MAX_BYTES },
+            ...(blobStore ? { binaryPresent: (binaryCreates: { path: string; asset: { hash: string } }[]) => verifyBinaryBlobsPresent(binaryCreates as { path: string; asset: BinaryAsset }[], blobStore) } : {}),
+          };
+        },
+        checkpoint: checkpointBeforeApply,
+        finalGateInputs: rec => {
+          const live = getControlResponderManager().getActiveGrantForProject(projectId);
+          return {
+            mode: live?.grantId === grant.grantId ? live.mode : null,
+            canMutate: canMutateRef.current,
+            stillPending: (rec.kind === "single" ? getProposal(project, rec.record.id) : getFileProposal(project, rec.record.id))?.status === "pending",
+            ownsAutoApplier: isAutoApplierOwner(activeAwarenessRef.current, grant.grantId),
+          };
+        },
+        apply: async frozen => frozen.kind === "single" ? onAcceptProposal(frozen.record) : onAcceptFileProposal(frozen.record),
+        onApplied: (rec, bytes) => {
+          lastAppliedSeqRef.current[rec.kind === "single" ? "mcpProposals" : "mcpFileProposals"] = rec.record.seq;
+          appliedVolumeRef.current.ops += rec.kind === "single" ? 1 : rec.record.ops.length;
+          appliedVolumeRef.current.bytes += bytes;
+        },
+        onPause: disarmAutoAccept,
+        onAuditChanged: refreshAutoAcceptAudit,
+      });
     },
-    [
-      canMutate,
-      config.syncUrl,
-      project,
-      checkpointBeforeApply,
-      disarmAutoAccept,
-      refreshAutoAcceptAudit,
-      onAcceptProposal,
-      onAcceptFileProposal,
-    ],
+    [projectId, config.syncUrl, project, blobStore, checkpointBeforeApply, disarmAutoAccept, refreshAutoAcceptAudit, onAcceptProposal, onAcceptFileProposal],
   );
   // The observers fire synchronously; keep the latest closure in a ref so they
   // call the current `runAutoAccept` without re-subscribing each render.
@@ -5622,7 +5295,6 @@ export function ProjectApp({
   // The state vector catches seeding before the update listener attaches.
   // refreshTick also covers deletion-only updates that leave that vector intact.
   // Cursor and awareness changes leave both inputs intact.
-  const projectRevision = project.revision();
   const baseProjectInput = useMemo(
     () => project.toProjectInput(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- both keys follow Y.Doc content
@@ -5630,16 +5302,18 @@ export function ProjectApp({
   );
   // `binaryTick` participates so the build re-runs when new bytes resolve.
   void binaryTick;
-  const resolvedBinaryFiles = baseProjectInput
-    ? buildBinaryFilesInput(snapshot.binaryFiles, binaryCacheRef.current)
-    : [];
-  const projectInput =
-    baseProjectInput && resolvedBinaryFiles.length > 0
+  const projectInput = useMemo(() => {
+    const resolvedBinaryFiles = baseProjectInput
+      ? buildBinaryFilesInput(snapshot.binaryFiles, binaryCacheRef.current)
+      : [];
+    return baseProjectInput && resolvedBinaryFiles.length > 0
       ? { ...baseProjectInput, binaryFiles: resolvedBinaryFiles }
       : baseProjectInput;
+  }, [baseProjectInput, snapshot.binaryFiles, binaryTick]);
   const {
     ready,
     busy,
+    retryingServer,
     svg,
     diagnostics,
     pageCount,
@@ -5814,18 +5488,10 @@ export function ProjectApp({
   // project-wide `<label>` union + bibliography cite keys (path-qualified), so a
   // `@ref` to a label defined in a SIBLING file isn't falsely flagged. Additive
   // warnings, merged into the active file's diagnostics. Cheap over small projects.
-  const projectFiles = liveFiles.map((f) => ({
-    path: f.path,
-    text: project.getFile(f.fileId)?.text ?? "",
-  }));
-  // Tier E #2: the {fileId, path, text} rows the in-doc search scans — the SAME
-  // file-tree set (`liveFiles`, reserved `.galley/*` already excluded), so search
-  // covers exactly the visible documents and never the hidden config files.
-  const searchFiles = liveFiles.map((f) => ({
-    fileId: f.fileId,
-    path: f.path,
-    text: project.getFile(f.fileId)?.text ?? "",
-  }));
+  // The snapshot already contains text. Reuse it for lint and search so that
+  // unrelated UI changes do not rescan the document or reconstruct strings.
+  const projectFiles = liveFiles;
+  const searchFiles = liveFiles;
   const refLint = dropPackagePathRefs(
     activeFile?.text ?? "",
     crossFileRefDiagnostics(
@@ -5881,6 +5547,8 @@ export function ProjectApp({
         : "no main file"
       : packagesUnavailable
         ? "Compile unavailable"
+        : retryingServer
+        ? "Server busy — retrying…"
         : !diagnosticsFresh
         ? "Compiling…"
         : errors.length > 0
@@ -6070,6 +5738,8 @@ export function ProjectApp({
       shortcut: "Mod-e",
       group: "File",
       available: () => ready,
+      unavailableReason: "The compiler is not ready. Check compile settings if this continues.",
+      setup: { label: "Open compile settings", run: () => gotoSettings("compile") },
       run: runPdfExport,
     },
     {
@@ -6078,6 +5748,14 @@ export function ProjectApp({
       keywords: ["tar", "archive", "download", "source"],
       group: "File",
       run: onExportBundle,
+    },
+    {
+      id: "export-history-backup", title: "Back up source and named history", keywords: ["backup", "milestones", "versions", "archive"], group: "File",
+      run: () => exportRecovery(true),
+    },
+    {
+      id: "verify-recovery-backup", title: "Verify recovery copy", keywords: ["backup", "verify", "restore", "integrity"], group: "File",
+      run: () => exportRecovery(true, true),
     },
     {
       id: "export-git-repo",
@@ -6172,6 +5850,15 @@ export function ProjectApp({
       run: openSearch,
     },
     {
+      id: "replace-in-files",
+      title: "Replace in files",
+      keywords: ["replace", "find", "search"],
+      group: "Edit",
+      available: () => canMutate,
+      unavailableReason: "Read-only project. Ask the owner for editor access to replace text.",
+      run: openSearch,
+    },
+    {
       // C4 — the rail's Outline button has no palette twin, so below 820px (rail
       // hidden) Outline was reachable by NO route a touch user has. Mirrors the
       // rail's Search→Outline order; opens the outline dock (the narrow overlay).
@@ -6188,6 +5875,10 @@ export function ProjectApp({
       ],
       group: "View",
       run: () => openPanel("outline"),
+    },
+    {
+      id: "writing-practice", title: "Practice the writing loop", group: "Help",
+      keywords: ["onboarding", "tutorial", "phone", "learn", "demo"], run: () => setPracticeOpen(true),
     },
     {
       // #13 follow-up — an explicit cross-reference affordance beyond
@@ -6396,7 +6087,7 @@ export function ProjectApp({
       group: "Settings",
       run: () => gotoSettings("identity"),
     },
-    ...fileOpenCommands(liveFiles, setActiveFileId),
+    ...fileOpenCommands(liveFiles, (id) => navigateToWritingLocation(id)),
   ] satisfies Command[]);
 
   // The panes, hoisted so the wide SplitPanes grid, the rail dock and the
@@ -6497,6 +6188,7 @@ export function ProjectApp({
                 title="rename asset"
                 data-testid="rename-binary"
                 data-path={node.path}
+                onPointerDown={() => treeEditor.cancel()}
                 onClick={() => beginRenameBinary(node.fileId, node.path)}
               >
                 ✎
@@ -6676,6 +6368,7 @@ export function ProjectApp({
                 title="new subfolder"
                 data-testid="new-subfolder"
                 data-path={node.path}
+                onPointerDown={() => treeEditor.cancel()}
                 onClick={() => newSubfolder(node.path)}
               >
                 +/
@@ -6685,6 +6378,7 @@ export function ProjectApp({
                 title="rename folder"
                 data-testid="rename-folder"
                 data-path={node.path}
+                onPointerDown={() => treeEditor.cancel()}
                 onClick={() => beginFolderRename(node.path)}
               >
                 ✎
@@ -6827,6 +6521,8 @@ export function ProjectApp({
     <ProjectEditor
       key={activeFileId}
       ytext={activeText}
+      sessions={editorSessions}
+      {...(activeFile ? { filePath: activeFile.path } : {})}
       {...(activeFileId ? { fileId: activeFileId } : {})}
       awareness={activeAwareness}
       project={project}
@@ -6844,7 +6540,8 @@ export function ProjectApp({
       }}
       onOpenThread={onOpenThread}
       onComment={onComment}
-      onCursorChange={setCursorPos}
+      onCursorChange={pos => { setCursorPos(pos); setPreviewJump(undefined); }}
+      onSelectionChange={setSelectedSourceText}
       onPasteImage={onPasteImage}
       onDropImage={onDropImage}
       onDropNonImage={onDropNonImage}
@@ -6889,6 +6586,15 @@ export function ProjectApp({
         {...(sourceMap ? { sourceMap } : {})}
         {...(cursorPos ? { activeSourcePos: cursorPos } : {})}
         {...(activeFile ? { activeFilePath: activeFile.path } : {})}
+        {...(previewJump ? { navigationTarget: previewJump } : {})}
+        documentFiles={searchFiles}
+        onOpenSource={pos => {
+          const target = pos.filePath ? liveFiles.find(file => file.path === pos.filePath) : activeFile;
+          if (!target) return;
+          navigateToWritingLocation(target.fileId, lineColToOffset(project.getFile(target.fileId)?.text ?? "", pos.line, pos.column));
+          if (narrow) setActiveTab("editor");
+          else selectWorkspaceView("write");
+        }}
         {...(sourceMap
           ? {
               // #11.3 inverse sync: click the preview → move the editor cursor.
@@ -6932,13 +6638,22 @@ export function ProjectApp({
           : {})}
       />
       <DiagnosticsList
-        diagnostics={shownDiagnostics}
-        onJump={(d) => jumpToDiagnostic(editorViewRef.current, d)}
+        diagnostics={[...diagnostics, ...refLint]}
+        onJump={(d) => {
+          const target = d.path ? liveFiles.find(file => file.path === d.path) : activeFile;
+          if (!target || !d.span) return;
+          navigateToWritingLocation(target.fileId, lineColToOffset(project.getFile(target.fileId)?.text ?? "", d.span.start.line, d.span.start.column));
+          if (narrow) setActiveTab("editor");
+          else if (workspaceView === "preview") selectWorkspaceView("write");
+        }}
         onQuickFix={onQuickFix}
         onExplain={onExplain}
       />
       <DocStatusBar
         source={activeFile?.text ?? ""}
+        selection={selectedSourceText}
+        renderedSvg={svg}
+        renderFresh={renderFresh}
         {...(pageCount != null ? { pageCount } : {})}
       />
     </div>
@@ -6965,6 +6680,14 @@ export function ProjectApp({
           }))}
           activePath={activeFile.path}
           activeFileId={activeFile.fileId}
+          captureSelection={() => {
+            const view = editorViewRef.current;
+            const range = view?.state.selection.main;
+            if (!view || !range || range.empty || activeFileIdRef.current !== activeFile.fileId) return null;
+            return { text: view.state.sliceDoc(range.from, range.to), anchor: captureWorkbenchAnchor(project, activeFile.fileId, range.from, range.to) };
+          }}
+          captureAnchor={(fileId, from, to) => captureWorkbenchAnchor(project, fileId, from, to)}
+          resolveAnchor={(anchor) => resolveWorkbenchAnchor(project, anchor)}
           source={activeFile.text}
           metadataText={allLiveFiles
             .filter((f) => f.path === WORKBENCH_PATH)
@@ -7110,6 +6833,20 @@ export function ProjectApp({
         pageCount={pageCount}
         pages={sourceMap?.pages}
         onExport={runPdfExport}
+        onExportBytes={exportPdfBytes}
+        inputRevision={`${projectRevision}:${refreshTick}:${binaryTick}`}
+        canMutate={canMutate}
+        metadataText={allLiveFiles.filter((f) => f.path === WORKBENCH_PATH).map((f) => f.text).join("\n")}
+        onSaveProfile={(next, expected) => {
+          if (!canMutateRef.current) return false;
+          try { readWorkbench(next); } catch { return false; }
+          const entries = project.snapshot().files.filter((f) => !f.deleted && f.path === WORKBENCH_PATH);
+          if (entries.length > 1 || (entries[0]?.text ?? "") !== expected) return false;
+          const entry = entries[0];
+          if (entry) project.transactFile(entry.fileId, (text) => applyMinimalDiff(text, next), HUMAN);
+          else project.create(WORKBENCH_PATH, next, HUMAN);
+          return true;
+        }}
       />
       {agentInstructions?.constraints && (
         <WritingGoals
@@ -7190,6 +6927,11 @@ export function ProjectApp({
       {canMutate && (
         <AgentAccessPanel
           mode={effectiveMode}
+          localMode={inAppMode}
+          hosted={connectorLinked}
+          background={getControlResponderManager().getActiveGrant()?.persistentAccess === true}
+          readOnly={!agentGrantActive && config.syncUrl === undefined &&
+            <ReadOnlyAgentGrant projectId={projectId} files={liveFiles} />}
           canMutate={canMutate}
           grantActive={agentGrantActive}
           grantAuto={autoAccept}
@@ -7205,13 +6947,18 @@ export function ProjectApp({
             config={hostedRunsConfig()!}
             projectId={projectId}
             projectName={projectName ?? "this project"}
-            snapshot={() => {
+            snapshot={(scope) => {
               const file = activeFileId
                 ? project.getFile(activeFileId)
                 : undefined;
-              return file && !file.deleted && !isReservedProjectPath(file.path)
-                ? { path: file.path, text: file.text }
-                : null;
+              if (!file || file.deleted || isReservedProjectPath(file.path)) return null;
+              if (scope === "selection") {
+                const view = editorViewRef.current;
+                if (!view || view.state.doc.toString() !== file.text) return null;
+                const selected = view.state.selection.main;
+                return hostedSelectionSnapshot(file.path, file.text, selected.from, selected.to);
+              }
+              return { path: file.path, text: file.text };
             }}
             share={async () => {
               const target = await ensureSharedForAgent(false);
@@ -7267,7 +7014,21 @@ export function ProjectApp({
           model={model}
           provider={provider}
           source={activeFile?.text ?? ""}
+          publishProjectProposal={async (request, ops, runId) => {
+            if (!canMutateRef.current || activeFileIdRef.current !== activeFileId) return false;
+            const violation = fileProposalSizeViolation({ request, ops });
+            if (violation) { setNotice(errorNotice(violation)); return false; }
+            await publishFileProposal(project, { request, ops, runId }, { kind: "agent", runId });
+            return true;
+          }}
           buildCheckInput={buildCheckInput}
+          compileMode={compileMode}
+          readSelection={() => {
+            const view = editorViewRef.current;
+            const range = view?.state.selection.main;
+            return view && range && !range.empty ? { from: range.from, to: range.to, text: view.state.sliceDoc(range.from, range.to) } : null;
+          }}
+          {...(activeFile ? { activeFilePath: activeFile.path } : {})}
           reviewWorkspace={{
             entry: reviewEntry,
             surface: reviewSurface,
@@ -7411,6 +7172,20 @@ export function ProjectApp({
           {dock === "files" ? filesNode : (
             <DocOutline
               source={activeFile?.text ?? ""}
+              files={searchFiles}
+              renderedSvg={svg}
+              {...(sourceMap && renderFresh ? { sourceMap } : {})}
+              stale={!renderFresh}
+              onPageJump={rect => {
+                setPreviewJump(previous => ({ rect, token: (previous?.token ?? 0) + 1 }));
+                if (narrow) { setActiveTab("preview"); closeContents(); }
+                else if (workspaceView === "write") selectWorkspaceView("preview");
+              }}
+              onSourceJump={(fileId, offset) => {
+                navigateToWritingLocation(fileId, offset);
+                if (narrow) { setActiveTab("editor"); closeContents(); }
+                else selectWorkspaceView("write");
+              }}
               onJump={(offset) => {
                 if (narrow) {
                   setActiveTab("editor");
@@ -7435,7 +7210,33 @@ export function ProjectApp({
             files={searchFiles}
             onJump={onSearchJump}
             canMutate={canMutate}
-            onReplace={onSearchReplace}
+            undo={replaceUndo}
+            onUndo={(changes) => {
+              if (!onSearchReplace(changes)) return false;
+              setReplaceUndo(null);
+              return true;
+            }}
+            onReplace={async (plans, replacement, bulk) => {
+              if (!canMutateRef.current) return false;
+              if (bulk) {
+                try {
+                  const before = await captureCompleteVersion(project.snapshot(),
+                    (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
+                  await new IdbVersionStore().createVersion(projectId, {
+                    name: `Before replace all ${new Date().toLocaleString()}`,
+                  }, before);
+                  setHistoryEpoch(n => n + 1);
+                } catch {
+                  setNotice(errorNotice("Could not save a checkpoint. No files were replaced."));
+                  return false;
+                }
+              }
+              if (!onSearchReplace(plans.map(({ fileId, prevText, nextText }) =>
+                ({ fileId, beforeText: prevText, nextText })))) return false;
+              setReplaceUndo(captureReplaceUndo(plans, replacement, id =>
+                project.getFile(id)?.deleted === false ? project.fileText(id) : undefined));
+              return true;
+            }}
           />
         </DockedPanel>
       )}
@@ -7571,7 +7372,8 @@ export function ProjectApp({
       {/* #16.3: the blocking agent open-project consent modal. Renders absent
           until a paired agent asks (and Agent Access is on) — shipped path
           unchanged. */}
-      <AgentOpenConsent pending={agentConsent} />
+      <AgentOpenConsent pending={agentConsent} readOnly={agentConsent && !agentGrantActive && canMutate && config.syncUrl === undefined &&
+        <ReadOnlyAgentGrant projectId={projectId} files={liveFiles} onGranted={() => agentConsent.resolve(false)} />} />
       <InstructionsPanel
         open={instructionsOpen}
         {...(instructionsText !== undefined
@@ -7781,6 +7583,9 @@ export function ProjectApp({
                 : "Saved on this device"}
               status={status}
               saveState={saveState}
+              localPersistence={draftPersistence}
+              serverConfirmed={serverConfirmed}
+              onRetrySave={retryDraftSave}
               onBackup={onExportBundle}
               transient={persistState === "transient"}
               glyphInputs={{
@@ -7973,6 +7778,8 @@ export function ProjectApp({
                     hint: ".typ project tar",
                     run: onExportBundle,
                   },
+                  { testId: "export-history-backup", label: "Backup with named history", hint: "Larger archive; deduplicated historical assets", run: () => exportRecovery(true) },
+                  { testId: "verify-recovery-backup", label: "Verify recovery copy", hint: "Restore and compile in isolation", run: () => exportRecovery(true, true) },
                   {
                     testId: "export-git-repo",
                     label: "Git repository",
@@ -8048,7 +7855,7 @@ export function ProjectApp({
           <Notice
             severity="error"
             testId="at-risk-banner"
-            message="Your work isn't being saved to this device — storage is unavailable, so closing this tab will lose it."
+            message="Your latest changes are not confirmed on this device or the server. Keep this tab open and back up a copy before retrying storage."
             action={{
               label: "Back up a copy",
               onClick: onExportBundle,
@@ -8057,8 +7864,31 @@ export function ProjectApp({
                 "Download the editable project source and assets as a .tar archive",
             }}
           />
+          <button type="button" data-testid="retry-draft-save" onClick={retryDraftSave}>Retry saving</button>
         </div>
       )}
+      {reloadDraftConfirm && <div ref={reloadDraftRef} className="authoring-backdrop" role="dialog" aria-modal="true" aria-label="Reload local draft" onKeyDown={(event) => { if (event.key === "Escape") setReloadDraftConfirm(false); }}>
+        <section className="authoring-panel"><h2>Export before reloading</h2><p>The stored draft could not be loaded. Reloading will discard any changes held only in this tab. Export a recovery copy first.</p>
+          <button type="button" autoFocus onClick={onExportBundle}>Export a recovery copy</button>
+          <button type="button" onClick={() => window.location.reload()}>Reload and discard in-memory changes</button>
+          <button type="button" onClick={() => setReloadDraftConfirm(false)}>Keep editing</button>
+        </section>
+      </div>}
+      {backupWorking && <div role="status" data-testid="backup-progress">Preparing recovery copy…</div>}
+      {backupProblem && <div ref={backupDialogRef} className="authoring-backdrop" onKeyDown={(event) => { if (event.key === "Escape") setBackupProblem(null); }} role="dialog" aria-modal="true" aria-label="Incomplete backup" data-testid="backup-preflight">
+        <section className="authoring-panel"><h2>Some files are unavailable</h2>
+          <p>These files would be missing from the download. Wait for synchronization or retry before relying on this copy.</p>
+          <ul>{backupProblem.missing.map((path) => <li key={path}>{path}</li>)}</ul>
+          <button type="button" data-testid="backup-retry" onClick={backupProblem.retry}>Retry available files</button>
+          <button type="button" data-testid="backup-partial" onClick={backupProblem.download}>Download explicitly partial copy</button>
+          <button type="button" onClick={() => setBackupProblem(null)}>Cancel</button>
+        </section>
+      </div>}
+      {restoreUndo && <div className="durability-bar"><Notice severity="info" testId="restore-undo-notice"
+        message="Version restored. The complete manuscript from just before restore is saved in History."
+        action={{ label: "Undo restore", testId: "undo-version-restore", onClick: () => onRestoreVersion(restoreUndo, { instructions: true, workbench: true }) }} />
+        <button type="button" aria-label="Dismiss restore notification" onClick={() => setRestoreUndo(null)}>Dismiss</button>
+      </div>}
       {roomAccessDenied && (
         <div className="durability-bar">
           <Notice
@@ -8201,6 +8031,15 @@ export function ProjectApp({
             <RunReviewCard
               key={group.runId}
               group={group}
+              checkRevision={projectInput}
+              onCheck={async () => {
+                const state = project.encodeState();
+                const compiler = await initCompiler("local");
+                try {
+                  return await checkMailboxReview(state, group.records,
+                    (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), (input) => compiler.check(input));
+                } finally { compiler.dispose(); }
+              }}
               onAcceptAll={() => onAcceptRunGroup(group)}
               onRejectAll={() => onRejectRunGroup(group)}
               onAcceptRecord={(record) =>
@@ -8288,6 +8127,13 @@ export function ProjectApp({
         )}
       <div className="workspace-review-entry-host" ref={setReviewEntry} />
       <nav className="workspace-viewbar" aria-label="Workspace">
+        {narrow && <button type="button" className="pill-btn" onClick={() => setPracticeOpen(true)}>Practice</button>}
+        <div role="group" aria-label="Writing navigation">
+          <button type="button" className="pill-btn" aria-label="Back to previous writing location"
+            disabled={!writingNavigation.canBack} onClick={() => moveWritingLocation("back")}>←</button>
+          <button type="button" className="pill-btn" aria-label="Forward to next writing location"
+            disabled={!writingNavigation.canForward} onClick={() => moveWritingLocation("forward")}>→</button>
+        </div>
         {focusMode || agentMode ? (
           <button className="pill-btn" type="button"
             onClick={focusMode ? toggleFocusMode : toggleAgentMode}>
@@ -8437,13 +8283,14 @@ export function ProjectApp({
           onClose={() => setActiveThread(null)}
         />
       )}
+      {practiceOpen && <WritingPractice onClose={() => setPracticeOpen(false)} />}
       <CommandSheet
         shortcuts={shortcuts}
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
       />
       <CommandPalette
-        commands={paletteRegistry.list()}
+        commands={paletteRegistry.listAll()}
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
       />
@@ -8480,12 +8327,16 @@ export function ProjectApp({
               baseLabel={compareData.baseLabel}
               otherLabel={compareData.otherLabel}
             />
+            {compareData.refreshed && (
+              <p role="alert">This project changed during review. Check the updated comparison before importing.</p>
+            )}
             {compareData.onImport && (
               <div className="authoring-actions">
                 <button
                   type="button"
                   className="authoring-primary"
                   data-testid="git-fetch-import"
+                  disabled={!canMutate}
                   onClick={compareData.onImport}
                 >
                   Import these changes

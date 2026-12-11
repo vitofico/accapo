@@ -11,7 +11,7 @@
  * sign-in screen.
  */
 import { useCallback, useRef, useState } from "react";
-import { signOut, type AuthUser } from "../auth-gate.js";
+import { signOut, verifySignedOut, type AuthUser } from "../auth-gate.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./auth-gate.css";
 
@@ -24,6 +24,7 @@ export function AccountChip({
   onOpenSettings?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -34,17 +35,30 @@ export function AccountChip({
   }, []);
   useDismissable(open, rootRef, close);
 
-  const onSignOut = () => {
+  const runSignOut = async (verifyOnly = false) => {
     setSigningOut(true);
-    void signOut((input, init) => fetch(input, init)).then(() => {
+    setSignOutError(null);
+    const result = await (verifyOnly ? verifySignedOut : signOut)(
+      (input, init) => fetch(input, init),
+    );
+    if (result.kind === "confirmed") {
+      try {
+        sessionStorage.setItem("galley.signout.confirmed", "1");
+      } catch {
+        /* Optional receipt. */
+      }
       window.location.reload();
-    });
+    } else {
+      setSignOutError(result.message);
+      setSigningOut(false);
+    }
   };
 
   // The avatar glyph: the display name's first character (uppercased).
-  const initial = (user.display.codePointAt(0) !== undefined
-    ? String.fromCodePoint(user.display.codePointAt(0)!)
-    : "?"
+  const initial = (
+    user.display.codePointAt(0) !== undefined
+      ? String.fromCodePoint(user.display.codePointAt(0)!)
+      : "?"
   ).toUpperCase();
 
   return (
@@ -93,10 +107,31 @@ export function AccountChip({
             className="account-signout-btn"
             data-testid="auth-signout"
             disabled={signingOut}
-            onClick={onSignOut}
+            onClick={() => void runSignOut()}
           >
             {signingOut ? "Signing out…" : "Sign out"}
           </button>
+          {signOutError && (
+            <p role="alert" data-testid="signout-error">
+              {signOutError}
+            </p>
+          )}
+          {signOutError && (
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={() => void runSignOut(true)}
+            >
+              Check account state
+            </button>
+          )}
+          <p>
+            Signing out ends this account session. Documents, assets, saved
+            history and pending local edits remain on this device.
+          </p>
+          <a href="/settings#identity">
+            Device data, backups and account closure
+          </a>
         </div>
       )}
     </div>

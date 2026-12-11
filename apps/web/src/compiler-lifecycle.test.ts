@@ -88,7 +88,7 @@ vi.mock("react", async (original) => ({
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
-vi.mock("./compiler-assets.js", () => ({ initCompiler: vi.fn() }));
+vi.mock("./compiler-assets.js", () => ({ initCompiler: vi.fn(), readServerUrlInputs: () => ({}), createServerCompiler: () => null }));
 vi.mock("@galley/agent", () => ({
   runAgent: vi.fn(),
   figureToTypst: vi.fn(),
@@ -114,6 +114,7 @@ function deferred<T>() {
 function worker() {
   return {
     dispose: vi.fn(),
+    cancel: vi.fn(),
     check: vi.fn(
       async (): Promise<CheckResult> => ({
         ok: true,
@@ -201,7 +202,9 @@ describe("agent scratch compiler ownership", () => {
       await Promise.all([oldRun, newRun]);
       expect(agent).toHaveBeenCalledOnce();
       expect(agent.mock.calls[0]![0].userRequest).toBe("new");
-      expect(agent.mock.calls[0]![0].compiler).toBe(current);
+      await agent.mock.calls[0]![0].compiler.check("proof");
+      expect(current.check).toHaveBeenCalledWith("proof");
+      expect(stale.check).not.toHaveBeenCalled();
       expect(hooks.render(useAgent).result).toBe(agentResult);
       expect(stale.dispose).toHaveBeenCalledOnce();
       expect(current.dispose).not.toHaveBeenCalled();
@@ -210,20 +213,22 @@ describe("agent scratch compiler ownership", () => {
     },
   );
 
-  it("retries failed initialization, then reuses the owned scratch compiler", async () => {
-    const compiler = worker();
+  it("retries failed initialization and disposes each run-owned compiler", async () => {
+    const compiler = worker(), nextCompiler = worker();
     init
       .mockRejectedValueOnce(new Error("init failed"))
-      .mockResolvedValue(compiler as unknown as Compiler);
+      .mockResolvedValueOnce(compiler as unknown as Compiler)
+      .mockResolvedValueOnce(nextCompiler as unknown as Compiler);
     const hook = hooks.render(useAgent);
     await hook.run("first", "source", model);
     expect(hooks.render(useAgent).error).toBe("init failed");
     await hook.run("retry", "source", model);
     await hook.run("reuse", "source", model);
-    expect(init).toHaveBeenCalledTimes(2);
+    expect(init).toHaveBeenCalledTimes(3);
     expect(agent).toHaveBeenCalledTimes(2);
     hooks.unmount();
     expect(compiler.dispose).toHaveBeenCalledOnce();
+    expect(nextCompiler.dispose).toHaveBeenCalledOnce();
   });
 });
 

@@ -1,0 +1,49 @@
+.writing-practice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: #0008;
+}
+.writing-practice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: min(45rem, 100%);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--chrome);
+  color: var(--ink);
+  border-radius: 0.8rem;
+}
+.writing-practice header,
+.writing-practice nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.writing-practice h2 {
+  font-size: 1.1rem;
+  flex: 1;
+  margin: 0;
+}
+.writing-practice label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.writing-practice textarea {
+  width: 100%;
+  font-size: 1rem;
+}
+.writing-practice button {
+  min-height: 2.75rem;
+}
+.writing-practice .preview-host {
+  flex: none;
+  height: 45dvh;
+}

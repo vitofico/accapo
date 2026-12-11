@@ -89,6 +89,15 @@ function findDiff(node: ReactNode): ReactElement<DiffProps> | undefined {
   }
   return undefined;
 }
+function findElement(node: ReactNode, predicate: (element: ReactElement<Record<string, unknown>>) => boolean): ReactElement<Record<string, unknown>> | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const element = node as ReactElement<Record<string, unknown>>;
+  if (predicate(element)) return element;
+  for (const child of [element.props?.children].flat(Infinity) as ReactNode[]) {
+    const found = findElement(child, predicate); if (found) return found;
+  }
+  return undefined;
+}
 function render(input: Props) {
   hooks.cursor = 0;
   const result = ProposalReview(input);
@@ -115,6 +124,49 @@ beforeEach(() => {
 });
 
 describe("ProposalReview frozen preview lifetime", () => {
+  it("requires a clean compiled preview for a staged candidate", async () => {
+    hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValueOnce(rendered).mockResolvedValueOnce({
+      ...rendered, ok: false, diagnostics: [{ severity: "error", message: "Missing dependency" }], pages: [],
+    }), dispose: vi.fn() });
+    const input = props({ requireCleanPreview: true });
+    render(input); await settle(); await settle();
+    const ready = render(input);
+    expect(ready.diff.acceptDisabled).toBe(true);
+    expect(ready.diff.actionNote).toContain("must compile cleanly");
+    expect(input.onAccept).not.toHaveBeenCalled();
+  });
+  it("stages one independent edit into a new candidate without applying it", async () => {
+    const before = "First old\nunchanged\nSecond old";
+    const after = "First new\nunchanged\nSecond new";
+    const input = props({ base: before, next: after,
+      currentInput: { ...current, files: [{ path: "main.typ", text: before }] },
+      onCandidateReview: vi.fn() });
+    hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValue(rendered), dispose: vi.fn() });
+    const first = render(input);
+    const body = first.diff.renderBody!(null);
+    const checkbox = findElement(body, element => element.type === "input" && element.props.type === "checkbox")!;
+    (checkbox.props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    const updated = render(input).diff.renderBody!(null);
+    const button = findElement(updated, element => element.type === "button" && element.props.children === "Compile selected changes for review")!;
+    (button.props.onClick as () => void)();
+    expect(input.onCandidateReview).toHaveBeenCalledExactlyOnceWith({ baseSource: before,
+      finalSource: "First old\nunchanged\nSecond new", blocks: [{ search: before, replace: "First old\nunchanged\nSecond new" }] });
+    expect(input.onAccept).not.toHaveBeenCalled();
+  });
+  it("builds a conflict resolution against frozen current text and waits for another decision", () => {
+    hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValue(rendered), dispose: vi.fn() });
+    const input = props({ base: "Original sentence", next: "Agent sentence", originalBase: "Original sentence",
+      currentInput: { ...current, files: [{ path: "main.typ", text: "Collaborator sentence" }] },
+      proposedInput: null, conflict: "Source changed", onCandidateReview: vi.fn() });
+    const first = render(input);
+    const textarea = findElement(first.root, element => element.type === "textarea")!;
+    (textarea.props.onChange as (event: unknown) => void)({ target: { value: "Resolved sentence" } });
+    const button = findElement(render(input).root, element => element.type === "button" && element.props.children === "Compile resolution for review")!;
+    (button.props.onClick as () => void)();
+    expect(input.onCandidateReview).toHaveBeenCalledExactlyOnceWith({ baseSource: "Collaborator sentence",
+      finalSource: "Resolved sentence", blocks: [{ search: "Collaborator sentence", replace: "Resolved sentence" }] });
+    expect(input.onAccept).not.toHaveBeenCalled();
+  });
   it("uses one explicitly local worker and waits for both exact inputs", async () => {
     const first = deferred<RenderResult>();
     const second = deferred<RenderResult>();

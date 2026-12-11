@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useFocusTrap } from "./use-focus-trap.js";
 import type { EditorPrefs as EditorPrefsValue } from "../editor-prefs.js";
 import "./editor-prefs-panel.css";
 
@@ -56,6 +57,12 @@ export interface EditorPrefsProps {
 }
 
 export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }: EditorPrefsProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useFocusTrap(dialogRef, open && !docked && !embedded);
+  useEffect(() => {
+    if (open && !docked && !embedded) closeRef.current?.focus();
+  }, [open, docked, embedded]);
   useEffect(() => {
     if (!open || embedded) return;
     const onKey = (e: KeyboardEvent) => {
@@ -83,6 +90,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
             <h2 className="editor-prefs-title">Editor preferences</h2>
             <button
               type="button"
+              ref={closeRef}
               className="editor-prefs-close"
               aria-label="Close"
               onClick={onClose}
@@ -148,6 +156,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
   return (
     <div
       className="editor-prefs-backdrop"
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Editor preferences"

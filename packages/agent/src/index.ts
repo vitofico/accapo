@@ -318,3 +318,5 @@ export type {
   ContributionStatement,
   RenderContributionOptions,
 } from "./contribution-statement.js";
+
+export type { AgentProjectOp, ProjectDraftOptions } from "./project-draft.js";

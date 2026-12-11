@@ -4,6 +4,9 @@ import { settingsHref } from "../settings-sections.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { PROJECT_TEMPLATES } from "../templates/index.js";
 import { useFocusTrap } from "./use-focus-trap.js";
+import { TemplateProof } from "./TemplateProof.js";
+import { UniverseTemplateSetup } from "./UniverseTemplateSetup.js";
+import { personalizeTemplate, templateCategory, templatePaper } from "./template-preview.js";
 import "./template-picker.css";
 
 /** Short, scannable badge label for package-backed templates. */
@@ -65,6 +68,19 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
   const [selectedId, setSelectedId] = useState<string | null>(catalog[0]?.id ?? null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const cardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [documentTitle, setDocumentTitle] = useState("");
+  const [author, setAuthor] = useState("");
+  const visible = catalog.filter(template => (!category || templateCategory(template) === category) &&
+    `${template.name} ${template.description}`.toLowerCase().includes(query.toLowerCase()));
+  const selected = catalog.find((t) => t.id === selectedId) ?? null;
+  const personalized = selected ? personalizeTemplate(selected, documentTitle, author) : null;
+  useEffect(() => { setDocumentTitle(""); setAuthor(""); }, [selectedId]);
+  useEffect(() => {
+    if (visible.length && !visible.some(template => template.id === selectedId)) setSelectedId(visible[0]!.id);
+  }, [query, category, catalog, selectedId]);
 
   // A11y (#23.5): trap Tab within the dialog + restore focus to the trigger on
   // close. Additive — Escape is handled separately below.
@@ -94,8 +110,6 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const selected = catalog.find((t) => t.id === selectedId) ?? null;
 
   return (
     <div
@@ -137,13 +151,20 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
           </p>
         </div>
 
+        <div className="template-filters">
+          <label>Find a template<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">All categories</option>{[...new Set(catalog.map(templateCategory))].map(value => <option key={value}>{value}</option>)}
+          </select></label>
+        </div>
+
         <div
           className="template-grid"
           role="radiogroup"
           aria-label="Project templates"
           data-testid="template-grid"
         >
-          {catalog.map((t) => {
+          {visible.map((t, index) => {
             const active = t.id === selectedId;
             const needsPackages = requiresPackages(t);
             return (
@@ -157,8 +178,20 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                 data-requires-packages={needsPackages ? "true" : "false"}
                 role="radio"
                 aria-checked={active}
+                ref={element => { cardRefs.current[index] = element; }}
+                tabIndex={active ? 0 : -1}
+                onKeyDown={(event) => {
+                  const key = event.key;
+                  const target = key === "Home" ? 0 : key === "End" ? visible.length - 1
+                    : key === "ArrowRight" || key === "ArrowDown" ? (index + 1) % visible.length
+                    : key === "ArrowLeft" || key === "ArrowUp" ? (index - 1 + visible.length) % visible.length : null;
+                  if (target === null || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  setSelectedId(visible[target]!.id);
+                  cardRefs.current[target]?.focus();
+                }}
                 onClick={() => setSelectedId(t.id)}
-                onDoubleClick={() => onPick(t)}
+                onDoubleClick={() => onPick(t.id === selectedId && personalized ? personalized : t)}
               >
                 <span className="template-card-name-row">
                   <span className="template-card-name">{t.name}</span>
@@ -174,11 +207,20 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                   )}
                 </span>
                 <span className="template-card-desc">{t.description}</span>
-                <span className="template-card-meta">{fileCountLabel(t)}</span>
+                <span className="template-card-meta">{fileCountLabel(t)} · {templatePaper(t)}</span>
               </button>
             );
           })}
         </div>
+        {visible.length === 0 && <p role="status">No matching templates. Clear your search or choose another category.</p>}
+        {personalized && <div className="template-personalize">
+          {personalized.files.length > 0 && <><label>Document title<input value={documentTitle} placeholder={selected?.name}
+            onChange={event => setDocumentTitle(event.target.value)} /></label>
+          <label>Author<input value={author} onChange={event => setAuthor(event.target.value)} /></label>
+          <p>These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.</p></>}
+          <TemplateProof template={personalized} />
+        </div>}
+        <UniverseTemplateSetup onPick={onPick} />
 
         <footer className="template-footer">
           <button
@@ -195,7 +237,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
             data-testid="template-pick"
             disabled={selected === null}
             onClick={() => {
-              if (selected) onPick(selected);
+              if (personalized) onPick(personalized);
             }}
           >
             Use template

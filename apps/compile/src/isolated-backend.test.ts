@@ -24,7 +24,12 @@ import {
   type IsolatedWorker,
 } from "./isolated-backend.js";
 
-const okCheck: CheckResult = { ok: true, diagnostics: [], pageCount: 1, durationMs: 0 };
+const okCheck: CheckResult = {
+  ok: true,
+  diagnostics: [],
+  pageCount: 1,
+  durationMs: 0,
+};
 
 /**
  * A fake terminable worker. `mode` decides what it does with a posted job:
@@ -33,7 +38,9 @@ const okCheck: CheckResult = { ok: true, diagnostics: [], pageCount: 1, duration
  *   - "hang": never reply (a runaway compile) — only `terminate()` stops it.
  */
 function makeFakeWorker(mode: "resolve" | "error" | "hang") {
-  let onMsg: ((m: { jobId: number; result?: unknown; error?: string }) => void) | null = null;
+  let onMsg:
+    | ((m: { jobId: number; result?: unknown; error?: string }) => void)
+    | null = null;
   let onErr: ((e: Error) => void) | null = null;
   const rec = {
     terminated: false,
@@ -46,7 +53,9 @@ function makeFakeWorker(mode: "resolve" | "error" | "hang") {
       if (mode === "resolve") {
         queueMicrotask(() => onMsg?.({ jobId: msg.jobId, result: okCheck }));
       } else if (mode === "error") {
-        queueMicrotask(() => onMsg?.({ jobId: msg.jobId, error: "boom in worker" }));
+        queueMicrotask(() =>
+          onMsg?.({ jobId: msg.jobId, error: "boom in worker" }),
+        );
       }
       // "hang": deliberately never replies.
     },
@@ -70,7 +79,9 @@ describe("createIsolatedBackend: timeout + terminate", () => {
       createWorker: () => fake.worker,
       timeoutMs: 20,
     });
-    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(CompileUnavailableError);
+    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(
+      CompileUnavailableError,
+    );
     expect(fake.terminated).toBe(true);
   });
 
@@ -86,7 +97,9 @@ describe("createIsolatedBackend: timeout + terminate", () => {
       timeoutMs: 20,
     });
 
-    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(CompileUnavailableError);
+    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(
+      CompileUnavailableError,
+    );
     // Service survives; a fresh worker handles the next request fine.
     const res = await backend.check("= Again");
     expect(res.ok).toBe(true);
@@ -96,7 +109,10 @@ describe("createIsolatedBackend: timeout + terminate", () => {
 
   it("returns a normal result for a fast compile and reaps its worker", async () => {
     const fake = makeFakeWorker("resolve");
-    const backend = createIsolatedBackend({ createWorker: () => fake.worker, timeoutMs: 1000 });
+    const backend = createIsolatedBackend({
+      createWorker: () => fake.worker,
+      timeoutMs: 1000,
+    });
     const res = await backend.check("= Hi");
     expect(res.ok).toBe(true);
     // Exactly one job posted, and the per-request worker is reaped afterward so
@@ -107,10 +123,15 @@ describe("createIsolatedBackend: timeout + terminate", () => {
 
   it("propagates a worker-reported compile error (not a 503)", async () => {
     const fake = makeFakeWorker("error");
-    const backend = createIsolatedBackend({ createWorker: () => fake.worker, timeoutMs: 1000 });
+    const backend = createIsolatedBackend({
+      createWorker: () => fake.worker,
+      timeoutMs: 1000,
+    });
     await expect(backend.check("= Hi")).rejects.toThrow("boom in worker");
     // A genuine compile error is NOT an availability failure.
-    await expect(backend.check("= Hi")).rejects.not.toBeInstanceOf(CompileUnavailableError);
+    await expect(backend.check("= Hi")).rejects.not.toBeInstanceOf(
+      CompileUnavailableError,
+    );
   });
 
   it("routes render and export through the worker too", async () => {
@@ -119,7 +140,9 @@ describe("createIsolatedBackend: timeout + terminate", () => {
     const worker: IsolatedWorker = {
       post(msg: { jobId: number; op?: string }) {
         calls.push(msg.op ?? "?");
-        queueMicrotask(() => onMsg?.({ jobId: msg.jobId, result: { ok: true, diagnostics: [] } }));
+        queueMicrotask(() =>
+          onMsg?.({ jobId: msg.jobId, result: { ok: true, diagnostics: [] } }),
+        );
       },
       onMessage(cb) {
         onMsg = cb as typeof onMsg;
@@ -127,7 +150,10 @@ describe("createIsolatedBackend: timeout + terminate", () => {
       onError() {},
       async terminate() {},
     };
-    const backend = createIsolatedBackend({ createWorker: () => worker, timeoutMs: 1000 });
+    const backend = createIsolatedBackend({
+      createWorker: () => worker,
+      timeoutMs: 1000,
+    });
     await backend.render("= Hi");
     await backend.export("= Hi");
     expect(calls).toEqual(["render", "export"]);
@@ -166,8 +192,13 @@ describe("createIsolatedBackend: timeout + terminate", () => {
         terminated = true;
       },
     };
-    const backend = createIsolatedBackend({ createWorker: () => worker, timeoutMs: 1000 });
-    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(CompileUnavailableError);
+    const backend = createIsolatedBackend({
+      createWorker: () => worker,
+      timeoutMs: 1000,
+    });
+    await expect(backend.check("= Hi")).rejects.toBeInstanceOf(
+      CompileUnavailableError,
+    );
     expect(terminated).toBe(true);
   });
 });
@@ -198,22 +229,59 @@ describe("timeout config validation (no silent no-timeout)", () => {
   });
 
   it("createIsolatedBackend throws on a non-positive / non-integer timeoutMs", () => {
-    expect(() => createIsolatedBackend({ createWorker: noopWorker, timeoutMs: 0 })).toThrow(
-      /positive integer/,
-    );
-    expect(() => createIsolatedBackend({ createWorker: noopWorker, timeoutMs: -5 })).toThrow(
-      /positive integer/,
-    );
-    expect(() => createIsolatedBackend({ createWorker: noopWorker, timeoutMs: 1.5 })).toThrow(
-      /positive integer/,
-    );
-    expect(() => createIsolatedBackend({ createWorker: noopWorker, timeoutMs: NaN })).toThrow(
-      /positive integer/,
-    );
+    expect(() =>
+      createIsolatedBackend({ createWorker: noopWorker, timeoutMs: 0 }),
+    ).toThrow(/positive integer/);
+    expect(() =>
+      createIsolatedBackend({ createWorker: noopWorker, timeoutMs: -5 }),
+    ).toThrow(/positive integer/);
+    expect(() =>
+      createIsolatedBackend({ createWorker: noopWorker, timeoutMs: 1.5 }),
+    ).toThrow(/positive integer/);
+    expect(() =>
+      createIsolatedBackend({ createWorker: noopWorker, timeoutMs: NaN }),
+    ).toThrow(/positive integer/);
   });
 
   it("createIsolatedBackend uses the default timeout when timeoutMs is omitted", () => {
     // Omitted → DEFAULT_ISOLATION_TIMEOUT_MS (a valid positive integer), no throw.
-    expect(() => createIsolatedBackend({ createWorker: noopWorker })).not.toThrow();
+    expect(() =>
+      createIsolatedBackend({ createWorker: noopWorker }),
+    ).not.toThrow();
+  });
+});
+
+describe("abort ownership", () => {
+  it("reaps only the cancelled worker and releases admission exactly once", async () => {
+    const workers: ReturnType<typeof makeFakeWorker>[] = [];
+    const backend = createIsolatedBackend({
+      createWorker: () => {
+        const worker = makeFakeWorker(workers.length ? "resolve" : "hang");
+        workers.push(worker);
+        return worker.worker;
+      },
+      timeoutMs: 1000,
+    });
+    const controller = new AbortController();
+    const pending = backend.check("slow", { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(workers[0]!.terminated).toBe(true);
+    await expect(backend.check("new")).resolves.toMatchObject({ ok: true });
+  });
+  it("never creates a worker for an already cancelled request", async () => {
+    let creates = 0;
+    const backend = createIsolatedBackend({
+      createWorker: () => {
+        creates++;
+        return makeFakeWorker("resolve").worker;
+      },
+    });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      backend.check("x", { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(creates).toBe(0);
   });
 });

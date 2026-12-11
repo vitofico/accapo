@@ -1,3 +1,4 @@
+import { localProjectDbName } from "./project-db-name.js";
 /**
  * Browser side of server copies (ADR-0035): on a signed-in deployment every
  * project is kept on the server unless the person opts it out, so clearing the
@@ -22,8 +23,14 @@ import {
 } from "@galley/collab";
 import { isCapabilityRoomId, isProjectReplicaKind } from "@galley/shared";
 import { isAuthEnabled } from "./auth-gate.js";
-import { timeoutSignal, type CapabilityFetch } from "./capability-rooms-client.js";
-import { createIndexeddbDraftStore, type DraftStore } from "./collab-session.js";
+import {
+  timeoutSignal,
+  type CapabilityFetch,
+} from "./capability-rooms-client.js";
+import {
+  createIndexeddbDraftStore,
+  type DraftStore,
+} from "./collab-session.js";
 import {
   call,
   connectProject,
@@ -82,15 +89,15 @@ export async function listServerCopies(
 ): Promise<ConnectorResult<{ copies: ServerCopy[]; localOnly: string[] }>> {
   const res = await call("/auth/project-replicas", undefined, fetchImpl);
   if (!res.ok) return res;
-  const payload = res.json as {replicas?: unknown; localOnly?: unknown} | undefined;
+  const payload = res.json as
+    | { replicas?: unknown; localOnly?: unknown }
+    | undefined;
   const rows = payload?.replicas;
   if (!Array.isArray(rows)) return { ok: false, error: ERROR_GENERIC };
   return {
     ok: true,
     localOnly: Array.isArray(payload?.localOnly)
-      ? payload.localOnly.filter(
-          (v): v is string => typeof v === "string",
-        )
+      ? payload.localOnly.filter((v): v is string => typeof v === "string")
       : [],
     copies: rows.flatMap((row) => parseCopy(row) ?? []),
   };
@@ -272,7 +279,10 @@ export type ServerCopyTextState = "uploading" | "unconfirmed" | "server";
 /** Keep the saved indicator tied to the most recent document state and link. */
 export function watchServerCopyText(
   doc: Y.Doc,
-  connection: Pick<CollabConnection, "onStatus" | "onSynced" | "confirmPersisted">,
+  connection: Pick<
+    CollabConnection,
+    "onStatus" | "onSynced" | "confirmPersisted"
+  >,
   report: (state: ServerCopyTextState) => void,
 ): () => void {
   let online = false;
@@ -288,13 +298,16 @@ export function watchServerCopyText(
       const attempt = new AbortController();
       const checked = revision;
       probe = attempt;
-      void connection.confirmPersisted(8_000, attempt.signal).then((confirmed) => {
-        if (attempt.signal.aborted) return;
-        probe = undefined;
-        if (!confirmed) report("unconfirmed");
-        else if (checked === revision) report("server");
-        if (!confirmed || checked !== revision) schedule(confirmed ? 400 : 4_000);
-      });
+      void connection
+        .confirmPersisted(8_000, attempt.signal)
+        .then((confirmed) => {
+          if (attempt.signal.aborted) return;
+          probe = undefined;
+          if (!confirmed) report("unconfirmed");
+          else if (checked === revision) report("server");
+          if (!confirmed || checked !== revision)
+            schedule(confirmed ? 400 : 4_000);
+        });
     }, delay);
   };
   const cancelProbe = () => {
@@ -339,9 +352,7 @@ export function watchServerCopyText(
   };
 }
 
-/** The browser database a project this device holds keeps its document in. */
-export const localProjectDbName = (projectId: string): string =>
-  `galley-local-project-v1-${projectId}`;
+export { localProjectDbName };
 
 export interface ServerCopySyncDeps {
   socketFactory?: (url: string) => WebSocketLike;
@@ -349,6 +360,7 @@ export interface ServerCopySyncDeps {
   /** How long to wait for the relay before giving up. */
   timeoutMs?: number;
   fetchImpl?: CapabilityFetch;
+  signal?: AbortSignal;
 }
 
 const hasContent = (doc: Y.Doc): boolean =>
@@ -358,13 +370,21 @@ const hasContent = (doc: Y.Doc): boolean =>
 function whenSynced(
   connection: CollabConnection,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), timeoutMs);
-    connection.onSynced(() => {
+    let unsubscribe = () => {};
+    const finish = (synced: boolean) => {
       clearTimeout(timer);
-      resolve(true);
-    });
+      signal?.removeEventListener("abort", abort);
+      unsubscribe();
+      resolve(synced);
+    };
+    const abort = () => finish(false);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    unsubscribe = connection.onSynced(() => finish(true));
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) finish(false);
   });
 }
 
@@ -386,40 +406,76 @@ export async function uploadServerCopy(
     project.doc,
   );
   let connection: CollabConnection | undefined;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  deps.signal?.addEventListener("abort", stop, { once: true });
+  if (deps.signal?.aborted) controller.abort();
+  const timer = setTimeout(stop, deps.timeoutMs ?? 30_000);
+  const signal = controller.signal;
+  const fetchImpl: CapabilityFetch = (url, init) =>
+    (deps.fetchImpl ?? defaultFetch())(url, { ...init, signal });
+  const wait = <T>(promise: Promise<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const abort = () =>
+        reject(new Error("Server copy cancelled or timed out"));
+      if (signal.aborted) {
+        abort();
+        return;
+      }
+      signal.addEventListener("abort", abort, { once: true });
+      promise
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", abort));
+    });
   try {
-    await store.whenSynced;
+    await wait(store.whenSynced);
+    signal.throwIfAborted();
     if (!hasContent(project.doc)) return "empty";
     let copy = existing;
     if (copy === undefined) {
-      const kept = await keepServerCopy(held.id, held.name, deps.fetchImpl);
+      const kept = await wait(keepServerCopy(held.id, held.name, fetchImpl));
       if (!kept.ok) return "failed";
       copy = kept.copy;
     } else {
-      await relabelServerCopy(
-        copy,
-        held.name,
-        deps.fetchImpl ?? defaultFetch(),
-      );
+      await wait(relabelServerCopy(copy, held.name, fetchImpl));
     }
+    signal.throwIfAborted();
     connection = openConnectorReplica(
       project,
       syncUrl,
       copy.roomId,
       deps.socketFactory,
     );
-    if (!(await whenSynced(connection, deps.timeoutMs ?? 30_000)))
+    if (!(await wait(whenSynced(connection, deps.timeoutMs ?? 30_000, signal))))
       return "failed";
-    if (!(await connection.confirmPersisted(deps.timeoutMs ?? 30_000)))
+    if (!(await wait(connection.confirmPersisted(deps.timeoutMs ?? 30_000))))
       return "failed";
     try {
-      await syncCopyAssets(project, held.id, syncUrl, copy.roomId);
+      await wait(
+        syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal),
+      );
     } catch {
       return "assets";
+    }
+    signal.throwIfAborted();
+    try {
+      localStorage.setItem(
+        `galley.copy.confirmed.${held.id}`,
+        JSON.stringify({
+          confirmedAt: Date.now(),
+          revision: Array.from(Y.encodeStateVector(project.doc)),
+        }),
+      );
+    } catch {
+      /* Confirmation remains valid when optional device storage is unavailable. */
     }
     return "synced";
   } catch {
     return "failed";
   } finally {
+    clearTimeout(timer);
+    deps.signal?.removeEventListener("abort", stop);
+    controller.abort();
     connection?.destroy();
     store.destroy();
     project.destroy();
@@ -464,7 +520,10 @@ export async function restoreServerCopy(
       copy.roomId,
       true,
       timeoutSignal(10_000),
-    ).then(() => true, () => false);
+    ).then(
+      () => true,
+      () => false,
+    );
     return assetsRestored ? "restored" : "restored-incomplete";
   } catch {
     return "failed";

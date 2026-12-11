@@ -223,7 +223,7 @@ function convertEnvironment(
  *    loop uses — the recognized-env set is unchanged.
  *  - An unmatched opener resolves to itself (the original returns `start`).
  */
-class EnvMarkerIndex {
+export class EnvMarkerIndex {
   private readonly lines: Array<{ text: string; lineNo: number }>;
   // Per env name → ascending line indices of its begin / end markers (one entry
   // per line, deduped, matching the per-line boolean of the original `.test()`).

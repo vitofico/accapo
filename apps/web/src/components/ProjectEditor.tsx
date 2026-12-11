@@ -1,7 +1,8 @@
 /**
  * The project active-file editor (roadmap #2, slice 6): CodeMirror 6 bound to ONE
  * file's shared `Y.Text` via y-codemirror.next. Remount on file switch is driven by a
- * `key={fileId}` from the parent, so each file gets its own view + UndoManager.
+ * `key={fileId}` from the parent. The view remounts while a project-session cache
+ * retains each file's UndoManager and collaboration-relative view position.
  *
  * Per-file attribution decorations (via `textAttributedRanges`) paint each span
  * in its author's color when a `project` host is supplied (#14-C).
@@ -36,6 +37,7 @@ import {
 } from "./diagnostics-extension.js";
 import { searchPanelExtension } from "./search-extension.js";
 import { editorPrefsExtensions, loadPrefs } from "../editor-prefs.js";
+import { EditorSessions, relativePosition, resolvePosition } from "../editor-session.js";
 
 /** Match the preview map: 1-based line and 0-based UTF-16 column. */
 function cursorPosFromState(state: EditorState): SourceLineCol {
@@ -60,6 +62,9 @@ export function ProjectEditor({
   completionSources,
   placeholder,
   readOnly = false,
+  sessions,
+  filePath,
+  onSelectionChange,
 }: {
   ytext: Y.Text;
   /**
@@ -125,6 +130,9 @@ export function ProjectEditor({
    * `false` → the editor binds exactly as before for owners/editors.
    */
   readOnly?: boolean;
+  sessions?: EditorSessions;
+  filePath?: string;
+  onSelectionChange?: (text: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -132,6 +140,8 @@ export function ProjectEditor({
   onViewRef.current = onView;
   const onCursorChangeRef = useRef(onCursorChange);
   onCursorChangeRef.current = onCursorChange;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
   // Keep the latest open-thread handler reachable from the (mount-time) extension
   // without remounting the editor when the parent passes a fresh closure.
   const onOpenThreadRef = useRef(onOpenThread);
@@ -149,13 +159,19 @@ export function ProjectEditor({
 
   useEffect(() => {
     if (!host.current) return;
-    const undoManager = new UndoManager(ytext);
+    const fileSession = sessions?.get(ytext);
+    const undoManager = fileSession?.undo ?? new UndoManager(ytext);
+    const saved = fileSession?.position;
+    const anchor = saved ? resolvePosition(ytext, saved.anchor) : null;
+    const head = saved ? resolvePosition(ytext, saved.head) : null;
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
         doc: ytext.toString(),
+        ...(anchor !== null && head !== null ? { selection: { anchor, head } } : {}),
         extensions: [
           basicSetup,
+          EditorView.contentAttributes.of({ "aria-label": filePath ? `Source editor for ${filePath}` : "Source editor" }),
           typstLanguage,
           typstHighlightStyle,
           Prec.highest(keymap.of(yUndoManagerKeymap)),
@@ -248,6 +264,10 @@ export function ProjectEditor({
                 }),
               ]),
           EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged) {
+              const { from, to } = u.state.selection.main;
+              onSelectionChangeRef.current?.(u.state.sliceDoc(from, to));
+            }
             // Emit cursor moves only when a consumer opted in (#11.3).
             if ((u.selectionSet || u.docChanged) && onCursorChangeRef.current) {
               onCursorChangeRef.current(cursorPosFromState(u.state));
@@ -264,14 +284,39 @@ export function ProjectEditor({
       }),
     });
     viewRef.current = view;
+    onSelectionChangeRef.current?.(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to));
+    if (saved) {
+      view.scrollDOM.scrollTop = saved.scrollTop;
+      view.scrollDOM.scrollLeft = saved.scrollLeft;
+      view.requestMeasure({ read: () => saved, write: position => {
+        view.scrollDOM.scrollTop = position.scrollTop;
+        view.scrollDOM.scrollLeft = position.scrollLeft;
+      } });
+    }
     onViewRef.current?.(view);
     return () => {
+      undoManager.stopCapturing();
+      if (fileSession) {
+        fileSession.position = {
+          anchor: relativePosition(ytext, view.state.selection.main.anchor),
+          head: relativePosition(ytext, view.state.selection.main.head),
+          scrollTop: view.scrollDOM.scrollTop,
+          scrollLeft: view.scrollDOM.scrollLeft,
+        };
+        // y-codemirror stores selection metadata keyed by its plugin instance.
+        // A retained manager must not retain a destroyed EditorView through it.
+        for (const item of [...undoManager.undoStack, ...undoManager.redoStack]) {
+          for (const key of item.meta.keys()) {
+            if (key && typeof key === "object" && "view" in key && key.view === view) item.meta.delete(key);
+          }
+        }
+      }
       viewRef.current = null;
       onViewRef.current?.(null);
       view.destroy();
-      undoManager.destroy();
+      if (!sessions) undoManager.destroy();
     };
-  }, [ytext, fileId, awareness, project, readOnly]);
+  }, [ytext, fileId, awareness, project, readOnly, sessions, filePath]);
 
   // Push diagnostics into the existing view (no remount). Undefined → cleared.
   useEffect(() => {

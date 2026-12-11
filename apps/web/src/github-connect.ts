@@ -1,3 +1,8 @@
+import {
+  readConnection,
+  writeConnection,
+  type ConnectionResult,
+} from "./connection-storage.js";
 /**
  * Connect GitHub — device-scoped PAT + resolved login behind an injectable
  * storage seam.
@@ -76,11 +81,12 @@ function normalize(raw: unknown): GithubConnection | null {
  * only. UI render paths must use {@link loadRedactedGithubConnection}.
  * Fail-soft: malformed/absent → null.
  */
-export function loadGithubConnection(store?: GithubConnectStorage): GithubConnection | null {
+export function loadGithubConnection(
+  store?: GithubConnectStorage,
+): GithubConnection | null {
   const storage = store ?? defaultStorage();
-  if (!storage) return null;
   try {
-    const raw = storage.getItem(GITHUB_CONNECT_KEY);
+    const raw = readConnection(GITHUB_CONNECT_KEY, storage);
     return raw === null ? null : normalize(JSON.parse(raw) as unknown);
   } catch {
     return null;
@@ -88,7 +94,9 @@ export function loadGithubConnection(store?: GithubConnectStorage): GithubConnec
 }
 
 /** Project a connection to the token-free view UI may render. */
-export function redactedGithubConnection(conn: GithubConnection): RedactedGithubConnection {
+export function redactedGithubConnection(
+  conn: GithubConnection,
+): RedactedGithubConnection {
   return { login: conn.login, hasToken: true };
 }
 
@@ -100,30 +108,25 @@ export function loadRedactedGithubConnection(
   return conn ? redactedGithubConnection(conn) : null;
 }
 
-/** Persist the connection. Best-effort: a failed write reports false, never throws. */
 export function saveGithubConnection(
   conn: GithubConnection,
   store?: GithubConnectStorage,
+  remember = true,
 ): boolean {
-  const storage = store ?? defaultStorage();
-  if (!storage) return false;
-  const normalized = normalize(conn);
-  if (!normalized) return false;
-  try {
-    storage.setItem(GITHUB_CONNECT_KEY, JSON.stringify(normalized));
-    return true;
-  } catch {
-    return false; // quota / private mode
-  }
+  const valid = normalize(conn);
+  return (
+    !!valid &&
+    writeConnection(
+      GITHUB_CONNECT_KEY,
+      JSON.stringify(valid),
+      store ?? defaultStorage(),
+      remember,
+    ).ok
+  );
 }
 
-/** Remove the stored connection entirely ("Disconnect" — wipes the PAT). */
-export function clearGithubConnection(store?: GithubConnectStorage): void {
-  const storage = store ?? defaultStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(GITHUB_CONNECT_KEY);
-  } catch {
-    // best-effort
-  }
+export function clearGithubConnection(
+  store?: GithubConnectStorage,
+): ConnectionResult {
+  return writeConnection(GITHUB_CONNECT_KEY, null, store ?? defaultStorage());
 }

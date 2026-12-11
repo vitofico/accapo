@@ -1,3 +1,4 @@
+import { runSnippetCorrection } from "./snippet-correction.js";
 /**
  * Sketch → Typst (CeTZ) core (roadmap #8, sketch half) — multimodal, riding E3.
  *
@@ -67,39 +68,10 @@ export async function figureFromSketch(
     { role: "user", content: buildInitialContent(sketch, description) },
   ];
 
-  let bestSnippet = cetzScaffold(scaffoldSeed(description));
-  let lastDiagnostics: Diagnostic[] = [];
-  let attempts = 0;
-
-  for (let round = 0; round < maxAttempts; round++) {
-    const step = await model.step({
-      system: SKETCH_SYSTEM_PROMPT,
-      messages,
-      tools: [],
-    });
-
-    messages.push({ role: "assistant", content: step.text });
-
-    const snippet = extractSnippet(step.text) || cetzScaffold(scaffoldSeed(description));
-    bestSnippet = snippet;
-
-    const check = await compiler.check(snippet);
-    attempts = round + 1;
-    lastDiagnostics = check.diagnostics;
-
-    if (check.ok) {
-      return { typst: snippet, ok: true, attempts, diagnostics: [] };
-    }
-
-    if (round < maxAttempts - 1) {
-      messages.push({
-        role: "user",
-        content: buildRetryPrompt(snippet, check.diagnostics),
-      });
-    }
-  }
-
-  return { typst: bestSnippet, ok: false, attempts, diagnostics: lastDiagnostics };
+  return runSnippetCorrection({
+    model, compiler, messages, system: SKETCH_SYSTEM_PROMPT, maxAttempts,
+    extract: extractSnippet, fallback: cetzScaffold(scaffoldSeed(description)), retry: buildRetryPrompt,
+  });
 }
 
 /** A non-empty seed for the scaffold comment/label when no words were given. */

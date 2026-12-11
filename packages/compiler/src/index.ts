@@ -200,6 +200,7 @@ export async function connectCompilerWorker(
 
   return new CompilerClient(transportFor(first), {
     createTransport,
+    cacheBinaryAssets: true,
     ...(options.timeoutMs !== undefined
       ? { timeoutMs: options.timeoutMs }
       : {}),

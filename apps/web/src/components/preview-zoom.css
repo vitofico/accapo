@@ -158,6 +158,7 @@
  * width (set by Preview.tsx) and `100cqw` is the pane's content width. */
 .preview {
   container-type: inline-size;
+  overflow-anchor: none;
 }
 .preview-page[data-zoomed="true"],
 .preview-page[data-zoomed="true"] .preview-page-frame {
@@ -167,3 +168,16 @@
   width: calc(min(var(--preview-page-w, 100cqw), 100cqw) * var(--preview-zoom, 1));
   max-width: none;
 }
+.preview-page-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; padding: 0.35rem 0.6rem; font-size: 0.8rem; }
+.preview-page-nav input { width: 4.5rem; font: inherit; }
+.preview-page-nav button, .preview-page-nav input { min-height: 2rem; }
+.rendered-text-reader { max-width: 48rem; padding: 1.25rem; margin-inline: auto; line-height: 1.65; user-select: text; color: var(--ink); background: var(--chrome); }
+.rendered-text-reader section { margin-block: 0.6rem; }
+.rendered-text-reader p { margin-block: 0.3rem; }
+.reader-source { min-height: 2rem; font-size: 0.75rem; }
+.preview-thumbnails { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 0.6rem; padding: 0.6rem; max-height: 35dvh; overflow: auto; }
+.preview-thumbnails button { min-height: 8rem; padding: 0.3rem; background: var(--chrome); color: var(--ink); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 0.3rem; }
+.preview-thumbnails button[aria-current="page"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.preview-thumbnails img, .thumbnail-placeholder { width: 5rem; height: 7rem; object-fit: contain; background: white; }
+.rendered-text-reader table { border-collapse: collapse; width: 100%; margin-block: 1rem; }
+.rendered-text-reader th, .rendered-text-reader td { border: 1px solid var(--line-strong); padding: 0.4rem; text-align: start; }

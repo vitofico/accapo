@@ -1,15 +1,23 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   figureFromSketch,
   suggestAltText,
   judgeLayout,
   cetzScaffold,
 } from "@galley/agent";
-import type { LanguageModelClient, LayoutFeedback, FigureResult } from "@galley/agent";
+import type {
+  LanguageModelClient,
+  LayoutFeedback,
+  FigureResult,
+} from "@galley/agent";
 import type { ProviderCapabilities } from "@galley/shared";
 import type { VerifyCompiler, VerifyCompilerFactory } from "./figure-verify.js";
 import type { SvgToPngCapture } from "./preview-image-capture.js";
-import { svgToPngDataUrl } from "./preview-image-capture.js";
+import {
+  svgToPngDataUrl,
+  captureSelectedPages,
+} from "./preview-image-capture.js";
+import { splitSvgPages } from "../export-raster.js";
 import { Notice } from "./Notice.js";
 import "./figure-vision.css";
 
@@ -41,7 +49,9 @@ export async function fileToImageBytes(
 ): Promise<{ data: Uint8Array; mimeType?: string }> {
   const buf = await file.arrayBuffer();
   const mimeType = (file as { type?: string }).type || undefined;
-  return mimeType ? { data: new Uint8Array(buf), mimeType } : { data: new Uint8Array(buf) };
+  return mimeType
+    ? { data: new Uint8Array(buf), mimeType }
+    : { data: new Uint8Array(buf) };
 }
 
 /**
@@ -57,7 +67,9 @@ export async function runSketchToFigure(args: {
   model: LanguageModelClient;
   compiler: VerifyCompiler;
 }): Promise<{ result: FigureResult; snippet: string }> {
-  const description = args.description?.trim() ? args.description.trim() : undefined;
+  const description = args.description?.trim()
+    ? args.description.trim()
+    : undefined;
   const result = await figureFromSketch({
     sketch: args.image,
     ...(description ? { description } : {}),
@@ -108,6 +120,48 @@ export async function runJudgeLayout(args: {
   });
 }
 
+/** Review only selected page images; never attach the whole manuscript source. */
+export async function runJudgeSelectedPages(args: {
+  previewSvg: string;
+  pageNumbers: number[];
+  model: LanguageModelClient;
+  capturePages?: typeof captureSelectedPages;
+}): Promise<LayoutFeedback> {
+  const captures = await (args.capturePages ?? captureSelectedPages)(
+    args.previewSvg,
+    args.pageNumbers,
+  );
+  const feedback: LayoutFeedback[] = [];
+  for (const page of captures)
+    feedback.push(
+      await judgeLayout({
+        source: `Review selected page ${page.pageNumber} only. Manuscript source is not included.`,
+        image: { data: page.png, mimeType: "image/png" },
+        model: args.model,
+      }),
+    );
+  return {
+    summary: feedback
+      .map((f, i) => `Page ${captures[i]!.pageNumber}: ${f.summary}`)
+      .join("\n"),
+    observations: feedback.flatMap((f, i) =>
+      f.observations.map((text) => `Page ${captures[i]!.pageNumber}: ${text}`),
+    ),
+    ...(feedback.some((f) => f.suggestedEdits)
+      ? {
+          suggestedEdits: feedback
+            .map((f, i) =>
+              f.suggestedEdits
+                ? `Page ${captures[i]!.pageNumber}: ${f.suggestedEdits}`
+                : "",
+            )
+            .filter(Boolean)
+            .join("\n"),
+        }
+      : {}),
+  };
+}
+
 // ── The React shell ─────────────────────────────────────────────────────────
 
 export interface FigureVisionToolsProps {
@@ -152,13 +206,21 @@ export function FigureVisionTools({
 
   const [feedback, setFeedback] = useState<LayoutFeedback | null>(null);
   const [captureFailed, setCaptureFailed] = useState(false);
+  const [selectedPages, setSelectedPages] = useState("1");
+  const availablePages = useMemo(
+    () => (previewSvg ? splitSvgPages(previewSvg).length : 0),
+    [previewSvg],
+  );
 
   if (!enabled) {
     return (
       <div className="figure-vision" data-testid="figure-vision">
-        <div className="figure-vision-hint" data-testid="figure-vision-disabled">
-          Connect a vision-capable model to use sketch import, alt-text, and layout
-          review.
+        <div
+          className="figure-vision-hint"
+          data-testid="figure-vision-disabled"
+        >
+          Connect a vision-capable model to use sketch import, alt-text, and
+          layout review.
         </div>
       </div>
     );
@@ -167,7 +229,9 @@ export function FigureVisionTools({
   const acquireCompiler = async (): Promise<VerifyCompiler> => {
     if (compilerRef.current) return compilerRef.current;
     if (!verifyCompilerFactory) {
-      throw new Error("No compiler available to verify the figure (server compile required).");
+      throw new Error(
+        "No compiler available to verify the figure (server compile required).",
+      );
     }
     compilerRef.current = await verifyCompilerFactory();
     return compilerRef.current;
@@ -234,11 +298,13 @@ export function FigureVisionTools({
         setCaptureFailed(true);
         return;
       }
-      const fb = await runJudgeLayout({
-        source: currentSource,
+      const pageNumbers = selectedPages
+        .split(",")
+        .map((part) => Number(part.trim()));
+      const fb = await runJudgeSelectedPages({
         previewSvg,
+        pageNumbers,
         model,
-        capture,
       });
       if (!fb) {
         setCaptureFailed(true);
@@ -259,7 +325,9 @@ export function FigureVisionTools({
 
   const copyAlt = () => {
     if (!altText) return;
-    const clip = (navigator as { clipboard?: { writeText(t: string): Promise<void> } }).clipboard;
+    const clip = (
+      navigator as { clipboard?: { writeText(t: string): Promise<void> } }
+    ).clipboard;
     if (clip?.writeText) void clip.writeText(altText);
     setCopied(true);
   };
@@ -269,7 +337,10 @@ export function FigureVisionTools({
       <div className="figure-vision-title">Vision tools</div>
 
       {/* 1) From sketch (#8) — draft routed through onInsert (Accept-gated). */}
-      <section className="figure-vision-tool" data-testid="figure-vision-sketch">
+      <section
+        className="figure-vision-tool"
+        data-testid="figure-vision-sketch"
+      >
         <label className="figure-vision-label">
           From sketch
           <input
@@ -291,7 +362,10 @@ export function FigureVisionTools({
                 ? "Reproduced the sketch as a CeTZ draft (compiled clean)."
                 : "Drafted a CeTZ figure from the sketch — review before inserting."}
             </div>
-            <pre className="figure-vision-snippet" data-testid="figure-vision-sketch-snippet">
+            <pre
+              className="figure-vision-snippet"
+              data-testid="figure-vision-sketch-snippet"
+            >
               {sketchSnippet}
             </pre>
             <button
@@ -321,7 +395,10 @@ export function FigureVisionTools({
         </button>
         {altText !== null && (
           <div className="figure-vision-alt-result">
-            <output className="figure-vision-alt-text" data-testid="figure-vision-alt-text">
+            <output
+              className="figure-vision-alt-text"
+              data-testid="figure-vision-alt-text"
+            >
               {altText || "(no suggestion)"}
             </output>
             {altText && (
@@ -350,6 +427,20 @@ export function FigureVisionTools({
 
       {/* 3) Judge layout (#10) — ADVISORY text only, never applied. */}
       <section className="figure-vision-tool" data-testid="figure-vision-judge">
+        <label>
+          Pages to review (1–{availablePages || "…"})
+          <input
+            aria-label="Pages to review"
+            value={selectedPages}
+            disabled={busy !== null}
+            onChange={(event) => setSelectedPages(event.target.value)}
+            placeholder="2, 40"
+          />
+        </label>
+        <p>
+          Only these page images will be sent to the model. Separate page
+          numbers with commas; up to 20 pages.
+        </p>
         <button
           type="button"
           className="authoring-secondary"
@@ -357,19 +448,29 @@ export function FigureVisionTools({
           disabled={busy !== null}
           onClick={() => void onJudge()}
         >
-          {busy === "judge" ? "Reviewing…" : "Review layout"}
+          {busy === "judge" ? "Reviewing…" : `Review pages ${selectedPages}`}
         </button>
         {captureFailed && (
-          <div className="authoring-status" data-testid="figure-vision-judge-no-capture">
-            Couldn’t capture the preview to review (open the preview and try again).
+          <div
+            className="authoring-status"
+            data-testid="figure-vision-judge-no-capture"
+          >
+            Couldn’t capture the preview to review (open the preview and try
+            again).
           </div>
         )}
         {feedback && (
-          <div className="figure-vision-feedback" data-testid="figure-vision-judge-feedback">
+          <div
+            className="figure-vision-feedback"
+            data-testid="figure-vision-judge-feedback"
+          >
             <div className="figure-vision-feedback-note">
               Advisory only — these notes are not applied to your document.
             </div>
-            <p className="figure-vision-feedback-summary" data-testid="figure-vision-judge-summary">
+            <p
+              className="figure-vision-feedback-summary"
+              data-testid="figure-vision-judge-summary"
+            >
               {feedback.summary}
             </p>
             {feedback.observations.length > 0 && (
@@ -392,7 +493,11 @@ export function FigureVisionTools({
       </section>
 
       {error && (
-        <Notice severity="error" testId="figure-vision-error" message={`Error: ${error}`} />
+        <Notice
+          severity="error"
+          testId="figure-vision-error"
+          message={`Error: ${error}`}
+        />
       )}
     </div>
   );

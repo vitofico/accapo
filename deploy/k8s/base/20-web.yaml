@@ -15,6 +15,7 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: web }
     spec:
+      terminationGracePeriodSeconds: 70
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -57,7 +58,7 @@ spec:
           ports:
             - { name: http, containerPort: 8080 }
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: { path: /readyz, port: http }
             initialDelaySeconds: 3
             periodSeconds: 10
           livenessProbe:

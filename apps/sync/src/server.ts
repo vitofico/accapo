@@ -8,6 +8,8 @@
  * `GALLEY_SESSION_DIR` / `GALLEY_DATA_DIR` throws here at startup rather than
  * running an "enforcing" relay that silently enforces nothing.
  */
+import { mkdir } from "node:fs/promises";
+import { assertStorageNotQuarantined, cachedReadiness, storageReady, storageIdentity } from "@galley/persistence";
 import { startSyncServer } from "./sync-server.js";
 import { buildSyncOptions } from "./server-config.js";
 
@@ -16,7 +18,22 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   throw new Error(`PORT must be an integer 0-65535; got ${JSON.stringify(process.env.PORT)}`);
 }
 
-startSyncServer(port, buildSyncOptions())
+let draining = false;
+const options = buildSyncOptions();
+const storage = [process.env.GALLEY_DATA_DIR, process.env.GALLEY_SESSION_DIR, process.env.GALLEY_SYNC_PERSIST_DIR]
+  .filter((path): path is string => Boolean(path)).map((path) => ({ path, writable: true }));
+await assertStorageNotQuarantined(storage.map(({ path }) => path));
+await Promise.all(storage.map(({ path }) => mkdir(path, { recursive: true })));
+const checkReadiness = cachedReadiness(() => storageReady(storage));
+startSyncServer(port, { ...options, checkReadiness, isDraining: () => draining,
+  operations: {
+    ...(process.env.GALLEY_METRICS_TOKEN ? { token: process.env.GALLEY_METRICS_TOKEN } : {}),
+    installation: async () => ({ protocol: 1, service: "sync", ready: await checkReadiness(),
+      storageIdentity: await storageIdentity(process.env.GALLEY_DATA_DIR),
+      features: { authenticated: Boolean(options.authorizeUpgrade), persistence: Boolean(options.crdtStore),
+        persistedRooms: process.env.GALLEY_SYNC_PERSIST_ROOMS?.trim() || "all", hostedStorage: Boolean(options.hostedStorage) } }),
+  },
+})
   .then((handle) => {
     // eslint-disable-next-line no-console
     console.log(`[galley/sync] collaboration relay listening on ws://0.0.0.0:${handle.port}`);
@@ -26,8 +43,10 @@ startSyncServer(port, buildSyncOptions())
     // in-flight collab abruptly. A short safety timeout guarantees exit even if a
     // close hangs.
     for (const sig of ["SIGTERM", "SIGINT"]) {
-      process.on(sig, () => {
-        setTimeout(() => process.exit(0), 10_000).unref();
+      process.once(sig, () => {
+        if (draining) return;
+        draining = true;
+        setTimeout(() => process.exit(1), 30_000).unref();
         handle.close().finally(() => process.exit(0));
       });
     }

@@ -83,6 +83,9 @@ export interface ScratchProvider {
  * consumed to authenticate and is never echoed back out (see module docs).
  */
 export interface RemoteConfig {
+  /** Runtime-only review state for the browser smart-HTTP transport. */
+  onFetchedTip?: (oid: string) => void;
+  reviewedTip?: string | null;
   /** Remote URL (HTTP for the live path) or, for `LocalBareRemoteSync`, a bare-repo path. */
   url: string;
   /** Short branch name to push/fetch. Defaults to `main`. */
@@ -451,7 +454,14 @@ export async function readTreeAtRef(
     if (total > limits.maxTotalBytes) {
       throw new Error(`fetch candidate exceeds the total byte cap (${limits.maxTotalBytes})`);
     }
-    out.push({ path, text: new TextDecoder().decode(blob) });
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(blob);
+      if (text.includes("\0")) throw new Error();
+    } catch {
+      throw new Error("Cannot review binary content in this Git snapshot. Use a project archive instead.");
+    }
+    out.push({ path, text });
   }
   out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return out;
@@ -561,6 +571,9 @@ export class HttpRemoteSync implements RemoteSync {
           parent = []; // remote ref absent → root commit (fresh repo, no stale state)
         }
 
+        if (config.reviewedTip !== undefined && config.reviewedTip !== (parent[0] ?? null)) {
+          throw new Error("The remote branch changed. Fetch and review it before pushing again.");
+        }
         const result = await commitTreeOnto(this.fs, gitdir, fullRef, parent, tree, this.nowSec());
         const report = await git.push({
           fs: this.fs,
@@ -598,11 +611,14 @@ export class HttpRemoteSync implements RemoteSync {
             depth: 1,
             ...(this.onAuth(config) ? { onAuth: this.onAuth(config) } : {}),
           });
-        } catch {
+        } catch (error) {
+          // A failed review must not make an unreachable branch look empty.
+          if (config.onFetchedTip && (error as {code?: string})?.code !== "NotFoundError") throw error;
           return null; // no such ref / nothing to import
         }
         const tip = await resolveFetchedTip(this.fs, gitdir, fullRef);
         if (!tip) return null;
+        config.onFetchedTip?.(tip);
         await git.writeRef({ fs: this.fs, gitdir, ref: fullRef, value: tip, force: true });
         return readTreeAtRef(this.fs, gitdir, fullRef, this.limits);
       });

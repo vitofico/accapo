@@ -32,7 +32,9 @@ import {
   isActualSize,
   readStoredZoom,
   writeStoredZoom,
+  readZoomMode, writeZoomMode, shouldRefit, fittedZoom, refitForResize,
 } from "./preview-zoom.js";
+import { previewPageSizes, pageTop } from "./preview-pages.js";
 import "./preview-zoom.css";
 import "./preview-source-map.css";
 import { ZoomPill } from "./ZoomPill.js";
@@ -41,6 +43,10 @@ import { PT_TO_CSS_PX, scaleSvgToPhysicalPx } from "./preview-svg-size.js";
 import { insertPageSeparators } from "./preview-page-separators.js";
 import { pageAnchor, anchorY, type PageAnchor } from "./preview-orientation.js";
 import { previewScrollTarget } from "./preview-scroll.js";
+import { VirtualPreviewPages } from "./VirtualPreviewPages.js";
+import { RenderedTextReader } from "./RenderedTextReader.js";
+import type { OutlineFile } from "./document-navigation.js";
+import { PageThumbnails } from "./PageThumbnails.js";
 
 export function Preview({
   svg,
@@ -49,8 +55,14 @@ export function Preview({
   sourceMap,
   activeSourcePos,
   proofHighlight,
+  navigationTarget,
   activeFilePath,
   onSourceClick,
+  onOpenSource,
+  documentFiles,
+  readingPosition,
+  onReadingPosition,
+  windowPages = false,
   testId = "preview",
 }: {
   /** Optional root selector for a separate, frozen proposal preview. */
@@ -75,6 +87,7 @@ export function Preview({
   activeSourcePos?: SourceLineCol;
   /** Exact visual change location in a frozen proposal proof. */
   proofHighlight?: PreviewRect;
+  navigationTarget?: { rect: PreviewRect; token: number };
   /**
    * OPTIONAL path of the file the cursor (`activeSourcePos`) belongs to (B14).
    * For a multi-file source map (whose entries carry `filePath`), FORWARD sync
@@ -97,16 +110,54 @@ export function Preview({
    * implied (the prior single-file behavior).
    */
   onSourceClick?: (pos: SourceLineCol & { filePath?: string }) => void;
+  onOpenSource?: (pos: SourceLineCol & { filePath?: string }) => void;
+  documentFiles?: OutlineFile[];
+  readingPosition?: PageAnchor;
+  onReadingPosition?: (position: PageAnchor) => void;
+  windowPages?: boolean;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const readingAnchor = useRef<PageAnchor | null>(null);
+  const [reader, setReader] = useState(false);
+  const [thumbnails, setThumbnails] = useState(false);
+  const [followSource, setFollowSource] = useState(true);
+  const pages = useMemo(() => sourceMap?.pages.length ? sourceMap.pages : previewPageSizes(svg), [sourceMap, svg]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageDraft, setPageDraft] = useState("1");
+  const pageDraftDirty = useRef(false);
+  const jumpToPage = (page: number) => {
+    const container = previewRef.current;
+    const rendered = pageRef.current?.querySelector("svg");
+    if (!container || !Number.isFinite(page) || !pages.length) return;
+    const index = Math.max(0, Math.min(Math.trunc(page) - 1, pages.length - 1));
+    pageDraftDirty.current = false;
+    if (reader) {
+      container.querySelector(`[data-reader-page="${index + 1}"]`)?.scrollIntoView({ block: "start" });
+      setCurrentPage(index + 1); setPageDraft(String(index + 1)); return;
+    }
+    if (!rendered) return;
+    readingAnchor.current = { page: index, fraction: 0 };
+    setFollowSource(false);
+    setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    // Disabling source following can replace the highlighted SVG host. Apply the
+    // explicit destination after that commit, cancelling any earlier smooth
+    // source-follow scroll against the final geometry.
+    requestAnimationFrame(() => {
+      const current = pageRef.current?.querySelector("svg");
+      if (!current || previewRef.current !== container) return;
+      const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
+      const rect = current.getBoundingClientRect();
+      container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total, behavior: "instant" });
+      setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    });
+  };
   // Preserve the reader's page ordinal and within-page position after reflow.
   // Source-map geometry is optional; absent geometry leaves native scroll alone.
   const recordReadingAnchor = () => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
-    const heights = sourceMap?.pages.map((page) => page.heightPt);
+    const heights = pages.map((page) => page.heightPt);
     if (!container || !rendered || !heights?.length) return;
     const rect = rendered.getBoundingClientRect();
     const total = heights.reduce((sum, height) => sum + height, 0);
@@ -115,11 +166,17 @@ export function Preview({
       ((container.getBoundingClientRect().top - rect.top) * total) /
       rect.height;
     readingAnchor.current = pageAnchor(y, heights);
+    if (readingAnchor.current) {
+      onReadingPosition?.(readingAnchor.current);
+      const page = readingAnchor.current.page + 1;
+      setCurrentPage(page);
+      if (!pageDraftDirty.current) setPageDraft(String(page));
+    }
   };
   useLayoutEffect(() => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
-    const heights = sourceMap?.pages.map((page) => page.heightPt);
+    const heights = pages.map((page) => page.heightPt);
     if (!container || !rendered || !heights?.length || !readingAnchor.current)
       return;
     const y = anchorY(readingAnchor.current, heights);
@@ -130,7 +187,18 @@ export function Preview({
       rect.top -
       container.getBoundingClientRect().top +
       (y * rect.height) / total;
-  }, [svg, sourceMap]);
+  }, [svg, pages, reader]);
+  useLayoutEffect(() => {
+    const container = previewRef.current;
+    const rendered = pageRef.current?.querySelector("svg");
+    if (!readingPosition || !container || !rendered) return;
+    const y = anchorY(readingPosition, pages.map(page => page.heightPt));
+    const total = pages.reduce((sum, page) => sum + page.heightPt, 0);
+    const rect = rendered.getBoundingClientRect();
+    if (y === null || total <= 0 || rect.height <= 0) return;
+    const delta = rect.top - container.getBoundingClientRect().top + y * rect.height / total;
+    if (Math.abs(delta) > 1) container.scrollTop += delta;
+  }, [readingPosition, pages]);
   // Wraps the rendered <svg> on the forward-sync path and shrink-wraps it tightly
   // (`width: fit-content; max-width: 100%`). The highlight overlay lives INSIDE
   // this frame and is sized as a FRACTION of it, so the overlay tracks the SVG's
@@ -184,6 +252,10 @@ export function Preview({
 
   // Initialize from storage on mount (lazy initializer = restored once).
   const [zoom, setZoom] = useState<number>(() => readStoredZoom());
+  const [zoomMode, setZoomMode] = useState(readZoomMode);
+  useEffect(() => writeZoomMode(zoomMode), [zoomMode]);
+  const zoomModeRef = useRef(zoomMode);
+  zoomModeRef.current = zoomMode;
   // Live mirror of the zoom for the resize observer (B16): it must read the
   // CURRENT level without re-subscribing the observer on every zoom change.
   const zoomRef = useRef(zoom);
@@ -231,8 +303,10 @@ export function Preview({
     // Zoom is relative to what 100% shows, and 100% already shrinks a page that
     // is wider than the pane to the pane. So such a page fits AT 100%; scaling
     // by avail/natural on top of that shrink left it smaller than the pane.
-    setZoom(clampZoom((avail / Math.min(natural, avail)) * 100));
-  }, [zoom]);
+    const pageHeight = (pages[Math.max(0, currentPage - 1)]?.heightPt ?? docSize?.h ?? 0) * PT_TO_CSS_PX;
+    const availHeight = container.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    setZoom(fittedZoom(zoomModeRef.current, natural, pageHeight, avail, availHeight));
+  }, [zoom, pages, currentPage, docSize]);
 
   const atActual = isActualSize(zoom);
   const scale = zoom / 100;
@@ -247,7 +321,9 @@ export function Preview({
   // compat). When nothing is tagged, or no active path is known, the map is used
   // as-is — byte-for-byte the prior behavior.
   const region = useMemo(() => {
+    if (navigationTarget) return { rect: navigationTarget.rect };
     if (proofHighlight) return { rect: proofHighlight };
+    if (!followSource) return undefined;
     if (!sourceMap || !activeSourcePos) return undefined;
     const scoped =
       activeFilePath && sourceMap.entries.some((e) => e.filePath !== undefined)
@@ -259,7 +335,7 @@ export function Preview({
           }
         : sourceMap;
     return lookupPreviewRegion(scoped, activeSourcePos);
-  }, [sourceMap, activeSourcePos, activeFilePath, proofHighlight]);
+  }, [sourceMap, activeSourcePos, activeFilePath, proofHighlight, navigationTarget, followSource]);
 
   // Scroll the highlighted region into view when it changes. The region rect is in
   // Typst POINTS; rather than reconstruct its on-screen position from points (which
@@ -316,40 +392,44 @@ export function Preview({
   // pane itself), that fitted zoom goes stale. A ResizeObserver watches the scroll
   // container and recomputes the fit when its width changes.
   //
-  // Smart gate (respects user intent): auto-refit only when the user is NOT at
-  // actual size (100%). A deliberate "Actual size" / 100% reading is left alone;
-  // every other level (including a prior Fit result, or a manual zoom) tracks the
-  // pane width so the page keeps filling it. Re-armed whenever the SVG changes so
-  // the observer always points at the live page. Fully additive: the manual Fit
-  // button is unchanged, and with no SVG (placeholder) the effect is a no-op.
+  // Only an explicit fit mode follows pane size. Numeric/manual zoom, including
+  // 100%, remains unchanged. Re-arm on SVG changes to observe the live page.
   const fitWidthRef = useRef(fitWidth);
   fitWidthRef.current = fitWidth;
   useEffect(() => {
     const container = previewRef.current;
     if (!svg || !container || typeof ResizeObserver === "undefined") return;
     let lastWidth = container.clientWidth;
+    let lastHeight = container.clientHeight;
     // ResizeObserver fires once on observe() with the current size. SKIP that
     // first delivery unconditionally so mounting NEVER overrides the persisted /
     // user-set zoom — only a genuine LATER width change triggers an auto re-fit.
     let primed = false;
     const ro = new ResizeObserver(() => {
       const w = container.clientWidth;
+      const h = container.clientHeight;
       if (!primed) {
         primed = true;
         lastWidth = w;
+        lastHeight = h;
         return;
       }
       // Only react to genuine WIDTH changes (height-only changes don't affect the
       // fit). The 1px guard avoids sub-pixel thrash during a drag.
-      if (Math.abs(w - lastWidth) < 1) return;
+      const widthChanged = Math.abs(w - lastWidth) >= 1;
+      const heightChanged = Math.abs(h - lastHeight) >= 1;
       lastWidth = w;
+      lastHeight = h;
       // Respect a deliberate actual-size reading; re-fit any other level.
-      if (isActualSize(zoomRef.current)) return;
+      if (!refitForResize(zoomModeRef.current, widthChanged, heightChanged)) return;
       fitWidthRef.current();
     });
     ro.observe(container);
     return () => ro.disconnect();
   }, [svg]);
+  useEffect(() => {
+    if (svg && shouldRefit(zoomMode)) fitWidthRef.current();
+  }, [svg, zoomMode, currentPage]);
 
   // #11.3 inverse sync: a click in the preview reports the source position under
   // the cursor. Active ONLY when BOTH the index and the callback are supplied.
@@ -412,6 +492,23 @@ export function Preview({
 
   return (
     <div className="preview-host">
+      {svg && pages.length > 0 && <form className="preview-page-nav" aria-label="Page navigation" onSubmit={event => {
+        event.preventDefault(); jumpToPage(Number(pageDraft));
+      }}>
+        <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
+        <label>Page <input type="number" min="1" max={pages.length} aria-label="Jump to page" value={pageDraft}
+          onFocus={() => { pageDraftDirty.current = true; }}
+          onChange={event => { pageDraftDirty.current = true; setPageDraft(event.target.value); }} /></label>
+        <span>of {pages.length}</span><button type="submit">Go</button>
+        <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
+        <button type="button" aria-pressed={reader} onClick={() => {
+          setReader(value => !value);
+          readingAnchor.current = { page: currentPage - 1, fraction: 0 };
+        }}>{reader ? "Visual proof" : "Text reader"}</button>
+        {pages.length > 1 && <button type="button" aria-expanded={thumbnails} onClick={() => setThumbnails(value => !value)}>Thumbnails</button>}
+        {sourceMap && onSourceClick && <button type="button" aria-pressed={followSource} onClick={() => setFollowSource(value => !value)}>Follow editor</button>}
+      </form>}
+      {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onPage={page => { setThumbnails(false); requestAnimationFrame(() => jumpToPage(page)); }} />}
       {svg && staleNotice && (
         <div
           className="preview-stale-notice"
@@ -427,7 +524,9 @@ export function Preview({
         ref={previewRef}
         onScroll={recordReadingAnchor}
       >
-        {svg ? (
+        {svg && reader ? <RenderedTextReader svg={svg} {...(sourceMap ? { sourceMap } : {})}
+          {...(documentFiles ? { files: documentFiles } : {})}
+          {...(onOpenSource || onSourceClick ? { onSourceClick: onOpenSource ?? onSourceClick } : {})} /> : svg ? (
           region ? (
             // Opt-in #11.3 path only: the SVG is injected into an inner host so the
             // React-owned highlight overlay can be a sibling (dangerouslySetInnerHTML
@@ -443,10 +542,8 @@ export function Preview({
                   so the overlay below — positioned as a FRACTION of this box — sits
                   on the content at any pane width. */}
               <div className="preview-page-frame" ref={frameRef}>
-                <div
-                  className="preview-svg-host"
-                  dangerouslySetInnerHTML={{ __html: safeSvg ?? "" }}
-                />
+                {(windowPages || pages.length > 30) && safeSvg ? <div className="preview-svg-host"><VirtualPreviewPages svg={safeSvg} scrollContainerRef={previewRef} /></div>
+                  : <div className="preview-svg-host" dangerouslySetInnerHTML={{ __html: safeSvg ?? "" }} />}
                 {docSize && (
                   <div
                     className="preview-source-highlight"
@@ -473,23 +570,27 @@ export function Preview({
               ref={pageRef}
               data-zoomed={atActual ? undefined : "true"}
               {...sourceClickProps}
-              dangerouslySetInnerHTML={{ __html: safeSvg ?? "" }}
-            />
+              {...((windowPages || pages.length > 30) && safeSvg ? {} : { dangerouslySetInnerHTML: { __html: safeSvg ?? "" } })}
+            >
+              {(windowPages || pages.length > 30) && safeSvg ? <VirtualPreviewPages svg={safeSvg} scrollContainerRef={previewRef} /> : undefined}
+            </div>
           )
         ) : (
           <div className="preview-empty">{placeholder}</div>
         )}
       </div>
-      {svg && (
+      {svg && !reader && (
         <ZoomPill
           zoom={zoom}
           atActual={atActual}
           canZoomOut={zoom > ZOOM_MIN}
           canZoomIn={zoom < ZOOM_MAX}
-          onZoomOut={() => setZoom((z) => zoomOut(z))}
-          onZoomIn={() => setZoom((z) => zoomIn(z))}
-          onFit={fitWidth}
-          onActualSize={() => setZoom(ZOOM_DEFAULT)}
+          mode={zoomMode}
+          onZoomOut={() => { setZoomMode("manual"); setZoom((z) => zoomOut(z)); }}
+          onZoomIn={() => { setZoomMode("manual"); setZoom((z) => zoomIn(z)); }}
+          onFit={() => { setZoomMode("fit-width"); zoomModeRef.current = "fit-width"; fitWidth(); }}
+          onFitPage={() => { setZoomMode("fit-page"); zoomModeRef.current = "fit-page"; fitWidth(); }}
+          onActualSize={() => { setZoomMode("manual"); setZoom(ZOOM_DEFAULT); }}
           hostRef={previewRef}
         />
       )}

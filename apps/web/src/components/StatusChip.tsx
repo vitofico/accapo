@@ -16,6 +16,7 @@
  * the chip; an outside pointerdown closes without stealing focus.
  */
 import { useCallback, useRef, useState, type ReactNode } from "react";
+import type { DraftPersistenceState } from "../collab-session.js";
 import { saveStateLabel, type SaveState } from "../use-save-state.js";
 import { statusGlyph, type StatusGlyphInputs } from "./status-chip.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
@@ -27,6 +28,9 @@ export interface StatusChipProps {
   localSaveLabel?: string;
   /** The calm three-way save status (#18.2). */
   saveState: SaveState;
+  localPersistence?: DraftPersistenceState | null;
+  serverConfirmed?: boolean;
+  onRetrySave?: () => void;
   /** Inputs for the chip's severity glyph. */
   glyphInputs: StatusGlyphInputs;
   /**
@@ -60,7 +64,9 @@ function saveDetail(state: SaveState): string {
     case "saved":
       return "Your work is saved on this device.";
     case "at-risk":
-      return "This device's storage is unavailable, so your work isn't being saved — back up a copy before closing the tab.";
+      return "Your latest changes are not confirmed on this device or the server. Keep this tab open and back up a copy.";
+    case "server":
+      return "Your latest changes are confirmed on the server. This device's cache is unavailable.";
   }
 }
 
@@ -68,6 +74,9 @@ export function StatusChip({
   status,
   localSaveLabel,
   saveState,
+  localPersistence,
+  serverConfirmed,
+  onRetrySave,
   glyphInputs,
   onBackup,
   transient,
@@ -147,7 +156,7 @@ export function StatusChip({
                     {" "}
                     {transient
                       ? "This browser may not keep your work after you close it — in a private/incognito window it's cleared on close."
-                      : "It lives only here — keep a copy safe."}{" "}
+                      : serverConfirmed ? "The server also confirms the latest text. Keep an independent recovery copy." : "Keep a recovery copy safe."}{" "}
                     <button
                       type="button"
                       className="status-popover-link"
@@ -163,6 +172,20 @@ export function StatusChip({
                 )}
               </dd>
             </div>
+            {localPersistence && <div className="status-popover-row" data-testid="local-save-details">
+              <dt>This device</dt>
+              <dd>{localPersistence.error
+                ? `Cache unavailable: ${localPersistence.error}`
+                : !localPersistence.hydrated ? "Loading the local cache…"
+                : localPersistence.revision > localPersistence.committedRevision ? "Latest changes are waiting for a local commit."
+                : "Latest changes committed to this device."}
+                {localPersistence.error && onRetrySave && <button type="button" className="status-popover-link" data-testid="status-retry-save" onClick={onRetrySave}>Retry saving</button>}
+              </dd>
+            </div>}
+            {serverConfirmed !== undefined && <div className="status-popover-row" data-testid="server-save-details">
+              <dt>Server</dt>
+              <dd>{serverConfirmed ? "Latest document state confirmed in persistent server storage." : "Latest document state is not confirmed on the server."}</dd>
+            </div>}
           </dl>
           {children}
         </div>

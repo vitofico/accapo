@@ -1,24 +1,14 @@
-import { PORTABLE_WORKBENCH_PATH } from "@galley/collab";
-/**
- * `importProjectFromZip` — create a NEW project from a converted Overleaf/LaTeX
- * zip tree and navigate to it (project-model redesign §3, relocated from
- * `ProjectApp` to the Projects page).
- *
- * Extracted verbatim from the old in-editor `onImportProject` so the import flow
- * can live on the Projects page (where it belongs — a zip is usually a whole
- * project) instead of the document's Insert menu. The CURRENT project, if any,
- * is left completely untouched; on failure nothing is navigated to.
- *
- * Text-only imports take the byte-for-byte `createProject` path; imports that
- * carry binaries pre-mint the id so the bytes land in the new project's BlobStore
- * and the CRDT pointers are stashed BEFORE navigation (the navigation-order fix).
- */
+import { completeVersion } from "./complete-version.js";
+import { IdbVersionStore } from "./idb-version-store.js";
+import type { PortableHistory } from "./project-backup.js";
+import { authorOrigin, CollabProject, PORTABLE_WORKBENCH_PATH, registerAuthor } from "@galley/collab";
+import { createIndexeddbDraftStore, type DraftStoreFactory } from "./collab-session.js";
+import { mintProjectId } from "./create-library-project.js";
+import { localProjectDbName } from "./project-db-name.js";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { toSafeProjectFiles } from "./components/import-project.js";
 import {
   normalizeImportedBinaries,
-  takeImportedBinaries,
-  setPendingBinarySeed,
   type ImportedBinary,
   type PendingBinaryPointer,
 } from "./binary-files.js";
@@ -28,18 +18,6 @@ import {
   blobDbName,
 } from "./idb-blob-store.js";
 import { createProject, projectNameFromZipFilename, type CreateProjectSeed } from "./project-create.js";
-import { navigate } from "./router.js";
-
-/** Mint a `proj-…` id (pre-minted for the binary path so bytes land in its DB). */
-function mintImportProjectId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
-
 /**
  * Create a new project from the converted `files` (+ any recorded binaries) and
  * navigate to `/p/<id>`. Returns `false` when nothing safe survives the VFS gate
@@ -48,17 +26,19 @@ function mintImportProjectId(): string {
  */
 export async function importProjectFromZip(
   files: ProjectTextFile[],
-  _report: LatexProjectReport,
+  report: LatexProjectReport,
   filename: string,
-  mainPath: string | null = null,
+  mainPath: string | null,
+  binaries: ImportedBinary[],
+  portableHistory?: PortableHistory,
 ): Promise<boolean> {
   // Gate the FINAL (`/`-rooted) paths through the project VFS predicate the
   // version stores enforce: importLatexProject rewrites paths (.tex→.typ), so a
   // path that passed the zip-reader's input gate can still be VFS-unsafe (control
   // chars, the reserved `/.galley` namespace). Drop those rather than poison the
   // new project. The dropped paths are surfaced at REVIEW time before Accept.
-  const { kept } = toSafeProjectFiles(files);
-  const ordinary = kept.filter((f) => f.path !== `/${PORTABLE_WORKBENCH_PATH}`);
+  const { kept } = toSafeProjectFiles(files, report);
+  const ordinary = kept.filter((f) => f.path !== `/${PORTABLE_WORKBENCH_PATH}` && f.path !== "/.galley/instructions");
   if (ordinary.length === 0) return false;
   // Preserve the entrypoint shown in review, provided it survived the VFS gate.
   // Outcomes are alphabetically sorted and do not identify the main document.
@@ -67,11 +47,6 @@ export async function importProjectFromZip(
     ordinary.find((f) => f.path.toLowerCase().endsWith(".typ"))?.path ??
     ordinary[0]!.path;
 
-  // The binary bytes for THIS import, recorded by the zip reader into the
-  // in-process handoff slot. Canonicalize + safety-gate them with the SAME VFS
-  // predicate the text path uses; an empty set is the default-safe text-only path.
-  const importedBinaries = normalizeImportedBinaries(takeImportedBinaries());
-
   await createProjectWithBinaries(
     {
       kind: "import",
@@ -79,58 +54,84 @@ export async function importProjectFromZip(
       mainPath: preferredMain,
       demoHistory: false,
       name: projectNameFromZipFilename(filename),
+      ...(portableHistory ? { portableHistory } : {}),
     },
-    importedBinaries,
+    normalizeImportedBinaries(binaries),
   );
   return true;
 }
 
-/** Stage project assets before navigation, so first boot can attach them. */
+/**
+ * A project is visible only once its document can be reopened without this tab.
+ * One Yjs transaction holds the text, main entry and asset pointers. Bytes are
+ * staged first, but the reviewed import grants sharing only after draft commit.
+ */
+export async function persistReviewedProject(
+  id: string,
+  seed: CreateProjectSeed,
+  binaries: readonly ImportedBinary[],
+  blobs: Pick<PersistentBlobStore, "put" | "markServable">,
+  openDraft: DraftStoreFactory = createIndexeddbDraftStore,
+): Promise<void> {
+  const project = new CollabProject();
+  const draft = openDraft(localProjectDbName(id), project.doc);
+  try {
+    await draft.whenSynced;
+    if (!draft.flush) throw new Error("Cannot confirm local storage for this import.");
+    const pointers: PendingBinaryPointer[] = [];
+    for (const { path, bytes } of binaries) {
+      const asset = await blobs.put(bytes, { filename: path });
+      pointers.push({ path, asset });
+    }
+    for (const blob of seed.portableHistory?.blobs ?? []) {
+      const stored = await blobs.put(blob.bytes);
+      if (stored.hash !== blob.hash) throw new Error("Historic asset integrity mismatch");
+    }
+    const author = { kind: "human", userId: project.doc.clientID.toString() } as const;
+    project.doc.transact(() => {
+      if (!project.seedIfPristine(seed.files, seed.mainPath, author)) {
+        throw new Error("Cannot import into an existing or empty project.");
+      }
+      registerAuthor(project, author);
+      for (const { path, asset } of pointers) project.createBinary(path, asset, author);
+      // Historic-only pointers are tombstoned immediately. They protect the
+      // deduplicated bytes from orphan GC without adding files to the live tree.
+      const protectedHashes = new Set(pointers.map(({ asset }) => asset.hash));
+      for (const version of seed.portableHistory?.versions ?? []) {
+        for (const file of completeVersion(version.tree)?.binaries ?? []) {
+          if (protectedHashes.has(file.hash)) continue;
+          const fileId = project.createBinary(file.path, { type: "binary", hash: file.hash, size: file.size, mime: file.mime }, author);
+          project.deleteBinary(fileId, author);
+          protectedHashes.add(file.hash);
+        }
+      }
+    }, authorOrigin(author));
+    await draft.flush();
+    const store = new IdbVersionStore();
+    for (const version of seed.portableHistory?.versions ?? []) {
+      await store.createVersion(id, { name: version.name,
+        ...(version.message === undefined ? {} : { message: version.message }),
+        ...(version.contributors === undefined ? {} : { contributors: version.contributors }),
+      }, version.tree, version.createdAt);
+    }
+    for (const { asset } of pointers) await blobs.markServable(asset.hash);
+    for (const blob of seed.portableHistory?.blobs ?? []) await blobs.markServable(blob.hash);
+  } finally {
+    draft.destroy();
+    project.doc.destroy();
+  }
+}
+
 export async function createProjectWithBinaries(
   seed: CreateProjectSeed,
   binaries: ImportedBinary[],
 ): Promise<void> {
-  if (binaries.length === 0) {
-    await createProject(seed);
-    return;
+  const id = mintProjectId();
+  const backend = new IndexeddbBlobBackend(blobDbName(id));
+  try {
+    await persistReviewedProject(id, seed, binaries, new PersistentBlobStore(backend));
+  } finally {
+    await backend.close();
   }
-
-  // Binary import: persist the bytes into the NEW project's BlobStore and stash
-  // the CRDT pointers for its boot to create (after the text seed). Pre-mint the
-  // id so we can (a) target the right blob DB and (b) stash pointers BEFORE
-  // navigation, then navigate manually — `createProject`'s own navigate is
-  // suppressed so it can't mount the new ProjectApp before the handoff exists.
-  const newId = mintImportProjectId();
-  const newBlobStore = (() => {
-    try {
-      if (typeof indexedDB === "undefined") return null;
-      return new PersistentBlobStore(
-        new IndexeddbBlobBackend(blobDbName(newId)),
-      );
-    } catch {
-      return null;
-    }
-  })();
-  const pointers: PendingBinaryPointer[] = [];
-  if (newBlobStore) {
-    for (const b of binaries) {
-      try {
-        // `put` is content-addressed (dedup) + infers the mime from bytes/path.
-        // Servable-provenance: this staging `put` is deliberately NEUTRAL — the
-        // bytes exist but MUST NOT become servable here. The trusted local action
-        // is the user COMMITTING the reviewed import; the servable grant lands only
-        // once these pointers are applied at the new project's boot (ProjectApp's
-        // pending-binary-seed effect, `markServable` after `createBinary`). Do NOT
-        // add a `markServable` here — that would grant pre-commit (staged) bytes.
-        const asset = await newBlobStore.put(b.bytes, { filename: b.path });
-        pointers.push({ path: b.path, asset });
-      } catch {
-        /* a single blob failure skips that asset; the import continues */
-      }
-    }
-  }
-
-  await createProject(seed, { newId: () => newId, navigate: () => undefined });
-  if (pointers.length > 0) setPendingBinarySeed(newId, pointers);
-  navigate(`/p/${encodeURIComponent(newId)}`);
+  await createProject(seed, { newId: () => id });
 }

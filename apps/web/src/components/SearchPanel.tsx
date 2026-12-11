@@ -1,8 +1,16 @@
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from "react";
+import type { ReplaceUndo } from "../replace-undo.js";
+import {
+  forwardRef,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { searchProjectFiles, type SearchInputFile } from "../project-search.js";
 import {
-  planReplacements,
-  planSingleReplacement,
+  planSearchResults,
+  matchKey,
+  type FileReplacePlan,
   replaceAllLabel,
   type ReplaceChange,
 } from "../project-replace.js";
@@ -31,14 +39,8 @@ import "./search-panel.css";
  * shows a "files changed — search again" notice and NOTHING was applied; a
  * stale plan can never clobber a collaborator's edit.
  *
- * UNDO (one level, honest): before a replace the panel snapshots each affected
- * file's prior text. "Undo replace" hands those prior texts back through the
- * SAME `onReplace` path, with the post-replace text as the base — so the undo
- * gets the identical transaction-time check: if any affected file changed
- * since, the whole undo aborts. The snapshot lives only in panel state — it
- * drops when the panel closes — and the button also disables (with the reason)
- * as soon as a change is detected at render time. It makes NO claim about the
- * editor's own undo history.
+ * The host retains the undo anchors across panel closes and checks them
+ * again before applying a reversal.
  *
  * The host hands it the SAME live file set the file tree shows (the reserved
  * `.galley/*` namespace is already excluded upstream), so search covers exactly
@@ -56,25 +58,17 @@ export interface SearchPanelProps {
   onJump: (target: { fileId: string; from: number }) => void;
   /** False for a read-only viewer: every replace affordance is inert. */
   canMutate: boolean;
-  /**
-   * Apply replacements: each change is one file's expected base + full target
-   * text. The host MUST apply all of them in a single author-tagged Y.Doc
-   * transaction with an all-or-nothing base check (`applyReplaceChanges`),
-   * returning whether the changes landed (false = aborted on a stale base).
-   */
-  onReplace: (changes: readonly ReplaceChange[]) => boolean;
+  undo: ReplaceUndo | null;
+  onUndo: (changes: readonly ReplaceChange[]) => boolean;
+  onReplace: (
+    files: readonly FileReplacePlan[],
+    replacement: string,
+    bulk: boolean,
+  ) => Promise<boolean>;
 }
 
 export interface SearchPanelHandle {
   focus: () => void;
-}
-
-/** The one-level undo snapshot held after a replace (panel state only). */
-interface UndoSnapshot {
-  /** How many individual matches the replace changed. */
-  changeCount: number;
-  /** Each affected file's text before and right after the replace. */
-  files: { fileId: string; beforeText: string; afterText: string }[];
 }
 
 const READ_ONLY_TIP = "Read-only — a viewer can't replace";
@@ -92,267 +86,346 @@ function splitSnippet(
   };
 }
 
-export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(function SearchPanel(
-  { files, onJump, canMutate, onReplace },
-  ref,
-) {
-  const [query, setQuery] = useState("");
-  const [replacement, setReplacement] = useState("");
-  const [undo, setUndo] = useState<UndoSnapshot | null>(null);
-  // True after the host ABORTED a replace/undo (a concurrent edit beat the
-  // click). Cleared on the next edit of either input or a successful apply.
-  const [conflict, setConflict] = useState(false);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
+  function SearchPanel(
+    { files, onJump, canMutate, onReplace, undo, onUndo },
+    ref,
+  ) {
+    const [query, setQuery] = useState("");
+    const [replacement, setReplacement] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [wholeWord, setWholeWord] = useState(false);
+    const [caseSensitive, setCaseSensitive] = useState(false);
+    const [pathContains, setPath] = useState("");
+    const [extension, setExtension] = useState("");
+    // True after the host ABORTED a replace/undo (a concurrent edit beat the
+    // click). Cleared on the next edit of either input or a successful apply.
+    const [conflict, setConflict] = useState(false);
+    const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useImperativeHandle(ref, () => ({
-    focus: () => inputRef.current?.focus(),
-  }));
+    useImperativeHandle(ref, () => ({
+      focus: () => inputRef.current?.focus(),
+    }));
 
-  // Recompute only when the query or the live file set changes. The helper is
-  // pure and cheap (literal indexOf), so this stays snappy as you type.
-  const result = useMemo(() => searchProjectFiles(files, query), [files, query]);
-  const hasQuery = query.trim().length > 0;
-
-  // The replace-all plan over the SAME files/query (and the same default caps),
-  // so its count always equals the count the result list shows.
-  const plan = useMemo(
-    () => planReplacements(files, query, replacement),
-    [files, query, replacement],
-  );
-
-  // The undo snapshot is only honest while every affected file still holds
-  // exactly the post-replace text; any later edit (local or remote) makes the
-  // stored inverse unsafe to apply, so the button disables with the reason.
-  const undoValid = useMemo(() => {
-    if (!undo) return false;
-    return undo.files.every((u) => {
-      const cur = files.find((f) => f.fileId === u.fileId);
-      return cur !== undefined && cur.text === u.afterText;
-    });
-  }, [undo, files]);
-
-  const onReplaceAll = () => {
-    if (!canMutate || plan.totalReplacements === 0) return;
-    const ok = onReplace(
-      plan.files.map((f) => ({
-        fileId: f.fileId,
-        beforeText: f.prevText,
-        nextText: f.nextText,
-      })),
+    // Recompute only when the query or the live file set changes. The helper is
+    // pure and cheap (literal indexOf), so this stays snappy as you type.
+    const result = useMemo(
+      () =>
+        searchProjectFiles(files, query, {
+          wholeWord,
+          caseSensitive,
+          pathContains,
+          extension,
+        }),
+      [files, query, wholeWord, caseSensitive, pathContains, extension],
     );
-    if (!ok) {
-      setConflict(true); // the host aborted: nothing changed
-      return;
-    }
-    setConflict(false);
-    setUndo({
-      changeCount: plan.totalReplacements,
-      files: plan.files.map((f) => ({
-        fileId: f.fileId,
-        beforeText: f.prevText,
-        afterText: f.nextText,
-      })),
-    });
-  };
-
-  const onReplaceOne = (fileId: string, from: number) => {
-    if (!canMutate) return;
-    const single = planSingleReplacement(files, fileId, from, query, replacement);
-    if (!single) {
-      setConflict(true); // stale row: the text changed under the panel
-      return;
-    }
-    const ok = onReplace([
-      { fileId: single.fileId, beforeText: single.prevText, nextText: single.nextText },
-    ]);
-    if (!ok) {
-      setConflict(true);
-      return;
-    }
-    setConflict(false);
-    setUndo({
-      changeCount: 1,
-      files: [{ fileId: single.fileId, beforeText: single.prevText, afterText: single.nextText }],
-    });
-  };
-
-  const onUndoReplace = () => {
-    if (!canMutate || !undo || !undoValid) return;
-    // The undo's BASE is the post-replace text: the host re-checks it inside
-    // the transaction, so a concurrent edit racing this click aborts the whole
-    // undo instead of being overwritten.
-    const ok = onReplace(
-      undo.files.map((f) => ({
-        fileId: f.fileId,
-        beforeText: f.afterText,
-        nextText: f.beforeText,
-      })),
+    const hasQuery = query.trim().length > 0;
+    // Exclusions belong only to the exact result set the writer inspected.
+    const [selection, setSelection] = useState<{
+      result: typeof result;
+      excluded: Set<string>;
+    } | null>(null);
+    const excluded =
+      selection?.result === result ? selection.excluded : undefined;
+    const plan = useMemo(
+      () => planSearchResults(files, result, replacement, excluded),
+      [files, result, replacement, excluded],
     );
-    if (!ok) {
-      setConflict(true); // the render-time validity will also flip the button off
-      return;
-    }
-    setConflict(false);
-    setUndo(null);
-  };
+    const undoValid = useMemo(() => !!undo?.resolve(), [undo, files]);
+    const replace = async (plans: FileReplacePlan[], bulk: boolean) => {
+      if (!canMutate || busy || !plans.length) return;
+      setBusy(true);
+      try {
+        setConflict(!(await onReplace(plans, replacement, bulk)));
+      } finally {
+        setBusy(false);
+      }
+    };
+    const onUndoReplace = () => {
+      if (!canMutate || busy || !undo) return;
+      const changes = undo.resolve();
+      setConflict(!changes || !onUndo(changes));
+    };
+    const onReplaceOne = (fileId: string, from: number) => {
+      const file = plan.files.find((f) => f.fileId === fileId);
+      const span = file?.spans.find((m) => m.from === from);
+      if (!file || !span) return;
+      void replace(
+        [
+          {
+            ...file,
+            spans: [span],
+            nextText:
+              file.prevText.slice(0, from) +
+              replacement +
+              file.prevText.slice(span.to),
+          },
+        ],
+        false,
+      );
+    };
 
-  return (
-    <section className="search-panel" data-testid="search-panel" aria-label="Search in files">
-      <header className="search-header">
-        <span className="search-title">Find in files</span>
-      </header>
+    return (
+      <section
+        className="search-panel"
+        data-testid="search-panel"
+        aria-label="Search in files"
+      >
+        <header className="search-header">
+          <span className="search-title">Find in files</span>
+        </header>
 
-      <input
-        ref={inputRef}
-        className="search-input"
-        data-testid="search-input"
-        type="search"
-        value={query}
-        placeholder="Search the open project…"
-        aria-label="Search the open project"
-        autoFocus
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setConflict(false);
-        }}
-      />
-
-      <div className="search-replace-row">
         <input
-          className="search-input search-replace-input"
-          data-testid="search-replace-input"
-          type="text"
-          value={replacement}
-          placeholder="Replace with…"
-          aria-label="Replace with"
-          disabled={!canMutate}
-          title={canMutate ? undefined : READ_ONLY_TIP}
+          ref={inputRef}
+          className="search-input"
+          data-testid="search-input"
+          type="search"
+          value={query}
+          placeholder="Search the open project…"
+          aria-label="Search the open project"
+          autoFocus
           onChange={(e) => {
-            setReplacement(e.target.value);
+            setQuery(e.target.value);
             setConflict(false);
           }}
         />
-        <button
-          type="button"
-          className="search-replace-all"
-          data-testid="search-replace-all"
-          disabled={!canMutate || plan.totalReplacements === 0}
-          title={
-            !canMutate
-              ? READ_ONLY_TIP
-              : plan.truncated
-                ? "Replaces only the matches shown (results are capped)"
-                : "Replace every match shown"
-          }
-          onClick={onReplaceAll}
-        >
-          {replaceAllLabel(plan, replacement)}
-        </button>
-      </div>
 
-      {plan.truncated && (
-        <div className="search-replace-note" data-testid="search-replace-capped">
-          Results are capped: replacing changes only the {plan.totalReplacements} shown of{" "}
-          {plan.totalMatchesAll} matches.
-        </div>
-      )}
-
-      {conflict && (
-        <div className="search-replace-conflict" data-testid="search-replace-conflict" role="alert">
-          The files changed before the replace could land — nothing was changed. Search again.
-        </div>
-      )}
-
-      {undo && (
-        <div className="search-replace-undo-row">
+        <details>
+          <summary>
+            Search scope
+            {wholeWord || caseSensitive || pathContains || extension
+              ? " · filtered"
+              : ""}
+          </summary>
+          <label>
+            <input
+              type="checkbox"
+              checked={caseSensitive}
+              onChange={(e) => setCaseSensitive(e.target.checked)}
+            />{" "}
+            Match case
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={wholeWord}
+              onChange={(e) => setWholeWord(e.target.checked)}
+            />{" "}
+            Whole words
+          </label>
+          <input
+            className="search-input"
+            aria-label="Path contains"
+            placeholder="Path contains (e.g. chapters/)"
+            value={pathContains}
+            onChange={(e) => setPath(e.target.value)}
+          />
+          <input
+            className="search-input"
+            aria-label="File extension"
+            placeholder="Extension (e.g. typ)"
+            value={extension}
+            onChange={(e) => setExtension(e.target.value)}
+          />
+        </details>
+        <div className="search-replace-row">
+          <input
+            className="search-input search-replace-input"
+            data-testid="search-replace-input"
+            type="text"
+            value={replacement}
+            placeholder="Replace with…"
+            aria-label="Replace with"
+            disabled={!canMutate}
+            title={canMutate ? undefined : READ_ONLY_TIP}
+            onChange={(e) => {
+              setReplacement(e.target.value);
+              setConflict(false);
+            }}
+          />
           <button
             type="button"
-            className="search-replace-undo"
-            data-testid="search-replace-undo"
-            disabled={!canMutate || !undoValid}
+            className="search-replace-all"
+            data-testid="search-replace-all"
+            disabled={busy || !canMutate || plan.totalReplacements === 0}
             title={
-              undoValid
-                ? "Revert this replace"
-                : "A file changed since this replace — undo no longer applies"
+              !canMutate
+                ? READ_ONLY_TIP
+                : plan.truncated
+                  ? "Replaces only the matches shown (results are capped)"
+                  : "Replace every match shown"
             }
-            onClick={onUndoReplace}
+            onClick={() => void replace(plan.files, true)}
           >
-            Undo replace ({undo.changeCount} change{undo.changeCount === 1 ? "" : "s"} across{" "}
-            {undo.files.length} file{undo.files.length === 1 ? "" : "s"})
+            {replaceAllLabel(plan, replacement)}
           </button>
-          <div className="search-replace-hint">
-            {undoValid
-              ? "Held only while this panel stays open."
-              : "A file changed since this replace — undo no longer applies."}
+        </div>
+
+        {canMutate && plan.totalReplacements > 0 && (
+          <details>
+            <summary>Review replacements in {plan.files.length} files</summary>
+            {plan.files.map((file) => (
+              <section key={file.fileId}>
+                <strong>{file.path}</strong>
+                {file.spans.map(({ from, to }) => (
+                  <p key={from} style={{ overflowWrap: "anywhere" }}>
+                    {file.prevText.slice(Math.max(0, from - 36), from)}
+                    <del>{file.prevText.slice(from, to)}</del>{" "}
+                    <ins>{replacement}</ins>
+                    {file.prevText.slice(to, to + 36)}
+                  </p>
+                ))}
+              </section>
+            ))}
+            <small>Replace all saves a checkpoint in History first.</small>
+          </details>
+        )}
+        {plan.truncated && (
+          <div
+            className="search-replace-note"
+            data-testid="search-replace-capped"
+          >
+            Results are capped: replacing changes only the{" "}
+            {plan.totalReplacements} shown of {plan.totalMatchesAll} matches.
           </div>
-        </div>
-      )}
+        )}
 
-      {hasQuery && (
-        <div className="search-count" data-testid="search-count">
-          {result.totalMatches === 0
-            ? "No matches"
-            : `${result.totalMatches} match${result.totalMatches === 1 ? "" : "es"} in ${
-                result.files.length
-              } file${result.files.length === 1 ? "" : "s"}`}
-          {result.truncated && " — showing the first results"}
-        </div>
-      )}
+        {conflict && (
+          <div
+            className="search-replace-conflict"
+            data-testid="search-replace-conflict"
+            role="alert"
+          >
+            The files changed before the replace could land — nothing was
+            changed. Search again.
+          </div>
+        )}
 
-      {hasQuery && result.files.length === 0 ? (
-        <div className="search-empty" data-testid="search-empty">
-          No matches in the open project.
-        </div>
-      ) : (
-        <div className="search-results" data-testid="search-results">
-          {result.files.map((group) => (
-            <div key={group.fileId} className="search-file-group">
-              <div className="search-file-path" title={group.path}>
-                {group.path}
-                {group.truncated && <span className="search-file-more"> (truncated)</span>}
-              </div>
-              <ul className="search-match-list">
-                {group.matches.map((m, i) => {
-                  const parts = splitSnippet(m.snippet, m.columnStart, m.columnEnd);
-                  return (
-                    <li key={`${m.line}:${m.columnStart}:${i}`} className="search-match-item">
-                      <button
-                        type="button"
-                        className="search-result"
-                        data-testid="search-result"
-                        data-path={group.path}
-                        data-line={m.line}
-                        title={`${group.path}:${m.line}`}
-                        onClick={() => onJump({ fileId: group.fileId, from: m.from })}
+        {undo && (
+          <div className="search-replace-undo-row">
+            <button
+              type="button"
+              className="search-replace-undo"
+              data-testid="search-replace-undo"
+              disabled={busy || !canMutate || !undoValid}
+              title={
+                undoValid
+                  ? "Revert this replace"
+                  : "A file changed since this replace — undo no longer applies"
+              }
+              onClick={onUndoReplace}
+            >
+              Undo replace ({undo.changeCount} change
+              {undo.changeCount === 1 ? "" : "s"} across {undo.fileCount} file
+              {undo.fileCount === 1 ? "" : "s"})
+            </button>
+            <div className="search-replace-hint">
+              {undoValid
+                ? "Available until you leave the project or replace again."
+                : "A file changed since this replace — undo no longer applies."}
+            </div>
+          </div>
+        )}
+
+        {hasQuery && (
+          <div className="search-count" data-testid="search-count">
+            {result.totalMatches === 0
+              ? "No matches"
+              : `${result.totalMatches} match${result.totalMatches === 1 ? "" : "es"} in ${
+                  result.files.length
+                } file${result.files.length === 1 ? "" : "s"}`}
+            {result.truncated && " — showing the first results"}
+          </div>
+        )}
+
+        {hasQuery && result.files.length === 0 ? (
+          <div className="search-empty" data-testid="search-empty">
+            No matches in the open project.
+          </div>
+        ) : (
+          <div className="search-results" data-testid="search-results">
+            {result.files.map((group) => (
+              <div key={group.fileId} className="search-file-group">
+                <div className="search-file-path" title={group.path}>
+                  {group.path}
+                  {group.truncated && (
+                    <span className="search-file-more"> (truncated)</span>
+                  )}
+                </div>
+                <ul className="search-match-list">
+                  {group.matches.map((m, i) => {
+                    const parts = splitSnippet(
+                      m.snippet,
+                      m.columnStart,
+                      m.columnEnd,
+                    );
+                    return (
+                      <li
+                        key={`${m.line}:${m.columnStart}:${i}`}
+                        className="search-match-item"
                       >
-                        <span className="search-result-line">{m.line}</span>
-                        <span className="search-result-snippet">
-                          {parts.before}
-                          <mark className="search-result-hit">{parts.hit}</mark>
-                          {parts.after}
-                        </span>
-                      </button>
-                      {canMutate && (
                         <button
                           type="button"
-                          className="search-result-replace"
-                          data-testid="search-replace-one"
+                          className="search-result"
+                          data-testid="search-result"
                           data-path={group.path}
                           data-line={m.line}
-                          title={`Replace this match (${group.path}:${m.line})`}
-                          onClick={() => onReplaceOne(group.fileId, m.from)}
+                          title={`${group.path}:${m.line}`}
+                          onClick={() =>
+                            onJump({ fileId: group.fileId, from: m.from })
+                          }
                         >
-                          Replace
+                          <span className="search-result-line">{m.line}</span>
+                          <span className="search-result-snippet">
+                            {parts.before}
+                            <mark className="search-result-hit">
+                              {parts.hit}
+                            </mark>
+                            {parts.after}
+                          </span>
                         </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-});
+                        {canMutate && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Include ${group.path} line ${m.line} column ${m.columnStart + 1}`}
+                            checked={
+                              !excluded?.has(matchKey(group.fileId, m.from))
+                            }
+                            onChange={(e) => {
+                              const next = new Set(excluded);
+                              const key = matchKey(group.fileId, m.from);
+                              if (e.target.checked) next.delete(key);
+                              else next.add(key);
+                              setSelection({ result, excluded: next });
+                            }}
+                          />
+                        )}
+                        {canMutate && (
+                          <button
+                            disabled={
+                              busy ||
+                              excluded?.has(matchKey(group.fileId, m.from))
+                            }
+                            type="button"
+                            className="search-result-replace"
+                            data-testid="search-replace-one"
+                            data-path={group.path}
+                            data-line={m.line}
+                            title={`Replace this match (${group.path}:${m.line})`}
+                            onClick={() => onReplaceOne(group.fileId, m.from)}
+                          >
+                            Replace
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  },
+);

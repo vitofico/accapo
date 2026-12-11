@@ -55,3 +55,13 @@ describe("resolveAccept — conflict-aware Accept", () => {
     });
   });
 });
+
+it("replays corrected proposal batches while preserving unrelated human changes", () => {
+  const first = [{ search: "old", replace: "BROKEN" }];
+  const second = [{ search: "BROKEN", replace: "fixed" }];
+  expect(resolveAccept("old\nhuman addition", "old", "fixed", [...first, ...second], [first, second]))
+    .toEqual({ applied: true, source: "fixed\nhuman addition" });
+  expect(resolveAccept("human changed passage", "old", "fixed", [...first, ...second], [first, second]).applied).toBe(false);
+  // Flat external proposals retain their within-batch overlap rule.
+  expect(resolveAccept("old\nhuman addition", "old", "fixed", [...first, ...second]).applied).toBe(false);
+});

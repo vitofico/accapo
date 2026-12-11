@@ -9,7 +9,9 @@ import {
 } from "./provider-storage.js";
 
 /** Map-backed fake of the storage slice (the Node gate has no localStorage). */
-function fakeStorage(seed?: Record<string, string>): ProviderStorage & { map: Map<string, string> } {
+function fakeStorage(
+  seed?: Record<string, string>,
+): ProviderStorage & { map: Map<string, string> } {
   const map = new Map(Object.entries(seed ?? {}));
   return {
     map,
@@ -53,10 +55,20 @@ describe("provider-storage", () => {
   });
 
   it("fails soft (null) on malformed or shape-less stored values", () => {
-    expect(loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: "{not json" }))).toBeNull();
-    expect(loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: '"just a string"' }))).toBeNull();
-    expect(loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: "42" }))).toBeNull();
-    expect(loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: '{"label":"no kind"}' }))).toBeNull();
+    expect(
+      loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: "{not json" })),
+    ).toBeNull();
+    expect(
+      loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: '"just a string"' })),
+    ).toBeNull();
+    expect(
+      loadStoredProvider(fakeStorage({ [PROVIDER_KEY]: "42" })),
+    ).toBeNull();
+    expect(
+      loadStoredProvider(
+        fakeStorage({ [PROVIDER_KEY]: '{"label":"no kind"}' }),
+      ),
+    ).toBeNull();
   });
 
   it("clearStoredProvider removes the stored config (Use Demo)", () => {
@@ -80,4 +92,36 @@ describe("provider-storage", () => {
     expect(() => saveStoredProvider(CONFIG, store)).not.toThrow();
     expect(() => clearStoredProvider(store)).not.toThrow();
   });
+});
+
+it("keeps a temporary provider only until reload and leaves the remembered choice intact", async () => {
+  const store = fakeStorage();
+  expect(saveStoredProvider(CONFIG, store)).toEqual({
+    ok: true,
+    scope: "device",
+  });
+  const temporary = { ...CONFIG, model: "temporary" };
+  expect(saveStoredProvider(temporary, store, false)).toEqual({
+    ok: true,
+    scope: "memory",
+  });
+  expect(loadStoredProvider(store)).toEqual(temporary);
+  expect(JSON.parse(store.map.get(PROVIDER_KEY)!)).toEqual(CONFIG);
+  expect(clearStoredProvider(store).ok).toBe(true);
+  expect(loadStoredProvider(store)).toBeNull();
+});
+
+it("reports silent storage failures, including failed removal", () => {
+  const store = fakeStorage({ [PROVIDER_KEY]: JSON.stringify(CONFIG) });
+  store.setItem = () => {};
+  store.removeItem = () => {};
+  expect(saveStoredProvider({ ...CONFIG, model: "another" }, store)).toEqual({
+    ok: false,
+    reason: "unconfirmed",
+  });
+  expect(clearStoredProvider(store)).toEqual({
+    ok: false,
+    reason: "unconfirmed",
+  });
+  expect(loadStoredProvider(store)).toEqual(CONFIG);
 });

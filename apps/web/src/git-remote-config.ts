@@ -1,3 +1,8 @@
+import {
+  readConnection,
+  writeConnection,
+  type ConnectionResult,
+} from "./connection-storage.js";
 /**
  * Lane S — per-project git-remote configuration store (#4 / ADR-0018, UI side).
  *
@@ -88,7 +93,8 @@ function normalize(raw: unknown): RemoteConfig | null {
   if (typeof obj.url !== "string" || obj.url.length === 0) return null;
   const cleanUrl = urlHasUserinfo(obj.url) ? redactUrl(obj.url) : obj.url;
   const cfg: RemoteConfig = { url: cleanUrl };
-  if (typeof obj.ref === "string" && obj.ref.trim().length > 0) cfg.ref = obj.ref;
+  if (typeof obj.ref === "string" && obj.ref.trim().length > 0)
+    cfg.ref = obj.ref;
   const auth = obj.auth;
   if (
     typeof auth === "object" &&
@@ -113,9 +119,8 @@ export function loadRemoteConfig(
   projectId: string,
   storage: ConfigStorage | null = defaultStorage(),
 ): RemoteConfig | null {
-  if (!storage) return null;
   try {
-    const raw = storage.getItem(gitRemoteKey(projectId));
+    const raw = readConnection(gitRemoteKey(projectId), storage);
     return raw ? normalize(JSON.parse(raw)) : null;
   } catch {
     return null;
@@ -166,8 +171,10 @@ export function saveRemoteConfig(
   projectId: string,
   input: { url: string; ref?: string; token?: string },
   storage: ConfigStorage | null = defaultStorage(),
+  remember = true,
 ): SaveResult {
-  if (!storage) return { ok: false, error: "Storage is unavailable in this browser." };
+  if (!storage && remember)
+    return { ok: false, error: "Storage is unavailable in this browser." };
   const url = input.url.trim();
   if (url.length === 0) return { ok: false, error: "Enter a remote URL." };
   if (urlHasUserinfo(url)) {
@@ -187,23 +194,19 @@ export function saveRemoteConfig(
     const existing = loadRemoteConfig(projectId, storage);
     if (existing?.auth?.token) cfg.auth = { token: existing.auth.token };
   }
-  try {
-    storage.setItem(gitRemoteKey(projectId), JSON.stringify(cfg));
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Could not save in this browser." };
-  }
+  return writeConnection(
+    gitRemoteKey(projectId),
+    JSON.stringify(cfg),
+    storage,
+    remember,
+  ).ok
+    ? { ok: true }
+    : { ok: false, error: "Could not save in this browser." };
 }
 
-/** Remove a project's stored config entirely (the user wiping the secret). */
 export function clearRemoteConfig(
   projectId: string,
   storage: ConfigStorage | null = defaultStorage(),
-): void {
-  if (!storage) return;
-  try {
-    storage.removeItem(gitRemoteKey(projectId));
-  } catch {
-    // Best-effort.
-  }
+): ConnectionResult {
+  return writeConnection(gitRemoteKey(projectId), null, storage);
 }

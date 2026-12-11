@@ -1,3 +1,8 @@
+import {
+  readConnection,
+  writeConnection,
+  type ConnectionResult,
+} from "./connection-storage.js";
 /**
  * Shared AI-provider persistence (#19.7) — the ONE storage seam every shell
  * reads the configured `ProviderConfig` through.
@@ -49,11 +54,12 @@ function defaultStorage(): ProviderStorage | null {
  * Same fail-soft semantics as the legacy loader (malformed JSON → null), plus
  * a minimal shape check so a corrupted value can't masquerade as a config.
  */
-export function loadStoredProvider(store?: ProviderStorage): ProviderConfig | null {
+export function loadStoredProvider(
+  store?: ProviderStorage,
+): ProviderConfig | null {
   const storage = store ?? defaultStorage();
-  if (!storage) return null;
   try {
-    const raw = storage.getItem(PROVIDER_KEY);
+    const raw = readConnection(PROVIDER_KEY, storage);
     if (raw === null) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (
@@ -69,24 +75,19 @@ export function loadStoredProvider(store?: ProviderStorage): ProviderConfig | nu
   }
 }
 
-/** Persist the provider config. Best-effort: a failed write never throws. */
-export function saveStoredProvider(config: ProviderConfig, store?: ProviderStorage): void {
-  const storage = store ?? defaultStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(PROVIDER_KEY, JSON.stringify(config));
-  } catch {
-    // quota / private mode — the in-memory config still applies this session
-  }
+export function saveStoredProvider(
+  config: ProviderConfig,
+  store?: ProviderStorage,
+  remember = true,
+): ConnectionResult {
+  return writeConnection(
+    PROVIDER_KEY,
+    JSON.stringify(config),
+    store ?? defaultStorage(),
+    remember,
+  );
 }
 
-/** Remove the stored config ("Use Demo" — back to the offline model). */
-export function clearStoredProvider(store?: ProviderStorage): void {
-  const storage = store ?? defaultStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(PROVIDER_KEY);
-  } catch {
-    // best-effort
-  }
+export function clearStoredProvider(store?: ProviderStorage): ConnectionResult {
+  return writeConnection(PROVIDER_KEY, null, store ?? defaultStorage());
 }

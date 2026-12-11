@@ -14,8 +14,8 @@ import type {
   RetrievalContextOptions,
 } from "@galley/agent";
 import type { AgentEvent, CompileInput } from "@galley/shared";
-import type { Compiler } from "@galley/compiler";
-import { initCompiler } from "./compiler-assets.js";
+import { createAgentCheckCompiler, type AgentCheckCompiler } from "./agent-compiler.js";
+import type { CompileMode } from "./components/compiler-mode.js";
 import { accumulateUsage, type UsageEstimate } from "./cost-estimate.js";
 
 /**
@@ -24,7 +24,21 @@ import { accumulateUsage, type UsageEstimate } from "./cost-estimate.js";
  * input). Multi-file: substitute the scratch into the whole project so the
  * agent's `check` sees cross-file imports + project-wide diagnostics.
  */
-export type BuildCheckInput = (scratch: string) => CompileInput;
+export type BuildCheckInput = ((scratch: string) => CompileInput) & { snapshot?: () => BuildCheckInput };
+
+export function newAgentRunId(): string {
+  return `run-${globalThis.crypto.randomUUID()}`;
+}
+
+export interface AgentDriverOptions {
+  activeFilePath?: string | undefined;
+  compileMode?: CompileMode | undefined;
+  runId?: string;
+  history?: import("@galley/agent").ModelMessage[];
+  selection?: { from: number; to: number };
+  maxTotalTokens?: number | undefined;
+  projectEditing?: boolean;
+}
 
 export interface AgentState {
   running: boolean;
@@ -84,7 +98,7 @@ export function endOfRun(
 }
 
 export function useAgent() {
-  const compilerRef = useRef<Compiler | null>(null);
+  const compilerRef = useRef<AgentCheckCompiler | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const [state, setState] = useState<AgentState>(IDLE);
@@ -113,8 +127,13 @@ export function useAgent() {
       context?: RetrievalContextOptions,
       instructions?: AgentInstructions,
       projectTools?: ProjectToolsSeam,
+      options: AgentDriverOptions = {},
     ) => {
       abortRef.current?.abort();
+      compilerRef.current?.dispose();
+      const capturedInput = buildInput?.snapshot?.() ?? buildInput;
+      const capturedTools = projectTools?.snapshot?.() ?? projectTools;
+      const runId = options.runId ?? newAgentRunId();
       const controller = new AbortController();
       abortRef.current = controller;
       set({
@@ -126,34 +145,29 @@ export function useAgent() {
         stopped: false,
       });
       try {
-        if (!compilerRef.current) {
-          const initialized = await initCompiler();
-          // Stop, replacement run or unmount can happen while WASM loads. Such a
-          // run never owns the late worker and must not start a model request.
-          if (
-            !mountedRef.current ||
-            controller.signal.aborted ||
-            abortRef.current !== controller
-          ) {
-            initialized.dispose();
-            if (abortRef.current === controller) {
-              set((s) => ({ ...s, ...endOfRun({ kind: "aborted" }) }));
-            }
-            return;
-          }
-          compilerRef.current = initialized;
-        }
-        // For a project, wrap the compiler so the agent's scratch is checked in the
-        // whole-project context (cross-file imports resolve); single-file passes the
-        // scratch straight through.
-        const base = compilerRef.current;
-        const compiler = buildInput
-          ? { check: (s: string) => base.check(buildInput(s)) }
-          : base;
+        const base = createAgentCheckCompiler(options.compileMode, (message) => {
+          if (abortRef.current === controller && !controller.signal.aborted)
+            set((s) => ({ ...s, events: [...s.events, { type: "tool_result", tool: "compile", summary: message }] }));
+        });
+        compilerRef.current = base;
+        const compiler = { check: (scratch: string) => base.check(capturedInput ? capturedInput(scratch) : scratch) };
+        await base.prepare(capturedInput ? capturedInput(baseSource) : baseSource);
+        if (controller.signal.aborted || abortRef.current !== controller || !mountedRef.current) { base.dispose(); return; }
+        const projectInput = capturedInput?.(baseSource);
+        const projectEditing = options.projectEditing && !options.selection && projectInput && typeof projectInput !== "string" && options.activeFilePath
+          ? { files: projectInput.files, activePath: options.activeFilePath, allowedPaths: capturedTools?.listFiles().map(file => file.path) ?? [options.activeFilePath], check: (files: { path: string; text: string }[]) => base.check({ ...projectInput, files }) }
+          : undefined;
         const gen = runAgent({
           userRequest: request,
           baseSource,
           baseRevision: 0,
+          runId,
+          requireCompletion: true,
+          ...(projectEditing ? { projectEditing } : {}),
+          ...(options.selection ? { selection: options.selection } : {}),
+          ...(options.history ? { history: options.history } : {}),
+          ...(options.maxTotalTokens ? { maxTotalTokens: options.maxTotalTokens } : {}),
+          ...(options.activeFilePath ? { activeFilePath: options.activeFilePath } : {}),
           model,
           compiler,
           signal: controller.signal,
@@ -166,7 +180,7 @@ export function useAgent() {
           // #3: the read-only project tools seam (search/list/read across the
           // live project). Absent → spread nothing → the offered tool set and the
           // request payload are byte-for-byte the original run.
-          ...(projectTools ? { projectTools } : {}),
+          ...(capturedTools ? { projectTools: capturedTools } : {}),
         });
         let next = await gen.next();
         while (!next.done) {
@@ -200,7 +214,11 @@ export function useAgent() {
     [],
   );
 
-  const cancel = useCallback(() => abortRef.current?.abort(), []);
+  const cancel = useCallback(() => {
+    abortRef.current?.abort();
+    compilerRef.current?.cancel();
+    set((s) => s.running ? { ...s, ...endOfRun({ kind: "aborted" }) } : s);
+  }, []);
   const clear = useCallback(() => setState(IDLE), []);
 
   // Live, ESTIMATED token/cost usage derived from the events collected so far.

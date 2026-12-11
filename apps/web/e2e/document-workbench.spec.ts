@@ -27,9 +27,9 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
     exact: true,
   });
   await numbers.getByLabel("Import project CSV or JSON").setInputFiles({
-    name: "data.json",
-    mimeType: "application/json",
-    buffer: Buffer.from('{"revenue":12}'),
+    name: "data.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("name,revenue\nAnnual,12\n"),
   });
   const form = numbers.getByRole("form", {
     name: "Bind a living number",
@@ -38,16 +38,20 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
   await form.getByLabel("Value name").fill("Revenue");
   await form
     .getByRole("combobox", { name: "Source project file", exact: true })
-    .selectOption("/data.json");
-  await form.getByLabel("JSON dot path").fill("revenue");
+    .selectOption("/data.csv");
+  await form
+    .getByRole("table", { name: "Source values" })
+    .getByRole("button", { name: "12", exact: true })
+    .click();
+  await expect(form.getByLabel("JSON dot path")).toHaveValue("1.revenue");
   await form.getByLabel("Exact linked passage").fill("Revenue was 12 million.");
   await form.getByRole("button", { name: "Bind current value" }).click();
   await expect(numbers).toContainText("Source version retained");
   await openFilesDock(page);
   await page
-    .locator('[data-testid="project-file"][data-path="/data.json"]')
+    .locator('[data-testid="project-file"][data-path="/data.csv"]')
     .click();
-  await replaceSource(page, '{"revenue":24}');
+  await replaceSource(page, "name,revenue\nAnnual,24\n");
   await page
     .locator('[data-testid="project-file"][data-path="/main.typ"]')
     .click();
@@ -64,7 +68,9 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
   ).toContainText("Revenue was 24 million.");
   await expect(numbers).toContainText("Source version retained");
   await page.reload();
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
   await openDocumentTools(page);
   await page
     .getByTestId("document-workbench")
@@ -109,6 +115,8 @@ test("evidence states, reviewer response export and failed scratch acceptance re
   await form.getByLabel("Proposed replacement passage").fill("#let broken =");
   await form.getByLabel("Draft response").fill("We clarified the estimate.");
   await form.getByRole("button", { name: "Add reviewer comment" }).click();
+  await expect(panel.getByTestId("response-completeness")).toContainText("1 comments still need");
+  await panel.getByLabel("Export an explicitly incomplete draft including unanswered comments").check();
   await expect(
     panel.getByLabel("Response letter (copy or download)"),
   ).toHaveValue(/We clarified the estimate/);
@@ -183,6 +191,7 @@ test("native source export and reviewed import preserve reviewer records", async
   await expect(page.getByTestId("document-workbench")).toContainText(
     "Explain retained estimate",
   );
+  await page.getByTestId("document-workbench").getByLabel("Export an explicitly incomplete draft including unanswered comments").check();
   await expect(
     page
       .getByTestId("document-workbench")

@@ -69,3 +69,8 @@ describe("useAgent usage — additive estimate derived from events", () => {
     expect(u.estimatedCostUsd).toBeUndefined();
   });
 });
+
+it("mints distinct run identities even for the same document revision", async () => {
+  const { newAgentRunId } = await import("./useAgent.js");
+  expect(newAgentRunId()).not.toBe(newAgentRunId());
+});

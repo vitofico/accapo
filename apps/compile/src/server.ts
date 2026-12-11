@@ -125,12 +125,15 @@ async function buildBackend(): Promise<CompileBackend> {
 
 buildBackend()
   .then((backend) => {
+    let draining = false;
     // Wire the backend-readiness probe for /readyz (L7-OPS4). A cached synthetic
     // compile reflects real backend health without letting a user's bad input
     // flip readiness; /healthz stays liveness-only.
     const app = createCompileApp({
       backend,
       allowedOrigins,
+      isDraining: () => draining,
+      ...(process.env.GALLEY_METRICS_TOKEN ? { metricsToken: process.env.GALLEY_METRICS_TOKEN } : {}),
       checkReadiness: createCachedReadiness(backend),
       ...(maxConcurrentCompiles !== undefined ? { maxConcurrentCompiles } : {}),
     });
@@ -147,7 +150,10 @@ buildBackend()
       // already-closing server (ERR_SERVER_NOT_RUNNING fires the callback
       // synchronously, exiting early and bypassing the drain).
       process.once(sig, () => {
-        setTimeout(() => process.exit(0), 10_000).unref();
+        if (draining) return;
+        draining = true;
+        const deadline = Math.max(30_000, (parseIsolationTimeoutMs(process.env.GALLEY_COMPILE_TIMEOUT_MS) ?? 20_000) + 5_000);
+        setTimeout(() => process.exit(1), deadline).unref();
         server.close(() => process.exit(0));
       });
     }

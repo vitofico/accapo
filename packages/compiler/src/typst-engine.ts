@@ -41,6 +41,7 @@ import {
 } from "./diagnostics.js";
 import { packageRegistryBeforeBuild } from "./package-registry-bridge.js";
 import type { PackageResolver } from "./package-resolver.js";
+import { documentStructure } from "./document-structure.js";
 import {
   buildPreviewSourceMap,
   buildProjectPreviewSourceMap,
@@ -118,6 +119,17 @@ interface RendererLike {
 export class TypstEngine {
   private renderer: RendererLike | null = null;
   private projectFontKey = "";
+  private loadedFiles = new Map<string, string | Uint8Array>();
+  private loadedMain = "";
+  private readonly astCache = new Map<string, { text: string; ast: string }>();
+  private async astForSource(path: string, text: string): Promise<string> {
+    const cached = this.astCache.get(path);
+    if (cached?.text === text) return cached.ast;
+    const ast = await this.compiler.getAst(path);
+    this.astCache.set(path, { text, ast });
+    return ast;
+  }
+  private readonly fontHashes = new WeakMap<Uint8Array, Promise<string>>();
 
   private constructor(
     private compiler: ReturnType<typeof createTypstCompiler>,
@@ -142,7 +154,7 @@ export class TypstEngine {
             }),
           ]
         : []),
-      ...(options.fontBlobs && options.fontBlobs.length > 0
+      ...(!options.fontAssetPrefix || (options.fontBlobs?.length ?? 0) > 0
         ? // `{ assets: false }` is load-bearing, not cosmetic: typst.ts's
           // `TypstCompilerDriver.init` injects a DEFAULT `['text']` font loader
           // that fetches the typst-assets set from a jsdelivr CDN unless a
@@ -153,7 +165,7 @@ export class TypstEngine {
           // hard ETIMEDOUT crash on the air-gapped server-compile pod. `assets:
           // false` registers ONLY our bundled blobs and disables the CDN default,
           // keeping the Node path truly offline-first.
-          [initOptions.loadFonts(options.fontBlobs, { assets: false })]
+          [initOptions.loadFonts(options.fontBlobs ?? [], { assets: false })]
         : []),
       ...(options.packageResolver
         ? packageRegistryBeforeBuild(options.packageResolver)
@@ -177,10 +189,14 @@ export class TypstEngine {
         )
       : [];
     const keys = await Promise.all(
-      fonts.map(
-        async (f) =>
-          `${f.path}:${(await computeCompileArtifact(f.bytes)).hash}`,
-      ),
+      fonts.map(async (f) => {
+        let digest = this.fontHashes.get(f.bytes);
+        if (!digest) {
+          digest = computeCompileArtifact(f.bytes).then((a) => a.hash);
+          this.fontHashes.set(f.bytes, digest);
+        }
+        return `${f.path}:${await digest}`;
+      }),
     );
     const key = keys.join("\n");
     if (key === this.projectFontKey) return;
@@ -193,6 +209,8 @@ export class TypstEngine {
       ],
     });
     this.compiler = fresh.compiler;
+    this.loadedFiles.clear();
+    this.loadedMain = "";
     this.projectFontKey = key;
   }
 
@@ -209,22 +227,40 @@ export class TypstEngine {
 
   /**
    * Load a project's files into typst.ts's virtual filesystem and return its
-   * main path. `resetShadow()` first so each project compile is **stale-free** —
-   * files from a previous compile can't leak in (ADR-0013). `inputs:{}` at
+   * main path. Changed manifests reset the VFS; unchanged manifests remap only
+   * changed content. Missing paths cannot survive across inputs (ADR-0013). `inputs:{}` at
    * compile time likewise clears any prior `sys.inputs`.
    */
   private loadProject(input: ProjectInput): string {
-    this.compiler.resetShadow();
-    for (const file of input.files) {
-      this.compiler.addSource(canonicalizePath(file.path), file.text);
+    const main = canonicalizePath(input.main);
+    const next = new Map<string, string | Uint8Array>([
+      ...input.files.map((f) => [canonicalizePath(f.path), f.text] as const),
+      ...(input.binaryFiles ?? []).map(
+        (f) => [canonicalizePath(f.path), f.bytes] as const,
+      ),
+    ]);
+    // A changed manifest is an explicit reset boundary: renames, removals,
+    // text/binary replacements, main changes and font rebuilds cannot leak files.
+    const reset =
+      main !== this.loadedMain ||
+      next.size !== this.loadedFiles.size ||
+      [...next.keys()].some(
+        (path) =>
+          !this.loadedFiles.has(path) ||
+          typeof next.get(path) !== typeof this.loadedFiles.get(path),
+      );
+    if (reset) {
+      this.compiler.resetShadow();
+      this.astCache.clear();
     }
-    // #7: map binary files (image bytes) into the VFS so `image("/path")` resolves.
-    // `mapShadow` takes raw bytes (vs `addSource` for text). Cleared by resetShadow
-    // each compile, like text — absent/empty leaves the text-only path unchanged.
-    for (const bin of input.binaryFiles ?? []) {
-      this.compiler.mapShadow(canonicalizePath(bin.path), bin.bytes);
+    for (const [path, content] of next) {
+      if (!reset && this.loadedFiles.get(path) === content) continue;
+      if (typeof content === "string") this.compiler.addSource(path, content);
+      else this.compiler.mapShadow(path, content);
     }
-    return canonicalizePath(input.main);
+    this.loadedFiles = next;
+    this.loadedMain = main;
+    return main;
   }
 
   private async compileVector(
@@ -243,6 +279,8 @@ export class TypstEngine {
     // Single-file path. `resetShadow()` first so a prior project compile's VFS
     // files (e.g. /lib.typ) can't leak into this single-file compile (ADR-0013).
     this.compiler.resetShadow();
+    this.loadedFiles.clear();
+    this.loadedMain = "";
     this.compiler.addSource(MAIN_PATH, input);
     return this.compiler.compile({
       mainFilePath: MAIN_PATH,
@@ -323,7 +361,7 @@ export class TypstEngine {
    */
   async render(
     input: CompileInput,
-    opts?: { sourceMap?: boolean },
+    opts?: { sourceMap?: boolean; onProof?: (proof: RenderResult) => void },
   ): Promise<RenderResult> {
     const start = performance.now();
     const res = await this.compileVector(input);
@@ -364,17 +402,38 @@ export class TypstEngine {
     // MVP entry above), which is a lie for a multi-page document (#20.2).
     const pageCount =
       Array.isArray(info) && info.length > 0 ? info.length : pages.length;
-    const sourceMap = opts?.sourceMap
-      ? await this.tryBuildSourceMap(input, svg, info)
-      : undefined;
-    return {
+    const proof: RenderResult = {
       ok: true,
       diagnostics,
       pages,
       pageCount,
       durationMs: performance.now() - start,
-      // exactOptionalPropertyTypes: only attach the key when we actually built one.
-      ...(sourceMap ? { sourceMap } : {}),
+    };
+    // Deliver complete proof bytes before optional navigation analysis. The
+    // engine remains leased until analysis completes; newer jobs cannot mutate
+    // the VFS while its AST is being inspected.
+    opts?.onProof?.(proof);
+    const sourceMap = opts?.sourceMap
+      ? await this.tryBuildSourceMap(input, svg, info)
+      : undefined;
+    let document: PreviewSourceMap["document"];
+    if (opts?.sourceMap) {
+      try {
+        document = await this.compiler.runWithWorld({ mainFilePath: isProjectInput(input) ? canonicalizePath(input.main) : MAIN_PATH, inputs: {} }, async world => {
+          const compiled = await world.compile();
+          if (compiled.hasError) return undefined;
+          return documentStructure(await world.query({ selector: "heading" }), await world.query({ selector: "table" }));
+        });
+      } catch { /* Optional metadata never invalidates a successful visual proof. */ }
+    }
+    const navigation = document ? {
+      ...(sourceMap ?? { entries: [], pages: (info ?? []).map(page => ({ widthPt: page.width ?? 0, heightPt: page.height ?? 0 })) }),
+      document,
+    } : sourceMap;
+    return {
+      ...proof,
+      durationMs: performance.now() - start,
+      ...(navigation ? { sourceMap: navigation } : {}),
     };
   }
 
@@ -423,7 +482,7 @@ export class TypstEngine {
           const filePath = canonicalizePath(f.path);
           let astText: string | null = null;
           try {
-            astText = await this.compiler.getAst(filePath);
+            astText = await this.astForSource(filePath, f.text);
           } catch {
             astText = null; // skip this file's leaves, keep the rest
           }
@@ -434,7 +493,10 @@ export class TypstEngine {
         }
         map = buildProjectPreviewSourceMap(sources, svg, pages);
       } else {
-        const ast = await this.compiler.getAst(MAIN_PATH);
+        const ast = await this.astForSource(
+          MAIN_PATH,
+          typeof input === "string" ? input : "",
+        );
         // Single-file input IS the source string; pass it for text-anchored
         // alignment (fix/preview-backlink).
         const sourceText = typeof input === "string" ? input : "";

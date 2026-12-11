@@ -649,6 +649,9 @@ function mintResponseKey(): Uint8Array {
  * live responder on and off without re-creating it.
  */
 export interface ControlResponderManager {
+  allowReadOnly(projectId:string,files:ProjectToolFiles["files"],durationMs:number):boolean;
+  endReadOnly(projectId:string):void;
+  readOnlySummary(projectId:string):{until:number;paths:string[]}|null;
   enable(): void;
   disable(): void;
   isEnabled(): boolean;
@@ -969,6 +972,37 @@ class ControlResponderMountManager implements ControlResponderManager {
       if (oldest === undefined) break;
       this.answered.delete(oldest);
     }
+  }
+
+  // Volatile, limited to a copy of the explicitly selected text. Keep this
+  // separate from content consent, which also enables whole-project tools.
+  private limited: {projectId:string;until:number;files:ProjectToolFiles["files"]}|null=null;
+  private limitedTimer:ReturnType<typeof setTimeout>|undefined;
+
+  allowReadOnly(projectId:string,files:ProjectToolFiles["files"],durationMs:number):boolean {
+    if(!this.isEnabled()||!projectId||this.grant?.projectId===projectId||
+      isContentGranted(this.deps.sessionStore,projectId)||!files.length||
+      !Number.isSafeInteger(durationMs)||durationMs<=0||durationMs>3_600_000||
+      files.some(f=>!f.path.startsWith("/")||isReservedProjectPath(f.path)))return false;
+    clearTimeout(this.limitedTimer);
+    this.limited={projectId,until:Date.now()+durationMs,files:files.map(({path,text})=>({path,text}))};
+    this.limitedTimer=setTimeout(()=>this.endReadOnly(projectId),durationMs);
+    this.emit();
+    return true;
+  }
+
+  endReadOnly(projectId:string):void {
+    if(this.limited?.projectId!==projectId)return;
+    clearTimeout(this.limitedTimer);
+    this.limited=null;
+    this.emit();
+  }
+
+  readOnlySummary(projectId:string) {
+    const grant=this.limited;
+    if(!this.isEnabled()||grant?.projectId!==projectId||grant.until<=Date.now()||
+        this.grant?.projectId===projectId||isContentGranted(this.deps.sessionStore,projectId))return null;
+    return {until:grant.until,paths:grant.files.map(f=>f.path)};
   }
 
   isEnabled(): boolean {
@@ -1900,6 +1934,16 @@ class ControlResponderMountManager implements ControlResponderManager {
       if (typeof projectId !== "string" || projectId.length === 0 || projectId.length > 256) {
         return { id, ok: false, error: TOOL_PROJECT_ID_REQUIRED_ERROR };
       }
+      const limited=this.limited;
+      if(limited&&this.readOnlySummary(projectId)){
+        if(!["read_file","search_project","list_files","read_document"].includes(request.op))
+          return {id,ok:false,error:CONTENT_CONSENT_REQUIRED_ERROR};
+        const response=await answerReadonlyToolRequest(request,buildControlToolSeams({
+          files:limited.files,mainPath:limited.files[0]!.path,
+        }));
+        return this.limited===limited&&this.readOnlySummary(projectId)?response:
+          {id,ok:false,error:CONTENT_CONSENT_REQUIRED_ERROR};
+      }
       if (!isContentGranted(this.deps.sessionStore, projectId)) {
         return { id, ok: false, error: CONTENT_CONSENT_REQUIRED_ERROR };
       }
@@ -2178,6 +2222,7 @@ class ControlResponderMountManager implements ControlResponderManager {
   }
 
   recordGrant(grant: ProposalGrant): void {
+    this.endReadOnly(grant.projectId);
     // No live key → nothing can MAC it; a grant without a session is meaningless.
     const key = this.responseKey;
     if (key === null) return;
@@ -2441,6 +2486,8 @@ class ControlResponderMountManager implements ControlResponderManager {
   }
 
   disable(): void {
+    clearTimeout(this.limitedTimer);
+    this.limited=null;
     // Cancel an in-flight auth-on registration (#1 slice 2): the epoch bump
     // makes its continuation a no-op, so a Revoke during "Enabling…" can never
     // be raced into a live session afterwards. (The room may still get

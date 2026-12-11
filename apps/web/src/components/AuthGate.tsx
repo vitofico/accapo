@@ -25,12 +25,28 @@ import { BrandLoading } from "./BrandLoading.js";
 
 /** The polished first-impression screen: brand, one line, one action. */
 function SignInScreen() {
+  let signedOut = false;
+  try {
+    signedOut = sessionStorage.getItem("galley.signout.confirmed") === "1";
+  } catch {
+    /* Optional receipt. */
+  }
   return (
     <div className="auth-shell" data-testid="auth-signin">
       <main className="auth-card" aria-labelledby="auth-card-title">
-        <span className="brand product-wordmark auth-card-brand" id="auth-card-title">
+        <span
+          className="brand product-wordmark auth-card-brand"
+          id="auth-card-title"
+        >
           <span className="brand-word">Accapo</span>
         </span>
+        {signedOut && (
+          <p role="status">
+            Sign-out confirmed by this server. Your documents and pending edits
+            remain on this device. Your organization’s identity-provider session
+            may still be active.
+          </p>
+        )}
         <p className="auth-card-tagline">
           Write, review, and typeset with Typst.
         </p>
@@ -62,6 +78,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let alive = true; // StrictMode double-mount: only the live effect commits
     void fetchAuthState((input, init) => fetch(input, init)).then((next) => {
       if (!alive) return;
+      if (next.kind === "authenticated") {
+        try {
+          sessionStorage.removeItem("galley.signout.confirmed");
+        } catch {
+          /* Optional receipt. */
+        }
+      }
       setActiveAuthUser(next.kind === "authenticated" ? next.user : null);
       setState(next);
     });

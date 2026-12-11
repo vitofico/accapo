@@ -2,7 +2,7 @@
  * binary-files — the PURE core of #7 slice 7D (wiring the binary-asset substrate
  * into the app layer), kept free of React + IndexedDB so it unit-tests cleanly.
  *
- * Two concerns live here:
+ * Archive bytes stay with the reviewed import until its draft commits.
  *
  *  1. COMPILE RESOLUTION. The compile input is built SYNCHRONOUSLY, but a binary
  *     pointer's bytes load ASYNC from the per-project BlobStore. ProjectApp keeps
@@ -11,19 +11,6 @@
  *     `pendingHashes` tells the effect what to fetch; `buildBinaryFilesInput`
  *     turns the cache into the compiler's `ProjectBinaryFile[]` (skipping any
  *     pointer whose bytes aren't resolved yet — they appear on a later tick).
- *
- *  2. IMPORT HANDOFF. A `.zip` import creates a NEW project and navigates to it,
- *     so binary bytes must cross from the picking ProjectApp to the freshly
- *     mounted one. Mirroring `pending-seed.ts`, two in-process slots carry them:
- *       - the LATEST imported binaries (the zip reader records them; the Accept
- *         handler takes them), and
- *       - a per-project PENDING-pointer map (the Accept handler writes bytes to
- *         the new project's BlobStore + records the pointers; the new project's
- *         boot consumes them and calls `project.createBinary`, AFTER the text
- *         `seedIfPristine` has run — so the pointer writes never suppress it).
- *     Both are in-process only (same SPA heap; navigation is a `pushState`), so a
- *     full reload during the handoff legitimately drops them — the same accepted
- *     property the text pending-seed already has.
  *
  * Default-safe: a text-only project has no binary pointers, so every helper here
  * returns an empty result and ProjectApp adds no `binaryFiles` to the compile
@@ -140,44 +127,4 @@ export function normalizeImportedBinaries(
     out.push({ path, bytes: b.bytes });
   }
   return out;
-}
-
-// ---------------------------------------------------------------------------
-// In-process handoff slots (mirroring pending-seed.ts; never persisted)
-// ---------------------------------------------------------------------------
-
-/** The latest imported binaries, recorded by the zip reader for the Accept handler. */
-let LATEST_IMPORTED: ImportedBinary[] = [];
-
-/**
- * Record the binaries from the most recently read project zip. One pick is in
- * flight at a time, so a later call replaces the earlier set.
- */
-export function rememberImportedBinaries(binaries: readonly ImportedBinary[]): void {
-  LATEST_IMPORTED = binaries.slice();
-}
-
-/** Take (and clear) the latest imported binaries; `[]` if none were recorded. */
-export function takeImportedBinaries(): ImportedBinary[] {
-  const taken = LATEST_IMPORTED;
-  LATEST_IMPORTED = [];
-  return taken;
-}
-
-/** Per-project pending CRDT pointers, consumed once by the new project's boot. */
-const PENDING_POINTERS = new Map<string, PendingBinaryPointer[]>();
-
-/** Stash the binary pointers to create in `projectId` on its first boot. */
-export function setPendingBinarySeed(projectId: string, pointers: PendingBinaryPointer[]): void {
-  PENDING_POINTERS.set(projectId, pointers);
-}
-
-/**
- * Return AND delete the pending binary pointers for `projectId` (consume-once, so
- * a StrictMode double-invoke / reload can't double-create). `undefined` if none.
- */
-export function takePendingBinarySeed(projectId: string): PendingBinaryPointer[] | undefined {
-  const pointers = PENDING_POINTERS.get(projectId);
-  if (pointers !== undefined) PENDING_POINTERS.delete(projectId);
-  return pointers;
 }

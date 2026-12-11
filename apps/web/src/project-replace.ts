@@ -25,6 +25,7 @@ import {
   searchProjectFiles,
   type SearchInputFile,
   type SearchOptions,
+  type SearchResult,
 } from "./project-search.js";
 
 /** One half-open [from, to) span to replace, in UTF-16 code-unit offsets. */
@@ -144,15 +145,24 @@ export function planReplacements(
   replacement: string,
   opts?: SearchOptions,
 ): ReplacePlan {
-  const found = searchProjectFiles(files, query, opts);
-  const matchLen = query.trim().toLowerCase().length;
+  return planSearchResults(files,searchProjectFiles(files,query,opts),replacement);
+}
+
+export function planSearchResults(
+  files:readonly SearchInputFile[],
+  found:SearchResult,
+  replacement:string,
+  excluded: ReadonlySet<string> = new Set(),
+):ReplacePlan {
   const byId = new Map(files.map((f) => [f.fileId, f]));
 
   const planned: FileReplacePlan[] = [];
   for (const group of found.files) {
     const src = byId.get(group.fileId);
     if (!src) continue; // defensive: search only returns ids from `files`
-    const spans = group.matches.map((m) => ({ from: m.from, to: m.from + matchLen }));
+    const spans = group.matches.filter(m=>!excluded.has(matchKey(group.fileId,m.from)))
+      .map((m) => ({ from: m.from, to: m.from + m.columnEnd - m.columnStart }));
+    if(!spans.length) continue;
     planned.push({
       fileId: group.fileId,
       path: group.path,
@@ -164,7 +174,7 @@ export function planReplacements(
 
   return {
     files: planned,
-    totalReplacements: found.totalMatches,
+    totalReplacements: planned.reduce((count,file)=>count+file.spans.length,0),
     totalMatchesAll: found.totalMatchesAll,
     truncated: found.truncated,
   };
@@ -213,3 +223,5 @@ export function replaceAllLabel(plan: ReplacePlan, replacement: string): string 
     : `Replace all (${plan.totalReplacements})`;
   return replacement === "" ? `${base} with ''` : base;
 }
+
+export function matchKey(fileId:string,from:number){return `${fileId}:${from}`;}

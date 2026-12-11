@@ -10,6 +10,7 @@ import type {
   CompileInput,
   ExportResult,
   RenderResult,
+  PreviewSourceMap,
 } from "@galley/shared";
 import type {
   CompileRequest,
@@ -33,7 +34,13 @@ export interface Compiler {
    */
   render(
     input: CompileInput,
-    opts?: { sourceMap?: boolean },
+    opts?: {
+      sourceMap?: boolean;
+      onSourceMap?: (map: PreviewSourceMap | null) => void;
+      onBusyChange?: (
+        status: { attempt: number; delayMs: number } | null,
+      ) => void;
+    },
   ): Promise<RenderResult>;
   export(input: CompileInput): Promise<ExportResult>;
   /** Cancel any in-flight job (stale preview, aborted agent run). */
@@ -66,6 +73,8 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
   timer?: ReturnType<typeof setTimeout>;
+  cancelled?: boolean;
+  onSourceMap?: (map: PreviewSourceMap | null) => void;
 }
 
 export interface CompilerClientOptions {
@@ -74,6 +83,8 @@ export interface CompilerClientOptions {
    * `CompileTimeoutError` so the caller never hangs. 0 disables it.
    */
   timeoutMs?: number;
+  /** Enable only for the matching first-party worker protocol. */
+  cacheBinaryAssets?: boolean;
   /**
    * Worker-factory seam. When provided, a timed-out (or cancel-abandoned) job
    * leaves the worker running a stuck sync compile — a JS timeout can't preempt
@@ -107,9 +118,50 @@ export class CompilerClient implements Compiler {
   private transport: WorkerTransport;
   /** Once disposed, no further respawns (dispose tears the worker down for good). */
   private disposed = false;
+  private readonly cacheBinaryAssets: boolean;
+  private assetIds = new WeakMap<Uint8Array, number>();
+  private assetBytes = 0;
+  private nextAssetId = 0;
+  private activeRender: number | null = null;
+  private queuedRender: {
+    input: CompileInput;
+    opts?: {
+      sourceMap?: boolean;
+      onSourceMap?: (map: PreviewSourceMap | null) => void;
+    };
+    resolve: (value: RenderResult) => void;
+    reject: (error: unknown) => void;
+  } | null = null;
+
+  private drainRender(): void {
+    if (this.activeRender !== null || !this.queuedRender || this.disposed)
+      return;
+    const next = this.queuedRender;
+    this.queuedRender = null;
+    this.startRender(next.input, next.opts).then(next.resolve, next.reject);
+  }
+  private startRender(
+    input: CompileInput,
+    opts?: {
+      sourceMap?: boolean;
+      onSourceMap?: (map: PreviewSourceMap | null) => void;
+    },
+  ): Promise<RenderResult> {
+    return this.submit((jobId) => {
+      this.activeRender = jobId;
+      return {
+        type: "render",
+        jobId,
+        input,
+        ...(opts?.sourceMap ? { sourceMap: true } : {}),
+        ...(opts?.onSourceMap ? { deferSourceMap: true } : {}),
+      };
+    }, opts?.onSourceMap);
+  }
 
   constructor(transport: WorkerTransport, options: CompilerClientOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.cacheBinaryAssets = options.cacheBinaryAssets ?? false;
     this.createTransport = options.createTransport;
     this.respawnOnCancel = options.respawnOnCancel ?? false;
     this.transport = transport;
@@ -124,6 +176,8 @@ export class CompilerClient implements Compiler {
   private respawn(): void {
     if (!this.createTransport || this.disposed) return;
     this.transport.terminate();
+    this.assetIds = new WeakMap();
+    this.assetBytes = 0;
     this.transport = this.createTransport();
     this.transport.onMessage((msg) => this.receive(msg));
   }
@@ -138,24 +192,41 @@ export class CompilerClient implements Compiler {
 
   private receive(msg: WorkerResponse): void {
     if (msg.type === "ready" || msg.type === "init_error") return;
+    if (msg.type === "render_result" && msg.sourceMapPending) {
+      this.pending.get(msg.jobId)?.resolve(msg.result);
+      return; // physical job/watchdog stays live until metadata is delivered
+    }
     const p = this.settle(msg.jobId);
+    if (this.activeRender === msg.jobId) {
+      this.activeRender = null;
+      this.drainRender();
+    }
     if (!p) return; // superseded, cancelled, or already timed out — ignore
+    if (msg.type === "source_map_result") {
+      if (!p.cancelled) p.onSourceMap?.(msg.sourceMap);
+      return;
+    }
     if (msg.type === "error") p.reject(new Error(msg.message));
     else p.resolve(msg.result);
   }
 
-  private submit<T>(make: (jobId: number) => CompileRequest): Promise<T> {
+  private submit<T>(
+    make: (jobId: number) => CompileRequest,
+    onSourceMap?: (map: PreviewSourceMap | null) => void,
+  ): Promise<T> {
     const jobId = ++this.seq;
     return new Promise<T>((resolve, reject) => {
       const entry: Pending = {
         resolve: resolve as (v: unknown) => void,
         reject,
+        ...(onSourceMap ? { onSourceMap } : {}),
       };
       if (this.timeoutMs > 0) {
         entry.timer = setTimeout(() => {
           // Still pending? (Not already settled by a result/cancel/sibling drain.)
           if (!this.pending.has(jobId)) return;
           if (this.createTransport) {
+            this.activeRender = null;
             // The worker is wedged on a sync WASM compile a `cancel` can't
             // preempt. Terminating it aborts EVERY job running on it — so drain
             // all pending entries (clearing their now-defunct timers so a stale
@@ -170,15 +241,58 @@ export class CompilerClient implements Compiler {
             }
             this.respawn();
             reject(new CompileTimeoutError(this.timeoutMs));
+            this.drainRender();
           } else if (this.settle(jobId)) {
             // No factory: best-effort cancel, single worker kept.
             this.transport.post({ type: "cancel", jobId });
+            if (this.activeRender === jobId) this.activeRender = null;
             reject(new CompileTimeoutError(this.timeoutMs));
+            this.drainRender();
           }
         }, this.timeoutMs);
       }
       this.pending.set(jobId, entry);
-      this.transport.post(make(jobId));
+      const request = make(jobId);
+      if (
+        this.cacheBinaryAssets &&
+        typeof request.input !== "string" &&
+        request.input.binaryFiles?.length
+      ) {
+        const binaries = request.input.binaryFiles;
+        const total = binaries.reduce((n, b) => n + b.bytes.byteLength, 0);
+        if (total <= 64 * 1024 * 1024) {
+          const missing = binaries.reduce(
+            (n, b) => n + (this.assetIds.has(b.bytes) ? 0 : b.bytes.byteLength),
+            0,
+          );
+          const resetAssets = this.assetBytes + missing > 64 * 1024 * 1024;
+          if (resetAssets) {
+            this.assetIds = new WeakMap();
+            this.assetBytes = 0;
+          }
+          const newAssets: Array<{ id: number; bytes: Uint8Array }> = [];
+          const assetRefs = binaries.map(({ path, bytes }) => {
+            let id = this.assetIds.get(bytes);
+            if (id === undefined) {
+              id = ++this.nextAssetId;
+              this.assetIds.set(bytes, id);
+              this.assetBytes += bytes.byteLength;
+              newAssets.push({ id, bytes });
+            }
+            return { path, id };
+          });
+          const { binaryFiles: _binaries, ...textInput } = request.input;
+          this.transport.post({
+            ...request,
+            input: textInput,
+            assetRefs,
+            newAssets,
+            ...(resetAssets ? { resetAssets: true } : {}),
+          });
+          return;
+        }
+      }
+      this.transport.post(request);
     });
   }
 
@@ -187,30 +301,44 @@ export class CompilerClient implements Compiler {
   }
   render(
     input: CompileInput,
-    opts?: { sourceMap?: boolean },
+    opts?: {
+      sourceMap?: boolean;
+      onSourceMap?: (map: PreviewSourceMap | null) => void;
+    },
   ): Promise<RenderResult> {
-    // Forward the optional #11.3 flag via conditional spread so the message OMITS
-    // the key (never `sourceMap: undefined`) when not requested — keeping the
-    // historical render message shape byte-for-byte (exactOptionalPropertyTypes).
-    return this.submit((jobId) => ({
-      type: "render",
-      jobId,
-      input,
-      ...(opts?.sourceMap ? { sourceMap: true } : {}),
-    }));
+    if (this.disposed) return Promise.reject(new CompileCancelledError());
+    if (this.activeRender === null) return this.startRender(input, opts);
+    // Keep at most one waiting render. An active sync compile cannot be stopped
+    // without reloading WASM, so retain its physical watchdog through supersedes.
+    this.queuedRender?.reject(new CompileCancelledError());
+    return new Promise<RenderResult>((resolve, reject) => {
+      this.queuedRender = { input, ...(opts ? { opts } : {}), resolve, reject };
+    });
   }
+
   export(input: CompileInput): Promise<ExportResult> {
     return this.submit((jobId) => ({ type: "export", jobId, input }));
   }
 
   cancel(): void {
     const hadInFlight = this.pending.size > 0;
+    this.queuedRender?.reject(new CompileCancelledError());
+    this.queuedRender = null;
     for (const [jobId, p] of this.pending) {
+      p.reject(new CompileCancelledError());
+      if (
+        jobId === this.activeRender &&
+        !this.respawnOnCancel &&
+        !this.disposed
+      ) {
+        p.cancelled = true;
+        continue; // keep the physical completion/watchdog, not the consumer promise
+      }
       if (p.timer) clearTimeout(p.timer);
       this.transport.post({ type: "cancel", jobId });
-      p.reject(new CompileCancelledError());
+      this.pending.delete(jobId);
     }
-    this.pending.clear();
+    if (this.respawnOnCancel || this.disposed) this.activeRender = null;
     // An abandoned job may have left the worker mid-compile (a stale preview the
     // user superseded). With a factory AND opt-in, respawn so the wedged job
     // can't queue ahead of the next compile; by default (live preview) we keep

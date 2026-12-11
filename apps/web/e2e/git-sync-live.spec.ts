@@ -66,6 +66,12 @@ test("#17.2 live probe: in-browser push reaches the receive-pack wire with a rea
   // Push — the REAL runtime path: materialize → HttpRemoteSync.pushTree over the
   // in-memory git fs + isomorphic-git, egressing only to the intercepted remote.
   await page.getByTestId("git-sync-push").click();
+  await expect(page.getByTestId("git-push-review")).toContainText(".galley/project.json");
+  expect(remote.receivePackBodies).toHaveLength(0);
+  await page.getByRole("button", {name: "Cancel push"}).click();
+  await expect(page.getByTestId("git-push-review")).toBeHidden();
+  await page.getByTestId("git-sync-push").click();
+  await page.getByTestId("git-push-confirm").click();
   const status = page.getByTestId("git-sync-status");
   await expect(status).toHaveAttribute("data-ok", /true|false/, { timeout: 30_000 });
 

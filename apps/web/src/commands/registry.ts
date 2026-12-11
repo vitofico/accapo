@@ -29,6 +29,9 @@ export interface Command {
   run: () => void;
   /** Live availability gate; omitted means always available. */
   available?: () => boolean;
+  /** Relevant unavailable actions remain discoverable with an honest explanation. */
+  unavailableReason?: string;
+  setup?: { label: string; run: () => void };
 }
 
 /** True when the command may be listed/run right now. */

@@ -1,23 +1,16 @@
+import type { PortableHistory } from "../project-backup.js";
+import type { ImportedBinary } from "../binary-files.js";
 import type { RefObject } from "react";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { summarizeDroppedPaths, toSafeProjectFiles } from "./import-project.js";
 import { Notice } from "./Notice.js";
 import "./import-project.css";
 
-/**
- * The presentational review UI for a multi-file project (.zip) import (roadmap
- * #17.3) — the zip picker, the honest per-file migration report, and Accept.
- *
- * Extracted from `ImportPanel` so it can be shared between the document's Insert
- * panel (paste-text import) and the **Projects page** import flow, where a zip —
- * being a whole project — now lives. Purely presentational + controlled: it owns
- * no zip-reading or project-creation logic; the host drives `onPickZip` /
- * `onAccept`.
- */
-
 /** The result of unpacking + migrating a project zip, held for review. */
 export interface ProjectImport {
+  portableHistory?: PortableHistory;
   files: ProjectTextFile[];
+  binaryFiles: ImportedBinary[];
   report: LatexProjectReport;
   mainPath: string | null;
   /** The picked zip's filename, carried so the new project can be named after it. */
@@ -59,7 +52,7 @@ export function ProjectImportBody({
   return (
     <div className="import-project" data-testid="import-project">
       <p className="import-project-hint">
-        Import a Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
+        Import an Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
         project (<code>.zip</code>). Native Typst and validated workbench
         records are preserved; LaTeX is converted. Review every file before
         Accept creates a new project.
@@ -126,15 +119,17 @@ function ProjectReport({
   // The SAME VFS gate the create step applies at Accept time, run at review time
   // so the headline + Accept counts are honest about what will land — and the
   // dropped paths are grouped by reason BEFORE the user accepts.
-  const kept = toSafeProjectFiles(files).kept;
+  const kept = toSafeProjectFiles(files, report).kept;
   const droppedGroups = summarizeDroppedPaths(files, report);
   const droppedCount = droppedGroups.reduce((n, g) => n + g.paths.length, 0);
   return (
     <div className="import-project-report" data-testid="import-project-report">
+      {kept.some((file) => file.path === "/.galley/instructions") && <details open data-testid="import-instructions-review"><summary>Agent instructions from this archive — imported when you Accept</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
       <div
         className="import-project-summary"
         data-testid="import-project-summary"
       >
+        {projectImport.portableHistory && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
         <strong>{kept.length}</strong> file(s) ready · {counts.converted}{" "}
         converted · {counts.passthrough} passed through · {counts.skipped}{" "}
         skipped · {report.assets.length} asset(s)

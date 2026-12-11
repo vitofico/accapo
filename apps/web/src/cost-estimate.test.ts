@@ -118,3 +118,13 @@ describe("formatUsage", () => {
     ).toBe("~20 tok (8 in / 12 out) · ~$0.0320");
   });
 });
+
+it("reconciles text estimates with reported provider usage across turns", () => {
+  const usage = accumulateUsage([
+    { type: "assistant_text", text: "a tiny reply" },
+    { type: "usage", inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+    { type: "usage", inputTokens: 200, outputTokens: 30, totalTokens: 230 },
+  ]);
+  expect(usage).toMatchObject({ promptTokens: 300, completionTokens: 50, totalTokens: 350, reported: true });
+  expect(formatUsage(usage)).toContain("reported tok");
+});

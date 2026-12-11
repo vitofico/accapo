@@ -1,25 +1,17 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import type { BinaryAsset } from "@galley/collab";
+import { describe, it, expect } from "vitest";
 import {
   pendingHashes,
   buildBinaryFilesInput,
   normalizeImportedBinaries,
-  rememberImportedBinaries,
-  takeImportedBinaries,
-  setPendingBinarySeed,
-  takePendingBinarySeed,
   formatBytes,
   type ResolvedBinaryCache,
-  type PendingBinaryPointer,
 } from "./binary-files.js";
 
 /**
  * `binary-files` is the PURE core of #7 slice 7D (binary-file app wiring). It
  * holds the logic that must work WITHOUT React or IndexedDB so it can be unit
  * tested: which binary hashes still need fetching from the BlobStore, how the
- * resolved-bytes cache becomes the compiler's `binaryFiles` input, how imported
- * binary entries are sanitized, and the two in-process handoff slots (latest
- * imported binaries; per-project pending CRDT pointers).
+ * resolved-bytes cache becomes the compiler's `binaryFiles` input, how imported binary entries are sanitized.
  */
 
 /** A tiny BinaryFileSnapshot-shaped object for the pure resolver helpers. */
@@ -125,29 +117,6 @@ describe("normalizeImportedBinaries", () => {
   });
 });
 
-describe("imported-binaries handoff (latest slot)", () => {
-  beforeEach(() => {
-    takeImportedBinaries(); // clear
-  });
-
-  it("remembers the latest set and takes it once", () => {
-    rememberImportedBinaries([{ path: "/a.png", bytes: new Uint8Array([1]) }]);
-    expect(takeImportedBinaries()).toEqual([{ path: "/a.png", bytes: new Uint8Array([1]) }]);
-    // consumed
-    expect(takeImportedBinaries()).toEqual([]);
-  });
-
-  it("a later remember replaces an earlier one (one pick at a time)", () => {
-    rememberImportedBinaries([{ path: "/a.png", bytes: new Uint8Array([1]) }]);
-    rememberImportedBinaries([{ path: "/b.png", bytes: new Uint8Array([2]) }]);
-    expect(takeImportedBinaries()).toEqual([{ path: "/b.png", bytes: new Uint8Array([2]) }]);
-  });
-
-  it("returns [] when nothing was remembered", () => {
-    expect(takeImportedBinaries()).toEqual([]);
-  });
-});
-
 describe("formatBytes", () => {
   it("renders bytes below a kilobyte as whole B", () => {
     expect(formatBytes(0)).toBe("0 B");
@@ -163,27 +132,5 @@ describe("formatBytes", () => {
   it("is defensive about bad input", () => {
     expect(formatBytes(-5)).toBe("0 B");
     expect(formatBytes(NaN)).toBe("0 B");
-  });
-});
-
-describe("pending-binary-seed handoff (per-project)", () => {
-  const asset = (hash: string): BinaryAsset => ({ type: "binary", hash, size: 1, mime: "image/png" });
-
-  it("stashes pointers per project and takes them ONCE (consume-once)", () => {
-    const pointers: PendingBinaryPointer[] = [{ path: "/a.png", asset: asset("aaa") }];
-    setPendingBinarySeed("proj-1", pointers);
-    expect(takePendingBinarySeed("proj-1")).toEqual(pointers);
-    expect(takePendingBinarySeed("proj-1")).toBeUndefined();
-  });
-
-  it("isolates projects — taking one never drains another", () => {
-    setPendingBinarySeed("proj-1", [{ path: "/a.png", asset: asset("aaa") }]);
-    setPendingBinarySeed("proj-2", [{ path: "/b.png", asset: asset("bbb") }]);
-    expect(takePendingBinarySeed("proj-1")?.[0]?.path).toBe("/a.png");
-    expect(takePendingBinarySeed("proj-2")?.[0]?.path).toBe("/b.png");
-  });
-
-  it("is undefined for an unknown project", () => {
-    expect(takePendingBinarySeed("nope")).toBeUndefined();
   });
 });

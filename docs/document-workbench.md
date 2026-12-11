@@ -20,6 +20,14 @@ version without editing prose. This does not discover unlinked dependencies.
 
 ## Evidence lens
 
+Attach an editor selection to a project text source. **Use selected document
+passage** captures Yjs relative positions, keeping repeated identical sentences
+distinct across surrounding edits. Select an excerpt directly in the source
+preview to anchor the other end. Unique pasted passages remain a fallback.
+An edited/deleted selected span is marked for repair; it never silently moves to
+a different identical sentence. After native reconstruction, only a unique exact
+quote plus retained context may recover an old anchor.
+
 Attach a claim's exact unique passage to a project text source. Retain that source
 version, select an exact source excerpt and explicitly mark it reviewed by you.
 The states distinguish source attached, passage selected, reviewed by you, source
@@ -30,6 +38,12 @@ This records a human review decision and never stamps a claim as true.
 ## Reviewer response desk
 
 Paste a reviewer comment, link its passage and draft a replacement and response.
+Assign a reviewer, filter by reviewer or response state, and use **Next unanswered
+comment**. The queue pages twenty comments at a time and previews each linked
+passage. Completeness requires both a non-empty response and an addressed/declined
+resolution. Final response-letter export is blocked while any item is incomplete;
+an explicitly incomplete draft remains available. Completed responses appear once.
+
 Save edited drafts and explicitly choose open/addressed/declined. Reviewing a
 revision produces a normal proposal. Accepting does not automatically mark the
 comment addressed. Download or copy the Markdown response letter with comments,
@@ -82,10 +96,17 @@ Incoming metadata is validated before conversion can deduplicate entries and aga
 before any live restore or project creation. Unknown fields, duplicate record IDs,
 duplicate metadata entries and malformed/over-limit records fail closed. Other
 reserved/device/secret paths remain excluded; lookalike or normalized aliases do
-not gain metadata admission. Version snapshots retain their existing config-free
+not gain metadata admission. Complete named versions now retain selected configuration while legacy versions retain their config-free
 projection and a restore omitting workbench records leaves current records intact.
 Only the bounded regular-file ustar format emitted by Galley's source bundle is
 supported (`.tar.gz`, Git-repository archives and general tar extensions are not).
 The separate response letter download is portable Markdown. No automatic claim
 checking, implicit data replacement, provider-based response generation or
 unlinked dependency discovery is implied.
+
+
+Optional portable evidence fields `targetAnchor`/`sourceAnchor` and reviewer
+fields `targetAnchor`/`reviewer` are bounded strings in the v1 record allowlist.
+Older records remain valid; arbitrary extra fields still fail validation. Anchor
+payloads carry selection positions and user-authored quote/context only, and the
+resolver treats malformed, mismatched and stale payloads as repair-required.

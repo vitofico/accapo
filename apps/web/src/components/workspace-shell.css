@@ -372,6 +372,12 @@
     white-space: normal;
     text-align: start;
   }
+  .shell-workspace .status-chip .save-state {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: inherit;
+    line-height: 1.25;
+  }
   .shell-workspace .status-chip-caret {
     display: none;
   }

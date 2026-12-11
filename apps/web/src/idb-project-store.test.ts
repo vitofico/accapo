@@ -16,16 +16,26 @@ function flakyFactory(failures: number): IDBFactory {
   const db = {
     objectStoreNames: { contains: () => true },
     createObjectStore: () => {},
-    transaction: () => ({
-      objectStore: () => ({
-        get: () => {
-          const r: { onsuccess: (() => void) | null; onerror: (() => void) | null; result: unknown } =
-            { onsuccess: null, onerror: null, result: undefined };
-          queueMicrotask(() => r.onsuccess?.());
-          return r;
-        },
-      }),
-    }),
+    transaction: () => {
+      const tx = {
+        oncomplete: null as (() => void) | null,
+        objectStore: () => ({
+          get: () => {
+            const r = {
+              onsuccess: null as (() => void) | null,
+              onerror: null,
+              result: undefined,
+            };
+            queueMicrotask(() => {
+              r.onsuccess?.();
+              setTimeout(() => tx.oncomplete?.(), 0);
+            });
+            return r;
+          },
+        }),
+      };
+      return tx;
+    },
   };
   return {
     open: () => {
@@ -36,12 +46,18 @@ function flakyFactory(failures: number): IDBFactory {
         onerror: (() => void) | null;
         result: unknown;
         error: unknown;
-      } = { onupgradeneeded: null, onsuccess: null, onerror: null, result: db, error: new Error("open failed") };
+      } = {
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        result: db,
+        error: new Error("open failed"),
+      };
       queueMicrotask(() => {
         if (fail) {
           req.onerror?.();
         } else {
-          req.onupgradeneeded?.();
+          // Existing v2 database: no upgrade event.
           req.onsuccess?.();
         }
       });
@@ -61,7 +77,10 @@ function makeStore() {
 
 describe("IndexeddbKeyValueBackend open() recovery", () => {
   it("retries the db open after a transient failure instead of caching the rejection", async () => {
-    const backend = new IndexeddbKeyValueBackend("galley-test-db", flakyFactory(1));
+    const backend = new IndexeddbKeyValueBackend(
+      "galley-test-db",
+      flakyFactory(1),
+    );
     // First call: open fails and the rejection propagates.
     await expect(backend.get("projects", "x")).rejects.toThrow();
     // Second call MUST retry the open (the rejected promise was not cached) and succeed.
@@ -88,7 +107,9 @@ describe("IdbProjectStore", () => {
     const s = makeStore();
     await s.createProject({ id: "fixed", name: "P", ownerId: "alice" });
     expect((await s.getProject("fixed"))?.id).toBe("fixed");
-    await expect(s.createProject({ id: "fixed", name: "X", ownerId: "alice" })).rejects.toThrow();
+    await expect(
+      s.createProject({ id: "fixed", name: "X", ownerId: "alice" }),
+    ).rejects.toThrow();
   });
 
   it("auto-assigns an id when none is given", async () => {
@@ -116,10 +137,9 @@ describe("IdbProjectStore", () => {
     const p = await s.createProject({ name: "P", ownerId: "alice" });
     await s.addMember(p.id, "bob", "viewer");
     expect(await s.getMembership(p.id, "bob")).toBe("viewer");
-    expect((await s.listMembers(p.id)).map((m) => `${m.userId}:${m.role}`).sort()).toEqual([
-      "alice:owner",
-      "bob:viewer",
-    ]);
+    expect(
+      (await s.listMembers(p.id)).map((m) => `${m.userId}:${m.role}`).sort(),
+    ).toEqual(["alice:owner", "bob:viewer"]);
     await s.removeMember(p.id, "bob");
     expect(await s.getMembership(p.id, "bob")).toBeNull();
     expect((await s.listMembers(p.id)).map((m) => m.userId)).toEqual(["alice"]);
@@ -143,7 +163,9 @@ describe("IdbProjectStore", () => {
     await s.addMember(p.id, "bob", "viewer");
     await s.addMember(p.id, "bob", "editor");
     expect(await s.getMembership(p.id, "bob")).toBe("editor");
-    expect((await s.listMembers(p.id)).filter((m) => m.userId === "bob")).toHaveLength(1);
+    expect(
+      (await s.listMembers(p.id)).filter((m) => m.userId === "bob"),
+    ).toHaveLength(1);
   });
 
   it("deleteProject removes the project and its memberships", async () => {
@@ -179,17 +201,30 @@ describe("IdbProjectStore", () => {
     // A fresh project carries no metadata (absent = undefined; no migration).
     expect(p).toEqual({ id: "proj-0", name: "Thesis", ownerId: "alice" });
 
-    const t1 = await s.updateProject(p.id, { tags: ["draft"], createdAt: 10, archived: false });
-    expect(t1).toMatchObject({ tags: ["draft"], createdAt: 10, archived: false });
+    const t1 = await s.updateProject(p.id, {
+      tags: ["draft"],
+      createdAt: 10,
+      archived: false,
+    });
+    expect(t1).toMatchObject({
+      tags: ["draft"],
+      createdAt: 10,
+      archived: false,
+    });
     // Partial patch leaves unpatched keys intact and round-trips through the backend.
-    const t2 = await s.updateProject(p.id, { archived: true, lastOpenedAt: 99 });
+    const t2 = await s.updateProject(p.id, {
+      archived: true,
+      lastOpenedAt: 99,
+    });
     expect(t2.tags).toEqual(["draft"]);
     expect(t2.createdAt).toBe(10);
     expect(t2.archived).toBe(true);
     expect(t2.lastOpenedAt).toBe(99);
     expect(await s.getProject(p.id)).toEqual(t2);
 
-    await expect(s.updateProject("ghost", { archived: true })).rejects.toThrow();
+    await expect(
+      s.updateProject("ghost", { archived: true }),
+    ).rejects.toThrow();
   });
 });
 
@@ -211,5 +246,139 @@ describe("InMemoryKeyValueBackend", () => {
     expect(await be.getAll("nope")).toEqual([]);
     await be.put("a", "k", 1);
     expect(await be.get("b", "k")).toBeNull();
+  });
+});
+
+describe("registry transactions", () => {
+  it("keeps future-format rows byte-identical across rename, archive and deletion attempts", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    const row = {
+      id: "future",
+      name: "Future",
+      ownerId: "alice",
+      schemaVersion: 99,
+      extra: { nested: [1, 2] },
+    };
+    await backend.put("projects", row.id, row);
+    const store = new IdbProjectStore({ backend });
+    expect(await store.getProject(row.id)).toMatchObject({
+      name: "Future",
+      extra: row.extra,
+    });
+    await expect(
+      store.updateProject(row.id, { name: "Renamed" }),
+    ).rejects.toThrow("newer app");
+    await expect(
+      store.updateProject(row.id, { archived: true }),
+    ).rejects.toThrow("newer app");
+    await expect(store.deleteProject(row.id)).rejects.toThrow("newer app");
+    expect(JSON.stringify(await backend.get("projects", row.id))).toBe(
+      JSON.stringify(row),
+    );
+  });
+
+  it("rolls back project creation if owner membership fails, then allows exactly one retry", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    const original = backend.transaction.bind(backend);
+    let fail = true;
+    backend.transaction = (stores, mode, body) =>
+      original(stores, mode, (tx) =>
+        body({
+          ...tx,
+          put: async (s, k, v) => {
+            if (fail && s === "members") throw new Error("owner write failed");
+            await tx.put(s, k, v);
+          },
+        }),
+      );
+    const store = new IdbProjectStore({ backend });
+    const input = { id: "retry", name: "Project", ownerId: "alice" };
+    await expect(store.createProject(input)).rejects.toThrow(
+      "owner write failed",
+    );
+    expect(await store.getProject("retry")).toBeNull();
+    fail = false;
+    await store.createProject(input);
+    expect(await store.listProjectsForUser("alice")).toHaveLength(1);
+    expect(await store.getMembership("retry", "alice")).toBe("owner");
+  });
+
+  it("merges independent patches from separate store instances without stale migration writes", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    await backend.put("projects", "legacy", {
+      id: "legacy",
+      name: "Old",
+      ownerId: "alice",
+    });
+    const a = new IdbProjectStore({ backend });
+    const b = new IdbProjectStore({ backend });
+    await Promise.all([
+      a.getProject("legacy"),
+      a.updateProject("legacy", { name: "New" }),
+      b.updateProject("legacy", { tags: ["draft"] }),
+      b.updateProject("legacy", { archived: true }),
+    ]);
+    expect(await a.getProject("legacy")).toMatchObject({
+      name: "New",
+      tags: ["draft"],
+      archived: true,
+    });
+  });
+
+  it("pages user memberships in project order without reading unrelated members", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    const store = new IdbProjectStore({ backend });
+    for (const id of ["c", "a", "b"])
+      await store.createProject({ id, name: id, ownerId: "alice" });
+    await store.createProject({ id: "other", name: "other", ownerId: "bob" });
+    backend.getAll = async () => {
+      throw new Error("unexpected full scan");
+    };
+    const first = await store.listProjectsForUserPage("alice", { limit: 2 });
+    expect(first.items.map((p) => p.id)).toEqual(["a", "b"]);
+    expect(
+      (
+        await store.listProjectsForUserPage("alice", {
+          after: first.nextCursor!,
+          limit: 2,
+        })
+      ).items.map((p) => p.id),
+    ).toEqual(["c"]);
+  });
+});
+
+describe("IndexedDB commit acknowledgement", () => {
+  it("rejects when a successful request is followed by transaction abort", async () => {
+    const factory = {
+      open: () => {
+        const tx = {
+          onabort: null as (() => void) | null,
+          error: new Error("late abort"),
+          objectStore: () => ({
+            put: () => {
+              const request = {
+                onsuccess: null as (() => void) | null,
+                result: "id",
+              };
+              queueMicrotask(() => {
+                request.onsuccess?.();
+                setTimeout(() => tx.onabort?.(), 0);
+              });
+              return request;
+            },
+          }),
+        };
+        const request = {
+          onsuccess: null as (() => void) | null,
+          result: { transaction: () => tx },
+        };
+        queueMicrotask(() => request.onsuccess?.());
+        return request;
+      },
+    } as unknown as IDBFactory;
+    const backend = new IndexeddbKeyValueBackend("abort-test", factory);
+    await expect(backend.put("projects", "id", { id: "id" })).rejects.toThrow(
+      "late abort",
+    );
   });
 });

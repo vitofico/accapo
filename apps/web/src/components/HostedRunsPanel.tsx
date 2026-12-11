@@ -23,7 +23,7 @@ export function HostedRunsPanel({
   config: HostedRunsConfig;
   projectId: string;
   projectName: string;
-  snapshot: () => HostedSnapshot | null;
+  snapshot: (scope?: "file" | "selection") => HostedSnapshot | null;
   share: () => Promise<{ syncUrl: string; room: string } | { refused: string }>;
   onReview: () => void;
   proposalStatus: (draftRef: string) => string | undefined;
@@ -36,6 +36,9 @@ export function HostedRunsPanel({
   const [keyName, setKeyName] = useState("default");
   const [secret, setSecret] = useState("");
   const [request, setRequest] = useState("");
+  const [snapshotScope, setSnapshotScope] = useState<"file" | "selection">("selection");
+  const selectionAvailable = snapshot("selection")?.scope?.kind === "selection";
+  const effectiveScope = snapshotScope === "selection" && selectionAvailable ? "selection" : "file";
   const [error, setError] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -152,7 +155,7 @@ export function HostedRunsPanel({
   }, [status, projectId, proposalStatus, client, refresh]);
   const prepare = () => {
     try {
-      const file = snapshot();
+      const file = snapshot(effectiveScope);
       if (!file) throw new Error("Open an editable text file first.");
       const prompt = hostedPrompt(request, file);
       setError(null);
@@ -290,6 +293,13 @@ export function HostedRunsPanel({
           Remove stored key
         </button>
       </details>
+      <label htmlFor="hosted-scope">Text to send</label>
+      <select id="hosted-scope" data-testid="hosted-scope" value={effectiveScope}
+        onChange={(event) => setSnapshotScope(event.target.value as "file" | "selection")} disabled={busy}>
+        <option value="selection" disabled={!selectionAvailable}>Selected passage with context</option>
+        <option value="file">Whole active file</option>
+      </select>
+      <p>For a long chapter, select a passage in the editor. The exact bounded excerpt is shown before sending; nothing is silently cut off.</p>
       <label htmlFor="hosted-request">Hosted request</label>
       <textarea
         id="hosted-request"
@@ -490,7 +500,7 @@ export function HostedRunsPanel({
               </p>
               <p>
                 Your host and its configured model provider receive this request
-                and the captured text of{" "}
+                and the captured {consent.snapshot.scope ? "selection excerpt from" : "text of"}{" "}
                 <strong>{consent.snapshot.path}</strong>. Later edits are
                 checked when you Accept. Your provider may charge for this run.
               </p>
@@ -498,13 +508,12 @@ export function HostedRunsPanel({
               <details>
                 <summary>Review exact request and file snapshot</summary>
                 <pre>{consent.request}</pre>
-                <pre>{consent.snapshot.text}</pre>
+                <pre data-testid="hosted-exact-payload">{consent.prompt}</pre>
               </details>
               <p>
-                The hosted agent proposes changes without compiling them. You
-                must review and explicitly Accept them in the editor, even when
-                local Auto mode is enabled. The editor compiles after
-                acceptance.
+                The hosted agent proposes changes. Check the pending changes in
+                the editor before you explicitly Accept them, even when local Auto
+                mode is enabled. An unchecked result is not proof of a successful build.
               </p>
               <div className="agent-consent-actions">
                 <button

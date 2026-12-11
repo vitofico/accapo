@@ -40,113 +40,231 @@ export const REGISTRY_DB_NAME = "galley-registry-v1";
 export const PROJECTS_STORE = "projects";
 export const MEMBERS_STORE = "members";
 
-/** An object store to create in the IndexedDB backend (name + its in-value key path). */
+/** Indexes are additive; schema v2 preserves every existing row and key. */
 export interface ObjectStoreSpec {
   name: string;
   keyPath: string;
+  indexes?: { name: string; keyPath: string | string[] }[];
 }
-
-/** The registry db's stores (the backend's default — preserves prior behavior). */
 export const REGISTRY_STORES: ObjectStoreSpec[] = [
-  { name: PROJECTS_STORE, keyPath: "id" },
-  { name: MEMBERS_STORE, keyPath: "key" },
+  {
+    name: PROJECTS_STORE,
+    keyPath: "id",
+    indexes: [{ name: "ownerId", keyPath: "ownerId" }],
+  },
+  {
+    name: MEMBERS_STORE,
+    keyPath: "key",
+    indexes: [
+      { name: "userProject", keyPath: ["userId", "projectId"] },
+      { name: "projectId", keyPath: "projectId" },
+    ],
+  },
 ];
-
-/** A stored membership row, keyed by the composite `projectId\u0000userId`. */
 interface MemberRow {
   key: string;
   projectId: ProjectId;
   userId: UserId;
   role: ProjectRole;
 }
-
-/** Composite key for a membership row (NUL-joined: neither id contains NUL). */
 function memberKey(projectId: ProjectId, userId: UserId): string {
   return `${projectId}\u0000${userId}`;
 }
 
-/**
- * A minimal async key/value seam: named "stores", string-keyed JSON-ish values.
- * Both the in-memory (tests) and IndexedDB (browser) backends implement it.
- */
-export interface KeyValueBackend {
+export interface RowQuery {
+  index: string;
+  keyPath: string | string[];
+  lower?: IDBValidKey;
+  upper?: IDBValidKey;
+  lowerOpen?: boolean;
+  upperOpen?: boolean;
+  limit?: number;
+  direction?: "next" | "prev";
+}
+export interface KeyValueScope {
   get<T>(store: string, key: string): Promise<T | null>;
   put(store: string, key: string, value: unknown): Promise<void>;
   getAll<T>(store: string): Promise<T[]>;
-  delete(store: string, key: string): Promise<void>;
+  query<T>(store: string, query: RowQuery): Promise<T[]>;
+  delete(store: string, key: string | IDBKeyRange): Promise<void>;
+}
+export interface KeyValueBackend extends KeyValueScope {
+  /** Only await scope operations inside body: unrelated async work closes IDB transactions. */
+  transaction<T>(
+    stores: string[],
+    mode: IDBTransactionMode,
+    body: (scope: KeyValueScope) => Promise<T>,
+  ): Promise<T>;
+}
+export interface StoragePage<T, C> {
+  items: T[];
+  nextCursor: C | null;
+}
+export function pageSize(limit = 50): number {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500)
+    throw new Error("Page size must be between 1 and 500");
+  return limit;
 }
 
-/** In-memory backend for the unit gate (no IndexedDB). Deep-ish copies on the edge. */
-export class InMemoryKeyValueBackend implements KeyValueBackend {
-  private readonly stores = new Map<string, Map<string, unknown>>();
-
-  private bucket(store: string): Map<string, unknown> {
-    let m = this.stores.get(store);
-    if (!m) {
-      m = new Map();
-      this.stores.set(store, m);
+function compareKeys(a: IDBValidKey, b: IDBValidKey): number {
+  const rank = (v: IDBValidKey) =>
+    Array.isArray(v)
+      ? 5
+      : typeof v === "number"
+        ? 1
+        : v instanceof Date
+          ? 2
+          : typeof v === "string"
+            ? 3
+            : 4;
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      const n = compareKeys(a[i]!, b[i]!);
+      if (n) return n;
     }
-    return m;
+    return a.length - b.length;
   }
-
-  async get<T>(store: string, key: string): Promise<T | null> {
-    const v = this.bucket(store).get(key);
-    return v === undefined ? null : (clone(v) as T);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+/** Serializable, rollback-capable reference backend used by the unit gate. */
+export class InMemoryKeyValueBackend implements KeyValueBackend {
+  private stores = new Map<string, Map<string, unknown>>();
+  private pending: Promise<unknown> = Promise.resolve();
+  transaction<T>(
+    _stores: string[],
+    _mode: IDBTransactionMode,
+    body: (scope: KeyValueScope) => Promise<T>,
+  ): Promise<T> {
+    const run = this.pending.then(async () => {
+      const snapshot = new Map(
+        [...this.stores].map(([name, rows]) => [name, new Map(rows)]),
+      );
+      const bucket = (store: string) => {
+        let rows = snapshot.get(store);
+        if (!rows) {
+          rows = new Map();
+          snapshot.set(store, rows);
+        }
+        return rows;
+      };
+      const scope: KeyValueScope = {
+        get: async <R>(s: string, k: string) =>
+          clone((bucket(s).get(k) as R | undefined) ?? null),
+        put: async (s, k, v) => {
+          bucket(s).set(k, clone(v));
+        },
+        getAll: async <R>(s: string) =>
+          [...bucket(s).values()].map((v) => clone(v) as R),
+        delete: async (s, k) => {
+          if (typeof k === "string") bucket(s).delete(k);
+          else
+            for (const key of bucket(s).keys())
+              if (k.includes(key)) bucket(s).delete(key);
+        },
+        query: async <R>(s: string, q: RowQuery) => {
+          const key = (v: unknown): IDBValidKey => {
+            const row = v as Record<string, IDBValidKey>;
+            return Array.isArray(q.keyPath)
+              ? q.keyPath.map((p) => row[p]!)
+              : row[q.keyPath]!;
+          };
+          return [...bucket(s).values()]
+            .filter((v) => {
+              const k = key(v);
+              return (
+                (q.lower === undefined ||
+                  compareKeys(k, q.lower) > (q.lowerOpen ? 0 : -1)) &&
+                (q.upper === undefined ||
+                  compareKeys(k, q.upper) < (q.upperOpen ? 0 : 1))
+              );
+            })
+            .sort(
+              (a, b) =>
+                compareKeys(key(a), key(b)) * (q.direction === "prev" ? -1 : 1),
+            )
+            .slice(0, q.limit)
+            .map((v) => clone(v) as R);
+        },
+      };
+      const result = await body(scope);
+      this.stores = snapshot;
+      return result;
+    });
+    this.pending = run.catch(() => {});
+    return run;
   }
-
-  async put(store: string, key: string, value: unknown): Promise<void> {
-    this.bucket(store).set(key, clone(value));
+  get<T>(s: string, k: string): Promise<T | null> {
+    return this.transaction([s], "readonly", (tx) => tx.get<T>(s, k));
   }
-
-  async getAll<T>(store: string): Promise<T[]> {
-    return [...this.bucket(store).values()].map((v) => clone(v) as T);
+  put(s: string, k: string, v: unknown): Promise<void> {
+    return this.transaction([s], "readwrite", (tx) => tx.put(s, k, v));
   }
-
-  async delete(store: string, key: string): Promise<void> {
-    this.bucket(store).delete(key);
+  getAll<T>(s: string): Promise<T[]> {
+    return this.transaction([s], "readonly", (tx) => tx.getAll<T>(s));
+  }
+  query<T>(s: string, q: RowQuery): Promise<T[]> {
+    return this.transaction([s], "readonly", (tx) => tx.query<T>(s, q));
+  }
+  delete(s: string, k: string | IDBKeyRange): Promise<void> {
+    return this.transaction([s], "readwrite", (tx) => tx.delete(s, k));
   }
 }
-
-/** Structured-ish clone so callers can't mutate stored rows through a returned ref. */
 function clone<T>(v: T): T {
-  return v === undefined || v === null ? v : (JSON.parse(JSON.stringify(v)) as T);
+  return v === undefined || v === null
+    ? v
+    : (JSON.parse(JSON.stringify(v)) as T);
 }
 
-/**
- * IndexedDB backend (browser). Hand-rolled promise wrapper over the built-in
- * `indexedDB` global — no `idb` dependency. The db schema (two stores keyed by
- * an in-value key) is created lazily in `onupgradeneeded`. The factory is
- * injectable so a browser test could pass one in; it defaults to the global.
- */
 export class IndexeddbKeyValueBackend implements KeyValueBackend {
   private dbPromise: Promise<IDBDatabase> | undefined;
-
   constructor(
-    private readonly dbName: string = REGISTRY_DB_NAME,
+    private readonly dbName = REGISTRY_DB_NAME,
     private readonly factory: IDBFactory = globalThis.indexedDB,
-    // Which object stores this db holds. Defaults to the registry stores so
-    // existing callers are unchanged; the version store passes its own.
     private readonly stores: ObjectStoreSpec[] = REGISTRY_STORES,
   ) {}
-
   private open(): Promise<IDBDatabase> {
     if (!this.dbPromise) {
       const p = new Promise<IDBDatabase>((resolve, reject) => {
-        const req = this.factory.open(this.dbName, 1);
+        const req = this.factory.open(this.dbName, 2);
+        // Pre-v2 tabs do not close their handles on versionchange. A blocked
+        // open cannot be cancelled, so also retire any late success.
+        let abandoned = false;
+        const blocked = () => {
+          abandoned = true;
+          clearTimeout(deadline);
+          reject(new Error("Local storage is busy. Close other Accapo tabs and retry."));
+        };
+        const deadline = setTimeout(blocked, 15_000);
+        req.onblocked = blocked;
         req.onupgradeneeded = () => {
+          if (abandoned) { req.transaction?.abort(); return; }
           const db = req.result;
-          for (const s of this.stores) {
-            if (!db.objectStoreNames.contains(s.name)) {
-              db.createObjectStore(s.name, { keyPath: s.keyPath });
+          for (const spec of this.stores) {
+            const store = db.objectStoreNames.contains(spec.name)
+              ? req.transaction!.objectStore(spec.name)
+              : db.createObjectStore(spec.name, { keyPath: spec.keyPath });
+            for (const index of spec.indexes ?? []) {
+              if (!store.indexNames.contains(index.name))
+                store.createIndex(index.name, index.keyPath);
             }
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+        req.onsuccess = () => {
+          clearTimeout(deadline);
+          const db = req.result;
+          if (abandoned) { db.close(); return; }
+          db.onversionchange = () => {
+            db.close();
+            this.dbPromise = undefined;
+          };
+          resolve(db);
+        };
+        req.onerror = () => {
+          clearTimeout(deadline);
+          reject(req.error ?? new Error("indexedDB open failed"));
+        };
       });
-      // A transient open failure must not poison the cache forever: drop the
-      // rejected promise so the next call retries instead of awaiting the same
-      // rejection for the rest of the session.
       this.dbPromise = p;
       void p.catch(() => {
         if (this.dbPromise === p) this.dbPromise = undefined;
@@ -154,37 +272,114 @@ export class IndexeddbKeyValueBackend implements KeyValueBackend {
     }
     return this.dbPromise;
   }
-
-  private async tx<T>(
-    store: string,
+  async transaction<T>(
+    stores: string[],
     mode: IDBTransactionMode,
-    body: (s: IDBObjectStore) => IDBRequest<T>,
+    body: (scope: KeyValueScope) => Promise<T>,
   ): Promise<T> {
     const db = await this.open();
     return new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction(store, mode);
-      const req = body(transaction.objectStore(store));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error("indexedDB request failed"));
+      const tx = db.transaction(stores, mode);
+      let result: T;
+      let bodyDone = false;
+      let failure: unknown;
+      tx.oncomplete = () =>
+        bodyDone
+          ? resolve(result)
+          : reject(
+              new Error("IndexedDB transaction completed before its body"),
+            );
+      tx.onabort = () =>
+        reject(
+          failure ?? tx.error ?? new Error("indexedDB transaction aborted"),
+        );
+      tx.onerror = () => {
+        /* onabort reports the durable outcome. */
+      };
+      const request = <R>(r: IDBRequest<R>): Promise<R> =>
+        new Promise((ok, fail) => {
+          r.onsuccess = () => ok(r.result);
+          r.onerror = () =>
+            fail(r.error ?? new Error("indexedDB request failed"));
+        });
+      const scope: KeyValueScope = {
+        get: async <R>(s: string, k: string) =>
+          ((await request(tx.objectStore(s).get(k))) as R | undefined) ?? null,
+        put: async (s, _k, v) => {
+          await request(tx.objectStore(s).put(v));
+        },
+        getAll: <R>(s: string) =>
+          request(tx.objectStore(s).getAll()) as Promise<R[]>,
+        delete: async (s, k) => {
+          await request(tx.objectStore(s).delete(k));
+        },
+        query: <R>(s: string, q: RowQuery) =>
+          new Promise<R[]>((ok, fail) => {
+            const range =
+              q.lower !== undefined && q.upper !== undefined
+                ? IDBKeyRange.bound(q.lower, q.upper, q.lowerOpen, q.upperOpen)
+                : q.lower !== undefined
+                  ? IDBKeyRange.lowerBound(q.lower, q.lowerOpen)
+                  : q.upper !== undefined
+                    ? IDBKeyRange.upperBound(q.upper, q.upperOpen)
+                    : undefined;
+            const r = tx
+              .objectStore(s)
+              .index(q.index)
+              .openCursor(range, q.direction);
+            const rows: R[] = [];
+            r.onerror = () =>
+              fail(r.error ?? new Error("indexedDB cursor failed"));
+            r.onsuccess = () => {
+              const cursor = r.result;
+              if (!cursor) {
+                ok(rows);
+                return;
+              }
+              rows.push(cursor.value as R);
+              if (q.limit !== undefined && rows.length >= q.limit) ok(rows);
+              else cursor.continue();
+            };
+          }),
+      };
+      void (async () => {
+        try {
+          result = await body(scope);
+          bodyDone = true;
+        } catch (error) {
+          failure = error;
+          try {
+            tx.abort();
+          } catch {
+            reject(error);
+          }
+        }
+      })();
     });
   }
-
-  async get<T>(store: string, key: string): Promise<T | null> {
-    const v = await this.tx<unknown>(store, "readonly", (s) => s.get(key));
-    return v === undefined ? null : (v as T);
+  get<T>(s: string, k: string): Promise<T | null> {
+    return this.transaction([s], "readonly", (tx) => tx.get<T>(s, k));
   }
-
-  async put(store: string, key: string, value: unknown): Promise<void> {
-    // Stores use an in-value keyPath (`id` / `key`); `value` already carries it.
-    await this.tx(store, "readwrite", (s) => s.put(value));
+  put(s: string, k: string, v: unknown): Promise<void> {
+    return this.transaction([s], "readwrite", (tx) => tx.put(s, k, v));
   }
-
-  async getAll<T>(store: string): Promise<T[]> {
-    return this.tx<T[]>(store, "readonly", (s) => s.getAll());
+  getAll<T>(s: string): Promise<T[]> {
+    return this.transaction([s], "readonly", (tx) => tx.getAll<T>(s));
   }
+  query<T>(s: string, q: RowQuery): Promise<T[]> {
+    return this.transaction([s], "readonly", (tx) => tx.query<T>(s, q));
+  }
+  delete(s: string, k: string | IDBKeyRange): Promise<void> {
+    return this.transaction([s], "readwrite", (tx) => tx.delete(s, k));
+  }
+}
 
-  async delete(store: string, key: string | IDBKeyRange): Promise<void> {
-    await this.tx(store, "readwrite", (s) => s.delete(key));
+export class UnsupportedProjectSchemaError extends Error {
+  constructor(readonly projectId: string) {
+    super(
+      "This project was saved by a newer app. Update the app to edit it; reading and export are still available.",
+    );
+    this.name = "UnsupportedProjectSchemaError";
   }
 }
 
@@ -240,17 +435,28 @@ export class IdbProjectStore implements ProjectStore {
     this.newId = options.newId ?? defaultNewId;
   }
 
-  async createProject(input: { id?: ProjectId; name: string; ownerId: UserId }): Promise<Project> {
+  async createProject(input: {
+    id?: ProjectId;
+    name: string;
+    ownerId: UserId;
+  }): Promise<Project> {
     const id = input.id ?? this.newId();
-    if ((await this.backend.get<Project>(PROJECTS_STORE, id)) !== null) {
-      throw new Error(`project ${id} already exists`);
-    }
-    const project: Project = { id, name: input.name, ownerId: input.ownerId };
-    // Stamp the current schema version on the stored row (read path strips it).
-    await this.backend.put(PROJECTS_STORE, id, stampProject(project));
-    // The owner is a member with role `owner`, so membership checks are uniform.
-    await this.writeMember(id, input.ownerId, "owner");
-    return project;
+    return this.backend.transaction(
+      [PROJECTS_STORE, MEMBERS_STORE],
+      "readwrite",
+      async (tx) => {
+        if (await tx.get(PROJECTS_STORE, id))
+          throw new Error(`project ${id} already exists`);
+        const project: Project = {
+          id,
+          name: input.name,
+          ownerId: input.ownerId,
+        };
+        await tx.put(PROJECTS_STORE, id, stampProject(project));
+        await this.writeMember(id, input.ownerId, "owner", tx);
+        return project;
+      },
+    );
   }
 
   async getProject(id: ProjectId): Promise<Project | null> {
@@ -258,11 +464,19 @@ export class IdbProjectStore implements ProjectStore {
   }
 
   async updateProject(id: ProjectId, patch: ProjectPatch): Promise<Project> {
-    const existing = await this.readProject(id);
-    if (existing === null) throw new Error(`unknown project ${id}`);
-    const next = applyProjectPatch(existing, patch);
-    await this.backend.put(PROJECTS_STORE, id, stampProject(next));
-    return next;
+    return this.backend.transaction(
+      [PROJECTS_STORE],
+      "readwrite",
+      async (tx) => {
+        const stored = await tx.get<ProjectRow>(PROJECTS_STORE, id);
+        if (stored === null) throw new Error(`unknown project ${id}`);
+        const migrated = migrateRecord(stored);
+        if (migrated.unsupported) throw new UnsupportedProjectSchemaError(id);
+        const next = applyProjectPatch(stripProject(migrated.record), patch);
+        await tx.put(PROJECTS_STORE, id, stampProject(next));
+        return next;
+      },
+    );
   }
 
   /** Other locally owned projects still in this browser's registry. */
@@ -270,21 +484,60 @@ export class IdbProjectStore implements ProjectStore {
     const visible = new Set(
       (await this.listProjectsForUser(userId)).map((p) => p.id),
     );
-    const rows = await this.backend.getAll<Project>(PROJECTS_STORE);
-    return rows.filter(
-      (p) => p.ownerId.startsWith("local-") && !visible.has(p.id),
-    );
+    const rows = await this.backend.query<ProjectRow>(PROJECTS_STORE, {
+      index: "ownerId",
+      keyPath: "ownerId",
+      lower: "local-",
+      upper: "local.",
+      upperOpen: true,
+    });
+    return rows
+      .filter((p) => p.ownerId.startsWith("local-") && !visible.has(p.id))
+      .map((p) => stripProject(p as ProjectRow));
   }
 
   async listProjectsForUser(userId: UserId): Promise<Project[]> {
-    const rows = await this.backend.getAll<MemberRow>(MEMBERS_STORE);
-    const ids = rows.filter((r) => r.userId === userId).map((r) => r.projectId);
     const out: Project[] = [];
-    for (const pid of ids) {
-      const p = await this.readProject(pid);
-      if (p) out.push(p);
-    }
-    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    let cursor: string | undefined;
+    do {
+      const page = await this.listProjectsForUserPage(userId, {
+        ...(cursor ? { after: cursor } : {}),
+      });
+      out.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    return out;
+  }
+
+  /** Project-id cursor, ordered independently of mutable names/timestamps. */
+  async listProjectsForUserPage(
+    userId: UserId,
+    options: { after?: string; limit?: number } = {},
+  ): Promise<StoragePage<Project, string>> {
+    const limit = pageSize(options.limit);
+    return this.backend.transaction(
+      [PROJECTS_STORE, MEMBERS_STORE],
+      "readwrite",
+      async (tx) => {
+        const rows = await tx.query<MemberRow>(MEMBERS_STORE, {
+          index: "userProject",
+          keyPath: ["userId", "projectId"],
+          lower: [userId, options.after ?? ""],
+          upper: [userId, []],
+          lowerOpen: options.after !== undefined,
+          limit: limit + 1,
+        });
+        const items: Project[] = [];
+        for (const row of rows.slice(0, limit)) {
+          const project = await this.readProject(row.projectId, tx);
+          if (project) items.push(project);
+        }
+        return {
+          items,
+          nextCursor: rows.length > limit ? rows[limit - 1]!.projectId : null,
+        };
+      },
+    );
   }
 
   /**
@@ -297,51 +550,108 @@ export class IdbProjectStore implements ProjectStore {
    * rewritten — it is never silently downgraded; the migrated/stripped shape is
    * still returned so the registry stays usable.
    */
-  private async readProject(id: ProjectId): Promise<Project | null> {
-    const stored = await this.backend.get<ProjectRow>(PROJECTS_STORE, id);
+  private async readProject(
+    id: ProjectId,
+    scope?: KeyValueScope,
+  ): Promise<Project | null> {
+    if (!scope)
+      return this.backend.transaction([PROJECTS_STORE], "readwrite", (tx) =>
+        this.readProject(id, tx),
+      );
+    const stored = await scope.get<ProjectRow>(PROJECTS_STORE, id);
     if (stored === null) return null;
     const { record, changed } = migrateRecord<ProjectRow>(stored);
-    if (changed) {
-      // Lazy on-read migrate-and-restamp: persist so we migrate each row once.
-      await this.backend.put(PROJECTS_STORE, id, record);
-    }
+    if (changed) await scope.put(PROJECTS_STORE, id, record);
     return stripProject(record);
   }
 
   async deleteProject(id: ProjectId): Promise<void> {
-    await this.backend.delete(PROJECTS_STORE, id);
-    const rows = await this.backend.getAll<MemberRow>(MEMBERS_STORE);
-    for (const r of rows) {
-      if (r.projectId === id) await this.backend.delete(MEMBERS_STORE, r.key);
-    }
+    await this.backend.transaction(
+      [PROJECTS_STORE, MEMBERS_STORE],
+      "readwrite",
+      async (tx) => {
+        const stored = await tx.get<ProjectRow>(PROJECTS_STORE, id);
+        if (stored && migrateRecord(stored).unsupported)
+          throw new UnsupportedProjectSchemaError(id);
+        await tx.delete(PROJECTS_STORE, id);
+        const rows = await tx.query<MemberRow>(MEMBERS_STORE, {
+          index: "projectId",
+          keyPath: "projectId",
+          lower: id,
+          upper: id,
+        });
+        for (const row of rows) await tx.delete(MEMBERS_STORE, row.key);
+      },
+    );
   }
 
-  async addMember(projectId: ProjectId, userId: UserId, role: ProjectRole): Promise<void> {
-    if ((await this.backend.get<Project>(PROJECTS_STORE, projectId)) === null) {
-      throw new Error(`unknown project ${projectId}`);
-    }
-    await this.writeMember(projectId, userId, role);
+  async addMember(
+    projectId: ProjectId,
+    userId: UserId,
+    role: ProjectRole,
+  ): Promise<void> {
+    await this.backend.transaction(
+      [PROJECTS_STORE, MEMBERS_STORE],
+      "readwrite",
+      async (tx) => {
+        const stored = await tx.get<ProjectRow>(PROJECTS_STORE, projectId);
+        if (!stored) throw new Error(`unknown project ${projectId}`);
+        if (migrateRecord(stored).unsupported)
+          throw new UnsupportedProjectSchemaError(projectId);
+        await this.writeMember(projectId, userId, role, tx);
+      },
+    );
   }
 
   async removeMember(projectId: ProjectId, userId: UserId): Promise<void> {
-    await this.backend.delete(MEMBERS_STORE, memberKey(projectId, userId));
+    await this.backend.transaction(
+      [PROJECTS_STORE, MEMBERS_STORE],
+      "readwrite",
+      async (tx) => {
+        const stored = await tx.get<ProjectRow>(PROJECTS_STORE, projectId);
+        if (stored && migrateRecord(stored).unsupported)
+          throw new UnsupportedProjectSchemaError(projectId);
+        await tx.delete(MEMBERS_STORE, memberKey(projectId, userId));
+      },
+    );
   }
 
-  async getMembership(projectId: ProjectId, userId: UserId): Promise<ProjectRole | null> {
-    const row = await this.backend.get<MemberRow>(MEMBERS_STORE, memberKey(projectId, userId));
+  async getMembership(
+    projectId: ProjectId,
+    userId: UserId,
+  ): Promise<ProjectRole | null> {
+    const row = await this.backend.get<MemberRow>(
+      MEMBERS_STORE,
+      memberKey(projectId, userId),
+    );
     return row ? row.role : null;
   }
 
   async listMembers(projectId: ProjectId): Promise<ProjectMember[]> {
-    const rows = await this.backend.getAll<MemberRow>(MEMBERS_STORE);
+    const rows = await this.backend.query<MemberRow>(MEMBERS_STORE, {
+      index: "projectId",
+      keyPath: "projectId",
+      lower: projectId,
+      upper: projectId,
+    });
     return rows
       .filter((r) => r.projectId === projectId)
       .map((r) => ({ projectId: r.projectId, userId: r.userId, role: r.role }))
       .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
   }
 
-  private async writeMember(projectId: ProjectId, userId: UserId, role: ProjectRole): Promise<void> {
-    const row: MemberRow = { key: memberKey(projectId, userId), projectId, userId, role };
-    await this.backend.put(MEMBERS_STORE, row.key, row);
+  private async writeMember(
+    projectId: ProjectId,
+    userId: UserId,
+    role: ProjectRole,
+    tx: KeyValueScope = this.backend,
+  ): Promise<void> {
+    const row: MemberRow = {
+      key: memberKey(projectId, userId),
+      projectId,
+      userId,
+      role,
+    };
+    await tx.put(MEMBERS_STORE, row.key, row);
   }
 }

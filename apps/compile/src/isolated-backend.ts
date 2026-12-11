@@ -25,6 +25,16 @@
  * recompile. A warm pool is a later optimization and orthogonal to the kill
  * mechanism proven here.
  */
+import {
+  loadValidatedPackageFiles,
+  RegistryBusyError,
+} from "./registry-resolver.js";
+import { parsePackageSpec, packageSpecString } from "@galley/compiler";
+import type {
+  PackageFilesRequest,
+  PackageFilesReply,
+  CompileStarted,
+} from "./package-cache-protocol.js";
 import { Worker } from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 import type {
@@ -34,7 +44,7 @@ import type {
   ExportResult,
   RenderResult,
 } from "@galley/shared";
-import type { CompileBackend } from "./index.js";
+import type { CompileBackend, CompileJobOptions } from "./index.js";
 import type { WorkerRegistryConfig } from "./package-compile.js";
 
 export type { CompileOp };
@@ -51,6 +61,7 @@ export interface IsolatedReply {
   jobId: number;
   result?: unknown;
   error?: string;
+  unavailable?: "capacity";
 }
 
 /**
@@ -62,6 +73,8 @@ export interface IsolatedWorker {
   post(job: IsolatedJob): void;
   onMessage(handler: (reply: IsolatedReply) => void): void;
   onError(handler: (err: Error) => void): void;
+  /** Diagnostics/test barrier: engine initialized and about to perform compile. */
+  onStarted?(handler: (jobId: number) => void): void;
   terminate(): Promise<unknown>;
 }
 
@@ -106,7 +119,7 @@ export function parseIsolationTimeoutMs(
  * could not run (entry unloadable, WASM init failed, thread crashed) — usually a
  * total outage, not a per-document problem.
  */
-export type CompileUnavailableReason = "timeout" | "fault";
+export type CompileUnavailableReason = "timeout" | "fault" | "capacity";
 
 /**
  * Signals that a compile could not be completed because its isolated worker was
@@ -148,7 +161,15 @@ export function createIsolatedBackend(
   }
   let seq = 0;
 
-  function run<T>(op: CompileOp, input: CompileInput): Promise<T> {
+  function run<T>(
+    op: CompileOp,
+    input: CompileInput,
+    options?: CompileJobOptions,
+  ): Promise<T> {
+    if (options?.signal?.aborted)
+      return Promise.reject(
+        new DOMException("compile cancelled", "AbortError"),
+      );
     const jobId = ++seq;
     const worker = createWorker();
     return new Promise<T>((resolve, reject) => {
@@ -157,11 +178,29 @@ export function createIsolatedBackend(
 
       const cleanup = (): void => {
         if (timer) clearTimeout(timer);
+        options?.signal?.removeEventListener("abort", abort);
       };
-      const kill = (): void => {
-        // Best-effort: a terminate() rejection must not mask the real outcome.
-        void Promise.resolve(worker.terminate()).catch(() => {});
+      const kill = (): Promise<unknown> => {
+        // Keep the admission slot until reaping finishes; rapid successful jobs
+        // must not accumulate threads still terminating behind the cap.
+        return Promise.resolve(worker.terminate()).catch(() => {});
       };
+
+      const abort = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        void Promise.resolve(worker.terminate())
+          .catch(() => {})
+          .then(() => {
+            reject(new DOMException("compile cancelled", "AbortError"));
+          });
+      };
+      options?.signal?.addEventListener("abort", abort, { once: true });
+      if (options?.signal?.aborted) {
+        abort();
+        return;
+      }
 
       worker.onMessage((reply) => {
         if (settled || reply.jobId !== jobId) return;
@@ -170,20 +209,29 @@ export function createIsolatedBackend(
         // Reap the per-request worker once its single job is done so threads
         // don't accumulate. `kill()` (terminate) is the cleanup hook here, not a
         // kill — the job already finished cleanly.
-        kill();
-        if (reply.error !== undefined) reject(new Error(reply.error));
-        else resolve(reply.result as T);
+        void kill().then(() => {
+          if (reply.unavailable)
+            reject(
+              new CompileUnavailableError(
+                "compile capacity unavailable",
+                reply.unavailable,
+              ),
+            );
+          else if (reply.error !== undefined) reject(new Error(reply.error));
+          else resolve(reply.result as T);
+        });
       });
 
       worker.onError((err) => {
         if (settled) return;
         settled = true;
         cleanup();
-        kill();
-        reject(
-          new CompileUnavailableError(
-            `compile worker faulted: ${err.message}`,
-            "fault",
+        void kill().then(() =>
+          reject(
+            new CompileUnavailableError(
+              `compile worker faulted: ${err.message}`,
+              "fault",
+            ),
           ),
         );
       });
@@ -192,25 +240,42 @@ export function createIsolatedBackend(
         timer = setTimeout(() => {
           if (settled) return;
           settled = true;
+          cleanup();
           // The thread is wedged on sync WASM a JS cancel can't preempt: kill it.
-          kill();
-          reject(
-            new CompileUnavailableError(
-              `compile exceeded ${timeoutMs}ms; worker terminated`,
-              "timeout",
+          void kill().then(() =>
+            reject(
+              new CompileUnavailableError(
+                `compile exceeded ${timeoutMs}ms; worker terminated`,
+                "timeout",
+              ),
             ),
           );
         }, timeoutMs);
       }
 
-      worker.post({ jobId, op, input });
+      try {
+        worker.post({ jobId, op, input });
+      } catch {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          void kill().then(() =>
+            reject(
+              new CompileUnavailableError(
+                "compile worker post failed",
+                "fault",
+              ),
+            ),
+          );
+        }
+      }
     });
   }
 
   return {
-    check: (input) => run<CheckResult>("check", input),
-    render: (input) => run<RenderResult>("render", input),
-    export: (input) => run<ExportResult>("export", input),
+    check: (input, options) => run<CheckResult>("check", input, options),
+    render: (input, options) => run<RenderResult>("render", input, options),
+    export: (input, options) => run<ExportResult>("export", input, options),
   };
 }
 
@@ -259,13 +324,81 @@ export function realWorkerFactory(
   const entry = workerUrl ?? defaultWorkerEntry();
   return () => {
     const worker = new Worker(fileURLToPath(entry), {
-      workerData: { registry },
+      workerData: { registry, parentPackageCache: registry !== undefined },
     });
+    let stopped = false;
+    let activeJobId = 0;
+    let packageRequests = 0;
+    let packagePending = false;
+    worker.on(
+      "message",
+      (message: IsolatedReply | PackageFilesRequest | CompileStarted) => {
+        if (!("type" in message) || message.type !== "package_files_request")
+          return;
+        const reply = (
+          value: Omit<PackageFilesReply, "type" | "requestId">,
+        ) => {
+          if (!stopped)
+            worker.postMessage({
+              type: "package_files_reply",
+              requestId: message.requestId,
+              ...value,
+            } satisfies PackageFilesReply);
+        };
+        if (
+          !registry ||
+          stopped ||
+          message.jobId !== activeJobId ||
+          !Number.isSafeInteger(message.requestId) ||
+          packagePending ||
+          packageRequests >= 64 ||
+          !parsePackageSpec(packageSpecString(message.spec))
+        ) {
+          reply({ error: "package request unavailable" });
+          return;
+        }
+        packageRequests++;
+        packagePending = true;
+        void loadValidatedPackageFiles(message.spec, registry)
+          .then(
+            (files) => reply({ files }),
+            (error: unknown) =>
+              reply({
+                error: "package unavailable",
+                ...(error instanceof RegistryBusyError ? { busy: true } : {}),
+              }),
+          )
+          .finally(() => {
+            packagePending = false;
+          });
+      },
+    );
     return {
-      post: (job) => worker.postMessage(job),
-      onMessage: (handler) => worker.on("message", handler),
+      post: (job) => {
+        activeJobId = job.jobId;
+        packageRequests = 0;
+        worker.postMessage(job);
+      },
+      onMessage: (handler) =>
+        worker.on(
+          "message",
+          (message: IsolatedReply | PackageFilesRequest | CompileStarted) => {
+            if (!("type" in message)) handler(message);
+          },
+        ),
+      onStarted: (handler) =>
+        worker.on(
+          "message",
+          (message: IsolatedReply | PackageFilesRequest | CompileStarted) => {
+            if ("type" in message && message.type === "compile_started")
+              handler(message.jobId);
+          },
+        ),
       onError: (handler) => worker.on("error", handler),
-      terminate: () => worker.terminate(),
+      terminate: () => {
+        stopped = true;
+        return worker.terminate();
+      },
     };
   };
 }

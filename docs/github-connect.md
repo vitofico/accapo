@@ -16,23 +16,24 @@ The GitHub path therefore projects the snapshot through the REST **Git Data
 API** instead:
 
 1. `GET /repos/{owner}/{repo}/git/ref/heads/{branch}` — the parent commit.
-   A `404` (new branch) or `409` ("Git Repository is empty") means the push
-   creates the first commit (no parent) and creates the ref.
+   The browser first previews a full file list, including removals and metadata.
+   A new branch starts without a parent. For an empty repository the Contents
+   API creates an initial commit, whose SHA becomes the parent.
 2. `POST …/git/blobs` — one UTF-8 blob per file.
 3. `POST …/git/trees` — one full tree (no `base_tree`: the snapshot replaces
    the branch; nested paths are plain `a/b.typ` entries).
 4. `POST …/git/commits` — parented on (1) when it existed. Exactly
    `{message, tree, parents}`: no author/committer is sent, so GitHub attributes
    both to the token owner (see *Attribution* below).
-5. `PATCH …/git/refs/heads/{branch}` with `force: true` (or `POST …/git/refs`
-   for a new branch). Force is honest: the remote is a mirror of the CRDT, not
-   a merge participant.
+5. `PATCH …/git/refs/heads/{branch}` with `force: false`, or create a new ref.
+   A changed tip requires a fresh review. Fetch before reconciling changes.
 
-The pushed tree is the **same materialized projection** the git-sync panel
-pushes (`materializeProject`, including `.galley/project.json` and the
-project's `.galley/instructions` when present), read back from the project's
-persisted y-indexeddb CRDT updates — strictly read-only, so the live session's
-persistence provider is undisturbed.
+The reviewed tree comes from the current project and includes the manifest,
+instructions and workbench records. A push replaces the entire branch tree.
+Choose a dedicated branch to preserve unrelated files. A text snapshot cannot
+carry binary assets. Use a project archive for images and fonts. Both transports
+reject invalid UTF-8 and NUL bytes before showing an import. Import compares the
+entire current tree again on approval and refreshes the comparison on change.
 
 ## Attribution on pushed commits
 

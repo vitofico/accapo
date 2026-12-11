@@ -1,7 +1,15 @@
 import { describe, it, expect } from "vitest";
 import type { VersionedFile } from "@galley/shared";
-import { IdbVersionStore, VERSIONS_STORE, TREES_STORE } from "./idb-version-store.js";
-import { InMemoryKeyValueBackend } from "./idb-project-store.js";
+import {
+  IdbVersionStore,
+  VERSIONS_STORE,
+  TREES_STORE,
+} from "./idb-version-store.js";
+import {
+  InMemoryKeyValueBackend,
+  type KeyValueScope,
+  type RowQuery,
+} from "./idb-project-store.js";
 
 /**
  * Wraps the in-memory backend to record put order and optionally simulate a crash
@@ -14,17 +22,39 @@ class OrderedBackend {
     private readonly inner = new InMemoryKeyValueBackend(),
     private readonly failOn?: string,
   ) {}
+  query<T>(store: string, query: RowQuery): Promise<T[]> {
+    return this.inner.query<T>(store, query);
+  }
+  transaction<T>(
+    stores: string[],
+    mode: IDBTransactionMode,
+    body: (tx: KeyValueScope) => Promise<T>,
+  ): Promise<T> {
+    return this.inner.transaction(stores, mode, (tx) =>
+      body({
+        ...tx,
+        put: async (store, key, value) => {
+          if (this.failOn === store)
+            throw new Error(`simulated crash writing ${store}`);
+          this.putOrder.push(store);
+          await tx.put(store, key, value);
+        },
+      }),
+    );
+  }
   get<T>(store: string, key: string): Promise<T | null> {
     return this.inner.get<T>(store, key);
   }
   getAll<T>(store: string): Promise<T[]> {
     return this.inner.getAll<T>(store);
   }
-  delete(store: string, key: string): Promise<void> {
+  delete(store: string, key: string | IDBKeyRange): Promise<void> {
     return this.inner.delete(store, key);
   }
+
   async put(store: string, key: string, value: unknown): Promise<void> {
-    if (this.failOn === store) throw new Error(`simulated crash writing ${store}`);
+    if (this.failOn === store)
+      throw new Error(`simulated crash writing ${store}`);
     this.putOrder.push(store);
     await this.inner.put(store, key, value);
   }
@@ -46,17 +76,23 @@ describe("IdbVersionStore durability (tree before metadata)", () => {
     const backend = new OrderedBackend();
     const s = new IdbVersionStore({ backend, newId: () => "ver-0" });
     await s.createVersion("p1", { name: "v" }, tree("x"));
-    expect(backend.putOrder).toEqual([TREES_STORE, VERSIONS_STORE]);
+    expect(backend.putOrder).toEqual([TREES_STORE, VERSIONS_STORE, "counters"]);
   });
 
   it("a crash writing metadata leaves no listed-but-unrestorable version", async () => {
-    const backend = new OrderedBackend(new InMemoryKeyValueBackend(), VERSIONS_STORE);
+    const backend = new OrderedBackend(
+      new InMemoryKeyValueBackend(),
+      VERSIONS_STORE,
+    );
     const s = new IdbVersionStore({ backend, newId: () => "ver-0" });
-    await expect(s.createVersion("p1", { name: "v" }, tree("x"))).rejects.toThrow();
+    await expect(
+      s.createVersion("p1", { name: "v" }, tree("x")),
+    ).rejects.toThrow();
     // The metadata write failed; listVersions reads only the metadata store, so the
     // orphan tree is unreachable and nothing broken is surfaced.
     const reader = new IdbVersionStore({ backend, newId: () => "unused" });
     expect(await reader.listVersions("p1")).toEqual([]);
+    expect(await reader.getVersionTree("ver-0")).toBeNull();
   });
 });
 
@@ -94,7 +130,11 @@ describe("IdbVersionStore", () => {
     const without = await s.createVersion("proj-1", { name: "v1" }, tree("a"));
     expect("message" in without).toBe(false);
 
-    const withMsg = await s.createVersion("proj-1", { name: "v2", message: "notes" }, tree("b"));
+    const withMsg = await s.createVersion(
+      "proj-1",
+      { name: "v2", message: "notes" },
+      tree("b"),
+    );
     expect(withMsg.message).toBe("notes");
     expect(withMsg).toEqual({
       id: "ver-1",
@@ -109,7 +149,11 @@ describe("IdbVersionStore", () => {
     const without = await s.createVersion("proj-1", { name: "v1" }, tree("a"));
     expect("contributors" in without).toBe(false);
 
-    const empty = await s.createVersion("proj-1", { name: "v2", contributors: [] }, tree("b"));
+    const empty = await s.createVersion(
+      "proj-1",
+      { name: "v2", contributors: [] },
+      tree("b"),
+    );
     expect("contributors" in empty).toBe(false); // [] is treated as absent (back-compat)
 
     const withC = await s.createVersion(
@@ -121,8 +165,13 @@ describe("IdbVersionStore", () => {
 
     // Survives a list round-trip (persisted in the row, returned by listVersions).
     const list = await s.listVersions("proj-1");
-    expect(list.find((v) => v.name === "v3")?.contributors).toEqual(["Alice", "Bob"]);
-    expect("contributors" in (list.find((v) => v.name === "v1") as object)).toBe(false);
+    expect(list.find((v) => v.name === "v3")?.contributors).toEqual([
+      "Alice",
+      "Bob",
+    ]);
+    expect(
+      "contributors" in (list.find((v) => v.name === "v1") as object),
+    ).toBe(false);
   });
 
   it("listVersions returns only that project's versions in insertion order", async () => {
@@ -152,12 +201,18 @@ describe("IdbVersionStore", () => {
     it("returns the tree only when the version belongs to the project", async () => {
       const s = makeStore();
       const v = await s.createVersion("proj-1", { name: "a" }, tree("body"));
-      expect(await s.getProjectVersionTree("proj-1", v.id)).toEqual(tree("body"));
+      expect(await s.getProjectVersionTree("proj-1", v.id)).toEqual(
+        tree("body"),
+      );
     });
 
     it("refuses (null) a version id owned by a DIFFERENT project (no cross-project read)", async () => {
       const s = makeStore();
-      const a = await s.createVersion("proj-a", { name: "a" }, tree("a-secret"));
+      const a = await s.createVersion(
+        "proj-a",
+        { name: "a" },
+        tree("a-secret"),
+      );
       // Asking with the wrong project id must NOT return proj-a's tree.
       expect(await s.getProjectVersionTree("proj-b", a.id)).toBeNull();
     });
@@ -216,10 +271,19 @@ describe("IdbVersionStore createdAt metadata (F2 — list_versions surfaces crea
 
   it("stamps createdAt (epoch ms) into the stored row, NOT onto the returned Version", async () => {
     const s = makeClockStore(() => 1_700_000_000_000);
-    const v = await s.createVersion("proj-1", { name: "v1", message: "notes" }, tree("x"));
+    const v = await s.createVersion(
+      "proj-1",
+      { name: "v1", message: "notes" },
+      tree("x"),
+    );
     // The public Version stays exactly the {id, projectId, name, message} shape —
     // createdAt is an internal row field, never leaked onto the bare Version.
-    expect(v).toEqual({ id: "ver-0", projectId: "proj-1", name: "v1", message: "notes" });
+    expect(v).toEqual({
+      id: "ver-0",
+      projectId: "proj-1",
+      name: "v1",
+      message: "notes",
+    });
     expect("createdAt" in v).toBe(false);
   });
 
@@ -228,11 +292,20 @@ describe("IdbVersionStore createdAt metadata (F2 — list_versions surfaces crea
     const s = makeClockStore(() => t);
     await s.createVersion("proj-1", { name: "a" }, tree("a"));
     t = 1_700_000_001_000;
-    await s.createVersion("proj-1", { name: "b", message: "second" }, tree("b"));
+    await s.createVersion(
+      "proj-1",
+      { name: "b", message: "second" },
+      tree("b"),
+    );
 
     const meta = await s.listVersionMetadata("proj-1");
     expect(meta).toEqual([
-      { id: "ver-0", projectId: "proj-1", name: "a", createdAt: 1_700_000_000_000 },
+      {
+        id: "ver-0",
+        projectId: "proj-1",
+        name: "a",
+        createdAt: 1_700_000_000_000,
+      },
       {
         id: "ver-1",
         projectId: "proj-1",
@@ -258,7 +331,11 @@ describe("IdbVersionStore createdAt metadata (F2 — list_versions surfaces crea
     const meta = await s.listVersionMetadata("proj-1");
     expect(meta).toHaveLength(1);
     expect("createdAt" in meta[0]!).toBe(false);
-    expect(meta[0]).toEqual({ id: "ver-legacy", projectId: "proj-1", name: "old" });
+    expect(meta[0]).toEqual({
+      id: "ver-legacy",
+      projectId: "proj-1",
+      name: "old",
+    });
   });
 
   it("defaults createdAt to wall-clock time (Date.now) when no clock is injected", async () => {
@@ -274,5 +351,61 @@ describe("IdbVersionStore createdAt metadata (F2 — list_versions surfaces crea
     expect(typeof createdAt).toBe("number");
     expect(createdAt).toBeGreaterThanOrEqual(before);
     expect(createdAt).toBeLessThanOrEqual(after);
+  });
+});
+
+describe("version transactions and indexed paging", () => {
+  it("serializes concurrent writers and bootstraps the counter from legacy history", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    await backend.put(VERSIONS_STORE, "legacy", {
+      id: "legacy",
+      projectId: "p",
+      name: "old",
+      seq: 42,
+    });
+    const a = new IdbVersionStore({ backend, newId: () => "a" });
+    const b = new IdbVersionStore({ backend, newId: () => "b" });
+    await Promise.all([
+      a.createVersion("p", { name: "a" }, tree("a")),
+      b.createVersion("p", { name: "b" }, tree("b")),
+    ]);
+    expect((await backend.get<{ seq: number }>(VERSIONS_STORE, "a"))?.seq).toBe(
+      43,
+    );
+    expect((await backend.get<{ seq: number }>(VERSIONS_STORE, "b"))?.seq).toBe(
+      44,
+    );
+    await expect(
+      a.createVersion("p", { name: "overwrite" }, tree("wrong")),
+    ).rejects.toThrow("already exists");
+    expect(await a.getVersionTree("a")).toEqual(tree("a"));
+  });
+
+  it("pages tied legacy sequences without skipping rows and never scans the full store", async () => {
+    const backend = new InMemoryKeyValueBackend();
+    for (const [id, projectId, seq] of [
+      ["a", "p", 0],
+      ["b", "p", 0],
+      ["c", "p", 1],
+      ["x", "other", 2],
+    ] as const) {
+      await backend.put(VERSIONS_STORE, id, { id, projectId, seq, name: id });
+    }
+    backend.getAll = async () => {
+      throw new Error("unexpected scan");
+    };
+    const store = new IdbVersionStore({ backend });
+    const first = await store.listVersionPage("p", {
+      direction: "prev",
+      limit: 2,
+    });
+    expect(first.items.map((v) => v.id)).toEqual(["c", "b"]);
+    const second = await store.listVersionPage("p", {
+      direction: "prev",
+      limit: 2,
+      after: first.nextCursor!,
+    });
+    expect(second.items.map((v) => v.id)).toEqual(["a"]);
+    expect(second.nextCursor).toBeNull();
   });
 });

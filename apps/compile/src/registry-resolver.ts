@@ -41,6 +41,13 @@ export class RegistryError extends Error {
   }
 }
 
+export class RegistryBusyError extends RegistryError {
+  constructor() {
+    super("package cache busy");
+    this.name = "RegistryBusyError";
+  }
+}
+
 /** Expected artifact integrity for one package (operator-supplied manifest). */
 export interface IntegrityEntry {
   sha256: string;
@@ -197,11 +204,108 @@ export async function fetchPackageFiles(
 }
 
 export interface PrewarmOptions extends RegistryFetchOptions {
+  /** Trusted worker bridge; operators' fetch/validation configuration stays in parent. */
+  loadPackageFiles?: (spec: PackageSpec) => Promise<PackageFile[]>;
   /** Max distinct packages fetched per request (DoS guard). */
   maxPackages?: number;
 }
 
 const DEFAULT_MAX_PACKAGES = 64;
+
+/** Verified bounded artifact LRU. Inline engines use it directly; production
+ * per-job workers request files from the same cache owned by their parent. */
+export class ValidatedPackageCache {
+  private entries = new Map<string, { files: PackageFile[]; bytes: number }>();
+  private pending = new Map<string, Promise<PackageFile[]>>();
+  private bytes = 0;
+  constructor(
+    private readonly maxBytes = 32 * 1024 * 1024,
+    private readonly maxLoads = 8,
+    private readonly maxEntries = 128,
+  ) {}
+  async load(
+    key: string,
+    fetchFiles: () => Promise<PackageFile[]>,
+  ): Promise<PackageFile[]> {
+    const cached = this.entries.get(key);
+    if (cached) {
+      this.entries.delete(key);
+      this.entries.set(key, cached);
+      return clonePackageFiles(cached.files);
+    }
+    let pending = this.pending.get(key);
+    if (!pending) {
+      if (this.pending.size >= this.maxLoads) throw new RegistryBusyError();
+      pending = fetchFiles()
+        .then((files) => {
+          const bytes = files.reduce(
+            (n, file) =>
+              n +
+              Buffer.byteLength(file.path) +
+              64 +
+              ("text" in file
+                ? Buffer.byteLength(file.text)
+                : file.bytes.byteLength),
+            0,
+          );
+          if (bytes <= this.maxBytes) {
+            while (
+              (this.bytes + bytes > this.maxBytes ||
+                this.entries.size >= this.maxEntries) &&
+              this.entries.size
+            ) {
+              const first = this.entries.keys().next().value!;
+              this.bytes -= this.entries.get(first)!.bytes;
+              this.entries.delete(first);
+            }
+            this.entries.set(key, { files: clonePackageFiles(files), bytes });
+            this.bytes += bytes;
+          }
+          return files;
+        })
+        .finally(() => this.pending.delete(key));
+      this.pending.set(key, pending);
+    }
+    return clonePackageFiles(await pending);
+  }
+}
+function clonePackageFiles(files: PackageFile[]): PackageFile[] {
+  return files.map((file) =>
+    "text" in file ? { ...file } : { ...file, bytes: file.bytes.slice() },
+  );
+}
+const packageCache = new ValidatedPackageCache();
+const fetchIds = new WeakMap<typeof fetch, number>();
+let nextFetchId = 0;
+function packageCacheKey(spec: PackageSpec, options: PrewarmOptions): string {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  let id = fetchIds.get(fetcher);
+  if (id === undefined) {
+    id = ++nextFetchId;
+    fetchIds.set(fetcher, id);
+  }
+  return JSON.stringify([
+    options.baseUrl,
+    packageSpecString(spec),
+    options.integrity[packageSpecString(spec)],
+    options.maxCompressedBytes,
+    options.maxDecompressedBytes,
+    options.archiveLimits,
+    id,
+  ]);
+}
+
+/** Parent and inline callers share the exact same fully validated artifact edge. */
+export function loadValidatedPackageFiles(
+  spec: PackageSpec,
+  options: PrewarmOptions,
+): Promise<PackageFile[]> {
+  return packageCache.load(packageCacheKey(spec, options), async () => {
+    const fetched = await fetchPackageFiles(spec, options);
+    resolvePackagePaths(spec, fetched);
+    return fetched;
+  });
+}
 
 /**
  * Fetch every requested spec and build a SYNCHRONOUS `PackageResolver` (a
@@ -227,8 +331,10 @@ export async function prewarmRegistry(
   const entries: Record<string, PackageFile[]> = {};
   for (const spec of unique) {
     try {
-      const files = await fetchPackageFiles(spec, options);
-      resolvePackagePaths(spec, files); // validate (extension/traversal/caps) — throws → omit
+      const files = options.loadPackageFiles
+        ? await options.loadPackageFiles(spec)
+        : await loadValidatedPackageFiles(spec, options);
+      resolvePackagePaths(spec, files); // child independently revalidates the paths/shape
       entries[packageSpecString(spec)] = files;
       for (const file of files) {
         if (!("text" in file) || !file.path.endsWith(".typ")) continue;
@@ -243,7 +349,8 @@ export async function prewarmRegistry(
           unique.push(dep);
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof RegistryBusyError) throw error;
       // Fail closed for this package: leave it out of the resolver.
     }
   }

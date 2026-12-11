@@ -31,9 +31,9 @@ describe("computeSaveState", () => {
     expect(computeSaveState({ ...base, online: false, shared: true })).toBe("offline");
   });
 
-  it("prefers 'offline' over an in-flight write on a shared session (offline is more salient)", () => {
-    expect(computeSaveState({ online: false, synced: true, writing: true, shared: true })).toBe("offline");
-    expect(computeSaveState({ online: false, synced: false, writing: true, shared: true })).toBe("offline");
+  it("keeps pending local writes visible even when a shared session is offline", () => {
+    expect(computeSaveState({ online: false, synced: true, writing: true, shared: true })).toBe("saving");
+    expect(computeSaveState({ online: false, synced: false, writing: true, shared: true })).toBe("saving");
   });
 
   // M8 — a happy SOLO LOCAL user offline is NOT alarmed: their IndexedDB draft is
@@ -77,6 +77,12 @@ describe("computeSaveState", () => {
     expect(computeSaveState(base)).toBe("saved");
     expect(computeSaveState({ ...base, persistenceFailed: false })).toBe("saved");
   });
+  it("distinguishes confirmed server storage from a failed local cache", () => {
+    expect(computeSaveState({ ...base, persistenceFailed: true, serverConfirmed: true })).toBe("server");
+    expect(computeSaveState({ ...base, persistenceFailed: true, serverConfirmed: false })).toBe("at-risk");
+    expect(saveStateLabel("server")).toBe("Saved on server");
+  });
+
 });
 
 describe("saveStateLabel", () => {

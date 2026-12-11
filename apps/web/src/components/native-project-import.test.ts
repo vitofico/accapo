@@ -334,3 +334,27 @@ it("native read() and evidence assets retain .tex/.cls/.sty names, exact text an
   project.destroy();
   imported.destroy();
 });
+
+it("retains exact native agent instructions through review and a new durable project", async () => {
+  const original = new CollabProject();
+  const main = original.create("/main.typ", "= Manuscript", author); original.setMain(main, author);
+  const instructions = "# Project steering\nKeep literal $& and Unicode: café.\n\n";
+  original.create("/.galley/instructions", instructions, author);
+  const archive = bundleProject(original.snapshot());
+  if (!("bytes" in archive)) throw new Error(archive.error);
+  const parsed = await readProjectArchive(archive.bytes, "recovery.tar");
+  expect(parsed.files.find((file) => file.path === "/.galley/instructions")?.text).toBe(instructions);
+  const kept = toSafeProjectFiles(parsed.files, parsed.report).kept;
+  expect(kept.find((file) => file.path === "/.galley/instructions")?.text).toBe(instructions);
+  const { persistReviewedProject } = await import("../import-create.js");
+  const { PersistentBlobStore, InMemoryBlobBackend } = await import("../idb-blob-store.js");
+  const Y = await import("yjs");
+  const reopened = new CollabProject();
+  await persistReviewedProject("native-instructions", { kind: "import", files: kept, mainPath: "/main.typ", demoHistory: false }, [], new PersistentBlobStore(new InMemoryBlobBackend()), (_name, doc) => ({
+    whenSynced: Promise.resolve(),
+    flush: async () => { Y.applyUpdate(reopened.doc, Y.encodeStateAsUpdate(doc)); },
+    destroy() {},
+  }));
+  expect(reopened.snapshot().files.find((file) => !file.deleted && file.path === "/.galley/instructions")?.text).toBe(instructions);
+  original.destroy(); reopened.destroy();
+});

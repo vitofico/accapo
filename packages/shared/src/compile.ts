@@ -198,6 +198,19 @@ export interface PreviewSourceMap {
   entries: PreviewSourceEntry[];
   /** Document-space size of each page, parallel to the rendered pages. */
   pages: { widthPt: number; heightPt: number }[];
+  /** Evaluated Typst content queried from the exact compiled input. Locations,
+   * when available, still come from the separate best-effort source map. */
+  document?: CompiledDocumentStructure;
+}
+
+export interface CompiledDocumentStructure {
+  headings: { text: string; level: number }[];
+  tables: {
+    columns: number;
+    cells: { text: string; header: boolean; colspan: number; rowspan: number; x?: number; y?: number }[];
+    supported: boolean;
+  }[];
+  truncated: boolean;
 }
 
 export interface RenderResult {

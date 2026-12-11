@@ -5,19 +5,31 @@ import { dirname, join } from "node:path";
 import { TypstEngine } from "./typst-engine.js";
 import { handleCompile } from "./worker-protocol.js";
 import type { WorkerRequest, WorkerResponse } from "./worker-protocol.js";
-import { CompileCancelledError, CompileTimeoutError, CompilerClient } from "./compiler-client.js";
+import {
+  CompileCancelledError,
+  CompileTimeoutError,
+  CompilerClient,
+} from "./compiler-client.js";
 import type { WorkerTransport } from "./compiler-client.js";
 
 const require = createRequire(import.meta.url);
 function wasmFor(pkg: string, file: string): Uint8Array {
-  return new Uint8Array(readFileSync(join(dirname(require.resolve(pkg)), file)));
+  return new Uint8Array(
+    readFileSync(join(dirname(require.resolve(pkg)), file)),
+  );
 }
 
 let engine: TypstEngine;
 beforeAll(async () => {
   engine = await TypstEngine.create({
-    compilerModule: wasmFor("@myriaddreamin/typst-ts-web-compiler", "typst_ts_web_compiler_bg.wasm"),
-    rendererModule: wasmFor("@myriaddreamin/typst-ts-renderer", "typst_ts_renderer_bg.wasm"),
+    compilerModule: wasmFor(
+      "@myriaddreamin/typst-ts-web-compiler",
+      "typst_ts_web_compiler_bg.wasm",
+    ),
+    rendererModule: wasmFor(
+      "@myriaddreamin/typst-ts-renderer",
+      "typst_ts_renderer_bg.wasm",
+    ),
   });
 }, 60_000);
 
@@ -42,7 +54,10 @@ function makeTransport(manual = false) {
     },
     terminate() {},
   };
-  return { transport, flush: () => queue.splice(0).forEach((m) => handler?.(m)) };
+  return {
+    transport,
+    flush: () => queue.splice(0).forEach((m) => handler?.(m)),
+  };
 }
 
 describe("CompilerClient round-trip (real engine via simulated worker)", () => {
@@ -72,7 +87,9 @@ describe("CompilerClient round-trip (real engine via simulated worker)", () => {
       ],
     });
     expect(res.ok).toBe(true);
-    expect(res.diagnostics.filter((d) => d.severity === "error")).toHaveLength(0);
+    expect(res.diagnostics.filter((d) => d.severity === "error")).toHaveLength(
+      0,
+    );
   });
 
   it("surfaces diagnostics for a broken document", async () => {
@@ -96,7 +113,9 @@ describe("CompilerClient round-trip (real engine via simulated worker)", () => {
   it("rejects a job that never responds with CompileTimeoutError", async () => {
     const { transport, flush } = makeTransport(true); // deferred; never flushed
     const client = new CompilerClient(transport, { timeoutMs: 30 });
-    await expect(client.check("= Hi")).rejects.toBeInstanceOf(CompileTimeoutError);
+    await expect(client.check("= Hi")).rejects.toBeInstanceOf(
+      CompileTimeoutError,
+    );
     // A late result after the timeout is ignored (no unhandled rejection).
     flush();
     await new Promise((r) => setTimeout(r, 0));
@@ -141,10 +160,15 @@ function makeRespawnFactory() {
 describe("CompilerClient worker respawn on timeout (worker-factory seam)", () => {
   it("terminates the wedged worker and respawns a fresh one on timeout", async () => {
     const { createTransport, transports } = makeRespawnFactory();
-    const client = new CompilerClient(createTransport(), { timeoutMs: 20, createTransport });
+    const client = new CompilerClient(createTransport(), {
+      timeoutMs: 20,
+      createTransport,
+    });
     expect(transports).toHaveLength(1);
 
-    await expect(client.check("= Hi")).rejects.toBeInstanceOf(CompileTimeoutError);
+    await expect(client.check("= Hi")).rejects.toBeInstanceOf(
+      CompileTimeoutError,
+    );
 
     // The stuck worker was terminated and a fresh one spun up.
     expect(transports[0]!.terminated).toBe(true);
@@ -154,9 +178,14 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
 
   it("runs a subsequent compile on the fresh worker after a timeout", async () => {
     const { createTransport, transports } = makeRespawnFactory();
-    const client = new CompilerClient(createTransport(), { timeoutMs: 20, createTransport });
+    const client = new CompilerClient(createTransport(), {
+      timeoutMs: 20,
+      createTransport,
+    });
 
-    await expect(client.check("= Hi")).rejects.toBeInstanceOf(CompileTimeoutError);
+    await expect(client.check("= Hi")).rejects.toBeInstanceOf(
+      CompileTimeoutError,
+    );
     expect(transports).toHaveLength(2);
 
     // The next compile is posted to the fresh transport (index 1), not the dead one.
@@ -172,7 +201,11 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
     const res = await next;
     expect(res.ok).toBe(true);
     // The dead worker received nothing after termination.
-    expect(transports[0]!.posts.some((p) => p.type === "check" && p.input === "= Again")).toBe(false);
+    expect(
+      transports[0]!.posts.some(
+        (p) => p.type === "check" && p.input === "= Again",
+      ),
+    ).toBe(false);
   });
 
   it("respawns the worker when an in-flight job is abandoned via cancel", async () => {
@@ -214,19 +247,26 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
     vi.useFakeTimers();
     try {
       const { createTransport, transports } = makeRespawnFactory();
-      const client = new CompilerClient(createTransport(), { timeoutMs: 20, createTransport });
+      const client = new CompilerClient(createTransport(), {
+        timeoutMs: 20,
+        createTransport,
+      });
 
       // Capture outcomes eagerly so neither promise can become an unhandled
       // rejection when its timer fires synchronously under fake timers.
       const job1 = client.check("= One").then(
         () => "resolved",
-        (e: unknown) => (e instanceof CompileTimeoutError ? "timeout" : `other:${String(e)}`),
+        (e: unknown) =>
+          e instanceof CompileTimeoutError ? "timeout" : `other:${String(e)}`,
       );
       // Stagger job2 so its timer (t≈25) fires strictly AFTER job1's (t=20).
       await vi.advanceTimersByTimeAsync(5);
       const job2 = client.check("= Two").then(
         () => "resolved",
-        (e: unknown) => (e instanceof CompileCancelledError ? "cancelled" : `other:${String(e)}`),
+        (e: unknown) =>
+          e instanceof CompileCancelledError
+            ? "cancelled"
+            : `other:${String(e)}`,
       );
 
       // Fire job1's timer (t=20): terminate A, respawn B, drain job2.
@@ -241,7 +281,9 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
       // own timer is cleared and only job2's stale timer remains a concern).
       const job3 = client.check("= Three");
       const fresh = transports[1]!;
-      const posted = fresh.posts.find((p) => p.type === "check" && p.input === "= Three");
+      const posted = fresh.posts.find(
+        (p) => p.type === "check" && p.input === "= Three",
+      );
       expect(posted).toBeDefined();
       fresh.deliver({
         type: "check_result",
@@ -258,6 +300,138 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
       expect(transports).toHaveLength(2);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("latest render scheduling and immutable assets", () => {
+  it("starts only the active and newest of 30 renders and retains a cancelled job watchdog", async () => {
+    const { createTransport, transports } = makeRespawnFactory();
+    const client = new CompilerClient(createTransport(), {
+      createTransport,
+      timeoutMs: 1000,
+    });
+    const outcomes: Promise<unknown>[] = [
+      client.render("active").catch((e) => e),
+    ];
+    client.cancel();
+    for (let i = 0; i < 30; i++)
+      outcomes.push(client.render(`revision ${i}`).catch((e) => e));
+    expect(
+      transports[0]!.posts.filter((p) => p.type === "render"),
+    ).toHaveLength(1);
+    const first = transports[0]!.posts[0] as { jobId: number };
+    transports[0]!.deliver({
+      type: "render_result",
+      jobId: first.jobId,
+      result: { ok: true, pages: [], diagnostics: [], durationMs: 0 },
+    });
+    const renders = transports[0]!.posts.filter((p) => p.type === "render");
+    expect(renders).toHaveLength(2);
+    expect(renders[1]!.input).toBe("revision 29");
+    transports[0]!.deliver({
+      type: "render_result",
+      jobId: renders[1]!.jobId,
+      result: { ok: true, pages: [], diagnostics: [], durationMs: 0 },
+    });
+    await Promise.all(outcomes);
+    client.dispose();
+  });
+  it("keeps proof visible before delayed metadata, dropping superseded metadata", async () => {
+    const { createTransport, transports } = makeRespawnFactory();
+    const client = new CompilerClient(createTransport(), { timeoutMs: 1000 });
+    const maps: unknown[] = [];
+    const proof = client.render("first", {
+      sourceMap: true,
+      onSourceMap: (map) => maps.push(map),
+    });
+    const request = transports[0]!.posts[0] as { jobId: number };
+    transports[0]!.deliver({
+      type: "render_result",
+      jobId: request.jobId,
+      sourceMapPending: true,
+      result: { ok: true, diagnostics: [], pages: [], durationMs: 0 },
+    });
+    await expect(proof).resolves.toMatchObject({ ok: true });
+    client.cancel();
+    const next = client.render("second");
+    expect(
+      transports[0]!.posts.filter((p) => p.type === "render"),
+    ).toHaveLength(1);
+    transports[0]!.deliver({
+      type: "source_map_result",
+      jobId: request.jobId,
+      sourceMap: { entries: [], pages: [] },
+    });
+    expect(maps).toEqual([]);
+    const last = transports[0]!.posts.filter((p) => p.type === "render")[1]!;
+    transports[0]!.deliver({
+      type: "render_result",
+      jobId: last.jobId,
+      result: { ok: true, diagnostics: [], pages: [], durationMs: 0 },
+    });
+    await next;
+    client.dispose();
+  });
+  it("registers 20 MiB once across 100 edits and again after worker restart", async () => {
+    const { createTransport, transports } = makeRespawnFactory();
+    const client = new CompilerClient(createTransport(), {
+      createTransport,
+      timeoutMs: 1000,
+      cacheBinaryAssets: true,
+    });
+    const bytes = new Uint8Array(20 * 1024 * 1024);
+    for (let i = 0; i < 100; i++) {
+      const p = client.render({
+        kind: "project",
+        main: "/main.typ",
+        files: [{ path: "/main.typ", text: String(i) }],
+        binaryFiles: [{ path: "/image.png", bytes }],
+      });
+      const msg = transports[0]!.posts
+        .filter((m) => m.type === "render")
+        .at(-1)!;
+      transports[0]!.deliver({
+        type: "render_result",
+        jobId: msg.jobId,
+        result: { ok: true, pages: [], diagnostics: [], durationMs: 0 },
+      });
+      await p;
+    }
+    const sentBytes = transports[0]!.posts.reduce(
+      (n, m) =>
+        n +
+        ("newAssets" in m
+          ? (m.newAssets ?? []).reduce((a, b) => a + b.bytes.byteLength, 0)
+          : 0),
+      0,
+    );
+    expect(sentBytes).toBe(bytes.byteLength);
+    expect(bytes.byteLength).toBe(20 * 1024 * 1024); // UI ownership is never transferred/detached
+    vi.useFakeTimers();
+    try {
+      const hung = client.render("hang").catch((error) => error);
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(await hung).toBeInstanceOf(CompileTimeoutError);
+      const fresh = client.render({
+        kind: "project",
+        main: "/main.typ",
+        files: [{ path: "/main.typ", text: "fresh" }],
+        binaryFiles: [{ path: "/image.png", bytes }],
+      });
+      const message = transports[1]!.posts.filter(
+        (m) => m.type === "render",
+      )[0]!;
+      expect(message.newAssets?.[0]?.bytes).toBe(bytes);
+      transports[1]!.deliver({
+        type: "render_result",
+        jobId: message.jobId,
+        result: { ok: true, pages: [], diagnostics: [], durationMs: 0 },
+      });
+      await fresh;
+    } finally {
+      vi.useRealTimers();
+      client.dispose();
     }
   });
 });

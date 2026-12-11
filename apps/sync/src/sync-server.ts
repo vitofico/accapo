@@ -8,6 +8,8 @@
  * every relayed update, compact on reap/shutdown. Without it, this is transport
  * only, exactly as before.
  */
+import type { OperationalEndpoints } from "@galley/persistence";
+import { syncOperationalResponse } from "./operations.js";
 import { createServer, type IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -405,6 +407,9 @@ interface CapabilityAccess {
 }
 
 export interface SyncServerOptions {
+  checkReadiness?: () => Promise<boolean>;
+  operations?: OperationalEndpoints;
+  isDraining?: () => boolean;
   /** Optional fsync-backed, token-bound acknowledgement after live delivery. Default off. */
   durableDelivery?: boolean;
   /** Hosted project replicas confirm background copies before the browser disconnects. */
@@ -600,6 +605,7 @@ export function startSyncServer(
   if (options.durableDelivery && !options.crdtStore?.flush)
     throw new Error("Durable delivery requires persistent flush support");
   const rooms = new Map<string, Room>();
+  const operationalCounters = { persistenceFailures: 0, loadFailures: 0, compactionFailures: 0, pendingWrites: 0, writeDurationMs: 0 };
   let durableProbes = 0;
   const retired = new Set<string>();
   const retireRoom = async (name: string): Promise<void> => {
@@ -674,6 +680,17 @@ export function startSyncServer(
   // orchestrators (k8s) and test harnesses (Playwright's webServer) can poll
   // readiness over HTTP. WebSocket clients connect to ws://host:port/<room>.
   const httpServer = createServer((req, res) => {
+    if (req.url === "/readyz" || req.url === "/metrics" || req.url === "/internal/installation") {
+      void (async () => {
+        const response = await syncOperationalResponse(req.url!, req.headers.authorization, options,
+          () => ({ ...operationalCounters, rooms: rooms.size, connections: [...rooms.values()].reduce((n, r) => n + r.conns.size, 0),
+            blobRooms: blobRelay.roomCount(), contentBytesUpperBound: [...rooms.values()].reduce((n, r) => n + r.lastExactContentBytes + r.bytesAppendedSinceExact, 0),
+            logBytes: [...rooms.values()].reduce((n, r) => n + r.logBytes, 0) }));
+        res.writeHead(response!.status, Object.fromEntries(response!.headers.entries()));
+        res.end(await response!.text());
+      })().catch(() => { if (!res.headersSent) res.writeHead(503); res.end(); });
+      return;
+    }
     const history =
       /^\/history\/([A-Za-z0-9_-]{1,128})(?:\/(\d{13}-[a-f0-9]{64}))?$/.exec(
         req.url ?? "",
@@ -1010,6 +1027,7 @@ export function startSyncServer(
         },
         () => {
           // eslint-disable-next-line no-console
+          operationalCounters.compactionFailures++;
           console.error("[galley/sync] failed to compact persisted room state");
         },
       )
@@ -1274,7 +1292,10 @@ export function startSyncServer(
             room.lastExactContentBytes + room.bytesAppendedSinceExact,
           );
         }
+        operationalCounters.pendingWrites++;
+        const writeStarted = Date.now();
         const written = persist.appendUpdate(name, update).catch(() => {
+          operationalCounters.persistenceFailures++;
           room.persistenceFailed = true;
           // eslint-disable-next-line no-console
           console.error("[galley/sync] failed to persist a CRDT update");
@@ -1286,7 +1307,7 @@ export function startSyncServer(
           if (quota !== undefined && room.logEpoch === epochAtAppend) {
             room.logBytes = Math.max(0, room.logBytes - appendedBytes);
           }
-        });
+        }).finally(() => { operationalCounters.pendingWrites--; operationalCounters.writeDurationMs += Date.now() - writeStarted; });
         room.whenWritten = room.whenWritten.then(() => written);
         // Fold the log if it has outgrown its snapshot (B2). Called AFTER the
         // append is chained onto `whenWritten` so the compact runs strictly after
@@ -1365,6 +1386,7 @@ export function startSyncServer(
           }
         } catch {
           room.loadFailed = true;
+          operationalCounters.loadFailures++;
           // eslint-disable-next-line no-console
           console.error(
             "[galley/sync] failed to load persisted room state; refusing joins",
@@ -1400,6 +1422,7 @@ export function startSyncServer(
       void room.whenWritten.then(() =>
         store.compact(name).catch(() => {
           // eslint-disable-next-line no-console
+          operationalCounters.compactionFailures++;
           console.error("[galley/sync] failed to compact persisted room state");
         }),
       );
@@ -1934,6 +1957,7 @@ export function startSyncServer(
                   room.whenWritten.then(() =>
                     store.compact(name).catch(() => {
                       // eslint-disable-next-line no-console
+                      operationalCounters.compactionFailures++;
                       console.error(
                         "[galley/sync] failed to compact persisted room state",
                       );

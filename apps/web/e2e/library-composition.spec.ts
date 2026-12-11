@@ -60,6 +60,11 @@ test("project list has recent-first sorting and keyboard-safe actions without lo
   await renamed.getByTestId("delete-project").click();
   await renamed.getByTestId("delete-project-confirm").click();
   await expect(page.getByTestId("project-card")).toHaveCount(2);
+  await page.getByTestId("show-archived").check();
+  await expect(renamed).toBeVisible();
+  await renamed.getByTestId("project-menu").click();
+  await renamed.getByTestId("archive-project").click();
+  await expect(page.getByTestId("project-card")).toHaveCount(3);
   await search.fill("Quarterly");
   await expect(page.getByTestId("project-card")).toHaveCount(1);
   await page.getByTestId("open-project").focus();
@@ -69,21 +74,29 @@ test("project list has recent-first sorting and keyboard-safe actions without lo
   });
 });
 
-test("a cold open keeps the edit time and the cached proof belongs to the signed-in account", async ({ page }) => {
+test("a cold open keeps the edit time and the cached proof belongs to the signed-in account", async ({
+  page,
+}) => {
   await skipDemoSeed(page);
   await page.addInitScript(() => {
-    (window as unknown as { __GALLEY_CONFIG__: { auth: boolean } }).__GALLEY_CONFIG__ = { auth: true };
+    (
+      window as unknown as { __GALLEY_CONFIG__: { auth: boolean } }
+    ).__GALLEY_CONFIG__ = { auth: true };
   });
   let account = "oidc:alice";
   await page.route("**/auth/me", (route) =>
-    route.fulfill({ json: { authenticated: true, userId: account, display: account } }),
+    route.fulfill({
+      json: { authenticated: true, userId: account, display: account },
+    }),
   );
   await page.goto("/library");
   await page.getByTestId("library-new-project").click();
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await expect(editor).toBeFocused();
   await page.keyboard.type("Alice's draft");
-  await expect(page.getByTestId("preview").locator("svg").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("preview").locator("svg").first()).toBeVisible({
+    timeout: 60_000,
+  });
   const projectPath = new URL(page.url()).pathname;
   await page.getByTestId("open-library").click();
   const row = page.getByTestId("project-card");

@@ -61,3 +61,29 @@ operation has no hosted probes or requests when the adapter is absent.
 web runtime config for optional durable asset/checkpoint adapters. The existing
 History panel can list/compare hosted checkpoints; Restore remains an explicit
 human action applying fresh CRDT edits, including binary pointers.
+
+## Selected-passage requests and pending build checks
+
+The browser can capture a selected passage from a long chapter with up to 512
+UTF-16 code units of context on each side (extended by one unit where necessary
+to preserve a surrogate pair). The consent preview shows the exact JSON request.
+A selection payload includes `scope: { kind: "selection", from, to, contextFrom,
+contextTo, totalChars }`; offsets refer to the immutable original file, and
+`files[0].text` is explicitly an excerpt. The host must preserve text outside the
+selected range and propose conflict-aware edit blocks, never treat that excerpt
+as a wholesale replacement for the complete chapter. The request remains capped
+at 12 KiB, with explicit refusal rather than silent truncation.
+
+This limits the model request, not the synced mailbox: consent separately
+explains that the relay receives the full project. No immutable whole-project
+retrieval or new retention service is implied by selection mode. Hosts must
+provide their own retention disclosures before supporting that larger workflow.
+
+Pending run cards offer **Check proposed changes**. The browser clones encoded
+project state, applies the proposed operations only inside that scratch project,
+resolves referenced assets and checks it with a separate local compiler. Missing
+assets, conflicting operations or unavailable compiler remain explicitly unchecked.
+Errors belong to the proposed snapshot; the live document remains untouched.
+Changing the source, assets or proposal invalidates the displayed check. Accept
+continues through the existing fresh conflict-aware mutation gate; a check does
+not grant an agent permission to apply changes.

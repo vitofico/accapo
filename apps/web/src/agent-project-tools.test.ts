@@ -54,3 +54,16 @@ describe("buildProjectToolsSeam", () => {
     expect(seam.search("   ").totalMatches).toBe(0);
   });
 });
+
+it("freezes dependencies and overlays scratch consistently for reads and searches", () => {
+  const live = FILES.map(file => ({ ...file }));
+  let scratch = "scratch phrase";
+  const frozen = buildProjectToolsSeam(() => live).snapshot!({ path: "/main.typ", readText: () => scratch });
+  live[1]!.text = "changed after start";
+  expect(frozen.readFile("main.typ")).toBe(scratch);
+  expect(frozen.search("scratch phrase").totalMatches).toBe(1);
+  expect(frozen.readFile("appendix.typ")).toBe(FILES[1]!.text);
+  scratch = "corrected scratch";
+  expect(frozen.search("corrected scratch").totalMatches).toBe(1);
+  expect(live[0]!.text).toBe(FILES[0]!.text);
+});

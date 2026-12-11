@@ -22,13 +22,13 @@ GET  /healthz   → { ok: true }
 
 ## Configuration (env)
 
-| Var | Required | Meaning |
-| --- | --- | --- |
-| `PORT` | no (default `3001`) | Listen port. |
-| `ALLOWED_ORIGINS` | no | Comma-separated CORS allowlist (the web app origin). Empty = same-origin only. |
-| `GALLEY_COMPILE_ISOLATION` | no (default `worker`) | `worker` (the default, incl. when unset) runs each compile in a terminable `worker_thread` with a hard timeout — a runaway compile → 503, service stays up. `inline` runs WASM on the event loop as an explicit opt-out. Registry packages also work inside terminable workers. Any other value **fails loud** at startup. `GALLEY_COMPILE_TIMEOUT_MS` (default 20000) tunes the timeout. |
-| `REGISTRY_BASE_URL` | no | Opt in to Universe package resolution. **Unset → packages fail closed** (the default; `@preview` imports error, no network). Must be `https://` (or `http://` loopback for tests). Registry configuration is copied only from the trusted parent into each worker. |
-| `REGISTRY_INTEGRITY_FILE` | **yes, if `REGISTRY_BASE_URL` is set** | Path to the integrity manifest. **No hash → no fetch** (ADR-0016). |
+| Var                        | Required                               | Meaning                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | no (default `3001`)                    | Listen port.                                                                                                                                                                                                                                                                                                                                                                              |
+| `ALLOWED_ORIGINS`          | no                                     | Comma-separated CORS allowlist (the web app origin). Empty = same-origin only.                                                                                                                                                                                                                                                                                                            |
+| `GALLEY_COMPILE_ISOLATION` | no (default `worker`)                  | `worker` (the default, incl. when unset) runs each compile in a terminable `worker_thread` with a hard timeout — a runaway compile → 503, service stays up. `inline` runs WASM on the event loop as an explicit opt-out. Registry packages also work inside terminable workers. Any other value **fails loud** at startup. `GALLEY_COMPILE_TIMEOUT_MS` (default 20000) tunes the timeout. |
+| `REGISTRY_BASE_URL`        | no                                     | Opt in to Universe package resolution. **Unset → packages fail closed** (the default; `@preview` imports error, no network). Must be `https://` (or `http://` loopback for tests). Registry configuration is copied only from the trusted parent into each worker.                                                                                                                        |
+| `REGISTRY_INTEGRITY_FILE`  | **yes, if `REGISTRY_BASE_URL` is set** | Path to the integrity manifest. **No hash → no fetch** (ADR-0016).                                                                                                                                                                                                                                                                                                                        |
 
 ### Integrity manifest
 
@@ -72,15 +72,16 @@ nothing trusts the whole index.
 
 The handler rejects oversized requests with **413** before compiling
 (`DEFAULT_COMPILE_LIMITS`: 8 MB request, 256 files, 2 MB/file, 8 MB total). Fetch
-+ extract enforce their own caps (compressed/decompressed size, file count, per-
-file bytes) and a strict archive parser (regular files only; checksum-verified;
-rejects symlink/hardlink/device, GNU/PAX, base-256, truncation, trailing garbage).
+
+- extract enforce their own caps (compressed/decompressed size, file count, per-
+  file bytes) and a strict archive parser (regular files only; checksum-verified;
+  rejects symlink/hardlink/device, GNU/PAX, base-256, truncation, trailing garbage).
 
 ## Deployment sandboxing checklist
 
 A Typst **compile** has no filesystem / process / network access from within, so
 the residual risks are the package **fetch** (handled in-app: fixed host, no
-redirects, required integrity, caps) and compile/CPU **exhaustion**. *Killing* a
+redirects, required integrity, caps) and compile/CPU **exhaustion**. _Killing_ a
 runaway compile (e.g. an infinite loop) is **not** something the in-process JS
 service can do — a JS timeout can't preempt synchronous WASM. Enforce it at the
 deployment layer:
@@ -116,9 +117,49 @@ PORT=3001 ALLOWED_ORIGINS=http://localhost:5173 \
   pnpm --filter @galley/compile start
 ```
 
-
 The checked-in `deploy/k8s/catalogs/vivid-cv.json` pins vivid-cv 0.1.1 and
 fontawesome 0.6.1. Its companion integrity map was generated through the same
 bounded fetch/archive/source validation as runtime. Mount that map using the
 registry component's documented ConfigMap workflow when enabling this catalog;
 missing versions continue to fail closed.
+
+## Cancellation, capacity and measurements
+
+An aborted HTTP request passes its signal to the isolated job. Its worker is
+terminated before that request releases capacity. Inline synchronous WASM cannot
+be preempted by this signal. The remote browser client retries only explicit
+capacity responses carrying `503 Retry-After`, with a bounded positive-jitter
+backoff covered by the same timeout and cancellation signal; permanent input and
+unclassified availability failures are not retried automatically.
+
+When `GALLEY_METRICS_TOKEN` is configured, operator-authenticated `GET /metrics`
+returns aggregate admission/completion/failure/cancellation counters, active jobs
+and fixed latency buckets. Send `Authorization: Bearer <operator token>`. There
+are no document, project, path or source labels, and no metrics route is registered
+by default. Draining makes readiness fail and refuses new compiles while existing
+work can finish.
+
+The `createPooledIsolatedBackend` module is an explicit benchmark prototype. It
+bounds worker count and jobs per worker and retains hard timeout/abort termination;
+it is not wired as the default deployment backend. Short-run latency improvement
+does not establish safe concurrency under the supplied CPU/memory limits.
+
+A parent-owned validated package artifact LRU coalesces misses and keys entries by
+registry, package/version, expected digest and validation limits. Only fully
+validated files enter it. Production per-request workers use typed requests carrying
+package identity, never registry URLs or limits, and independently validate the
+returned file paths. The cache is bounded to 32 MiB including file/path accounting,
+128 entries and eight concurrent distinct misses; excess misses get retryable
+capacity responses rather than an unbounded queue. Each worker may have only one
+package request pending and at most 64 per compile. Existing compile concurrency
+and hard timeouts remain in effect. Admission slots are released after a worker
+has been reaped. The cache survives worker turnover within one service process;
+it is not durable across service restarts or shared across replicas. Cancellation
+may leave an already-started coalesced artifact fetch running until its bounded
+fetch deadline, allowing other active jobs to reuse it.
+
+The remote render callback `onBusyChange` exposes retry attempts and backoff delay;
+the workspace shows “Server busy — retrying…” until completion, error or cancellation.
+Run `PACKAGE_CACHE_COMPILES=100` for the opt-in fresh-worker cache acceptance;
+normal unit runs use three compiles. The real disconnect fixture uses an ephemeral
+loopback HTTP server and a real isolated compiler worker.

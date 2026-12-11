@@ -4,7 +4,13 @@
  * real `TypstEngine` — no `Worker`, no DOM.
  */
 
-import type { CheckResult, CompileInput, ExportResult, RenderResult } from "@galley/shared";
+import type {
+  CheckResult,
+  CompileInput,
+  ExportResult,
+  RenderResult,
+  PreviewSourceMap,
+} from "@galley/shared";
 import type { TypstEngine } from "./typst-engine.js";
 
 /**
@@ -28,10 +34,22 @@ export interface InitRequest {
 // on the result. It is OMITTED (never `undefined`) by callers that don't want it,
 // so the historical `{ type:"render", jobId, input }` message shape is byte-for-
 // byte unchanged and the engine's default (map-less) render path is preserved.
-export type CompileRequest =
+export type CompileRequest = (
   | { type: "check"; jobId: number; input: CompileInput }
-  | { type: "render"; jobId: number; input: CompileInput; sourceMap?: boolean }
-  | { type: "export"; jobId: number; input: CompileInput };
+  | {
+      type: "render";
+      jobId: number;
+      input: CompileInput;
+      sourceMap?: boolean;
+      deferSourceMap?: boolean;
+    }
+  | { type: "export"; jobId: number; input: CompileInput }
+) & {
+  /** Immutable byte registrations, scoped to this worker generation. */
+  assetRefs?: Array<{ path: string; id: number }>;
+  newAssets?: Array<{ id: number; bytes: Uint8Array }>;
+  resetAssets?: boolean;
+};
 
 export type CancelRequest = { type: "cancel"; jobId: number };
 
@@ -41,7 +59,17 @@ export type WorkerResponse =
   | { type: "ready" }
   | { type: "init_error"; message: string }
   | { type: "check_result"; jobId: number; result: CheckResult }
-  | { type: "render_result"; jobId: number; result: RenderResult }
+  | {
+      type: "render_result";
+      jobId: number;
+      result: RenderResult;
+      sourceMapPending?: boolean;
+    }
+  | {
+      type: "source_map_result";
+      jobId: number;
+      sourceMap: PreviewSourceMap | null;
+    }
   | { type: "export_result"; jobId: number; result: ExportResult }
   | { type: "error"; jobId: number; message: string };
 
@@ -49,11 +77,16 @@ export type WorkerResponse =
 export async function handleCompile(
   engine: TypstEngine,
   req: CompileRequest,
+  onProof?: (proof: RenderResult) => void,
 ): Promise<WorkerResponse> {
   try {
     switch (req.type) {
       case "check":
-        return { type: "check_result", jobId: req.jobId, result: await engine.check(req.input) };
+        return {
+          type: "check_result",
+          jobId: req.jobId,
+          result: await engine.check(req.input),
+        };
       case "render":
         // Forward the optional #11.3 flag. `engine.render` already accepts
         // `{ sourceMap?: boolean }` (Lane D) and attaches `result.sourceMap` only
@@ -63,12 +96,23 @@ export async function handleCompile(
         return {
           type: "render_result",
           jobId: req.jobId,
-          result: await engine.render(req.input, { sourceMap: req.sourceMap === true }),
+          result: await engine.render(req.input, {
+            sourceMap: req.sourceMap === true,
+            ...(req.deferSourceMap && onProof ? { onProof } : {}),
+          }),
         };
       case "export":
-        return { type: "export_result", jobId: req.jobId, result: await engine.export(req.input) };
+        return {
+          type: "export_result",
+          jobId: req.jobId,
+          result: await engine.export(req.input),
+        };
     }
   } catch (err) {
-    return { type: "error", jobId: req.jobId, message: err instanceof Error ? err.message : String(err) };
+    return {
+      type: "error",
+      jobId: req.jobId,
+      message: err instanceof Error ? err.message : String(err),
+    };
   }
 }

@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { renderedProjectText, COUNT_RULES } from "./manuscript-count.js";
 import { countWords, countChars, readingTimeMinutes, countFiguresAndTables } from "./doc-stats.js";
 import "./doc-stats.css";
 
@@ -21,6 +22,9 @@ export interface DocStatusBarProps {
   onShowOutline?: () => void;
   /** Whether the outline is currently shown (drives the toggle's pressed state). */
   outlineOpen?: boolean;
+  selection?: string;
+  renderedSvg?: string | null;
+  renderFresh?: boolean;
 }
 
 function formatReadingTime(minutes: number): string {
@@ -28,21 +32,30 @@ function formatReadingTime(minutes: number): string {
   return `${minutes} min`;
 }
 
-export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen }: DocStatusBarProps) {
+export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, selection = "", renderedSvg, renderFresh = true }: DocStatusBarProps) {
+  const [scope, setScope] = useState<"source" | "selection" | "rendered">("source");
+  const rendered = useMemo(() => scope === "rendered" ? renderedProjectText(renderedSvg ?? null) : "", [renderedSvg, scope]);
+  const measured = scope === "rendered" ? rendered : scope === "selection" ? selection : source;
   const { words, chars, readingTime, figures, tables } = useMemo(() => {
-    const w = countWords(source);
-    const ft = countFiguresAndTables(source);
+    const w = countWords(measured);
+    const ft = countFiguresAndTables(scope === "rendered" ? source : measured);
     return {
       words: w,
-      chars: countChars(source),
+      chars: countChars(measured),
       readingTime: readingTimeMinutes(w),
-      figures: ft.figures,
-      tables: ft.tables,
+      figures: scope === "rendered" ? 0 : ft.figures,
+      tables: scope === "rendered" ? 0 : ft.tables,
     };
-  }, [source]);
+  }, [measured, source, scope]);
 
   return (
     <div className="doc-statusbar" data-testid="doc-stats" aria-label="Document statistics">
+      <label className="doc-count-scope">Count <select aria-label="Word count scope" value={scope} title={COUNT_RULES[scope]}
+        onChange={event => setScope(event.target.value as typeof scope)}>
+        <option value="source">Active source</option><option value="selection">Selection</option>
+        {renderedSvg !== undefined && <option value="rendered">Rendered project{renderFresh ? "" : " (stale)"}</option>}
+      </select></label>
+      <span className="sr-only">{COUNT_RULES[scope]}{scope === "rendered" && !renderFresh ? " Compiled count is stale." : ""}</span>
       <dl className="doc-statusbar-metrics">
         <div className="doc-statusbar-metric" data-testid="doc-stats-words">
           <dt>words</dt>

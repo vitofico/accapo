@@ -33,6 +33,7 @@ export type AuthFetch = (
     credentials?: "same-origin";
     cache?: "no-store";
     headers?: Record<string, string>;
+    signal?: AbortSignal;
   },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
@@ -68,13 +69,24 @@ export async function fetchAuthState(fetchImpl: AuthFetch): Promise<AuthState> {
       headers: { accept: "application/json" },
     });
     if (!res.ok) return { kind: "unauthenticated" };
-    const body = (await res.json()) as { authenticated?: unknown; userId?: unknown; display?: unknown };
-    if (body === null || typeof body !== "object") return { kind: "unauthenticated" };
-    if (body.authenticated !== true || typeof body.userId !== "string" || body.userId === "") {
+    const body = (await res.json()) as {
+      authenticated?: unknown;
+      userId?: unknown;
+      display?: unknown;
+    };
+    if (body === null || typeof body !== "object")
+      return { kind: "unauthenticated" };
+    if (
+      body.authenticated !== true ||
+      typeof body.userId !== "string" ||
+      body.userId === ""
+    ) {
       return { kind: "unauthenticated" };
     }
     const display =
-      typeof body.display === "string" && body.display.trim() !== "" ? body.display : body.userId;
+      typeof body.display === "string" && body.display.trim() !== ""
+        ? body.display
+        : body.userId;
     return { kind: "authenticated", user: { userId: body.userId, display } };
   } catch {
     return { kind: "unauthenticated" };
@@ -94,16 +106,84 @@ export function signInUrl(path: string, search: string): string {
   return `/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
-/**
- * End the session (POST /auth/logout — the server drops the session AND clears
- * the cookie). Never throws: even a failed call should let the caller reload
- * into the gate, where /auth/me decides the truth.
- */
-export async function signOut(fetchImpl: AuthFetch): Promise<void> {
+export type SignOutResult =
+  | { kind: "confirmed" }
+  | { kind: "failed"; message: string };
+/** Verify session absence independently; network failure is never proof of sign-out. */
+export async function verifySignedOut(
+  fetchImpl: AuthFetch,
+  timeoutMs = 10_000,
+): Promise<SignOutResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await fetchImpl("/auth/logout", { method: "POST", credentials: "same-origin" });
+    const response = await Promise.race([
+      fetchImpl("/auth/me", {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("timeout"));
+        }, timeoutMs);
+      }),
+    ]);
+    if (response.status === 401) return { kind: "confirmed" };
+    if (response.ok) {
+      const body = (await response.json()) as { authenticated?: unknown };
+      if (body && body.authenticated === false) return { kind: "confirmed" };
+    }
+    return {
+      kind: "failed",
+      message:
+        "Sign-out is not confirmed. Your account may still be signed in. Retry when connected.",
+    };
   } catch {
-    // Offline / server gone — the reload lands on the gate either way.
+    return {
+      kind: "failed",
+      message:
+        "Could not verify sign-out while offline. Your local documents and pending edits are kept. Reconnect and retry.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A successful logout still needs a fresh session check before claiming success. */
+export async function signOut(fetchImpl: AuthFetch): Promise<SignOutResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const response = await Promise.race([
+      fetchImpl("/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        signal: controller.signal,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("timeout"));
+        }, 10_000);
+      }),
+    ]);
+    if (!response.ok)
+      return {
+        kind: "failed",
+        message:
+          "The server did not confirm sign-out. Retry; your local documents are kept.",
+      };
+    return await verifySignedOut(fetchImpl);
+  } catch {
+    return {
+      kind: "failed",
+      message:
+        "Sign-out failed while offline. Your account may still be signed in. Reconnect and retry; your local documents are kept.",
+    };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

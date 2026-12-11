@@ -266,3 +266,36 @@ Because the loop only knows `LanguageModelClient`, a new provider is: a new
 transport behind the adapter + an entry in the `ProviderKind` union + UI for its
 config fields. No changes to the agent loop. That's the test of whether this
 abstraction is doing its job.
+
+## Measured capabilities and model deadlines
+
+Connectivity is separate from demonstrated streaming, tools and vision. Test
+connection sends a tiny text request and leaves those capabilities unknown.
+Explicit streaming/tool/vision tests send sample requests (and may cost tokens),
+report `verified`, `unsupported` or `unknown`, and cache the result in memory by
+complete provider configuration. Tool testing requires an actual matching tool
+invocation; accepting a tools field is insufficient. Vision is enabled only
+after its explicit sample-image test succeeds. No project content enters probes.
+
+Model calls have configurable total and post-token idle deadlines (defaults:
+300 seconds total and 60 seconds idle). Connection tests cap total time at 30
+seconds. User Stop composes with both. Deadline errors identify total versus idle
+timeout. The adapter disables SDK retries so potentially billed generation is
+never repeated invisibly. A timed-out draft may be reviewed or a new request
+started explicitly.
+
+Provider-reported input/output/total usage is retained in `ModelStep` and emitted
+as `usage` events. The UI labels reported accounting separately from text-based
+estimates. An optional hard next-turn cap stops before another request after the
+usage cap is reached; an already-running request can exceed it. This is a token
+budget, not an exact currency invoice.
+
+## Temporary connections
+
+Turn off **Remember on this device** to use an AI provider, GitHub or a Git
+remote only in the current tab until reload. A temporary selection shadows
+any previous saved value. Reloading restores that earlier selection.
+Settings offers a separate action to forget the provider, GitHub connection
+and all saved Git remotes. Other open tabs must be reloaded. Project data,
+versions, sign-in and collaboration access are separate. A failed storage
+write or removal leaves persistence unconfirmed.

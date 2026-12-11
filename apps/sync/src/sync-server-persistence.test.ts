@@ -458,3 +458,59 @@ describe("sync server — CRDT persistence (load barrier + append seam)", () => 
     }
   });
 });
+
+describe("single-owner room handoff", () => {
+  for (const writers of process.env.BENCH === "1" ? [2, 8, 24] : [3]) {
+    it(`recovers concurrent confirmed changes from ${writers} writers before a replacement takes ownership`, async () => {
+      const dir = await makeDir();
+      const store = new FsCrdtStore(dir);
+      const room = "handoff";
+      const docs = Array.from({length: writers}, () => new CollabDocument());
+      let owner = await startSyncServer(0, { crdtStore: store });
+      let clients = docs.map(doc => client(owner, room, doc));
+      const edits = 12;
+      try {
+        clients.forEach(c => c.connect());
+        docs[0]!.transact(t => t.insert(0,"#"), HUMAN);
+        await vi.waitFor(() => expect(docs.every(d => d.getSource() === "#")).toBe(true), settle);
+        const start = performance.now();
+        for (let i=0; i<edits; i++) {
+          docs.forEach((doc,id)=>doc.transact(t=>t.insert(t.length,String.fromCharCode(65+id)), HUMAN));
+        }
+        const eventually = { timeout: process.env.BENCH === "1" ? 60_000 : 10_000, interval: 50 };
+        await vi.waitFor(async () => {
+          const value = docs[0]!.getSource();
+          expect(value).toHaveLength(1 + writers*edits);
+          expect(docs.every(d=>d.getSource()===value)).toBe(true);
+          expect(await persistedSource(store,room)).toBe(value);
+        }, eventually);
+        const expected = docs[0]!.getSource();
+        const drained = performance.now();
+        clients.forEach(c=>c.destroy());
+        clients=[];
+        // Strictly ordered handoff. No second owner exists until close has flushed.
+        await owner.close();
+        owner=await startSyncServer(0,{crdtStore:new FsCrdtStore(dir)});
+        const reader=new CollabDocument();
+        clients=[client(owner,room,reader)];
+        clients[0]!.connect();
+        await vi.waitFor(()=>expect(reader.getSource()).toBe(expected),eventually);
+        const restored=performance.now();
+        // Reconnecting writers must not duplicate edits on the new owner.
+        for(const doc of docs) {
+          const c=client(owner,room,doc);
+          clients.push(c);
+          c.connect();
+        }
+        reader.transact(t=>t.insert(t.length,"!"), HUMAN);
+        await vi.waitFor(()=>expect(docs.every(d=>d.getSource()===expected+"!")).toBe(true),eventually);
+        if(process.env.BENCH==="1") console.log(JSON.stringify({writers,edits:writers*edits,
+          convergenceMs:drained-start,handoffMs:restored-drained,rejoinMs:performance.now()-restored}));
+      } finally {
+        clients.forEach(c=>c.destroy());
+        await owner.close();
+        await rm(dir,{recursive:true,force:true});
+      }
+    }, process.env.BENCH === "1" ? 200_000 : 40_000);
+  }
+});

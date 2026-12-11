@@ -88,6 +88,10 @@ export interface SeedFile {
   text: string;
 }
 
+// One local invalidation epoch per document, shared by wrappers. A state vector
+// alone cannot observe delete-only updates and is not a cache revision token.
+const revisionEpochs = new WeakMap<Y.Doc, { value: number }>();
+
 export class CollabProject {
   readonly doc: Y.Doc;
   private readonly fileMeta: Y.Map<Y.Map<unknown>>;
@@ -96,9 +100,18 @@ export class CollabProject {
   private readonly projectMeta: Y.Map<unknown>;
   private readonly genId: FileIdGenerator;
   private counter: number;
+  private readonly revisionEpoch: { value: number };
 
   constructor(doc: Y.Doc = new Y.Doc(), opts: { newId?: FileIdGenerator } = {}) {
     this.doc = doc;
+    let epoch = revisionEpochs.get(doc);
+    if (!epoch) {
+      epoch = { value: 0 };
+      revisionEpochs.set(doc, epoch);
+      const token = epoch;
+      doc.on("update", () => { token.value++; });
+    }
+    this.revisionEpoch = epoch;
     this.fileMeta = doc.getMap<Y.Map<unknown>>(FILE_META);
     this.fileTexts = doc.getMap<Y.Text>(FILE_TEXTS);
     this.binaryMeta = doc.getMap<Y.Map<unknown>>(BINARY_META);
@@ -371,23 +384,10 @@ export class CollabProject {
     return { kind: "project", files, main: canonicalizePath(String(mainMeta.get("path") ?? "")) };
   }
 
-  /**
-   * M13: a cheap content-revision string — the doc's state vector. It advances on
-   * EVERY content change (a text edit, file add / rename / delete / restore, or a
-   * set-main) but NOT on awareness/cursor moves (awareness lives outside the doc).
-   * Because it is a SUPERSET of every compile-relevant input, the shell can
-   * memoize the expensive {@link toProjectInput} materialization (and the compile
-   * key) on it WITHOUT ever skipping a needed recompile — at worst it recomputes
-   * for an unrelated doc change, which is harmless. This replaces re-serializing
-   * every file's text on each render (a plain cursor move used to re-materialize
-   * + re-stringify the whole project); the state vector is O(collaborators), not
-   * O(total source length).
-   */
+  /** Local O(1) cache/guard token, including delete-only updates. It is not a
+   * wire state vector or content hash; awareness changes do not advance it. */
   revision(): string {
-    const sv = Y.encodeStateVector(this.doc);
-    let s = "";
-    for (const b of sv) s += (b < 16 ? "0" : "") + b.toString(16);
-    return s;
+    return String(this.revisionEpoch.value);
   }
 
   /**

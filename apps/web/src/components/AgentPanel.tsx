@@ -21,6 +21,8 @@ import {
 import { adviceOnlyModel } from "./explain-error.js";
 import { coalesce } from "./agent-trace.js";
 import { useAgentSessions } from "./useAgentSessions.js";
+import { conversationContext, scopedAgentTools } from "../agent-context.js";
+import { historyInventory } from "./agent-sessions.js";
 import { makeMessage } from "./agent-sessions.js";
 import { SessionBar } from "./SessionBar.js";
 import { AgentTranscript } from "./AgentTranscript.js";
@@ -65,6 +67,7 @@ export interface InAppAutoSeam {
     baseSource: string;
     finalSource: string;
     blocks: { search: string; replace: string }[];
+    editBatches?: { search: string; replace: string }[][];
   }) => boolean;
   /** Restore a checkpoint version (the Undo action). */
   restore: (versionId: string) => void;
@@ -112,7 +115,7 @@ function PendingProposal({
   onReject: () => void;
   onRefine: (instruction: string) => void;
 }) {
-  const [comparison, setComparison] = useState<{ plan: ProposalReviewPlan; generation: number } | null>(null);
+  const [comparison, setComparison] = useState<{ run: ProposalRun; plan: ProposalReviewPlan; generation: number; derived: boolean } | null>(null);
   const entryRef = useRef<HTMLButtonElement>(null);
   const { readProject, projectRevision, assetRevision } = workspace;
   const latest = useMemo(
@@ -122,8 +125,9 @@ function PendingProposal({
     [comparison, readProject, projectRevision, assetRevision],
   );
   const refresh = () => {
-    const plan = planProposalReview(readProject(), run);
-    setComparison((previous) => ({ plan, generation: (previous?.generation ?? 0) + 1 }));
+    const candidate = comparison?.run ?? run;
+    const plan = planProposalReview(readProject(), candidate);
+    setComparison((previous) => ({ run: candidate, plan, derived: previous?.derived ?? false, generation: (previous?.generation ?? 0) + 1 }));
   };
   const close = () => {
     setComparison(null);
@@ -159,9 +163,12 @@ function PendingProposal({
           outcome={outcome}
           stale={!sameProposalProject(comparison.plan.project, latest)}
           conflict={comparison.plan.conflict}
+          requireCleanPreview={comparison.derived}
+          originalBase={run.baseSource}
           onRefresh={refresh}
+          onCandidateReview={(candidate) => setComparison(previous => ({ run: candidate, derived: true, plan: planProposalReview(readProject(), candidate), generation: (previous?.generation ?? 0) + 1 }))}
           onAccept={() => {
-            if (!workspace.accept(run, comparison.plan)) return;
+            if (!workspace.accept(comparison.run, comparison.plan)) return;
             onAccept();
             workspace.restoreFocus();
           }}
@@ -217,6 +224,10 @@ export function AgentPanel({
   source,
   reviewWorkspace,
   buildCheckInput,
+  activeFilePath,
+  compileMode,
+  readSelection,
+  publishProjectProposal,
   showCostMeter = false,
   tokenBudget,
   context,
@@ -239,6 +250,10 @@ export function AgentPanel({
    * agent's self-correction (multi-file projects). Omit for single-file.
    */
   buildCheckInput?: BuildCheckInput;
+  activeFilePath?: string;
+  compileMode?: import("./compiler-mode.js").CompileMode;
+  publishProjectProposal?: (request: string, ops: import("@galley/agent").AgentProjectOp[], runId: string) => Promise<boolean>;
+  readSelection?: () => { from: number; to: number; text: string } | null;
   /**
    * Optional: show the ESTIMATED token/cost meter. Defaults OFF so the panel's
    * output is byte-for-byte unchanged (the agent e2e suite asserts on it).
@@ -338,6 +353,19 @@ export function AgentPanel({
   };
   const sx = useAgentSessions(threadId);
   const agent = useAgent();
+  const runProjectRevision = useRef<number | null>(null);
+  const [projectPublishPending, setProjectPublishPending] = useState(false);
+  const [projectEditing, setProjectEditing] = useState(false);
+  const [includeHistory, setIncludeHistory] = useState(false);
+  const [hardBudget, setHardBudget] = useState(0);
+  const [contextScope, setContextScope] = useState<"active" | "files" | "selection">("active");
+  const [contextPaths, setContextPaths] = useState<string[]>([]);
+  const availableContextFiles = projectTools?.listFiles() ?? [];
+  const allowedPaths = contextScope === "files" ? [...new Set([...(activeFilePath ? [activeFilePath] : []), ...contextPaths])] : activeFilePath ? [activeFilePath] : [];
+  const history = includeHistory ? conversationContext(sx.active.messages) : [];
+  const inventory = historyInventory({ sessions: sx.sessions });
+  const scopedTools = (selection?: string) => scopedAgentTools(projectTools, allowedPaths, activeFilePath, selection);
+  const driverOptions = () => ({ activeFilePath, compileMode, history, maxTotalTokens: hardBudget || undefined, projectEditing: projectEditing && contextScope !== "selection" });
   const lastNonce = useRef<number | null>(null);
   // 11.8c — refine the pending proposal: the ORIGINAL base of the current refine
   // CHAIN (the doc the FIRST proposal started from). Null when no chain is active
@@ -397,7 +425,7 @@ export function AgentPanel({
   // block; a plain proposal uses the run's own base + blocks. Returns null when
   // there is no held result/base to apply.
   const buildAcceptRun = (): ProposalRun | null => {
-    if (!agent.result || agent.baseSource === null) return null;
+    if (!agent.result || agent.baseSource === null || agent.result.projectOps?.length) return null;
     const chainBase = chainBaseRef.current;
     const finalSource = agent.result.finalSource;
     return chainBase !== null
@@ -410,6 +438,7 @@ export function AgentPanel({
           baseSource: agent.baseSource,
           finalSource,
           blocks: agent.result.blocks,
+          ...(agent.result.editBatches ? { editBatches: agent.result.editBatches } : {}),
         };
   };
 
@@ -430,6 +459,7 @@ export function AgentPanel({
       baseSource: string;
       finalSource: string;
       blocks: { search: string; replace: string }[];
+    editBatches?: { search: string; replace: string }[][];
     },
     runId: string | null,
     request: string,
@@ -505,18 +535,21 @@ export function AgentPanel({
   // message stays the user's raw prompt.
   const onSend = () => {
     if (agent.running || !request.trim()) return;
+    const selection = contextScope === "selection" ? readSelection?.() : null;
+    if (contextScope === "selection" && (!selection || source.slice(selection.from, selection.to) !== selection.text)) { pushToast("error", "Select a current passage in the editor before sending."); return; }
     setAdviceRun(false);
     autoApplyGeneration.current += 1;
     setAutoApplyPending(false);
     setAppliedSummary(null); // a fresh run clears any prior auto-applied summary
     chainBaseRef.current = null; // a fresh run starts a new chain (11.8c)
+    runProjectRevision.current = reviewWorkspace.projectRevision;
     runRequestRef.current = request;
     sx.appendMessage(
       sx.activeId,
       makeMessage({ role: "user", text: request, at: Date.now() }),
     );
     runningSessionId.current = sx.activeId;
-    const sent = composeAgentRequest(request, mentionFiles?.() ?? []);
+    const sent = composeAgentRequest(request, (mentionFiles?.() ?? []).filter(file => allowedPaths.includes(file.path)).map(file => selection && file.path === activeFilePath ? { ...file, text: selection.text } : file));
     void agent.run(
       sent,
       source,
@@ -524,7 +557,8 @@ export function AgentPanel({
       buildCheckInput,
       context,
       instructions,
-      projectTools,
+      scopedTools(selection?.text),
+      { ...driverOptions(), ...(selection ? { selection: { from: selection.from, to: selection.to } } : {}) },
     );
   };
 
@@ -557,7 +591,8 @@ export function AgentPanel({
       buildCheckInput,
       context,
       instructions,
-      projectTools,
+      scopedTools(),
+      driverOptions(),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRun?.nonce]);
@@ -752,7 +787,8 @@ export function AgentPanel({
             buildCheckInput,
             context,
             instructions,
-            projectTools,
+            scopedTools(),
+            driverOptions(),
           );
         }}
       />
@@ -809,11 +845,47 @@ export function AgentPanel({
         {...(onEditInstructions ? { onEditInstructions } : {})}
       />
 
+      {agent.result?.projectOps?.length && publishProjectProposal ? <div role="status">
+        <p>Project draft: {agent.result.projectOps.length} file changes. Nothing has been applied.</p>
+        <button disabled={projectPublishPending} onClick={async () => {
+          const ops = agent.result?.projectOps;
+          if (!ops) return;
+          setProjectPublishPending(true);
+          try { if (await publishProjectProposal(runRequestRef.current, ops, runIdFromEvents(agent.events) ?? "project-run")) agent.clear(); }
+          catch { pushToast("error", "Could not prepare atomic review. The project draft is retained; try again."); }
+          finally { setProjectPublishPending(false); }
+        }}>Send project changes to atomic review</button>
+        <button onClick={() => agent.clear()}>Reject project draft</button>
+      </div> : null}
       <AgentTranscript
         messages={sx.active.messages}
         live={live}
         diff={appliedNode}
       />
+
+      {agent.running && runProjectRevision.current !== null && reviewWorkspace.projectRevision !== runProjectRevision.current && <p role="status">The live project changed during this run. The model uses its captured scratch; acceptance will recheck conflicts.</p>}
+      <details className="agent-context-controls">
+        <summary>Context, budget and privacy</summary>
+        {publishProjectProposal && <label><input type="checkbox" checked={projectEditing} disabled={contextScope === "selection"} onChange={event => setProjectEditing(event.target.checked)} />Allow project edit/create proposals (manual atomic review)</label>}
+        <label>Document context <select aria-label="Document context" value={contextScope} onChange={event => setContextScope(event.target.value as typeof contextScope)}>
+          <option value="active">Active file only</option><option value="files">Choose project files</option>
+          {readSelection && <option value="selection">Selected passage only</option>}
+        </select></label>
+        {contextScope === "files" && availableContextFiles.filter(file => file.path !== activeFilePath).map(file => <label key={file.fileId}>
+          <input type="checkbox" checked={contextPaths.includes(file.path)} onChange={event => setContextPaths(paths => event.target.checked ? [...paths, file.path] : paths.filter(path => path !== file.path))} />{file.path}
+        </label>)}
+        <p>Excluded files are unavailable to model reads and searches. Compilation still checks the project and may return dependency diagnostics. Limited context can reduce answer quality.</p>
+        <details><summary>Inspect passages available to this run</summary>{allowedPaths.map(path => <div key={path}><strong>{path}</strong><pre>{contextScope === "selection" ? readSelection?.()?.text ?? "No passage selected" : projectTools?.readFile(path) ?? source}</pre></div>)}</details>
+        <label><input type="checkbox" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />Include recent conversation (up to six messages)</label>
+        <p>The approved history below is resent to the currently selected model destination with each Send. Turn this off or create a new session to start fresh.</p>
+        <details><summary>Inspect conversation to resend ({history.length} messages)</summary><pre>{history.map(message => `${message.role}: ${message.content}`).join("\n\n") || "No conversation history will be sent."}</pre></details>
+        <label>Hard next-turn token cap (0 disables)<input aria-label="Hard next-turn token cap" type="number" min="0" value={hardBudget} onChange={event => setHardBudget(Math.max(0, Number(event.target.value) || 0))} /></label>
+        <p>Stops before another model turn once reported usage reaches the cap; text estimates are used until provider accounting is available. A current turn may exceed the cap.</p>
+        <label><input type="checkbox" checked={sx.active.ephemeral === true} onChange={event => sx.setPrivate(sx.activeId, event.target.checked)} />Private conversation: keep this session in memory only</label>
+        <label>Clear conversation text older than <select aria-label="Conversation retention" value={sx.retentionDays ?? 0} onChange={event => sx.setRetentionDays(Number(event.target.value))}><option value="0">Keep until cleared</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+        <p>This project has {inventory.sessions} conversations, {inventory.messages} messages, {inventory.characters} text characters. Accepted-change audit, request titles and Undo checkpoints are stored separately and remain after private-session or conversation clearing.</p>
+        <button type="button" onClick={() => sx.purgeText()}>Clear project conversation text</button>
+      </details>
 
       <AgentComposer
         request={request}

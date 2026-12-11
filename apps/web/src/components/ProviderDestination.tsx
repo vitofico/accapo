@@ -11,7 +11,7 @@ export function ProviderDestination({
     <p className="agent-destination" data-testid="agent-destination">
       {config
         ? privacyStatement(config)
-        : "Demo runs on this device. No document context is sent to a model service."}
+        : "Demo runs on this device. No text is sent."}
     </p>
   );
 }

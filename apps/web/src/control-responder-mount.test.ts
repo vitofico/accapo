@@ -1244,6 +1244,30 @@ describe("control-responder-mount — tool ops are HARD-GATED on per-project con
 });
 
 describe("control-responder-mount — granted tool ops answer via the registry adapter", () => {
+  it("limits temporary reads to the selected snapshot, then ends them on revoke",async()=>{
+    const h=makeToolHarness();
+    const files=[{path:"/chapter.typ",text:"A shared paragraph"}];
+    expect(h.mgr.allowReadOnly("proj-1",files,300_000)).toBe(true);
+    files[0]!.text="New private draft";
+    const read=await publishAndAwait(h.state,"read_file",{projectId:"proj-1",path:"/chapter.typ"});
+    expect(JSON.stringify(read)).toContain("A shared paragraph");
+    const listing=await publishAndAwait(h.state,"list_files",{projectId:"proj-1"});
+    expect(JSON.stringify(listing)).toContain("chapter.typ");
+    expect(JSON.stringify(listing)).not.toContain("notes.typ");
+    expect(h.resolverCalls).toHaveLength(0);
+    expect((await publishAndAwait(h.state,"compile",{projectId:"proj-1"}))?.ok).toBe(false);
+    h.mgr.endReadOnly("proj-1");
+    expect((await publishAndAwait(h.state,"list_files",{projectId:"proj-1"}))?.ok).toBe(false);
+  });
+
+  it("expires limited access without waiting for the timer callback",async()=>{
+    const h=makeToolHarness();
+    expect(h.mgr.allowReadOnly("proj-1",PROJECT_FILES.files,1)).toBe(true);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    expect(h.mgr.readOnlySummary("proj-1")).toBeNull();
+    expect((await publishAndAwait(h.state,"list_files",{projectId:"proj-1"}))?.ok).toBe(false);
+  });
+
   it("read_file returns the granted project's file, line-numbered", async () => {
     const h = makeToolHarness();
     grantContentAccess(h.store, "proj-1");

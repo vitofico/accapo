@@ -224,7 +224,11 @@ export class IndexeddbBlobBackend implements BlobBackend {
             }
           };
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => { db.close(); this.dbPromise = undefined; };
+          resolve(db);
+        };
         req.onerror = () => reject(req.error ?? new Error("blob db open failed"));
       });
       // A transient open failure must not poison the cache forever: drop the

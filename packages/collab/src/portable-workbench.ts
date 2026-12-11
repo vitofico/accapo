@@ -10,9 +10,32 @@ export function validPortableWorkbench(text: string): boolean {
     const root = value as Record<string, unknown>;
     if (
       root.version !== 1 ||
-      Object.keys(root).sort().join(",") !== "bindings,evidence,reviews,version"
+      Object.keys(root).sort().join(",") !==
+        (root.submissionProfile === undefined
+          ? "bindings,evidence,reviews,version"
+          : "bindings,evidence,reviews,submissionProfile,version")
     )
       return false;
+    if (root.submissionProfile !== undefined) {
+      const p = root.submissionProfile;
+      if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+      const profile = p as Record<string, unknown>;
+      if (
+        Object.keys(profile).sort().join(",") !==
+          "maxBytes,maxPages,paper,requireEmbeddedFonts" ||
+        typeof profile.maxPages !== "number" ||
+        !Number.isInteger(profile.maxPages) ||
+        profile.maxPages < 1 ||
+        profile.maxPages > 10000 ||
+        typeof profile.maxBytes !== "number" ||
+        !Number.isInteger(profile.maxBytes) ||
+        profile.maxBytes < 1 ||
+        profile.maxBytes > 64 * 1024 * 1024 ||
+        !["any", "a4", "letter"].includes(String(profile.paper)) ||
+        typeof profile.requireEmbeddedFonts !== "boolean"
+      )
+        return false;
+    }
     const schemas = {
       bindings: [
         "id",
@@ -51,11 +74,26 @@ export function validPortableWorkbench(text: string): boolean {
       count += rows.length;
       if (count > 100) return false;
       for (const row of rows) {
+        const optional =
+          key === "evidence"
+            ? ["targetAnchor", "sourceAnchor"]
+            : key === "reviews"
+              ? ["targetAnchor", "reviewer"]
+              : [];
         if (
           !row ||
           typeof row !== "object" ||
           Array.isArray(row) ||
-          Object.keys(row).sort().join(",") !== [...fields].sort().join(",")
+          Object.keys(row).some(
+            (field) => !fields.includes(field) && !optional.includes(field),
+          ) ||
+          fields.some((field) => !Object.hasOwn(row, field)) ||
+          optional.some(
+            (field) =>
+              Object.hasOwn(row, field) &&
+              (typeof row[field] !== "string" ||
+                new TextEncoder().encode(row[field]).byteLength > 64_000),
+          )
         )
           return false;
         for (const field of fields) {

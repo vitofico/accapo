@@ -1,5 +1,6 @@
 import { diffLines } from "diff";
 import { useMemo, useState } from "react";
+import { wordDiff } from "./word-diff.js";
 
 /**
  * The unified line-diff VIEW (base → next), extracted from {@link DiffReview} so
@@ -19,6 +20,7 @@ export function DiffBody({
   context?: number;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [words, setWords] = useState(true);
   const parts = useMemo(() => {
     const diff = diffLines(base, next);
     return diff.map((part, index) => {
@@ -34,6 +36,9 @@ export function DiffBody({
   }, [base, next, context]);
   return (
     <>
+      <button type="button" className="diff-context-toggle" aria-pressed={words} onClick={() => setWords(value => !value)}>
+        {words ? "Word highlights on" : "Line diff only"}
+      </button>
       {parts.some((part) => part.hidden > 0) && (
         <button
           type="button"
@@ -68,7 +73,15 @@ export function DiffBody({
               </span>
             ) : (
               <span key={`${i}-${j}`} className={cls}>
-                {sign} {line}
+                {sign} {words && (part.added || part.removed) ? (() => {
+                  const pair = part.removed ? parts[i + 1] : parts[i - 1];
+                  const counterpart = pair && (part.removed ? pair.added : pair.removed) ? pair.lines[j] ?? "" : "";
+                  return wordDiff(part.removed ? line : counterpart, part.added ? line : counterpart,
+                    part.removed ? "before" : "after").map((segment, index) => segment.changed
+                      ? part.removed ? <del className="diff-word-del" key={index}><span className="sr-only">Deleted: </span>{segment.text}</del>
+                        : <ins className="diff-word-add" key={index}><span className="sr-only">Inserted: </span>{segment.text}</ins>
+                      : <span key={index}>{segment.text}</span>);
+                })() : line}
                 {"\n"}
               </span>
             ),

@@ -38,6 +38,8 @@ export type ProviderTransport =
       upstreamId: string;
     };
 
+export type CapabilityStatus = "verified" | "unsupported" | "unknown";
+
 export interface ProviderConfig {
   kind: ProviderKind;
   /** Display label, user-chosen. */
@@ -61,6 +63,9 @@ export interface ProviderConfig {
    * expects Responses. Unset, OpenAI's own GPT-6 models still use Responses.
    */
   responsesApi?: boolean;
+  /** Optional per-call deadlines; milliseconds, with generous local-model defaults. */
+  modelTimeoutMs?: number;
+  modelIdleTimeoutMs?: number;
 }
 
 /**
@@ -69,13 +74,14 @@ export interface ProviderConfig {
  */
 export interface ProviderCapabilities {
   reachable: boolean;
+  /** Measured model capabilities; absent on legacy/fake clients. */
+  verified?: { streaming: CapabilityStatus; tools: CapabilityStatus; vision: CapabilityStatus };
   supportsStreaming: boolean;
   supportsToolCalls: boolean;
   /**
-   * Whether the transport can carry image content parts (E3's `ContentPart`
-   * image) on the wire. This is a CLIENT/transport capability, not a model
-   * one: model-level vision is still the user's model choice. The UI uses it
-   * to honestly gate multimodal affordances.
+   * True only after an explicit sample-image probe succeeds for this selected
+   * model. Transport compatibility and text reachability alone do not enable
+   * multimodal affordances.
    */
   supportsImageInput: boolean;
   /** Populated when a probe fails, e.g. CORS, 401, network, model-not-found. */

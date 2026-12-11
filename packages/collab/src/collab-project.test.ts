@@ -409,3 +409,22 @@ describe("CollabProject — comments never reach the compile input (invariant)",
     expect(getThreads(p)).toHaveLength(1);
   });
 });
+
+it("invalidates snapshot caches and restore guards for local/remote delete-only updates", () => {
+  const project = new CollabProject(); const id = project.create("/main.typ", "abcdef", human);
+  const wrapper = new CollabProject(project.doc);
+  const before = project.revision();
+  project.fileText(id)!.delete(0, 1);
+  expect(project.revision()).not.toBe(before);
+  expect(wrapper.revision()).toBe(project.revision());
+  const remote = new CollabProject(); Y.applyUpdate(remote.doc, Y.encodeStateAsUpdate(project.doc));
+  const vector = Y.encodeStateVector(project.doc);
+  remote.fileText(id)!.delete(0, 1);
+  const update = Y.encodeStateAsUpdate(remote.doc, vector);
+  const next = project.revision(); Y.applyUpdate(project.doc, update);
+  expect(project.revision()).not.toBe(next);
+  expect(project.getFile(id)?.text).toBe("cdef");
+  const stable = project.revision(); Y.applyUpdate(project.doc, update);
+  expect(project.revision()).toBe(stable);
+  project.destroy(); remote.destroy();
+});

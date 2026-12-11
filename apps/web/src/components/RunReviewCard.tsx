@@ -1,3 +1,5 @@
+import { MailboxCompileCheck } from "./MailboxCompileCheck.js";
+import type { MailboxReviewResult } from "../mailbox-review.js";
 import { useState } from "react";
 import type { ProposalRecord, FileProposalRecord, RunGroup } from "@galley/collab";
 import { isGroupVerified } from "../run-accept-all.js";
@@ -41,8 +43,12 @@ export function RunReviewCard({
   onAcceptRecord,
   onRejectRecord,
   onError,
+  onCheck,
+  checkRevision,
 }: {
   group: RunGroup;
+  onCheck?: () => Promise<MailboxReviewResult>;
+  checkRevision?: unknown;
   /** Accept the run's records in seq order, stopping on the first conflict (caller). */
   onAcceptAll: () => void | Promise<void>;
   /** Reject every CURRENTLY-received record of the run (received-only while streaming). */
@@ -106,6 +112,7 @@ export function RunReviewCard({
         data-streaming={group.streaming ? "true" : "false"}
         data-verified={verified ? "true" : "false"}
       >
+        {onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
         {singles.length > 0 && (
           <McpProposals
             proposals={singles}
@@ -142,6 +149,7 @@ export function RunReviewCard({
       data-streaming={group.streaming ? "true" : "false"}
       data-verified={verified ? "true" : "false"}
     >
+      {onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
       <div className="run-review-head">
         <div className="run-review-title">
           <strong data-testid="run-review-request">{request}</strong>

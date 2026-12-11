@@ -80,11 +80,14 @@ that supports the required capabilities."_ See [`providers.md`](providers.md).
 
 1. **The loop is sacred.** Optimize relentlessly for the
    edit→compile→correct→review experience. Features that don't serve it wait.
-2. **Human-in-the-loop is mandatory.** The agent proposes; the human disposes.
-   No in-app agent edit reaches the live document without an explicit Accept. (The
-   one exception is operator-armed, off-by-default MCP auto-accept —
-   [ADR-0023](decisions/ADR-0023-mcp-auto-accept-provenance.md) — which still drives
-   that same Accept handler and is signed, checkpointed, and revertable.)
+2. **Human authorization is mandatory.** Ask is the default and requires
+   explicit **Accept**. As amended by [ADR-0025](decisions/ADR-0025-agent-acceptance-unification.md),
+   only explicit per-project Auto consent enables audited, checkpointed,
+   conflict-checked and undoable in-app changes. The model loop has no live write
+   access. Paired agents require a separate signed grant under
+   [ADR-0023](decisions/ADR-0023-mcp-auto-accept-provenance.md).
+   Only separately authorized hosted changes can continue with every tab closed
+   under [ADR-0033](decisions/ADR-0033-hosted-connector.md).
 3. **Scratch isolation is architecture, not a feature.** The agent works on a
    copy. Concurrent human typing must never corrupt an in-flight run.
 4. **Pragmatic minimalism.** The simplest thing that makes the loop feel good.

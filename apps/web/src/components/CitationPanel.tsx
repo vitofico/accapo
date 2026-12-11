@@ -28,6 +28,7 @@ import {
   type MendeleyImportResult,
 } from "./mendeley-import.js";
 import { Notice } from "./Notice.js";
+import { LibraryImportReview } from "./LibraryImportReview.js";
 import "./authoring-panels.css";
 import "./citation-panel.css";
 
@@ -1074,79 +1075,7 @@ export function CitationPanel({
                 )}
 
                 {zoteroRows && zoteroResult?.ok && !zoteroResult.notModified && (
-                  <>
-                    <p className="authoring-status" data-testid="citation-zotero-summary">
-                      {zoteroRows.parsedCount === 0
-                        ? "No references in this Zotero library."
-                        : `Pulled ${zoteroRows.parsedCount} reference${
-                            zoteroRows.parsedCount === 1 ? "" : "s"
-                          }${
-                            zoteroRows.duplicateCount > 0
-                              ? ` — ${zoteroRows.duplicateCount} already in your bibliography`
-                              : ""
-                          }.`}
-                    </p>
-
-                    {zoteroResult?.ok && zoteroResult.truncated && (
-                      <p className="authoring-status citation-truncated" data-testid="citation-zotero-truncated">
-                        This library is large — only the first part was pulled. Some
-                        references may be missing.
-                      </p>
-                    )}
-
-                    {zoteroRows.entries.length > 0 && (
-                      <>
-                        <div className="authoring-actions">
-                          <button
-                            type="button"
-                            className="authoring-primary"
-                            data-testid="citation-zotero-add-all"
-                            disabled={zoteroRows.entries.every((e) => zoteroAdded.has(e.key))}
-                            onClick={addAllZotero}
-                          >
-                            Add all to bibliography
-                          </button>
-                        </div>
-                        <ul className="citation-list" data-testid="citation-zotero-list">
-                          {zoteroRows.entries.map((row) => (
-                            <li
-                              key={row.key}
-                              className="citation-list-item"
-                              data-testid={`citation-zotero-row-${row.key}`}
-                            >
-                              <div className="citation-list-meta">
-                                <span className="citation-list-title">
-                                  {row.entry.title ?? "(untitled)"}
-                                </span>
-                                <span className="citation-list-sub">
-                                  {(row.entry.author?.[0] ?? "Unknown author")}
-                                  {row.entry.year ? ` · ${row.entry.year}` : ""} ·{" "}
-                                  <code>{row.key}</code>
-                                  {row.duplicate && (
-                                    <span
-                                      className="citation-dup-badge"
-                                      data-testid={`citation-zotero-dup-${row.key}`}
-                                    >
-                                      already in bibliography
-                                    </span>
-                                  )}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="authoring-secondary"
-                                data-testid={`citation-zotero-add-${row.key}`}
-                                disabled={zoteroAdded.has(row.key)}
-                                onClick={() => addZoteroRow(row.key)}
-                              >
-                                {zoteroAdded.has(row.key) ? "Added" : "Add"}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                  </>
+                  <LibraryImportReview source="zotero" rows={zoteroRows} truncated={zoteroResult.truncated} added={zoteroAdded} onAdd={addZoteroRow} onAddAll={addAllZotero} />
                 )}
               </div>
             )}
@@ -1210,79 +1139,7 @@ export function CitationPanel({
                 )}
 
                 {mendeleyRows && mendeleyResult?.ok && (
-                  <>
-                    <p className="authoring-status" data-testid="citation-mendeley-summary">
-                      {mendeleyRows.parsedCount === 0
-                        ? "No references in this Mendeley library."
-                        : `Pulled ${mendeleyRows.parsedCount} reference${
-                            mendeleyRows.parsedCount === 1 ? "" : "s"
-                          }${
-                            mendeleyRows.duplicateCount > 0
-                              ? ` — ${mendeleyRows.duplicateCount} already in your bibliography`
-                              : ""
-                          }.`}
-                    </p>
-
-                    {mendeleyResult?.ok && mendeleyResult.truncated && (
-                      <p className="authoring-status citation-truncated" data-testid="citation-mendeley-truncated">
-                        This library is large — only the first part was pulled. Some
-                        references may be missing.
-                      </p>
-                    )}
-
-                    {mendeleyRows.entries.length > 0 && (
-                      <>
-                        <div className="authoring-actions">
-                          <button
-                            type="button"
-                            className="authoring-primary"
-                            data-testid="citation-mendeley-add-all"
-                            disabled={mendeleyRows.entries.every((e) => mendeleyAdded.has(e.key))}
-                            onClick={addAllMendeley}
-                          >
-                            Add all to bibliography
-                          </button>
-                        </div>
-                        <ul className="citation-list" data-testid="citation-mendeley-list">
-                          {mendeleyRows.entries.map((row) => (
-                            <li
-                              key={row.key}
-                              className="citation-list-item"
-                              data-testid={`citation-mendeley-row-${row.key}`}
-                            >
-                              <div className="citation-list-meta">
-                                <span className="citation-list-title">
-                                  {row.entry.title ?? "(untitled)"}
-                                </span>
-                                <span className="citation-list-sub">
-                                  {(row.entry.author?.[0] ?? "Unknown author")}
-                                  {row.entry.year ? ` · ${row.entry.year}` : ""} ·{" "}
-                                  <code>{row.key}</code>
-                                  {row.duplicate && (
-                                    <span
-                                      className="citation-dup-badge"
-                                      data-testid={`citation-mendeley-dup-${row.key}`}
-                                    >
-                                      already in bibliography
-                                    </span>
-                                  )}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="authoring-secondary"
-                                data-testid={`citation-mendeley-add-${row.key}`}
-                                disabled={mendeleyAdded.has(row.key)}
-                                onClick={() => addMendeleyRow(row.key)}
-                              >
-                                {mendeleyAdded.has(row.key) ? "Added" : "Add"}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                  </>
+                  <LibraryImportReview source="mendeley" rows={mendeleyRows} truncated={mendeleyResult.truncated} added={mendeleyAdded} onAdd={addMendeleyRow} onAddAll={addAllMendeley} />
                 )}
               </div>
             )}

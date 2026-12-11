@@ -54,7 +54,8 @@ import "./git-sync-panel.css";
 
 // The outcome types live in `git-sync-types.ts` (one canonical home shared by the
 // ops layer and this panel); imported for the prop types, re-exported for back-compat.
-import type { GitSyncPushOutcome, GitSyncFetchOutcome } from "../git-sync-types.js";
+import type { PushReview } from "../git-review.js";
+import type { GitSyncFetchOutcome } from "../git-sync-types.js";
 export type { GitSyncPushOutcome, GitSyncFetchOutcome } from "../git-sync-types.js";
 
 export interface GitSyncPanelProps {
@@ -67,7 +68,7 @@ export interface GitSyncPanelProps {
    * dispatches by destination kind (GitHub REST snapshot or generic smart-HTTP)
    * and returns an already-redacted outcome.
    */
-  onPush: () => Promise<GitSyncPushOutcome>;
+  onPush: () => Promise<PushReview>;
   /**
    * Fetch the configured destination as an import CANDIDATE and route it through
    * the host's Accept-gated compare/restore path (never auto-applied). The host

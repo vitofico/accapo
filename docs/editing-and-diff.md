@@ -117,3 +117,32 @@ each block must match exactly once in the *current* shared document,
 application is all-or-nothing, and a block that no longer matches uniquely is a
 surfaced conflict, never silent corruption. The agent is just another CRDT
 peer.
+
+In-app runs retain successful `propose_edit` batches in `editBatches`. Conflict
+replay stages each original batch in order and commits only when every batch
+succeeds. This preserves the within-call overlap rule while allowing a later
+self-correction call to revise an earlier insertion. The flattened batch payload
+must exactly match the run's blocks. External proposals without batch metadata
+retain the existing single-batch validation contract.
+
+Foreground and background proposal acceptance now call the same mutation
+primitives in `@galley/agent-apply`. Those primitives return structured outcomes,
+recheck permissions/verdicts and re-plan after asynchronous byte verification,
+apply agent attribution, record the verdict, and grant asset servability only
+after acceptance. React owns double-click prevention and presentation. Both
+foreground and background automatic acceptance use `runAgentApply` for signature,
+audit, checkpoint, fresh consent/role/pending checks, lock and volume ordering;
+their separate consent stores and human actions remain separate.
+
+## Scoped project replacement
+
+Search and Replace use one literal match list over the visible text files.
+Optional filters cover case, Unicode word boundaries, path fragments and file
+extensions. The review shows removed and inserted text. Unchecked matches are
+excluded from the batch. Results remain capped, and the panel reports the total.
+
+Replace all first writes a complete local History checkpoint. Every target is
+checked again inside the edit transaction. Closing Search keeps one undo in
+the current project. Relative positions track edits outside the replacement
+spans. Overlapping changes or a removed file block the entire reversal.
+After leaving the project, use the saved checkpoint for recovery.

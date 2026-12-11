@@ -261,6 +261,16 @@ export function createHostedRunsClient(
 export interface HostedSnapshot {
   path: string;
   text: string;
+  /** UTF-16 offsets into the immutable original file; the text is an explicit excerpt. */
+  scope?: { kind: "selection"; from: number; to: number; contextFrom: number; contextTo: number; totalChars: number };
+}
+export function hostedSelectionSnapshot(path: string, text: string, from: number, to: number): HostedSnapshot | null {
+  const boundary = (at: number) => !(at > 0 && at < text.length && /[\uD800-\uDBFF]/.test(text[at - 1]!) && /[\uDC00-\uDFFF]/.test(text[at]!));
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to > text.length || from >= to || !boundary(from) || !boundary(to)) return null;
+  let contextFrom = Math.max(0, from - 512), contextTo = Math.min(text.length, to + 512);
+  if (!boundary(contextFrom)) contextFrom--;
+  if (!boundary(contextTo)) contextTo++;
+  return { path, text: text.slice(contextFrom, contextTo), scope: { kind: "selection", from, to, contextFrom, contextTo, totalChars: text.length } };
 }
 /** Exact immutable file content, bounded without silent truncation. */
 export function hostedPrompt(
@@ -271,10 +281,11 @@ export function hostedPrompt(
   const prompt = JSON.stringify({
     request: request.trim(),
     files: [{ path: snapshot.path, text: snapshot.text }],
+    ...(snapshot.scope ? { scope: snapshot.scope, instruction: "This is a partial file excerpt. Revise only the selected range; preserve all text outside it. Offsets are UTF-16 in the original file." } : {}),
   });
   if (new TextEncoder().encode(prompt).length > 12 * 1024)
     throw new Error(
-      "This request and file exceed the hosted snapshot limit (12 KiB). Use a smaller file or request; nothing was sent.",
+      "This request and file exceed the hosted snapshot limit (12 KiB). Select a smaller passage or request; nothing was sent.",
     );
   return prompt;
 }

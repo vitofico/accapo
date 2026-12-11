@@ -1,3 +1,4 @@
+import { localProjectDbName as projectIdbName } from "./project-db-name.js";
 /**
  * Lane S / ADR-0019 — the host-side git-sync ORCHESTRATION, factored out of
  * `ProjectApp` so it is pure and Node-testable (the apps/web vitest env has no
@@ -32,7 +33,11 @@ export type Materialize = () =>
 
 /** The UI and saved-project push callbacks share one exact portable-content policy. */
 export function materializeProjectForPush(project: CollabProject): ReturnType<Materialize> {
-  const outcome = materializeProject(project.snapshot(), { includeInstructions: true, includeWorkbench: true });
+  const snapshot = project.snapshot();
+  if (snapshot.binaryFiles?.some(file => !file.deleted)) {
+    return {ok:false, reason:"Git snapshots support text only. Export a project archive to include images and fonts"};
+  }
+  const outcome = materializeProject(snapshot, { includeInstructions: true, includeWorkbench: true });
   return outcome.ok ? { ok: true, files: outcome.result.files } : { ok: false, reason: `${outcome.reason} (${outcome.detail})` };
 }
 
@@ -95,6 +100,7 @@ export type MaterializeAsync = () => Promise<
 
 /** Injectable seams for {@link pushGithubSnapshot} — tests pass fakes. */
 export interface GithubPushOptions {
+  reviewedTip?: string | null;
   /**
    * The DEVICE connection to push with (token + login). `undefined` (absent) →
    * load the stored one; an explicit `null` means "no connection" (tests
@@ -201,6 +207,7 @@ export async function pushGithubSnapshot(
         owner: repo.owner,
         repo: repo.name,
         branch: repo.branch,
+        ...(options.reviewedTip !== undefined ? {reviewedTip: options.reviewedTip} : {}),
         message,
         files: tree.files.map((f) => ({ path: f.path, text: f.text })),
       },
@@ -218,6 +225,7 @@ export async function pushGithubSnapshot(
 
 /** Injectable seams for {@link fetchGithubSnapshot} — tests pass fakes. */
 export interface GithubFetchOptions {
+  onFetchedTip?: (oid: string) => void;
   /**
    * The DEVICE connection to read with (token + login). `undefined` (absent) →
    * load the stored one; an explicit `null` means "no connection" (tests
@@ -261,7 +269,7 @@ export async function fetchGithubSnapshot(
   try {
     const files = await fetchSnapshot(
       conn.token,
-      { owner: repo.owner, repo: repo.name, branch: repo.branch },
+      { owner: repo.owner, repo: repo.name, branch: repo.branch, ...(options.onFetchedTip ? {onFetchedTip:options.onFetchedTip} : {}) },
       { ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) },
     );
     if (files === null) return { ok: true, hasCandidate: false };
@@ -276,10 +284,7 @@ export async function fetchGithubSnapshot(
   }
 }
 
-/** The per-project y-indexeddb database name (`createProjectSession`'s scheme). */
-export function projectIdbName(projectId: string): string {
-  return `galley-local-project-v1-${projectId}`;
-}
+export { projectIdbName };
 
 /** Promise wrapper over an IDB request. */
 function idbRequest<T>(req: IDBRequest<T>): Promise<T> {

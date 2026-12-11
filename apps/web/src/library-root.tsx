@@ -1,3 +1,4 @@
+import { retireProjectSessions } from "./project-session-retirement.js";
 /**
  * `LibraryRoot` — the `/library` route (roadmap #12.3, routed in #19.4): the
  * project library / dashboard wired to the browser substrate. Supplies the
@@ -9,16 +10,20 @@
  * the persistent `/p/<id>` route via the router — a History-API push, no full
  * reload (the project shell keys its CRDT doc by that id).
  */
+import {
+  removeProjectLocalData,
+  pendingProjectDeletions,
+} from "./project-deletion.js";
+import { startLibraryCopyQueue } from "./library-copy-queue.js";
 import { forgetLibraryThumbnail } from "./library-thumbnail.js";
 import { forgetLibraryEdits } from "./library-activity.js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LibraryApp,
   type LibraryServerCopies,
   type ServerCopyState,
 } from "./components/LibraryApp.js";
 import {
-  deleteLocalProjectDb,
   eraseServerCopy,
   saveCopyPreference,
   migrateCopyPreference,
@@ -70,11 +75,17 @@ function mintProjectId(): string {
  * runs first, so a failure simply retries on the next load (flag stays unset).
  * Best-effort: any failure leaves the Projects page working, just demo-less.
  */
-async function seedEinsteinDemoOnce(store: IdbProjectStore, ownerId: string): Promise<boolean> {
+async function seedEinsteinDemoOnce(
+  store: IdbProjectStore,
+  ownerId: string,
+): Promise<boolean> {
   if (!shouldSeedEinsteinDemo()) return false;
   const id = mintProjectId();
   await store.createProject({ id, name: SAMPLE_PROJECT_NAME, ownerId });
-  await store.updateProject(id, { createdAt: Date.now(), updatedAt: Date.now() });
+  await store.updateProject(id, {
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
   setDurableSeed(id, { kind: "einstein", name: SAMPLE_PROJECT_NAME });
   markEinsteinDemoSeeded();
   return true;
@@ -92,6 +103,11 @@ function useServerCopies(
   userId: string,
 ): LibraryServerCopies | undefined {
   const enabled = useMemo(() => serverCopyEnabled(), []);
+  const manualUploads = useRef(new Map<string, AbortController>());
+  const erasedProjectIds = useRef(new Set<string>());
+  const queue = useRef<ReturnType<typeof startLibraryCopyQueue> | undefined>(
+    undefined,
+  );
   const [copies, setCopies] = useState<ServerCopy[] | null>(null);
   const [states, setStates] = useState<ReadonlyMap<string, ServerCopyState>>(
     new Map(),
@@ -144,29 +160,57 @@ function useServerCopies(
       const pending = listed.ok
         ? held.filter(
             (p) =>
+              !erasedProjectIds.current.has(p.id) &&
               !isLocalOnly(p.id) &&
               (!accountPrefs.includes(p.id) || copyOf(p.id) !== undefined),
           )
         : [];
-      setCopies(onServer);
-      setStates(
-        new Map(held.map((p) => [
-          p.id,
-          pending.includes(p)
-            ? "uploading"
-            : !listed.ok && !isLocalOnly(p.id)
-              ? "unconfirmed"
-              : "local",
-        ])),
+      setCopies(
+        onServer.filter(
+          (copy) => !erasedProjectIds.current.has(copy.projectId),
+        ),
       );
-      for (const p of pending) {
-        const result = await uploadServerCopy(p, copyOf(p.id), syncUrl());
-        if (cancelled) return;
-        setState(p.id, uploadState(result));
-      }
-    })();
+      setStates(
+        new Map(
+          held.map((p) => [
+            p.id,
+            pending.includes(p)
+              ? "uploading"
+              : !listed.ok && !isLocalOnly(p.id)
+                ? "unconfirmed"
+                : "local",
+          ]),
+        ),
+      );
+      queue.current = startLibraryCopyQueue(
+        pending,
+        async (p, signal) => {
+          if (erasedProjectIds.current.has(p.id)) return;
+          const result = await uploadServerCopy(p, copyOf(p.id), syncUrl(), {
+            signal,
+          });
+          if (cancelled || signal.aborted || erasedProjectIds.current.has(p.id))
+            return;
+          setState(p.id, uploadState(result));
+        },
+        {
+          onFailure: (p) => {
+            if (!cancelled) setState(p.id, "unconfirmed");
+          },
+        },
+      );
+      await queue.current.done;
+    })().catch(() => {
+      // The library reports registry upgrade errors. Never treat a failed
+      // inventory as a successful sync or enqueue unverified copies.
+      if (!cancelled) setCopies(null);
+    });
     return () => {
       cancelled = true;
+      queue.current?.stop();
+      for (const controller of manualUploads.current.values())
+        controller.abort();
+      manualUploads.current.clear();
     };
   }, [enabled, store, userId]);
 
@@ -174,6 +218,11 @@ function useServerCopies(
   return {
     copies,
     states,
+    cancelUpload: (id) => {
+      erasedProjectIds.current.add(id);
+      queue.current?.cancel(id);
+      manualUploads.current.get(id)?.abort();
+    },
     isLocalOnly: (id) => accountLocalOnly.includes(id) || isLocalOnly(id),
     setLocalOnly: async (project, localOnly) => {
       const saved = await saveCopyPreference(project.id, localOnly);
@@ -189,6 +238,8 @@ function useServerCopies(
         /* A legacy browser flag can still keep this project local. */
       }
       if (localOnly) {
+        queue.current?.cancel(project.id);
+        manualUploads.current.get(project.id)?.abort();
         setCopies((prev) =>
           prev === null ? prev : prev.filter((c) => c.projectId !== project.id),
         );
@@ -196,7 +247,14 @@ function useServerCopies(
         return null;
       }
       setState(project.id, "uploading");
-      const result = await uploadServerCopy(project, undefined, syncUrl());
+      const controller = new AbortController();
+      manualUploads.current.set(project.id, controller);
+      const result = await uploadServerCopy(project, undefined, syncUrl(), {
+        signal: controller.signal,
+      });
+      manualUploads.current.delete(project.id);
+      if (controller.signal.aborted)
+        return "The copy request was cancelled. Your local project is kept.";
       setState(project.id, uploadState(result));
       return result === "failed"
         ? "The server copy could not be written. It is retried when you open the project or this page."
@@ -213,7 +271,8 @@ function useServerCopies(
       if (result === "empty")
         return {
           status: "failed",
-          error: "The server has no text for this project yet. Open it once in the browser that holds it.",
+          error:
+            "The server has no text for this project yet. Open it once in the browser that holds it.",
         };
       if (result === "failed")
         return {
@@ -241,16 +300,34 @@ function useServerCopies(
       return { status: "restored" };
     },
     erase: async (projectId) => {
+      erasedProjectIds.current.add(projectId);
+      queue.current?.cancel(projectId);
+      manualUploads.current.get(projectId)?.abort();
       const erased = await eraseServerCopy(projectId);
-      return erased.ok
-        ? null
-        : `The project was not deleted, because the server still holds it. ${erased.error}`;
+      if (!erased.ok) {
+        erasedProjectIds.current.delete(projectId);
+        return `The project was not deleted, because the server still holds it. ${erased.error}`;
+      }
+      setCopies(
+        (previous) =>
+          previous?.filter((copy) => copy.projectId !== projectId) ?? null,
+      );
+      setStates((previous) => {
+        const next = new Map(previous);
+        next.delete(projectId);
+        return next;
+      });
+      return null;
     },
   };
 }
 
-async function revokeSharingBeforeDelete(projectId: string): Promise<string | null> {
-  const revoked = await revokeProjectHumanShares(projectId, { deleteProject: true });
+async function revokeSharingBeforeDelete(
+  projectId: string,
+): Promise<string | null> {
+  const revoked = await revokeProjectHumanShares(projectId, {
+    deleteProject: true,
+  });
   return revoked.ok ? null : `Project kept. ${revoked.error}`;
 }
 
@@ -326,10 +403,13 @@ export function LibraryRoot() {
       {...(authUser && managedSharingActive()
         ? { beforeDelete: revokeSharingBeforeDelete }
         : {})}
-      onDeleted={(id) => {
-        deleteLocalProjectDb(id);
+      deletionPending={pendingProjectDeletions()}
+      onDeleted={async (id) => {
+        await store.updateProject(id, {});
+        await retireProjectSessions(id);
+        await removeProjectLocalData(id);
         forgetLibraryEdits(id);
-        void forgetLibraryThumbnail(id).catch(() => {});
+        await forgetLibraryThumbnail(id);
         try {
           setLocalOnly(id, false);
         } catch {
