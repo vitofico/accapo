@@ -8,6 +8,9 @@ holds the applied settings as people navigate the workspace in the same tab.
 If the browser refuses to save a change, the new choice still applies until
 the tab reloads, when Accapo reads the saved preferences again.
 
+Appearance offers Paper Layers and Plain across all palettes and modes. Saved
+Ochre Corner selections resolve to Paper Layers.
+
 ## 2026-12-10 amendment — Golden Ochre
 
 Golden Ochre is now Accapo's default palette. Settings offers Golden Ochre and

@@ -71,7 +71,7 @@ test("choosing Press keeps its original dark palette alongside a separate backgr
 test("keyboard focus and the active check mark identify different options", async ({ page }) => {
   await page.goto("/settings#appearance");
   for (const [activeId, nextId] of [
-    ["settings-background-paper-layers", "settings-background-ochre-corner"],
+    ["settings-background-paper-layers", "settings-background-plain"],
     ["settings-skin-golden-ochre", "settings-skin-studio"],
     ["settings-theme-light", "settings-theme-dark"],
   ] as const) {
@@ -112,7 +112,7 @@ test("applied settings survive route changes when storage reads work and writes 
   });
 
   await page.goto("/settings#appearance");
-  await page.getByTestId("settings-background-ochre-corner").click();
+  await page.getByTestId("settings-background-plain").click();
   await page.getByTestId("settings-skin-press").click();
   await page.getByTestId("settings-theme-dark").click();
   expect(await page.evaluate(() => [
@@ -128,10 +128,10 @@ test("applied settings survive route changes when storage reads work and writes 
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-skin", "press");
   await expect(root).toHaveAttribute("data-theme", "dark");
-  await expect(root).toHaveAttribute("data-background-style", "ochre-corner");
+  await expect(root).toHaveAttribute("data-background-style", "plain");
 
   await page.keyboard.press("ControlOrMeta+,");
-  await expect(page.getByTestId("settings-background-ochre-corner")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-background-plain")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-theme-dark")).toHaveAttribute("aria-pressed", "true");
 

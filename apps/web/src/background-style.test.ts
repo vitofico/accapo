@@ -8,12 +8,12 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("keeps Paper Layers for missing, unknown and legacy Artwork choices", () => {
+it("keeps Paper Layers for missing, unknown and retired background choices", () => {
   expect(resolveBackgroundStyle(null)).toBe("paper-layers");
   expect(resolveBackgroundStyle("unknown")).toBe("paper-layers");
   expect(resolveBackgroundStyle("artwork")).toBe("paper-layers");
   expect(resolveBackgroundStyle("paper-layers")).toBe("paper-layers");
-  expect(resolveBackgroundStyle("ochre-corner")).toBe("ochre-corner");
+  expect(resolveBackgroundStyle("ochre-corner")).toBe("paper-layers");
   expect(resolveBackgroundStyle("plain")).toBe("plain");
 });
 
@@ -28,14 +28,14 @@ it("persists the background choice without replacing skin or mode", () => {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
   });
-  setBackgroundStyle("ochre-corner");
-  expect(readBackgroundStyle()).toBe("ochre-corner");
+  setBackgroundStyle("plain");
+  expect(readBackgroundStyle()).toBe("plain");
   expect(dataset).toEqual({
     skin: "press",
     theme: "dark",
-    backgroundStyle: "ochre-corner",
+    backgroundStyle: "plain",
   });
-  expect(storage.get(BACKGROUND_STORAGE_KEY)).toBe("ochre-corner");
+  expect(storage.get(BACKGROUND_STORAGE_KEY)).toBe("plain");
   expect(storage.get("galley.skin")).toBe("press");
   expect(storage.get("galley.theme")).toBe("dark");
 });

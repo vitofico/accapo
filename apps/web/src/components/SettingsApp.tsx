@@ -71,7 +71,6 @@ import "./settings-page.css";
 
 const BACKGROUND_OPTIONS = [
   { style: "paper-layers", name: "Paper Layers", description: "Layered paper and printed ink" },
-  { style: "ochre-corner", name: "Ochre Corner", description: "A printed corner and ochre margins" },
   { style: "plain", name: "Plain", description: "Quiet, solid surfaces" },
 ] as const;
 
