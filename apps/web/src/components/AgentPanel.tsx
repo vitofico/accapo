@@ -9,7 +9,7 @@ import type {
 } from "@galley/agent";
 import type { ProviderConfig } from "@galley/shared";
 import { ModelStudy } from "./ModelStudy.js";
-import { changedProtectedText, auditTitle } from "../agent-review-policy.js";
+import { changedProtectedText, literalOptions, auditTitle } from "../agent-review-policy.js";
 import { useAgent, type BuildCheckInput } from "../useAgent.js";
 import { buildRefineRun } from "../refine-run.js";
 import { ProposalReview } from "./ProposalReview.js";
@@ -230,6 +230,7 @@ interface HeldDraft {
   runId: string;
   selection: { from: number; to: number } | null;
   protectedChanges: string[];
+  locks: string[] | null;
 }
 
 export function AgentPanel({
@@ -381,7 +382,18 @@ export function AgentPanel({
   const passage = useRef<{ from: number; to: number } | null>(null);
   const privateRun = useRef(false);
   const [protect, setProtect] = useState(false);
-  const protectRun = useRef(false);
+  const [values, setValues] = useState<string[]>([]);
+  const protectRun = useRef<string[] | null>(null);
+  const [contextOpenForLocks, setContextOpenForLocks] = useState(false);
+  const choices = useMemo(() => protect && contextOpenForLocks ? literalOptions(source) : [], [protect, contextOpenForLocks, source]);
+  const startProtection = (inherited?: string[] | null) => {
+    // Refinement may expand protection but must not silently narrow it.
+    const next = protect ? values : null;
+    protectRun.current = inherited == null ? next : next == null ? inherited
+      : !inherited.length || !next.length ? [] : [...new Set([...inherited, ...next])];
+    setValues([]);
+    setProtect(false);
+  };
   const [projectEditing, setProjectEditing] = useState(false);
   const [includeHistory, setIncludeHistory] = useState(false);
   const [hardBudget, setHardBudget] = useState(0);
@@ -578,7 +590,7 @@ export function AgentPanel({
     if (contextScope === "selection" && (!selection || source.slice(selection.from, selection.to) !== selection.text)) { pushToast("error", "Select a current passage in the editor before sending."); return; }
     passage.current = selection ? { from: selection.from, to: selection.to } : null;
     privateRun.current = !!sx.active.ephemeral;
-    protectRun.current = protect;
+    startProtection();
     setAdviceRun(false);
     autoApplyGeneration.current += 1;
     setAutoApplyPending(false);
@@ -629,7 +641,7 @@ export function AgentPanel({
     }
     passage.current = null;
     privateRun.current = !!sx.active.ephemeral;
-    protectRun.current = protect;
+    startProtection();
     runProjectRevision.current = reviewWorkspace.projectRevision;
     setRequest(pendingRun.request);
     const advice = pendingRun.adviceOnly === true;
@@ -720,13 +732,14 @@ export function AgentPanel({
       const run = buildAcceptRun();
       const ops = agent.result.projectOps ?? [];
       const changed = run && run.finalSource !== run.baseSource;
-      const protectedChanges = !protectRun.current ? [] : ops.length
-        ? ops.flatMap(op => changedProtectedText(op.baseText, op.proposedText).map(key => op.path + " · " + key))
-        : run ? changedProtectedText(run.baseSource, run.finalSource) : [];
+      const locks = protectRun.current;
+      const protectedChanges = !locks ? [] : ops.length
+        ? ops.flatMap(op => changedProtectedText(op.baseText, op.proposedText, locks).map(key => op.path + " · " + key))
+        : run ? changedProtectedText(run.baseSource, run.finalSource, locks) : [];
       if (target && !adviceRun && (changed || ops.length)) {
         const record = {
           run, ops, outcome: agent.result.outcome, runId: runId ?? "local",
-          request: auditTitle(runRequestRef.current, privateRun.current, sx.sessions.find(session => session.id === target)?.ephemeral), selection: passage.current, protectedChanges,
+          request: auditTitle(runRequestRef.current, privateRun.current, sx.sessions.find(session => session.id === target)?.ephemeral), selection: passage.current, protectedChanges, locks,
         };
         setHeld(previous => ({ ...previous, [target]: record }));
       }
@@ -818,6 +831,8 @@ export function AgentPanel({
   useEffect(()=>{
     if(activeChat.current!==sx.activeId) {
       setRequest("");
+      setValues([]);
+      setProtect(false);
       activeChat.current=sx.activeId;
     }
   },[sx.activeId]);
@@ -865,7 +880,7 @@ export function AgentPanel({
         chainBaseRef.current = draft.run.baseSource;
         passage.current = proposedRange ? { from: proposedRange.from, to: proposedRange.to } : null;
         privateRun.current = !!sx.active.ephemeral;
-        protectRun.current = protect || draft.protectedChanges.length > 0;
+        startProtection(draft.locks);
         setAdviceRun(false);
         autoApplyGeneration.current += 1;
         setAutoApplyPending(false);
@@ -987,8 +1002,21 @@ export function AgentPanel({
         <p>Excluded files are unavailable to model reads and searches. Compilation still checks the project and may return dependency diagnostics. Limited context can reduce answer quality.</p>
         <details><summary>Inspect passages available to this run</summary>{allowedPaths.map(path => <div key={path}><strong>{path}</strong><pre>{contextScope === "selection" ? readSelection?.()?.text ?? "No passage selected" : previewTools?.readFile(path) ?? (path===activeFilePath ? source : "Unavailable")}</pre></div>)}</details>
         <label><input type="checkbox" checked={includeHistory} onChange={event => setIncludeHistory(event.target.checked)} />Include recent conversation (up to six messages)</label>
-        <label><input type="checkbox" checked={protect} onChange={event => setProtect(event.target.checked)} />Require manual review when quantities, equations or citation keys change</label>
-        <p>Checks literal source, including comments. Computed values still need review.</p>
+        <label><input type="checkbox" checked={protect} disabled={agent.running} onChange={event => {
+          setProtect(event.target.checked);
+          setValues([]);
+        }} />Require manual review when quantities, equations or citation keys change</label>
+        {protect && <details onToggle={event => setContextOpenForLocks(event.currentTarget.open)}>
+          <summary>{values.length ? "Protect only selected literals (" + values.length + ")" : "Protect all literals"} · next run and refinements</summary>
+          <p>Choose exact values from this file to allow other values to change. Select none to protect all. Ambiguous selections require review. Check computed values yourself.</p>
+          <div className="agent-literal-options">
+            {[...new Set([...values, ...choices.slice(0, 100)])].map(value =>
+              <label key={value}><input type="checkbox" checked={values.includes(value)}
+                onChange={event => setValues(old => event.target.checked ? [...old, value] : old.filter(v => v !== value))} />
+                <code>{value}</code></label>)}
+          </div>
+          {choices.length > 100 && <p>Showing the first 100 distinct values. Leave all unchecked to cover the full file.</p>}
+        </details>}
         <details><summary>Project instructions sent ({instructions?.steering?.trim().length ?? 0} characters)</summary><pre>{instructions?.steering?.trim() || "No steering text"}</pre><p>Deterministic rules run during checks. Their results can enter the conversation.</p></details>
         <p>The approved history below is resent to the currently selected model destination with each Send. Turn this off or create a new session to start fresh.</p>
         <details><summary>Inspect conversation to resend ({history.length} messages, {history.reduce((n, m) => n + m.content.length, 0)} of 12,000 characters, newest first retained)</summary><pre>{history.map(message => `${message.role}: ${message.content}`).join("\n\n") || "No conversation history will be sent."}</pre></details>

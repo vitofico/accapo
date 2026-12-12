@@ -1,4 +1,5 @@
 import type { ProjectInput, SubmissionProfile } from "@galley/shared";
+import { validPortableWorkbench } from "@galley/collab";
 import {
   JOURNAL_FORMAT_PATH,
   journalFormatSource,
@@ -8,12 +9,65 @@ import {
 import { libraryOwnerScope } from "./library-activity.js";
 import { initCompiler } from "./compiler-assets.js";
 import { inspectPdfInWorker } from "./pdf-inspect-client.js";
-export interface Venue {
-  version: 1;
-  name: string;
-  source: string;
-  date: string;
-  profile: SubmissionProfile;
+export type Venue = NonNullable<SubmissionProfile["venue"]>;
+function venueLimits({
+  maxPages,
+  maxBytes,
+  paper,
+  requireEmbeddedFonts,
+}: SubmissionProfile) {
+  return { maxPages, maxBytes, paper, requireEmbeddedFonts };
+}
+
+/** Strip nested venue metadata before saving. Local v1 records used empty strings for unknowns. */
+export function reviewedVenue({
+  version,
+  name,
+  date,
+  source,
+  profile,
+}: Venue): Venue {
+  const limits = venueLimits(profile);
+  const venue = {
+    version,
+    name: name.trim(),
+    profile: limits,
+    ...(date ? { date } : {}),
+    ...(source ? { source: source.trim() } : {}),
+  };
+  if (
+    !validPortableWorkbench(
+      JSON.stringify({
+        version: 1,
+        bindings: [],
+        evidence: [],
+        reviews: [],
+        submissionProfile: { ...limits, venue },
+      }),
+    )
+  )
+    throw Error(
+      "Check venue limits, name, review date and public HTTPS source.",
+    );
+  return venue;
+}
+
+export function venueOverrides(profile: SubmissionProfile): Partial<Venue["profile"]> {
+  const baseline = profile.venue?.profile;
+  return baseline
+    ? Object.fromEntries(
+        Object.entries(venueLimits(profile)).filter(
+          ([key, value]) => baseline[key as keyof Venue["profile"]] !== value,
+        ),
+      )
+    : {};
+}
+
+export function applyVenue(
+  current: SubmissionProfile,
+  venue: Venue,
+): SubmissionProfile {
+  return { ...venue.profile, ...venueOverrides(current), venue };
 }
 function venueKey() {
   const scope = libraryOwnerScope();
@@ -24,25 +78,30 @@ export function localVenues(): Venue[] {
   try {
     const data = JSON.parse(localStorage.getItem(venueKey()) ?? "[]");
     return Array.isArray(data)
-      ? data.filter(
-          (v) => v?.version === 1 && typeof v.name === "string" && v.profile,
-        )
+      ? data.flatMap((entry) => {
+          try {
+            return [reviewedVenue(entry)];
+          } catch {
+            return [];
+          }
+        })
       : [];
   } catch {
     return [];
   }
 }
-export function storeVenue(entry: Venue) {
+export function storeVenue(entry: Venue): Venue[] {
+  entry = reviewedVenue(entry);
   const entries = localVenues().filter((item) => item.name !== entry.name);
   localStorage.setItem(venueKey(), JSON.stringify([...entries, entry]));
   return [...entries, entry];
 }
 export function venueStatus(item: Venue | undefined, today = Date.now()) {
   if (!item?.date || !item.source || !Number.isFinite(Date.parse(item.date)))
-    return "Rules or source unknown";
+    return "Review date or source unknown";
   const age = today - Date.parse(item.date);
   if (age < -86400000 || age > 180 * 86400000)
-    return "Check the review date before submitting";
+    return "Check the review date before submitting · stale or future review";
   return "Author reviewed " + item.date;
 }
 export function variant(

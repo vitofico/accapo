@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LanguageModelClient } from "@galley/agent";
 import {
-  study,
+  compareSample,
+  clearStudies,
+  recentStudies,
+  observeStudies,
+  setupLabel,
   exercises,
-  ratedCost,
-  type StudyResult,
+  estimateRun,
+  type RunPlan,
 } from "../model-study.js";
 import { formatUsage, type UsageEstimate } from "../cost-estimate.js";
 
@@ -21,20 +25,20 @@ export function ModelStudy({
   previous?: string | undefined;
   restore: () => void;
 }) {
-  const [results, setResults] = useState<StudyResult[]>([]);
+  const results = useSyncExternalStore(observeStudies, recentStudies, recentStudies);
+  const label = setupLabel(model);
   return (
     <details>
-      <summary>Model checks and cost · {model.config.model}</summary>
+      <summary>Model checks and cost · {label}</summary>
       <ModelCheck
-        key={model.config.model}
+        key={label}
         model={model}
         usage={usage}
         chars={chars}
-        add={(item) => setResults((items) => [item, ...items].slice(0, 12))}
       />
       {previous && previous !== model.config.model && (
         <button type="button" onClick={restore}>
-          Return to {previous}
+          Return to previous model
         </button>
       )}
       {results.length > 0 && (
@@ -48,7 +52,7 @@ export function ModelStudy({
               </li>
             ))}
           </ul>
-          <button type="button" onClick={() => setResults([])}>
+          <button type="button" onClick={clearStudies}>
             Clear comparisons
           </button>
         </>
@@ -60,17 +64,17 @@ function ModelCheck({
   model,
   usage,
   chars,
-  add,
 }: {
   model: LanguageModelClient;
   usage: UsageEstimate;
   chars: number;
-  add: (r: StudyResult) => void;
 }) {
   const [inRate, setIn] = useState("");
   const [outRate, setOut] = useState("");
   const [date, setDate] = useState("");
   const [output, setOutput] = useState(1000);
+  const [turns, setTurns] = useState(1);
+  const [saved, setSaved] = useState<RunPlan | null>(null);
   const [check, setCheck] = useState(() => {
     const capabilities = model.cachedCapabilities?.();
     if (capabilities?.verified?.tools === "verified") return "Verified";
@@ -81,10 +85,10 @@ function ModelCheck({
   const [pending, setPending] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  const dollars = (i: number, o: number) => {
-    const price = ratedCost(i, o, inRate, outRate, date);
-    return price === null ? "unknown" : "$" + price.toFixed(6);
-  };
+  const dollars = (price: number | null) => price === null ? "unknown" : "$" + price.toFixed(6);
+  const plan = { chars, turns, output };
+  const current = estimateRun(plan, usage, inRate, outRate, date);
+  const comparison = saved ? estimateRun(saved, usage, inRate, outRate, date) : current;
   return (
     <>
       <p role="status">Tool use · {check}</p>
@@ -137,8 +141,10 @@ function ModelCheck({
           {exercises[kind]?.source}
         </pre>
         <p>
-          One call per click, stopped after 20 seconds. Exact text comparison
-          only. Switching models keeps results until you leave the file.
+          One call to {setupLabel(model)} per click, stopped after 20 seconds.
+          Exact text comparison only. To compare, configure another provider
+          and run the same exercise again. Each configuration gets a setup
+          number. The last 12 results stay in this tab until cleared or reloaded.
         </p>
         <button
           type="button"
@@ -149,7 +155,7 @@ function ModelCheck({
             const timer = setTimeout(() => abort.abort(), 20000);
             setPending(true);
             try {
-              add(await study(model, kind, abort.signal));
+              await compareSample(model, kind, abort.signal);
             } finally {
               clearTimeout(timer);
               controller.current = null;
@@ -197,25 +203,50 @@ function ModelCheck({
           />
         </label>
         <label>
-          Planned output tokens
+          Planned turns
+          <input
+            type="number"
+            min="1"
+            step="1"
+            value={turns}
+            onChange={(e) => setTurns(Math.max(1, Math.floor(Number(e.target.value))))}
+          />
+        </label>
+        <label>
+          Planned output tokens per turn
           <input
             type="number"
             min="0"
             value={output}
-            onChange={(e) => setOutput(Math.max(0, Number(e.target.value)))}
+            onChange={(e) => setOutput(Math.max(0, Math.floor(Number(e.target.value))))}
           />
         </label>
-        <p>
-          One turn with the selected context ·{" "}
-          {dollars(Math.ceil(chars / 5), 0)} to{" "}
-          {dollars(Math.ceil(chars / 3), output)}. Assumes 3–5 characters per
-          token. Tool definitions, additional turns and other fees are unknown.
-          This is not a spending limit.
+        <p role="status">
+          Planned run · {turns} {turns === 1 ? "turn" : "turns"} ·{" "}
+          {chars} context characters · {dollars(current.low)} to {dollars(current.high)}
         </p>
+        <p>
+          Assumes the same context each turn at 3–5 characters per token.
+          Output ranges from zero to the plan, with prior replies resent.
+          Tool definitions, tool results, extra turns, discounts and other
+          fees are unknown. This estimate does not limit spending.
+        </p>
+        <button type="button" disabled={current.high === null} onClick={() => setSaved(plan)}>
+          {saved ? "Replace comparison plan" : "Keep plan for comparison"}
+        </button>
+        {saved && <>
+          <p>Kept plan at current rates · {saved.chars} characters · {saved.turns} turns ·{" "}
+            {saved.output} output tokens per turn · {dollars(comparison.low)} to {dollars(comparison.high)}</p>
+          <button type="button" onClick={() => setSaved(null)}>Use current plan</button>
+        </>}
         {usage.totalTokens > 0 && (
           <p>
-            Last meter at these rates · {formatUsage(usage)} ·{" "}
-            {dollars(usage.promptTokens, usage.completionTokens)}
+            Last meter at these rates · {usage.reported ? "Provider reported" :
+              usage.reportedSubtotal === undefined ? "Estimated" : "Partly estimated"} ·{" "}
+            {formatUsage(usage)} · {dollars(comparison.actual)}.{" "}
+            {comparison.position === "unknown" ? "Comparison unavailable." :
+              "Meter is " + comparison.position + " the " + (saved ? "kept" : "current") + " range."}
+            {" "}Compare only if the meter is for the same run and model.
           </p>
         )}
       </details>

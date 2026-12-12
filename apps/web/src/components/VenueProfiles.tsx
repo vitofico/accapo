@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ProjectInput, SubmissionProfile } from "@galley/shared";
 import { JOURNAL_STYLES, type JournalStyle } from "../demo/journal-format.js";
 import {
+  applyVenue,
   compareVenues,
   localVenues,
+  reviewedVenue,
   storeVenue,
+  venueOverrides,
   venueStatus,
 } from "../venue.js";
 
@@ -31,6 +34,8 @@ export function VenueProfiles({
 }) {
   const [records, setRecords] = useState(localVenues);
   const target = JOURNAL_STYLES.find((s) => s.id === style)?.label;
+  const attached = profile.venue;
+  const overrides = Object.keys(venueOverrides(profile));
   const [name, setName] = useState(target ?? "");
   const [url, setUrl] = useState("");
   const [date, setDate] = useState("");
@@ -39,38 +44,70 @@ export function VenueProfiles({
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
-    setName(target ?? "");
-    setUrl("");
-    setDate("");
-  }, [target]);
+    setName(attached?.name ?? target ?? "");
+    setUrl(attached?.source ?? "");
+    setDate(attached?.date ?? "");
+  }, [target, attached]);
   useEffect(() => {
     setRows([]);
     setRunning(false);
     return () => controller.current?.abort();
   }, [revision]);
   const item = records.find((entry) => entry.name === name.trim());
+  const proposed = () =>
+    reviewedVenue({
+      version: 1,
+      name,
+      date,
+      source: url,
+      profile,
+    });
   return (
     <>
       <p>
-        {target ?? "Custom venue"} ·{" "}
-        {venueStatus(records.find((v) => v.name === (target ?? name.trim())))}
+        Layout example · {target ?? "Custom"}. Submission rules ·{" "}
+        {attached ? (
+          <>
+            {attached.name} · v{attached.version} · {venueStatus(attached)} ·{" "}
+            {attached.date || "Date unknown"} ·{" "}
+            {attached.source || "Source unknown"}
+            {overrides.length > 0 &&
+              " · Manuscript overrides apply. Check the reviewed limits below."}
+          </>
+        ) : (
+          "Venue unknown. Check the current limits before export."
+        )}
       </p>
       <details>
         <summary>My venue rules</summary>
         <p>
-          Layout examples have no official rules. Save the limits below under a
-          venue name on this device. Apply them explicitly, then save the
-          project profile to include those limits in the manuscript.
+          Layout examples have no official rules. Attach your reviewed rules,
+          then save the submission profile to share the venue, date and public
+          source with this project. A device preset is optional.
         </p>
+        <p>Current · {rules(profile)}</p>
+        {attached && <p>Reviewed limits · {rules(attached.profile)}</p>}
+        {attached && overrides.length > 0 && (
+          <button
+            type="button"
+            onClick={() => apply({ ...attached.profile, venue: attached })}
+          >
+            Reset overrides to reviewed limits
+          </button>
+        )}
         <label>
           Venue
           <input
             list="venue-list"
+            maxLength={160}
             value={name}
             onChange={(event) => {
+              const next = records.find(
+                (entry) => entry.name === event.target.value.trim(),
+              );
               setName(event.target.value);
-              setUrl("");
-              setDate("");
+              setUrl(next?.source ?? "");
+              setDate(next?.date ?? "");
             }}
           />
         </label>
@@ -90,13 +127,17 @@ export function VenueProfiles({
               Saved · {rules(item.profile)} · {item.source || "Source unknown"}{" "}
               · {venueStatus(item)}
             </p>
-            <p>Current · {rules(profile)}</p>
+            <p>
+              After applying · {rules(applyVenue(profile, item))}
+              {overrides.length ? " · keeps manuscript overrides" : ""}
+            </p>
             <button
               type="button"
               onClick={() => {
-                apply(item.profile);
-                setUrl(item.source);
-                setDate(item.date);
+                apply(applyVenue(profile, item));
+                setMessage(
+                  "Rules applied. Save the submission profile to keep them in this project.",
+                );
               }}
             >
               Apply saved rules
@@ -107,6 +148,7 @@ export function VenueProfiles({
           Source URL
           <input
             type="url"
+            maxLength={2048}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
@@ -121,6 +163,24 @@ export function VenueProfiles({
         </label>
         <button
           type="button"
+          disabled={!name.trim()}
+          onClick={() => {
+            try {
+              apply({ ...profile, venue: proposed() });
+              setMessage(
+                "Current limits attached. Save the submission profile to keep them in this project.",
+              );
+            } catch {
+              setMessage(
+                "Check the venue name, limits, review date and public HTTPS source.",
+              );
+            }
+          }}
+        >
+          Attach current limits as reviewed rules
+        </button>
+        <button
+          type="button"
           disabled={!name.trim() || !Number.isInteger(profile.maxPages)}
           onClick={() => {
             if (
@@ -129,16 +189,7 @@ export function VenueProfiles({
             )
               return;
             try {
-              if (url && new URL(url).protocol !== "https:") throw Error();
-              setRecords(
-                storeVenue({
-                  version: 1,
-                  name: name.trim(),
-                  date,
-                  source: url,
-                  profile,
-                }),
-              );
+              setRecords(storeVenue(proposed()));
               setMessage("Rules saved on this device.");
             } catch {
               setMessage("Check the HTTPS source and browser storage.");

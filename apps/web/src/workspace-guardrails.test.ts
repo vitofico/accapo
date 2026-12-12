@@ -189,3 +189,12 @@ it("never restores a private audit title on a visibility change", () => {
   expect(auditTitle("marker", false, true)).toBe("Private AI edit");
   expect(auditTitle("marker", false, false)).toBe("marker");
 });
+
+it("protects only selected exact literals and refuses ambiguous matches", () => {
+  const base = "Dose -2 kg, $x^2$ @ref and 4.";
+  const selected = ["-2 kg", "$x^2$", "@ref"];
+  expect(changedProtectedText(base, base.replace("4", "5"), selected)).toEqual([]);
+  for (const [from,to] of [["-2","2"], ["^2","^3"], ["@ref","@other"]] as const)
+    expect(changedProtectedText(base, base.replace(from,to), selected)).toContain("selected values");
+  expect(changedProtectedText(base + " @ref", base, selected)).toContain("ambiguous protected values");
+});
