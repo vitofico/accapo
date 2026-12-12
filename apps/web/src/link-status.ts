@@ -139,7 +139,9 @@ export interface LinkCue {
  * PURE: the calm banner for a phase, or `null` when none should show (a healthy
  * `online`/`initial` link is silent — no always-on chrome).
  */
-export function linkStatusCue(status: LinkStatus): LinkCue | null {
+export function linkStatusCue(status: LinkStatus, committed = true): LinkCue | null {
+  if (!committed && status === "reconnecting") return {severity:"warning", message:"Reconnecting… check save status before leaving."};
+  if (!committed && status === "stale") return {severity:"warning", message:"No recent activity. Export a recovery copy before leaving."};
   switch (status) {
     case "reconnecting":
       return {
@@ -239,8 +241,11 @@ export function reduceStorageCue(
  * self-healing, sync outage, so downgrading it to `info` (which reads as purely
  * positive, like "Reconnected.") would under-signal it.
  */
-export function storageCue(state: StorageCueState | null): LinkCue | null {
+export function storageCue(state: StorageCueState | null, committed = true): LinkCue | null {
   if (state === null || state.dismissed) return null;
+  if (!committed) return {severity:"warning", message:state.info.reason === "quota-unavailable"
+    ? "Sync paused. The storage service is unavailable. Check save status before leaving."
+    : "Room storage is full. Sync paused. Export a recovery copy before leaving."};
   switch (state.info.reason) {
     case "quota-unavailable":
       // Softer, transient flavor: the store is briefly unavailable and retrying.

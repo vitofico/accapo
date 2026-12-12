@@ -112,9 +112,10 @@ class MemoryFsRouter implements ScratchProvider {
 export function createBrowserRemoteSync(
   nowSec?: () => number,
   limits: FetchLimits = DEFAULT_FETCH_LIMITS,
+  signal?: AbortSignal,
 ): HttpRemoteSync {
   const router = new MemoryFsRouter();
-  const http: GitHttpClient = createBrowserGitHttp();
+  const http: GitHttpClient = createBrowserGitHttp(signal);
   return new HttpRemoteSync(
     http,
     router.fs,

@@ -44,7 +44,7 @@ function escapeRegExp(s: string): string {
  * back in the raw document's own coordinates with no offset drift.
  */
 function crlfTolerantRegex(searchNorm: string): RegExp {
-  const pattern = searchNorm.split("\n").map(escapeRegExp).join("(?:\\r\\n|\\r|\\n)");
+  const pattern = searchNorm.split("\n").map(escapeRegExp).join("(?:\\r\\n|\\r(?!\\n)|(?<!\\r)\\n)");
   return new RegExp(pattern, "g");
 }
 
@@ -53,19 +53,17 @@ interface Range {
   end: number;
 }
 
-/** Non-overlapping match ranges of a global `re` in `haystack`. */
-function allRanges(haystack: string, re: RegExp): Range[] {
-  const out: Range[] = [];
-  let from = 0;
-  for (;;) {
-    re.lastIndex = from;
-    const m = re.exec(haystack);
-    if (m === null) break;
-    const end = m.index + m[0].length;
-    out.push({ start: m.index, end });
-    from = end; // m[0] is non-empty (search is non-empty) -> always advances
+/** Match in raw coordinates, including overlapping starts. CRLF counts once. */
+function matchRanges(haystack: string, re: RegExp) {
+  let first: Range | undefined;
+  let count = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(haystack)) !== null) {
+    first ??= { start: match.index, end: match.index + match[0].length };
+    count++;
+    re.lastIndex = match.index + 1;
   }
-  return out;
+  return { first, count };
 }
 
 interface Op {
@@ -102,17 +100,17 @@ export function applyAgentEdits(
       ? normalizeNewlines(block.replace).replace(/\n/g, "\r\n")
       : normalizeNewlines(block.replace);
 
-    const matches = allRanges(running, crlfTolerantRegex(search));
-    if (matches.length === 0) {
+    const { first, count } = matchRanges(running, crlfTolerantRegex(search));
+    if (!first) {
       failures.push({ block, reason: "no_match" });
       continue;
     }
-    if (matches.length > 1) {
-      failures.push({ block, reason: "multiple_matches", matchCount: matches.length });
+    if (count > 1) {
+      failures.push({ block, reason: "multiple_matches", matchCount: count });
       continue;
     }
 
-    const { start, end } = matches[0]!;
+    const { start, end } = first;
     // `overlap` = re-editing text a previous block in THIS batch just inserted
     // (the match lies entirely within that block's output span). A match that
     // merely *includes* an earlier replacement while also spanning original text

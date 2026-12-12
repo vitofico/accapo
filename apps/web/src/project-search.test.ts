@@ -195,12 +195,13 @@ describe("searchProjectFiles — Unicode offset preservation", () => {
     expect(m.columnEnd - m.columnStart).toBe(2);
   });
 
-  it("documented semantics: a length-CHANGING span never matches (text 'İ' vs query 'İ')", () => {
-    // Matching is length-preserving by design: the 1-unit 'İ' in the text
-    // cannot equal the 2-unit lowercased needle without shifting offsets, so
-    // it is not reported (and replace can never corrupt around it).
-    const r = searchProjectFiles([file("a", "/f.typ", "İ")], "İ");
-    expect(r.totalMatches).toBe(0);
+  it("maps both boundaries of folded matches to the original document", () => {
+    const text = "İ. İSTANBUL i\u0307stanbul İstanbul!";
+    const hits = searchProjectFiles([file("a","/f.typ",text)], "İstanbul", { wholeWord: true });
+    expect(hits.files[0]!.matches.map(m => text.slice(m.from, m.from + m.columnEnd - m.columnStart)))
+      .toEqual(["İSTANBUL", "i\u0307stanbul", "İstanbul"]);
+    expect(searchProjectFiles([file("a", "/f.typ", "İ")], "İ").totalMatches).toBe(1);
+    expect(searchProjectFiles([file("a", "/f.typ", "İ")], "i").totalMatches).toBe(0);
   });
 
   it("Turkish dotless ı stays distinct: query 'i' matches 'I' but never 'ı'", () => {

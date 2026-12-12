@@ -496,24 +496,25 @@ export function saveSessions(
   storage: SessionStorage | null | undefined,
   id: string | null | undefined,
   state: SessionsState,
-): void {
+): boolean {
   const s = resolveStorage(storage);
-  if (!s) return;
+  if (!s) return false;
   try {
     if (state.sessions.length === 0) {
       s.removeItem(sessionsKey(id));
-      return;
+      return true;
     }
     // Re-cap on the way out
     const bounded: SessionsState = {
       ...state,
       sessions: state.sessions.filter(session => !session.ephemeral).slice(0, MAX_SESSIONS),
     };
-    if (bounded.sessions.length === 0) { s.removeItem(sessionsKey(id)); return; }
+    if (bounded.sessions.length === 0) { s.removeItem(sessionsKey(id)); return true; }
     if (!bounded.sessions.some(session => session.id === bounded.activeId)) bounded.activeId = bounded.sessions[0]!.id;
     s.setItem(sessionsKey(id), JSON.stringify(bounded));
+    return true;
   } catch {
-    /* persistence is best-effort */
+    return false;
   }
 }
 

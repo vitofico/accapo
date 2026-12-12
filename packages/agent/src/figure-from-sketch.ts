@@ -14,10 +14,9 @@ import { runSnippetCorrection } from "./snippet-correction.js";
  * never writes into any document. It returns a `FigureResult` only.
  */
 
-import type { Diagnostic } from "@galley/shared";
 import type { ContentPart, LanguageModelClient, ModelMessage } from "./model.js";
 import type { AgentCompiler } from "./run-agent.js";
-import { cetzScaffold } from "./figure-to-typst.js";
+import { cetzScaffold, buildRetryPrompt, extractSnippet } from "./figure-to-typst.js";
 import type { FigureResult } from "./figure-to-typst.js";
 
 export type { FigureResult } from "./figure-to-typst.js";
@@ -106,38 +105,4 @@ export function buildInitialContent(
       ? { type: "image", image: sketch.data, mimeType: sketch.mimeType }
       : { type: "image", image: sketch.data };
   return [{ type: "text", text: lines.join("\n") }, imagePart];
-}
-
-function buildRetryPrompt(snippet: string, diagnostics: Diagnostic[]): string {
-  return [
-    "The snippet you produced did not compile cleanly. Fix it.",
-    "",
-    "Previous snippet:",
-    snippet,
-    "",
-    "Compiler diagnostics:",
-    formatDiagnostics(diagnostics),
-    "",
-    "Reply with ONLY the corrected CeTZ Typst snippet.",
-  ].join("\n");
-}
-
-function formatDiagnostics(diagnostics: Diagnostic[]): string {
-  if (diagnostics.length === 0) return "(no diagnostics)";
-  return diagnostics
-    .map((d) => {
-      const where = d.span ? ` (line ${d.span.start.line}, col ${d.span.start.column})` : "";
-      return `${d.severity}: ${d.message}${where}`;
-    })
-    .join("\n");
-}
-
-/**
- * Pull a Typst snippet out of an assistant reply: strip a single markdown fence
- * if present, else trim the whole text. (Same discipline as figure-to-typst.)
- */
-function extractSnippet(text: string): string {
-  const fence = text.match(/```(?:typ|typst|typc)?\s*\n([\s\S]*?)```/i);
-  if (fence) return fence[1]!.trim();
-  return text.trim();
 }

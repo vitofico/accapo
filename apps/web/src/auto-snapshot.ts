@@ -22,6 +22,48 @@ export const DEFAULT_INTERVAL_MS = 5 * 60_000;
 /** Default edit-count cadence (30 doc updates) when auto-snapshot is enabled. */
 export const DEFAULT_EDIT_THRESHOLD = 30;
 
+/** One timer and one in-flight capture per project. Edits during a save
+ * remain due even when the previous capture eventually succeeds. */
+export function scheduleSnapshots(policy: AutoSnapshotPolicy, save: () => Promise<boolean>) {
+  const state = {lastSnapshotTime:Date.now(), editsSinceLast:0};
+  let stopped = false;
+  let busy = false;
+  let retryAfter = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    if (stopped || busy || timer || !policy.enabled || !state.editsSinceLast) return;
+    const now = Date.now();
+    const due = shouldSnapshot(state,now,policy);
+    if (!due && !policy.intervalMs) return;
+    const interval = state.lastSnapshotTime + (policy.intervalMs ?? 0);
+    timer = setTimeout(async () => {
+      timer = undefined;
+      if (stopped) return;
+      busy = true;
+      const count = state.editsSinceLast;
+      const captured = Date.now();
+      const saved = await save().catch(() => false);
+      if (saved) {
+        state.editsSinceLast -= count;
+        state.lastSnapshotTime = captured;
+      } else retryAfter = Date.now() + 15_000;
+      busy = false;
+      schedule();
+    }, Math.max(retryAfter - now, due ? 1000 : interval - now));
+  };
+  return {
+    edit() {
+      state.editsSinceLast++;
+      if (timer && state.editsSinceLast === policy.editThreshold) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      schedule();
+    },
+    stop() {stopped = true; clearTimeout(timer);},
+  };
+}
+
 /**
  * The opt-in policy. `enabled` defaults to false so shipped behavior is
  * byte-identical until the user flips the toggle. A snapshot is due when EITHER

@@ -41,7 +41,8 @@ test("a project stays in the library until its share revocation is confirmed", a
   });
 
   await card.getByTestId("project-menu").click();
-  await card.getByTestId("archive-project").click();
+  await card.getByTestId("delete-project").click();
+  await card.getByTestId("delete-project-confirm").click();
   await page.getByTestId("show-archived").check();
 
   const deleteFromLibrary = async () => {
@@ -49,6 +50,9 @@ test("a project stays in the library until its share revocation is confirmed", a
       await card.getByTestId("project-menu").click();
       await card.getByTestId("delete-project").click();
     }
+    const remote = card.getByRole("checkbox", { name: /Also revoke sharing/ });
+    if (!(await remote.isChecked())) await remote.check();
+    await expect(remote).toBeChecked();
     await card.getByTestId("delete-project-confirm").click();
   };
   const revokePath = "**/auth/capability-rooms/shares/revoke";

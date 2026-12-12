@@ -1073,6 +1073,8 @@ button.brand:hover {
   .tabbed .sidebar > .agent {
     flex: none;
     height: 100%;
+    padding-block: 0.45rem;
+    gap: 0.4rem;
   }
   /* An open review pane takes the whole space under the header: the cards are
      the task, and the tabs come back when the pane closes or empties. */
@@ -1136,3 +1138,7 @@ button.brand:hover {
     animation: none;
   }
 }
+
+.status-popover { max-height: min(80dvh, 42rem); overflow: auto; overflow-wrap: anywhere; }
+.reading-trail :is(input,button), [data-testid="before-send"] textarea { max-width: 100%; }
+.reading-trail label, [data-testid="before-send"] label { display:block; }

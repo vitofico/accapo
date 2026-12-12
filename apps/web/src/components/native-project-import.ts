@@ -164,7 +164,7 @@ export function prepareProjectImport(
   }
   if (nativeOnly)
     throw new Error("Native source bundle requires a project manifest");
-  return importLatexProject({ files: safeInput });
+  return importLatexProject({ files: safeInput, resolveDocumentLinks:true });
 }
 
 /** Native projects are an exact source tree, never a LaTeX conversion request. */

@@ -15,6 +15,7 @@
  * Pure-data only: the host passes already-projected rows (`OverviewThread`) so this
  * component never touches the CRDT or CodeMirror directly.
  */
+import {useEffect} from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./rail-and-pills.css";
@@ -60,14 +61,17 @@ export function partitionOverviewThreads(
 }
 
 export function CommentsOverview({
+  initiallyOpen = false,
   threads,
   onJump,
 }: {
+  initiallyOpen?: boolean;
   threads: OverviewThread[];
   /** Focus-jump to a thread + open its card (host wires same/cross-file). */
   onJump: (threadId: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
+  useEffect(() => { if (initiallyOpen) setOpen(true); }, [initiallyOpen]);
   const [filter, setFilter] = useState<Filter>("open");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);

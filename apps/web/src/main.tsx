@@ -1,3 +1,4 @@
+import { uiLocale } from "./ui-locale.js";
 import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { isAuthEnabled } from "./auth-gate.js";
@@ -23,9 +24,12 @@ import {
   STORAGE_KEY as THEME_STORAGE_KEY,
 } from "./theme.js";
 import { requestPersistentStorage } from "./storage-durability.js";
+import { installDraftLifecycle } from "./project-live-sessions.js";
+import { RouteRecovery } from "./components/RouteRecovery.js";
 import "./styles.css";
 import "./theme.css";
 import "./brand-background.css";
+import "./workspace-usability.css";
 
 // Set appearance once before React renders. Route changes keep the applied
 // choices even if the browser did not let us persist them.
@@ -52,6 +56,7 @@ try {
 // Route components are lazy-loaded so only the booted route's app code is in the
 // first chunk (L5-P3): the library dashboard, the project/join shells, and the
 // settings surface each become their own chunk behind a dynamic import.
+function makeRouteComponents() {
 const LibraryRoot = lazy(() =>
   import("./library-root.js").then((m) => ({ default: m.LibraryRoot })),
 );
@@ -67,10 +72,14 @@ const ConnectedRoot = lazy(() =>
 const SettingsRoot = lazy(() =>
   import("./settings-root.js").then((m) => ({ default: m.SettingsRoot })),
 );
+return {LibraryRoot, UnifiedRoot, JoinRoot, ConnectedRoot, SettingsRoot};
+}
 
 // Ask the browser not to evict this origin's storage, on every route: a person
 // who only ever visits the library must get the grant too (ADR-0035).
 void requestPersistentStorage();
+const stopDraftLifecycle = installDraftLifecycle(window,document);
+import.meta.hot?.dispose(stopDraftLifecycle);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
@@ -97,43 +106,49 @@ getControlResponderManager();
  *   `/settings/whats-new` → recent user-facing changes
  */
 function RouterRoot() {
+  const [{LibraryRoot, UnifiedRoot, JoinRoot, ConnectedRoot, SettingsRoot}] = useState(makeRouteComponents);
   const [route, setRoute] = useState<Route>(() => currentRoute());
   useEffect(() => subscribeToRoute(() => setRoute(currentRoute())), []);
-  switch (route.kind) {
-    case "library":
-      return <LibraryRoot />;
-    case "project":
-      // Keyed by id so switching projects remounts a fresh shell over that doc.
-      return <UnifiedRoot key={route.id} projectId={route.id} />;
-    case "join":
-      return (
-        <JoinRoot
-          key={route.room}
-          room={route.room}
-          {...(route.sync ? { sync: route.sync } : {})}
-          {...(route.role ? { role: route.role } : {})}
-        />
-      );
-    case "connected":
-      return <ConnectedRoot key={route.id} projectId={route.id} />;
-    case "settings":
-      return <SettingsRoot />;
-    case "whats-new":
-      return <SettingsRoot whatsNew />;
-    case "home":
-      // The Projects page is the landing surface; the only editor-on-home hatch
-      // is `?seed=…` (the Einstein showcase / e2e entry). All other editor entry
-      // is `/p/<id>`.
-      return homeShowsEditor(window.location.search) ? (
-        <UnifiedRoot key="default" />
-      ) : (
-        <LibraryRoot />
-      );
+  // Keep the lazy identities alive while the first import suspends.
+  // Remount only on an explicit RouteRecovery retry.
+  return <Suspense fallback={<BrandLoading />}>{renderRoute()}</Suspense>;
+  function renderRoute() {
+    switch (route.kind) {
+      case "library":
+        return <LibraryRoot />;
+      case "project":
+        // Keyed by id so switching projects remounts a fresh shell over that doc.
+        return <UnifiedRoot key={route.id} projectId={route.id} />;
+      case "join":
+        return (
+          <JoinRoot
+            key={route.room}
+            room={route.room}
+            {...(route.sync ? { sync: route.sync } : {})}
+            {...(route.role ? { role: route.role } : {})}
+          />
+        );
+      case "connected":
+        return <ConnectedRoot key={route.id} projectId={route.id} />;
+      case "settings":
+        return <SettingsRoot />;
+      case "whats-new":
+        return <SettingsRoot whatsNew />;
+      case "home":
+        // The Projects page is the landing surface; the only editor-on-home hatch
+        // is `?seed=…` (the Einstein showcase / e2e entry). All other editor entry
+        // is `/p/<id>`.
+        return homeShowsEditor(window.location.search) ? (
+          <UnifiedRoot key="default" />
+        ) : (
+          <LibraryRoot />
+        );
+    }
   }
 }
 
 // Every path goes through the hand-rolled History-API router.
-const view = <RouterRoot />;
+const view = <RouteRecovery><RouterRoot /></RouteRecovery>;
 
 // 14-E boot-time auth gate. Mounted ONLY when the server-rendered runtime
 // config (`/config.js` → `window.__GALLEY_CONFIG__.auth`) says auth is on —
@@ -146,6 +161,7 @@ const authEnabled = isAuthEnabled(
 
 // Suspense covers the brief dynamic-import of the chosen route chunk. The
 // The shared print treatment is visible only while the actual route chunk loads.
+document.documentElement.lang = uiLocale;
 createRoot(root).render(
   <StrictMode>
     {/* F13: the headless agent-apply host lives ABOVE the router so it survives the

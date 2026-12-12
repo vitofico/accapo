@@ -9,7 +9,7 @@
  * counter), never a clock/RNG — so tests are reproducible.
  */
 import { compactUpdates } from "@galley/collab";
-import { applyProjectPatch } from "@galley/shared";
+import { applyProjectPatch } from "./project-patch.js";
 import type {
   CrdtStore,
   Group,

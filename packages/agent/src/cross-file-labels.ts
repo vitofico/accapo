@@ -19,7 +19,8 @@
  * Only dependencies are `./labels.js` and the `Diagnostic` TYPE from
  * `@galley/shared`.
  */
-import type { Diagnostic, SourceSpan, SourcePosition } from "@galley/shared";
+import { spanAt } from "./ref-check.js";
+import type { Diagnostic } from "@galley/shared";
 import { buildLabelIndex, findBrokenRefs, labelNames } from "./labels.js";
 import { stripTypstComments } from "./typst-comments.js";
 
@@ -29,31 +30,8 @@ export interface ProjectTextFile {
   text: string;
 }
 
-/**
- * Derive a 1-based line/column from an absolute UTF-16 offset into `source`.
- * Lines split on `\n`; a `\r` (CRLF) sits at the end of its line so column
- * arithmetic stays in UTF-16 code units and matches CodeMirror/JS strings.
- */
-function positionAt(source: string, offset: number): SourcePosition {
-  let line = 1;
-  let lineStart = 0;
-  for (let i = 0; i < offset; i++) {
-    if (source[i] === "\n") {
-      line++;
-      lineStart = i + 1;
-    }
-  }
-  return { line, column: offset - lineStart + 1 };
-}
-
-/** Build a `SourceSpan` from absolute offsets into `source` (`end` exclusive). */
-function spanAt(source: string, offset: number, endOffset: number): SourceSpan {
-  return {
-    offset,
-    endOffset,
-    start: positionAt(source, offset),
-    end: positionAt(source, endOffset),
-  };
+function indexFile(file: ProjectTextFile) {
+  return buildLabelIndex(stripTypstComments(file.text, true));
 }
 
 /**
@@ -70,9 +48,7 @@ export function allProjectLabelNames(
   for (const file of files) {
     // Strip comments/raw first (#20.2): a `<label>` inside a comment is text,
     // not a definition, and must not enter the project-wide union.
-    for (const name of labelNames(
-      buildLabelIndex(stripTypstComments(file.text, true)),
-    )) {
+    for (const name of labelNames(indexFile(file))) {
       names.add(name);
     }
   }
@@ -97,17 +73,15 @@ export function crossFileRefDiagnostics(
   files: Iterable<ProjectTextFile>,
   citeKeys: Iterable<string>,
 ): Diagnostic[] {
-  const projectFiles = [...files];
-  const labelUnion = allProjectLabelNames(projectFiles);
+  const projectFiles = Array.from(files, file => ({ file, index: indexFile(file) }));
+  const labelUnion = new Set<string>();
+  for (const { index } of projectFiles) {
+    for (const name of labelNames(index)) labelUnion.add(name);
+  }
   const cites = new Set(citeKeys);
 
   const diagnostics: Diagnostic[] = [];
-  for (const file of projectFiles) {
-    // Scan the COMMENT-STRIPPED text (#20.2): `@…` in a comment/raw block is
-    // text, not a reference (the demo's main.typ mentions `@preview` in its
-    // header comment). The strip preserves length and newlines, so offsets
-    // index into the ORIGINAL `file.text` unchanged for `spanAt`.
-    const index = buildLabelIndex(stripTypstComments(file.text, true));
+  for (const { file, index } of projectFiles) {
     // Start from the file-local broken refs, then resolve each against the
     // cross-file union and the cite keys (the local index already excluded refs
     // that match a same-file label, so we only need the extra resolution here).

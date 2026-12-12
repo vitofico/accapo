@@ -1,3 +1,5 @@
+import { detectMac, formatKeys } from "./use-shortcuts.js";
+import { ui } from "./ui-locale.js";
 /**
  * CX-1 — how the command-palette trigger pill presents itself.
  *
@@ -18,13 +20,14 @@ export interface PaletteAffordance {
   readonly variantClass: string;
 }
 
-export function paletteAffordance(narrow: boolean): PaletteAffordance {
+export function paletteAffordance(narrow: boolean, isMac = detectMac()): PaletteAffordance {
+  const keys = formatKeys("Mod-k", isMac);
   return narrow
     ? { content: "☰ Menu", label: "Menu", title: "Menu", variantClass: "pill-menu" }
     : {
-        content: "Search actions ⌘K",
-        label: "Command palette",
-        title: "Command palette (⌘K)",
+        content: `${ui("Search actions")} ${keys}`,
+        label: ui("Search actions"),
+        title: `${ui("Search actions")} (${keys})`,
         variantClass: "pill-kbd",
       };
 }

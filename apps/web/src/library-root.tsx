@@ -1,4 +1,5 @@
 import { retireProjectSessions } from "./project-session-retirement.js";
+import { liveProjectSessions } from "./project-live-sessions.js";
 /**
  * `LibraryRoot` — the `/library` route (roadmap #12.3, routed in #19.4): the
  * project library / dashboard wired to the browser substrate. Supplies the
@@ -28,9 +29,11 @@ import {
   saveCopyPreference,
   migrateCopyPreference,
   keepRecoveredProjectLocal,
+  keepVerifiedLocalCopy,
   isLocalOnly,
   listServerCopies,
   restoreServerCopy,
+  registerRestoredProject,
   serverCopyEnabled,
   setLocalOnly,
   uploadServerCopy,
@@ -87,7 +90,7 @@ async function seedEinsteinDemoOnce(
     updatedAt: Date.now(),
   });
   setDurableSeed(id, { kind: "einstein", name: SAMPLE_PROJECT_NAME });
-  markEinsteinDemoSeeded();
+  markEinsteinDemoSeeded(undefined, id);
   return true;
 }
 
@@ -161,6 +164,7 @@ function useServerCopies(
         ? held.filter(
             (p) =>
               !erasedProjectIds.current.has(p.id) &&
+              !pendingProjectDeletions().includes(p.id) &&
               !isLocalOnly(p.id) &&
               (!accountPrefs.includes(p.id) || copyOf(p.id) !== undefined),
           )
@@ -224,8 +228,31 @@ function useServerCopies(
       manualUploads.current.get(id)?.abort();
     },
     isLocalOnly: (id) => accountLocalOnly.includes(id) || isLocalOnly(id),
+    verifyRetainedServer: async (project) => {
+      if (isLocalOnly(project.id)) return false;
+      const live = liveProjectSessions(project.id);
+      await Promise.all(live.map(session=>session.persistence?.flush?.()));
+      const revisions = live.map(session=>session.project.revision());
+      const inventory = await listServerCopies();
+      if (!inventory.ok || inventory.localOnly.includes(project.id)) return false;
+      const existing = inventory.copies.find(copy => copy.projectId === project.id);
+      if (!existing) return false;
+      const result = await uploadServerCopy(project, existing, syncUrl(), {verifyAssets:true});
+      return result === "synced" && live.every((session,i)=>session.project.revision()===revisions[i]);
+    },
     setLocalOnly: async (project, localOnly) => {
-      const saved = await saveCopyPreference(project.id, localOnly);
+      let saved: {ok:true; warning?:string} | {ok:false;error:string};
+      if (localOnly) {
+        queue.current?.cancel(project.id);
+        manualUploads.current.get(project.id)?.abort();
+        await Promise.all(liveProjectSessions(project.id).map(session=>session.persistence?.flush?.()));
+        const inventory = await listServerCopies();
+        if (!inventory.ok) return "Cannot verify the latest server copy. Back up your work and retry when online.";
+        const held = inventory.copies.find(copy=>copy.projectId===project.id);
+        saved = held
+          ? await keepVerifiedLocalCopy(held,syncUrl())
+          : await saveCopyPreference(project.id,true);
+      } else saved = await saveCopyPreference(project.id,false);
       if (!saved.ok) return saved.error;
       setAccountLocalOnly((prev) =>
         localOnly
@@ -244,7 +271,7 @@ function useServerCopies(
           prev === null ? prev : prev.filter((c) => c.projectId !== project.id),
         );
         setState(project.id, "local");
-        return null;
+        return saved.warning ?? null;
       }
       setState(project.id, "uploading");
       const controller = new AbortController();
@@ -280,18 +307,9 @@ function useServerCopies(
           error: "The server copy could not be fetched. Try again.",
         };
       try {
-        await store.createProject({
-          id: copy.projectId,
-          name: copy.name ?? "Restored project",
-          ownerId: userId,
-        });
-        await store.updateProject(copy.projectId, {
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        });
+        await registerRestoredProject(store, copy, userId);
       } catch {
-        // The row survived under an earlier local identity: join it instead.
-        await store.addMember(copy.projectId, userId, "owner");
+        return {status:"failed", error:"The draft was downloaded but registration failed. Check browser storage and retry."};
       }
       if (result === "restored-incomplete") {
         setState(copy.projectId, "assets");
@@ -391,7 +409,10 @@ export function LibraryRoot() {
       recovery={{
         list: () => store.recoverableProjects(userId),
         recover: async (project) => {
-          keepRecoveredProjectLocal(project.id);
+          try { keepRecoveredProjectLocal(project.id); }
+          catch {
+            if (serverCopyEnabled() || hostedConnectorEnabled()) throw new Error("Cannot save the local-only preference.");
+          }
           await store.addMember(project.id, userId, "owner");
         },
       }}
@@ -407,7 +428,7 @@ export function LibraryRoot() {
       onDeleted={async (id) => {
         await store.updateProject(id, {});
         await retireProjectSessions(id);
-        await removeProjectLocalData(id);
+        await removeProjectLocalData(id, {awaitRegistry:true});
         forgetLibraryEdits(id);
         await forgetLibraryThumbnail(id);
         try {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { loadRedactedConfig, type ConfigStorage } from "../git-remote-config.js";
-import { loadRedactedGithubConnection } from "../github-connect.js";
-import { loadRepoTarget } from "../github-repo-target.js";
+import { gitRemoteKey, loadRedactedConfig, type ConfigStorage } from "../git-remote-config.js";
+import { GITHUB_CONNECT_KEY, loadRedactedGithubConnection } from "../github-connect.js";
+import { githubRepoKey, loadRepoTarget } from "../github-repo-target.js";
 import {
   loadSyncDestination,
+  syncDestinationKey,
   saveSyncDestination,
   clearSyncDestination,
   deriveSyncDestinationKind,
@@ -68,13 +69,13 @@ export interface GitSyncPanelProps {
    * dispatches by destination kind (GitHub REST snapshot or generic smart-HTTP)
    * and returns an already-redacted outcome.
    */
-  onPush: () => Promise<PushReview>;
+  onPush: (signal: AbortSignal) => Promise<PushReview>;
   /**
    * Fetch the configured destination as an import CANDIDATE and route it through
    * the host's Accept-gated compare/restore path (never auto-applied). The host
    * dispatches by kind; returns an already-redacted outcome.
    */
-  onFetch: () => Promise<GitSyncFetchOutcome>;
+  onFetch: (signal: AbortSignal) => Promise<GitSyncFetchOutcome>;
   /** Injectable storage (defaults to localStorage) — tests pass an in-memory map. */
   storage?: ConfigStorage | null;
   /**
@@ -98,6 +99,7 @@ export function GitSyncPanel({
 }: GitSyncPanelProps) {
   const [route, setRoute] = useState<Route>("chooser");
   const [summary, setSummary] = useState<ConfiguredSummary | null>(null);
+  const [generation, invalidate] = useState(0);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Build the configured-card summary for a committed kind, reading only redacted
@@ -162,6 +164,30 @@ export function GitSyncPanel({
     resolveRoute();
   }, [open, projectId, resolveRoute]);
 
+  const isCurrent = () => {
+    if (!summary) return false;
+    const liveKind = loadSyncDestination(projectId);
+    return liveKind === summary.kind &&
+      JSON.stringify(buildSummary(liveKind)) === JSON.stringify(summary);
+  };
+  const refreshChanged = () => {
+    invalidate(n => n + 1);
+    setStatus({ok:false, text:"Git destination changed. Review the current repository and branch again."});
+    resolveRoute();
+  };
+  useEffect(() => {
+    if (!open || route !== "configured") return;
+    const keys = [syncDestinationKey(projectId), ...(summary?.kind === "git"
+      ? [gitRemoteKey(projectId)] : [githubRepoKey(projectId),GITHUB_CONNECT_KEY])];
+    // An account or remote configuration can change without altering its
+    // redacted display. Discard the old approval on every relevant event.
+    const sync = (event:StorageEvent) => {
+      if (event.key === null || keys.includes(event.key)) refreshChanged();
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  });
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -219,6 +245,9 @@ export function GitSyncPanel({
       case "configured":
         return summary ? (
           <ConfiguredDestination
+            key={generation + JSON.stringify(summary)}
+            isCurrent={isCurrent}
+            refreshChanged={refreshChanged}
             summary={summary}
             onPush={onPush}
             onFetch={onFetch}

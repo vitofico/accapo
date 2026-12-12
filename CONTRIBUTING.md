@@ -1,4 +1,9 @@
-# Contributing to Galley
+# Contributing to Accapo
+
+Accapo was previously called Galley. The existing [individual contributor
+agreement](CLA.md) retains the name **Galley** and version **1.0**. Use
+that exact version in the declaration below. Prior acknowledgments remain
+associated with the text and version originally accepted.
 
 Thanks for your interest. Read [`docs/vision.md`](docs/vision.md),
 [`docs/architecture.md`](docs/architecture.md), and
@@ -22,12 +27,19 @@ pnpm install
 pnpm dev         # run the web app (@galley/web)
 pnpm build       # build all packages
 pnpm typecheck   # type-check all packages
-pnpm test        # run unit tests across packages (Vitest)
+pnpm test        # stage compiler assets, then run unit tests across packages (Vitest)
+pnpm test:focused packages/agent/src/apply-edits.test.ts  # no staging, for offline iteration
 pnpm lint        # ast-grep structural lint (alias of lint:ast)
 pnpm lint:ast    # ast-grep structural rules only (rules/ + sgconfig.yml)
 pnpm format      # prettier --write .
 pnpm format:check # prettier --check . (no writes)
 ```
+
+The first full unit run downloads pinned fonts. To prepare them separately,
+run `pnpm --filter @galley/web copy-wasm`. A verified warm cache works offline.
+The browser registry fixture generates its manifest in the test run's temporary
+directory. Only run `node apps/web/e2e/fixtures/registry/build-packages.mjs`
+without flags when intentionally rebuilding the tracked example packages.
 
 Per-package scripts live in each `package.json`. The canonical green-gate runs
 the **full** suite (typecheck + unit + web build + Playwright e2e) in Docker:

@@ -4,8 +4,17 @@ export interface PreflightCheck {
   status: CheckStatus;
   detail: string;
 }
+export function editorialMarkers(text: string) {
+  let offset = 0, line = 1;
+  return Array.from(text.matchAll(/\b(?:TODO|FIXME|XXX|TBD)\b|\[\[[^\[\]]*\]\]/g), match => {
+    const from = match.index!;
+    while (offset < from) if (text[offset++] === "\n") line++;
+    return { text: match[0], from, line };
+  });
+}
 export function renderPreflight(input: {
   source: string;
+  markerCount?: number;
   fresh: boolean;
   pageCount: number | null;
   pages?: { widthPt: number; heightPt: number }[] | undefined;
@@ -23,14 +32,13 @@ export function renderPreflight(input: {
     status: input.fresh ? (ok ? "passed" : "failed") : "unavailable",
     detail: input.fresh ? detail : unavailable,
   });
-  const markers =
-    input.source.match(/\b(?:TODO|FIXME|XXX|TBD)\b|\[\[(?:[^\]]*)\]\]/g) ?? [];
+  const markerCount = input.markerCount ?? editorialMarkers(input.source).length;
   const result = [
     check(
       "Editorial markers (source scan)",
-      !markers.length,
-      markers.length
-        ? markers.join(", ")
+      !markerCount,
+      markerCount
+        ? markerCount+" markers in source"
         : "No TODO, FIXME, XXX, TBD or [[…]] markers found in source; not a semantic review.",
     ),
     input.pageCount === null

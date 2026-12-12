@@ -34,6 +34,7 @@ export interface UsageEstimate {
   totalTokens: number;
   /** True when provider accounting, rather than a character heuristic, is used. */
   reported?: boolean;
+  reportedSubtotal?: number;
   /** Estimated USD cost — present ONLY when per-1k rates were supplied. */
   estimatedCostUsd?: number;
 }
@@ -86,16 +87,20 @@ export function accumulateUsage(
     }
   }
 
-  const reported = events.filter((event): event is Extract<AgentEvent, { type: "usage" }> => event.type === "usage");
-  if (reported.length) {
-    promptTokens = reported.reduce((total, event) => total + event.inputTokens, 0);
-    completionTokens = reported.reduce((total, event) => total + event.outputTokens, 0);
+  const turns = events.filter((event): event is Extract<AgentEvent, { type: "usage" }> => event.type === "usage");
+  const reported = turns.filter(turn => !turn.estimated);
+  if (turns.length) {
+    promptTokens = turns.reduce((total, event) => total + event.inputTokens, 0);
+    completionTokens = turns.reduce((total, event) => total + event.outputTokens, 0);
   }
   const usage: UsageEstimate = {
     promptTokens,
     completionTokens,
-    totalTokens: promptTokens + completionTokens,
-    ...(reported.length ? { reported: true } : {}),
+    totalTokens: turns.length ? turns.reduce((sum, step) => sum + step.totalTokens, 0) : promptTokens + completionTokens,
+    ...(reported.length && turns.length === reported.length ? { reported: true } : {}),
+    ...(reported.length && turns.length > reported.length ? {
+      reportedSubtotal: reported.reduce((sum, step) => sum + step.totalTokens, 0),
+    } : {}),
   };
 
   const { usdPer1kPrompt, usdPer1kCompletion } = opts;
@@ -114,6 +119,7 @@ export function accumulateUsage(
  */
 export function formatUsage(u: UsageEstimate): string {
   let s = `${u.reported ? "" : "~"}${u.totalTokens} ${u.reported ? "reported tok" : "tok"} (${u.promptTokens} in / ${u.completionTokens} out)`;
+  if (u.reportedSubtotal !== undefined) s += " · " + u.reportedSubtotal + " reported, rest estimated";
   if (u.estimatedCostUsd !== undefined) {
     s += ` · ~$${u.estimatedCostUsd.toFixed(4)}`;
   }

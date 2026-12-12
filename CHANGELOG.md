@@ -1,10 +1,18 @@
 # Changelog
 
-Galley releases are tagged [CalVer](https://calver.org) (`vYYYY.MM.PATCH`) by
-the release workflow on merge to `main`. Notable changes land here; the
-granular record is the git history.
+See [Accapo releases](https://github.com/vitofico/accapo/releases) for current
+changes and runtime manifests. Published tags use [CalVer](https://calver.org)
+(`YYYY.MM.PATCH`). The [agent guide](docs/agent-loop.md#who-can-apply-an-edit)
+describes current review and Auto controls.
 
-## Unreleased — current state (2026-06)
+## What’s new in Accapo
+
+- **From first draft to submission.** Start a report or article with a clean outline, personalize a journal example or save a private template. Use **Before you send** to check your own submission rules.
+- **Resume long documents.** Turn on cursor memory in **Reading trail and reminders**. Review suggested link updates when moving files and check references before exporting a PDF.
+- **Control AI edits.** Open **Context, budget and privacy** to limit what the model can read, estimate costs and flag changes to selected numbers, citations or formulas. Auto saves a checkpoint and protects later edits when you undo.
+- **Check your backup.** Reopen a downloaded archive in a temporary project before clearing browser data. On supported static sites, use **Projects → Offline access** and wait for **Ready offline** before disconnecting. Connected services still require a network.
+
+## Historical snapshot of the first public cut (2026-06)
 
 The first public cut. Everything below is built, tested (2300+ unit tests,
 120+ Playwright e2e, all in Docker), and on by default unless marked opt-in.

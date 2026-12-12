@@ -13,10 +13,9 @@
  * Implementation is a hand-rolled line/segment scanner (the offline-parser idiom
  * from `citation.ts`); no DOM, no network, no dependencies.
  *
- * Math is PASSED THROUGH verbatim: we never translate LaTeX math into Typst math.
- * Inline `$...$` stays `$...$` and `\(...\)` is normalized to `$...$`; display
- * `\[...\]` / `equation` becomes a Typst block `$ ... $` with the inner body
- * untouched. Translating math is explicitly out of scope.
+ * Math content is retained by default. The workspace opts into a small
+ * reviewed subset (standalone fractions and square roots with atomic
+ * operands) and reports remaining commands against their original lines.
  */
 
 /** One thing the converter could not faithfully translate (honest reporting). */
@@ -39,10 +38,37 @@ export interface LatexConvertResult {
  * Convert a LaTeX document (or fragment) to Typst over the common subset.
  * Deterministic and pure: same input always yields the same output.
  */
-export function latexToTypst(tex: string): LatexConvertResult {
-  const unconverted: UnconvertedItem[] = [];
+export interface LatexReview {
+  math?: boolean;
+  image?: (name:string)=>string;
+  label?: (name:string)=>void;
+  reference?: (name:"cite"|"ref",key:string,line:number)=>string;
+}
+interface ConversionLog {
+  options:LatexReview;
+  push:(item:UnconvertedItem)=>void;
+}
+
+// Convert only a complete formula with atomic operands. Leave surrounding TeX
+// notation unchanged when translating a piece would imply stronger fidelity.
+function reviewedMath(text:string,line:number,log:ConversionLog) {
+  if(!log.options.math)return text;
+  const fraction=/^\\frac\{([a-zA-Z]|\d+)\}\{([a-zA-Z]|\d+)\}$/.exec(text.trim());
+  if(fraction)return "frac("+fraction[1]+", "+fraction[2]+")";
+  const root=/^\\sqrt\{([a-zA-Z]|\d+)\}$/.exec(text.trim());
+  if(root)return "sqrt("+root[1]+")";
+  for(const [offset,snippet] of text.split("\n").entries()){
+    if(/\\[a-zA-Z]/.test(snippet.replace(/\\label\{[\w.:-]+\}/g,"")))
+      log.push({kind:"untranslated-math",line:line+offset,snippet});
+  }
+  return text;
+}
+
+export function latexToTypst(tex: string,options:LatexReview={}): LatexConvertResult {
+  const items: UnconvertedItem[] = [];
+  const unconverted:ConversionLog={options,push:item=>items.push(item)};
   if (tex.length === 0) {
-    return { typst: "", unconverted };
+    return { typst: "", unconverted:items };
   }
 
   const rawLines = tex.split(/\r?\n/);
@@ -81,7 +107,7 @@ export function latexToTypst(tex: string): LatexConvertResult {
 
     // Display math opener \[ ... \] (possibly spanning lines).
     if (trimmed.startsWith("\\[")) {
-      const consumed = convertDisplayMath(stripped, i, out);
+      const consumed = convertDisplayMath(stripped, i, out,unconverted);
       i = consumed;
       continue;
     }
@@ -90,7 +116,7 @@ export function latexToTypst(tex: string): LatexConvertResult {
     i++;
   }
 
-  return { typst: out.join("\n"), unconverted };
+  return { typst: out.join("\n"), unconverted:items };
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +130,7 @@ export function latexToTypst(tex: string): LatexConvertResult {
  */
 function stripPreambleAndDocument(
   lines: Array<{ text: string; lineNo: number }>,
-  unconverted: UnconvertedItem[],
+  unconverted: ConversionLog,
 ): Array<{ text: string; lineNo: number }> {
   const beginIdx = lines.findIndex((l) => /\\begin\{document\}/.test(l.text));
   if (beginIdx === -1) return lines;
@@ -141,7 +167,7 @@ function convertEnvironment(
   lines: Array<{ text: string; lineNo: number }>,
   start: number,
   out: string[],
-  unconverted: UnconvertedItem[],
+  unconverted: ConversionLog,
   envMarkers: EnvMarkerIndex,
 ): number {
   const end = findEnvEnd(env, start, envMarkers);
@@ -160,7 +186,7 @@ function convertEnvironment(
     // Typst post-block label (`$ … $ <key>`) instead of literal text inside the
     // equation. Neutralized like every emitted math body: a raw `$`/`#` inside
     // the environment must not terminate the Typst block / go active.
-    out.push(emitDisplayMath(body));
+    out.push(emitDisplayMath(reviewedMath(inner.map(l=>l.text).join("\n"),inner[0]?.lineNo??1,unconverted).trim()));
     return end + 1;
   }
 
@@ -337,7 +363,7 @@ function renderListEnv(
   marker: string,
   inner: Array<{ text: string; lineNo: number }>,
   out: string[],
-  unconverted: UnconvertedItem[],
+  unconverted: ConversionLog,
 ): void {
   for (const { text, lineNo } of inner) {
     const trimmed = text.trim();
@@ -426,18 +452,17 @@ function renderInlineCode(body: string): string {
 function renderFloat(
   inner: Array<{ text: string; lineNo: number }>,
   lineNo: number,
-  unconverted: UnconvertedItem[],
+  unconverted: ConversionLog,
 ): string | null {
-  let imagePath: string | null = null;
+  const source=inner.map(l=>l.text).join("\n");
+  if(/\\(?:begin\{|subfigure|subfloat)/.test(source)||
+    (source.match(/\\caption\b/g)?.length??0)>1)return null;
+  const images=Array.from(source.matchAll(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}\n]+)\}/g),m=>m[1]!);
+  if(!images.length||images.length!==(source.match(/\\includegraphics/g)?.length??0))return null;
   let caption: string | null = null;
   let label: string | null = null;
 
   for (const { text } of inner) {
-    if (imagePath === null) {
-      // `\includegraphics[opts]{path}` — opts are optional; strip them.
-      const ig = text.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]*)\}/);
-      if (ig) imagePath = ig[1] ?? "";
-    }
     if (caption === null) {
       const capAt = text.indexOf("\\caption");
       if (capAt !== -1) {
@@ -454,10 +479,10 @@ function renderFloat(
     }
   }
 
-  // No graphic → no faithful figure body; let the caller keep the comment.
-  if (imagePath === null) return null;
-
-  const parts: string[] = [`  image("${escapeTypstString(imagePath)}"),`];
+  if(caption===null&&source.includes("\\caption"))return null;
+  const literals=images.map(path=>'image("'+escapeTypstString(unconverted.options.image?.(path)??path)+'")');
+  const body=literals.length===1?literals[0]:"grid(columns: "+images.length+", "+literals.join(", ")+")";
+  const parts:string[]=["  "+body+","];
   if (caption !== null) {
     // The caption may contain inline LaTeX — convert it with the same inline
     // pass the body text uses (which neutralizes any injection via the shared
@@ -471,6 +496,7 @@ function renderFloat(
   // whitespace) is DROPPED rather than risk injecting active Typst — labels are
   // a best-effort convenience, not load-bearing for content fidelity.
   const labelSuffix = label !== null && /^[A-Za-z0-9_\-.:]+$/.test(label) ? ` <${label}>` : "";
+  if(labelSuffix && label&&caption!==null)unconverted.options.label?.(label);
   return `#figure(\n${parts.join("\n")}\n)${labelSuffix}`;
 }
 
@@ -486,6 +512,7 @@ function convertDisplayMath(
   lines: Array<{ text: string; lineNo: number }>,
   start: number,
   out: string[],
+  log:ConversionLog,
 ): number {
   const joined: string[] = [];
   let i = start;
@@ -498,7 +525,7 @@ function convertDisplayMath(
   // `$`/`#` in the body cannot terminate the Typst block / go active. G6 lifts a
   // single `\label{key}` out of the body into a Typst post-block label.
   const inner = blob.replace(/\\\[/, "").replace(/\\\]/, "").trim();
-  out.push(emitDisplayMath(inner));
+  out.push(emitDisplayMath(reviewedMath(inner,lines[start]!.lineNo+((blob.match(/^\s*\\\[\s*/)?.[0]??"").match(/\n/g)?.length??0),log)));
   return i + 1;
 }
 
@@ -538,7 +565,7 @@ function emitDisplayMath(body: string): string {
  * Convert a single source line that is NOT an environment/display-math opener:
  * headings map to `=`/`==`/`===`, otherwise the line is inline-converted.
  */
-function convertLine(text: string, lineNo: number, unconverted: UnconvertedItem[]): string {
+function convertLine(text: string, lineNo: number, unconverted: ConversionLog): string {
   const trimmed = text.trim();
 
   const heading = trimmed.match(/^\\(section|subsection|subsubsection)\*?\{([\s\S]*)\}\s*$/);
@@ -583,8 +610,10 @@ const MAX_INLINE_DEPTH = 200;
 function convertInline(
   input: string,
   lineNo: number,
-  unconverted: UnconvertedItem[],
+  unconverted: ConversionLog,
   depth = 0,
+  braces: Uint32Array | undefined = undefined,
+  offset = 0,
 ): string {
   let out = "";
   let i = 0;
@@ -610,7 +639,7 @@ function convertInline(
     if (ch === "$") {
       const close = input.indexOf("$", i + 1);
       if (close !== -1) {
-        out += `$${escapeTypstMathBody(input.slice(i + 1, close))}$`;
+        out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 1, close),lineNo,unconverted))}$`;
         i = close + 1;
         continue;
       }
@@ -634,7 +663,7 @@ function convertInline(
       if (input[i + 1] === "(") {
         const close = noInlineMathClose ? -1 : input.indexOf("\\)", i + 2);
         if (close !== -1) {
-          out += `$${escapeTypstMathBody(input.slice(i + 2, close))}$`;
+          out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 2, close),lineNo,unconverted))}$`;
           i = close + 2;
           continue;
         }
@@ -649,9 +678,12 @@ function convertInline(
         continue;
       }
 
-      const cmd = parseCommand(input, i);
+      // Nested wraps share one index of brace pairs. Without it, a long
+      // argument would be scanned again at each level up to the depth cap.
+      if (!braces && input.length > 4096) braces = bracePairs(input);
+      const cmd = parseCommand(input, i, braces, offset);
       if (cmd) {
-        out += renderCommand(cmd, lineNo, unconverted, depth);
+        out += renderCommand(cmd, lineNo, unconverted, depth, braces, offset);
         i = cmd.end;
         continue;
       }
@@ -693,7 +725,7 @@ interface ParsedCommand {
  * Parse a `\name` or `\name{arg}` starting at the backslash `at`. The argument is
  * read brace-balanced. Returns null if there is no command name after the slash.
  */
-function parseCommand(input: string, at: number): ParsedCommand | null {
+function parseCommand(input: string, at: number, braces: Uint32Array | undefined, offset: number): ParsedCommand | null {
   let j = at + 1;
   const nameStart = j;
   while (j < input.length && /[a-zA-Z]/.test(input[j]!)) j++;
@@ -702,8 +734,16 @@ function parseCommand(input: string, at: number): ParsedCommand | null {
 
   // An optional `[...]` argument (e.g. \item[x]) is skipped over for known cmds.
   // A `{...}` argument is read brace-balanced.
+  if((name==="cite"||name==="ref"||name==="eqref") && input[j]==="["){
+    const option=/\[[^\]\n]*\](?:\[[^\]\n]*\])?\{[^{}]*\}/y;
+    option.lastIndex=j;
+    const retained=option.exec(input);
+    if(retained)return {name,arg:retained[0],hadArg:true,end:option.lastIndex,raw:input.slice(at,option.lastIndex)};
+  }
   if (input[j] === "{") {
-    const body = readBraceBalanced(input, j);
+    const end = braces ? braces[offset + j]! - offset : 0;
+    const body = !braces ? readBraceBalanced(input, j) :
+      end > j && end <= input.length ? { inner: input.slice(j + 1, end - 1), end } : null;
     if (body) {
       return {
         name,
@@ -715,6 +755,24 @@ function parseCommand(input: string, at: number): ParsedCommand | null {
     }
   }
   return { name, arg: "", hadArg: false, end: j, raw: input.slice(at, j) };
+}
+
+// Each opening brace points back to its parent until paired, then records
+// the exclusive end. Unmatched braces keep a value <= their own index.
+function bracePairs(input: string): Uint32Array {
+  const end = new Uint32Array(input.length);
+  let top = 0;
+  for (let i = 0; i < input.length; i++) {
+    if (input[i] === "{") {
+      end[i] = top;
+      top = i + 1;
+    } else if (input[i] === "}" && top) {
+      const open = top - 1;
+      top = end[open]!;
+      end[open] = i + 1;
+    }
+  }
+  return end;
 }
 
 /** Read a brace-balanced `{ … }` starting at the `{` index `open`. */
@@ -748,8 +806,10 @@ const WRAP_COMMANDS: Record<string, { open: string; close: string }> = {
 function renderCommand(
   cmd: ParsedCommand,
   lineNo: number,
-  unconverted: UnconvertedItem[],
-  depth = 0,
+  unconverted: ConversionLog,
+  depth: number,
+  braces: Uint32Array | undefined,
+  offset: number,
 ): string {
   const wrap = WRAP_COMMANDS[cmd.name];
   if (wrap && cmd.hadArg) {
@@ -763,7 +823,8 @@ function renderCommand(
     // `texttt` is a raw (code) span — do not re-interpret its body. Render it via
     // renderInlineCode so a backtick inside the body can't break out of the span.
     if (cmd.name === "texttt") return renderInlineCode(cmd.arg);
-    const body = convertInline(cmd.arg, lineNo, unconverted, depth + 1);
+    const start = offset + cmd.end - cmd.arg.length - 1;
+    const body = convertInline(cmd.arg, lineNo, unconverted, depth + 1, braces, start);
     return `${wrap.open}${body}${wrap.close}`;
   }
 
@@ -773,6 +834,8 @@ function renderCommand(
   // the remainder become syntactically-active Typst. Neutralize `*/` (and `/*`)
   // in the emitted comment body so the marker can never break out.
   if (cmd.name === "cite" || cmd.name === "ref" || cmd.name === "eqref") {
+    if(cmd.name!=="eqref" && unconverted.options.reference && /^[a-zA-Z][\w.:-]*$/.test(cmd.arg)&&!/[.:]$/.test(cmd.arg))
+       return unconverted.options.reference(cmd.name,cmd.arg,lineNo);
     unconverted.push({ kind: cmd.name, line: lineNo, snippet: cmd.raw });
     return `/* TODO ${cmd.name}: ${escapeTypstComment(cmd.arg)} */`;
   }

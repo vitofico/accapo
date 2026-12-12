@@ -139,7 +139,7 @@ export function StyleLibrary({
   // A11y: move focus INTO the dialog on open (the primary "Apply" action) so
   // keyboard users land inside it, not on the page behind.
   useEffect(() => {
-    if (open) applyRef.current?.focus();
+    if (open) (applyRef.current?.disabled ? dialogRef.current?.querySelector<HTMLButtonElement>(".style-close") : applyRef.current)?.focus();
   }, [open]);
 
   useEffect(() => {

@@ -39,6 +39,7 @@ import "./preview-zoom.css";
 import "./preview-source-map.css";
 import { ZoomPill } from "./ZoomPill.js";
 import { sanitizeCompiledSvg } from "./sanitize-svg.js";
+import { createPageSanitizer, profileEnabled, profileProof } from "./proof-fragments.js";
 import { PT_TO_CSS_PX, scaleSvgToPhysicalPx } from "./preview-svg-size.js";
 import { insertPageSeparators } from "./preview-page-separators.js";
 import { pageAnchor, anchorY, type PageAnchor } from "./preview-orientation.js";
@@ -63,10 +64,12 @@ export function Preview({
   readingPosition,
   onReadingPosition,
   windowPages = false,
+  temporary = false,
   testId = "preview",
 }: {
   /** Optional root selector for a separate, frozen proposal preview. */
   testId?: string;
+  temporary?: boolean;
   svg: string | null;
   placeholder: string;
   /**
@@ -124,22 +127,26 @@ export function Preview({
   const [followSource, setFollowSource] = useState(true);
   const pages = useMemo(() => sourceMap?.pages.length ? sourceMap.pages : previewPageSizes(svg), [sourceMap, svg]);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageDraft, setPageDraft] = useState("1");
-  const pageDraftDirty = useRef(false);
+  // Scroll events update only currentPage. A pending render from a smooth
+  // scroll must never replace a number the reader is selecting or typing.
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
   const jumpToPage = (page: number) => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
     if (!container || !Number.isFinite(page) || !pages.length) return;
     const index = Math.max(0, Math.min(Math.trunc(page) - 1, pages.length - 1));
-    pageDraftDirty.current = false;
+    setPageDraft(null);
     if (reader) {
-      container.querySelector(`[data-reader-page="${index + 1}"]`)?.scrollIntoView({ block: "start" });
-      setCurrentPage(index + 1); setPageDraft(String(index + 1)); return;
+      const el=container.querySelector(`[data-reader-page="${index + 1}"]`);
+      if(!el)return;
+      el.scrollIntoView({block:"start"});
+      readingAnchor.current={page:index,fraction:0};
+      setCurrentPage(index + 1); return;
     }
     if (!rendered) return;
     readingAnchor.current = { page: index, fraction: 0 };
     setFollowSource(false);
-    setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    setCurrentPage(index + 1);
     // Disabling source following can replace the highlighted SVG host. Apply the
     // explicit destination after that commit, cancelling any earlier smooth
     // source-follow scroll against the final geometry.
@@ -149,13 +156,25 @@ export function Preview({
       const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
       const rect = current.getBoundingClientRect();
       container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total, behavior: "instant" });
-      setCurrentPage(index + 1); setPageDraft(String(index + 1));
+      setCurrentPage(index + 1);
     });
   };
   // Preserve the reader's page ordinal and within-page position after reflow.
   // Source-map geometry is optional; absent geometry leaves native scroll alone.
   const recordReadingAnchor = () => {
     const container = previewRef.current;
+    if(reader&&container){
+      const offset=container.getBoundingClientRect().top+8;
+      let page=1;
+      for(const row of container.querySelectorAll<HTMLElement>("[data-reader-page]")){
+        if(row.getBoundingClientRect().top>offset)break;
+        page=Number(row.dataset.readerPage);
+      }
+      setCurrentPage(page);
+      readingAnchor.current={page:page-1,fraction:0};
+      onReadingPosition?.(readingAnchor.current);
+      return;
+    }
     const rendered = pageRef.current?.querySelector("svg");
     const heights = pages.map((page) => page.heightPt);
     if (!container || !rendered || !heights?.length) return;
@@ -170,13 +189,17 @@ export function Preview({
       onReadingPosition?.(readingAnchor.current);
       const page = readingAnchor.current.page + 1;
       setCurrentPage(page);
-      if (!pageDraftDirty.current) setPageDraft(String(page));
     }
   };
   useLayoutEffect(() => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
     const heights = pages.map((page) => page.heightPt);
+    if(reader&&container&&readingAnchor.current){
+      if(readingAnchor.current.page>0)jumpToPage(readingAnchor.current.page+1);
+      else container.scrollTop=0;
+      return;
+    }
     if (!container || !rendered || !heights?.length || !readingAnchor.current)
       return;
     const y = anchorY(readingAnchor.current, heights);
@@ -219,13 +242,25 @@ export function Preview({
   // rects/`var()` fills aren't stripped, and in the SAME viewBox point space the
   // root keeps (physical-sizing rewrites only width/height), so they align under
   // any zoom. Single-page SVGs pass through `insertPageSeparators` untouched.
-  const safeSvg = useMemo(
-    () =>
-      svg
-        ? scaleSvgToPhysicalPx(insertPageSeparators(sanitizeCompiledSvg(svg)))
-        : null,
-    [svg],
-  );
+  const virtual = windowPages || pages.length > 30;
+  const sanitizePages = useMemo(() => createPageSanitizer(sanitizeCompiledSvg), []);
+  const proof = useMemo(() => {
+    const start = profileEnabled ? performance.now() : 0;
+    if (!svg) return {start, value: null};
+    const clean = profileProof("sanitize", () => virtual ? sanitizePages(svg) : sanitizeCompiledSvg(svg));
+    return {start, value: scaleSvgToPhysicalPx(virtual ? clean : insertPageSeparators(clean))};
+  }, [svg, virtual, sanitizePages]);
+  const safeSvg = proof.value;
+  useLayoutEffect(() => {
+    if (!profileEnabled || !proof.value) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        performance.clearMeasures("proof-next-paint");
+        performance.measure("proof-next-paint", {start: proof.start});
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [proof]);
   // Document point-space size, read from the injected SVG's viewBox (Typst points
   // — see preview-page-separators.ts: one combined SVG, one viewBox covering the
   // whole stacked document). The forward-sync overlay and scroll target express
@@ -251,9 +286,9 @@ export function Preview({
   }, [safeSvg]);
 
   // Initialize from storage on mount (lazy initializer = restored once).
-  const [zoom, setZoom] = useState<number>(() => readStoredZoom());
-  const [zoomMode, setZoomMode] = useState(readZoomMode);
-  useEffect(() => writeZoomMode(zoomMode), [zoomMode]);
+  const [zoom, setZoom] = useState<number>(() => temporary ? ZOOM_DEFAULT : readStoredZoom());
+  const [zoomMode, setZoomMode] = useState(() => temporary ? "manual" as const : readZoomMode());
+  useEffect(() => { if (!temporary) writeZoomMode(zoomMode); }, [temporary, zoomMode]);
   const zoomModeRef = useRef(zoomMode);
   zoomModeRef.current = zoomMode;
   // Live mirror of the zoom for the resize observer (B16): it must read the
@@ -263,8 +298,8 @@ export function Preview({
 
   // Persist whenever the level changes.
   useEffect(() => {
-    writeStoredZoom(zoom);
-  }, [zoom]);
+    if (!temporary) writeStoredZoom(zoom);
+  }, [temporary, zoom]);
 
   // Fit-width: scale so the rendered page fills the available container width.
   // Memoized so the resize-driven auto-fit effect (B16) can depend on a stable
@@ -368,7 +403,7 @@ export function Preview({
       viewStart: container.scrollTop,
       viewLength: container.clientHeight,
     });
-    const behavior = proofHighlight ? "instant" : "smooth";
+    const behavior = proofHighlight || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
     if (top !== null) container.scrollTo({ top, behavior });
     // Horizontal nudge only if the region sits outside the current view.
     const regionLeft =
@@ -493,15 +528,33 @@ export function Preview({
   return (
     <div className="preview-host">
       {svg && pages.length > 0 && <form className="preview-page-nav" aria-label="Page navigation" onSubmit={event => {
-        event.preventDefault(); jumpToPage(Number(pageDraft));
+        event.preventDefault(); jumpToPage(Number(pageDraft ?? currentPage));
       }}>
         <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
-        <label>Page <input type="number" min="1" max={pages.length} aria-label="Jump to page" value={pageDraft}
-          onFocus={() => { pageDraftDirty.current = true; }}
-          onChange={event => { pageDraftDirty.current = true; setPageDraft(event.target.value); }} /></label>
-        <span>of {pages.length}</span><button type="submit">Go</button>
+        <label>Page <input
+          type="number"
+          min="1"
+          max={pages.length}
+          aria-label="Jump to page"
+          value={pageDraft ?? String(currentPage)}
+          onFocus={event => setPageDraft(event.currentTarget.value)}
+          onBlur={event => {
+            if (!(event.relatedTarget as HTMLElement | null)?.closest("[data-page-go]")) {
+              setPageDraft(null);
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setPageDraft(null);
+            }
+          }}
+          onChange={event => setPageDraft(event.target.value)}
+        /></label>
+        <span>of {pages.length}</span>
+        <button type="submit" data-page-go="" onMouseDown={event => event.preventDefault()} onBlur={() => setPageDraft(null)}>Go</button>
         <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
-        <button type="button" aria-pressed={reader} onClick={() => {
+        <button className="reader-toggle" type="button" aria-pressed={reader} onClick={() => {
           setReader(value => !value);
           readingAnchor.current = { page: currentPage - 1, fraction: 0 };
         }}>{reader ? "Visual proof" : "Text reader"}</button>
@@ -524,7 +577,10 @@ export function Preview({
         ref={previewRef}
         onScroll={recordReadingAnchor}
       >
-        {svg && reader ? <RenderedTextReader svg={svg} {...(sourceMap ? { sourceMap } : {})}
+        {svg && reader ? <RenderedTextReader svg={svg} pageCount={pages.length} onLeave={() => {
+          setReader(false);
+          requestAnimationFrame(() => previewRef.current?.parentElement?.querySelector<HTMLButtonElement>(".reader-toggle")?.focus());
+        }} {...(sourceMap ? { sourceMap } : {})}
           {...(documentFiles ? { files: documentFiles } : {})}
           {...(onOpenSource || onSourceClick ? { onSourceClick: onOpenSource ?? onSourceClick } : {})} /> : svg ? (
           region ? (

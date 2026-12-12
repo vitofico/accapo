@@ -307,7 +307,12 @@ export interface RasterExport {
 export async function buildRasterExport(
   svg: string,
   deps: RasterizeDeps,
-  opts?: { scale?: number; base?: string },
+  opts?: {
+    scale?: number; base?: string; first?: number; last?: number;
+    signal?: AbortSignal; bufferLimit?: number;
+    write?: (chunk: Uint8Array) => Promise<void>;
+    progress?: (page: number) => void;
+  },
 ): Promise<RasterExport> {
   const scale = opts?.scale ?? DEFAULT_RASTER_SCALE;
   const base = opts?.base ?? "document";
@@ -316,21 +321,45 @@ export async function buildRasterExport(
     throw new Error("raster export: nothing to rasterize (empty render)");
   }
 
-  const pngs: Uint8Array[] = [];
-  for (const page of pages) {
+  const first = opts?.first ?? 1, last = opts?.last ?? pages.length;
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last > pages.length)
+    throw new Error("Choose an existing page range.");
+  const plan = planRasterExport(last - first + 1, base);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const emit = async (chunk: Uint8Array) => {
+    opts?.signal?.throwIfAborted();
+    if (opts?.write) return opts.write(chunk);
+    total += chunk.byteLength;
+    if (total > (opts?.bufferLimit ?? 64*1024*1024))
+      throw new Error("PNG archive exceeds the browser buffer. Export a smaller page range.");
+    chunks.push(chunk);
+  };
+  for (const page of pages.slice(first-1, last)) {
+    opts?.signal?.throwIfAborted();
+    opts?.progress?.(page.index + 1);
     const widthPx = Math.max(1, Math.round(page.widthPt * scale));
     const heightPx = Math.max(1, Math.round(page.heightPt * scale));
-    pngs.push(await deps.rasterize(page.svg, widthPx, heightPx));
+    if (!Number.isSafeInteger(widthPx*heightPx) || widthPx*heightPx > 32*1024*1024)
+      throw new Error("This page exceeds the PNG canvas limit. Reduce the page dimensions.");
+    const bytes = await deps.rasterize(page.svg, widthPx, heightPx);
+    opts?.signal?.throwIfAborted();
+    // The last two zero blocks belong to the archive, not each entry.
+    await emit(plan.kind === "png" ? bytes :
+      writeUstar([{type:"file",path:pngPageName(page.index),bytes}]).subarray(0,-1024));
   }
 
-  const plan = planRasterExport(pngs.length, base);
-  if (plan.kind === "png") {
-    return { filename: plan.filename, bytes: pngs[0]!, type: "image/png" };
+  if (plan.kind === "tar") await emit(new Uint8Array(1024));
+  opts?.signal?.throwIfAborted();
+  const bytes = chunks.length === 1 ? chunks[0]! : new Uint8Array(total);
+  if (chunks.length > 1) {
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.length; }
   }
   return {
     filename: plan.filename,
-    bytes: packPngTar(pngs),
-    type: "application/x-tar",
+    bytes,
+    type: plan.kind === "png" ? "image/png" : "application/x-tar",
   };
 }
 

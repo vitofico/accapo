@@ -66,6 +66,8 @@ export interface ProposalInput {
    * → the record forms its own singleton run. NEVER signed, NEVER gates apply.
    */
   runId?: string;
+  /** Optional non-authoritative hint for same-time entries across proposal types. */
+  runOrdinal?: number;
 }
 
 /** A flattened, validated proposal record as read from the mailbox. */
@@ -118,6 +120,8 @@ export interface FileProposalInput {
   ops: FileProposalOp[];
   /** OPTIONAL non-authoritative run-correlation hint — see {@link ProposalInput.runId}. */
   runId?: string;
+  /** Optional non-authoritative hint for same-time entries across proposal types. */
+  runOrdinal?: number;
 }
 
 /** A flattened, validated multi-file proposal record as read from the mailbox. */

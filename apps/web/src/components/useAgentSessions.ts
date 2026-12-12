@@ -7,7 +7,7 @@
  * and localStorage always agree.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { threadKey } from "./agent-thread.js";
 
 import {
@@ -41,6 +41,7 @@ export interface UseAgentSessionsResult {
   setModel(id: string, modelId: string): void;
   setPrivate(id: string, value: boolean): void;
   purgeText(): void;
+  clearState: "idle" | "failed" | "cleared";
   retentionDays: number;
   setRetentionDays(days: number): void;
 }
@@ -50,6 +51,7 @@ export interface UseAgentSessionsResult {
 // ---------------------------------------------------------------------------
 
 export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
+  const [clearState, setClearState] = useState<UseAgentSessionsResult["clearState"]>("idle");
   const retentionKey = `galley.agentRetentionDays.${projectId ?? "default"}`;
   const [retentionDays, setDays] = useState(() => {
     try { return Math.max(0, Number(globalThis.localStorage?.getItem(retentionKey)) || 0); } catch { return 0; }
@@ -58,8 +60,15 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     purgeConversationText(loadSessions(undefined, projectId), retentionDays > 0 ? Date.now() - retentionDays * 86400000 : -Infinity),
   );
 
+  const loadedProject = useRef(projectId);
   // Reload when the project/room changes — mirrors AgentPanel's thread reload effect.
   useEffect(() => {
+    if (loadedProject.current === projectId) {
+      saveSessions(undefined,projectId,state);
+      return;
+    }
+    loadedProject.current=projectId;
+    setClearState("idle");
     let days = 0;
     try { days = Math.max(0, Number(globalThis.localStorage?.getItem(retentionKey)) || 0); } catch { /* optional preference */ }
     setDays(days);
@@ -107,6 +116,7 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
   }
 
   function appendMessage(sessionId: string, msg: SessionMessage): void {
+    setClearState(status => status === "cleared" ? "idle" : status);
     setState((prev) => {
       const next = pureAppendMessage(prev, sessionId, msg);
       saveSessions(undefined, projectId, next);
@@ -130,8 +140,15 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     });
   }
   function purgeText() {
-    try { globalThis.localStorage?.removeItem(threadKey(projectId)); } catch { /* optional legacy conversation */ }
-    setState(previous => { const next = purgeConversationText(previous); saveSessions(undefined, projectId, next); return next; });
+    const next = purgeConversationText(state);
+    let legacyCleared = false;
+    try {
+      globalThis.localStorage.removeItem(threadKey(projectId));
+      legacyCleared = true;
+    } catch { /* Report the failed store even if the other one succeeds. */ }
+    const cleared = saveSessions(undefined, projectId, next);
+    setState(next);
+    setClearState(cleared && legacyCleared ? "cleared" : "failed");
   }
   function setRetentionDays(days: number) {
     setDays(days);
@@ -164,6 +181,7 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     setModel,
     setPrivate,
     purgeText,
+    clearState,
     retentionDays,
     setRetentionDays,
   };

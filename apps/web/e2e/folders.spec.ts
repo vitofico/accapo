@@ -142,6 +142,12 @@ test("project mode: move a file into a folder via per-file rename", async ({
     .click();
   await page.getByTestId("rename-input").fill("/notes/marginalia.typ");
   await page.getByTestId("rename-input").press("Enter");
+  const review = page.getByRole("dialog", { name: "Review file move" });
+  await expect(review).toBeVisible();
+  await expect(review.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(review.locator("ins")).toContainText("/notes/marginalia.typ");
+  await review.getByRole("button", { name: "Move and update links" }).click();
+  await expect(review).toHaveCount(0);
 
   // It now lives under a derived /notes folder.
   await expect(

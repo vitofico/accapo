@@ -1,3 +1,4 @@
+import { ui } from "../ui-locale.js";
 /**
  * `ExportMenu` (#19.3, spec §2) — the actions pill's ONE Export button. The
  * three always-visible export buttons (PDF / source bundle / git repo)
@@ -17,7 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   firstEnabledIndex,
   lastEnabledIndex,
-  moveEnabledIndex,
+  handleMenuKey,
 } from "./menu-nav.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./rail-and-pills.css";
@@ -68,23 +69,8 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
     }
   };
 
-  const onMenuKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => moveEnabledIndex(items, i, 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => moveEnabledIndex(items, i, -1));
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      setActive(firstEnabledIndex(items));
-    } else if (e.key === "End") {
-      e.preventDefault();
-      setActive(lastEnabledIndex(items));
-    } else if (e.key === "Tab") {
-      // Tab leaves the menu; close so focus lands where the user expects.
-      close("outside");
-    }
+  const onMenuKeyDown = (event: React.KeyboardEvent) => {
+    handleMenuKey(event, items, setActive, close);
   };
 
   const activate = (item: ExportMenuItem) => {
@@ -102,11 +88,11 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
         data-testid="export-menu-button"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Export the document or project"
+        title={ui("Export the document or project")}
         onClick={() => (open ? close("action") : openAt(firstEnabledIndex(items)))}
         onKeyDown={onTriggerKeyDown}
       >
-        Export
+        {ui("Export")}
         <span className="pill-btn-caret" aria-hidden="true">
           ▾
         </span>
@@ -115,7 +101,7 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
         <div
           className="ui-popover export-menu"
           role="menu"
-          aria-label="Export"
+          aria-label={ui("Export")}
           data-testid="export-menu"
           onKeyDown={onMenuKeyDown}
         >
@@ -137,8 +123,8 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
               onClick={() => activate(item)}
             >
               <span className="export-menu-item-label">
-                {item.label}
-                {item.hint && <span className="export-menu-item-hint">{item.hint}</span>}
+                {ui(item.label)}
+                {item.hint && <span className="export-menu-item-hint">{ui(item.hint)}</span>}
               </span>
               {item.shortcut && <kbd className="export-menu-keys">{item.shortcut}</kbd>}
             </button>

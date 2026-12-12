@@ -11,10 +11,9 @@
  * no token/secret ever logged.
  */
 import { Hono } from "hono";
-import { OwnedProjectLimitError } from "@galley/persistence";
+import { OwnedProjectLimitError, foldConnectorActivity } from "@galley/persistence";
 import type { Context } from "hono";
 import {
-  foldConnectorActivity,
   isConnectorCheckpointId,
   type ConnectorActivityEntry,
 } from "@galley/shared";

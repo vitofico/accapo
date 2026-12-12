@@ -112,7 +112,7 @@ function buildInitialPrompt(description: string, kind: FigureRequest["kind"]): s
   ].join("\n");
 }
 
-function buildRetryPrompt(snippet: string, diagnostics: Diagnostic[]): string {
+export function buildRetryPrompt(snippet: string, diagnostics: Diagnostic[]): string {
   return [
     "The snippet you produced did not compile cleanly. Fix it.",
     "",
@@ -142,7 +142,7 @@ function formatDiagnostics(diagnostics: Diagnostic[]): string {
  * source, but real models often wrap output in a ```` ```typst ```` fence — so
  * strip a single fenced block if present, else trim the whole text.
  */
-function extractSnippet(text: string): string {
+export function extractSnippet(text: string): string {
   const fence = text.match(/```(?:typ|typst|typc)?\s*\n([\s\S]*?)```/i);
   if (fence) return fence[1]!.trim();
   return text.trim();

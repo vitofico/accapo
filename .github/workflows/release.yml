@@ -100,16 +100,35 @@ jobs:
         id: candidate
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           CANDIDATE="$IMAGE:commit-$GITHUB_SHA"
           VERSION_LABEL=''
-          if docker pull "$CANDIDATE"; then
-            REVISION=$(docker image inspect "$CANDIDATE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
-            [[ "$REVISION" == "$GITHUB_SHA" ]]
-            VERSION_LABEL=$(docker image inspect "$CANDIDATE" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')
+          FOUND=$(node scripts/registry-read.mjs "$CANDIDATE")
+          if [[ "$FOUND" != null ]]; then
+            [[ "$(jq -er .revision <<< "$FOUND")" == "$GITHUB_SHA" ]]
+            VERSION_LABEL=$(jq -er .version <<< "$FOUND")
             echo 'reused=true' >> "$GITHUB_OUTPUT"
+            echo "pinned=$(jq -er .image <<< "$FOUND")" >> "$GITHUB_OUTPUT"
           fi
           VERSION=$(node scripts/release-plan.mjs "$VERSION_LABEL")
+          CURRENT=$(node scripts/registry-read.mjs "$IMAGE:$VERSION")
+          if [[ "$CURRENT" != null ]]; then
+            [[ "$CURRENT" == "$FOUND" ]] || { echo "Version digest conflict"; exit 1; }
+          fi
+          if git rev-parse --verify "refs/tags/$VERSION" >/dev/null 2>&1; then
+            # A tag can legitimately precede publication. A release manifest,
+            # once present, must already match the immutable candidate.
+            if gh release view "$VERSION" --json assets > "$RUNNER_TEMP/existing.json" 2>"$RUNNER_TEMP/lookup.log"; then
+              if jq -e 'any(.assets[]; .name=="release-manifest.json")' "$RUNNER_TEMP/existing.json" >/dev/null; then
+                gh release download "$VERSION" -p release-manifest.json --dir "$RUNNER_TEMP"
+                jq -e --arg version "$VERSION" --arg revision "$GITHUB_SHA" --argjson found "$FOUND" \
+                  '.version==$version and .revision==$revision and .image==$found.image and .image!=null' "$RUNNER_TEMP/release-manifest.json"
+              fi
+            else
+              grep -qix 'release not found' "$RUNNER_TEMP/lookup.log" || exit 1
+            fi
+          fi
           echo "image=$CANDIDATE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -119,6 +138,9 @@ jobs:
         with:
           context: .
           target: runtime
+          build-args: |
+            ACCAPO_SOURCE_URL=https://github.com/${{ github.repository }}
+            ACCAPO_REVISION=${{ github.sha }}
           load: true
           tags: ${{ steps.candidate.outputs.image }}
           labels: |
@@ -137,6 +159,37 @@ jobs:
 
       - name: Verify the exact production candidate before publication
         run: scripts/check-runtime-image '${{ steps.candidate.outputs.image }}' galley-release-test
+
+      - name: Reopen the previous release's browser project on the candidate
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.image }}
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/upgrade"
+          extract() {
+            container=$(docker create "$1")
+            docker cp "$container:/app/apps/web/dist" "$RUNNER_TEMP/upgrade/$2"
+            docker rm "$container"
+          }
+          extract "$CANDIDATE" candidate
+          STABLE=$(node scripts/registry-read.mjs "$IMAGE:stable")
+          if [[ "$STABLE" == null ]]; then echo "First publication"; exit 0; fi
+          REVISION=$(jq -er .revision <<< "$STABLE")
+          git cat-file -e "$REVISION^{commit}"
+          if ! git merge-base --is-ancestor "$REVISION" "$GITHUB_SHA"; then
+            echo "Historical retry, not an upgrade"; exit 0
+          fi
+          extract "$IMAGE:stable" previous
+          docker run --rm --network none -v "$RUNNER_TEMP/upgrade:/upgrade:ro" \
+            --entrypoint node galley-release-test apps/web/scripts/upgrade-dist.mjs /upgrade/previous /upgrade/candidate
+
+      - name: Inventory the tested runtime
+        uses: anchore/sbom-action@v0.24.0
+        with:
+          image: ${{ steps.candidate.outputs.image }}
+          format: cyclonedx-json
+          output-file: runtime.cdx.json
+          upload-artifact: false
 
       # Reserve the version AFTER smoke and BEFORE any image push; later commits cannot reuse it.
       - name: Create or resume the source tag
@@ -157,23 +210,50 @@ jobs:
           VERSION: ${{ steps.candidate.outputs.version }}
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
         run: |
-          docker push "$CANDIDATE"
-          PINNED=$(docker image inspect "$CANDIDATE" --format '{{json .RepoDigests}}' | jq -r '.[0]')
+          PINNED='${{ steps.candidate.outputs.pinned }}'
+          if [[ -z "$PINNED" ]]; then
+            docker push "$CANDIDATE"
+            PINNED=$(node scripts/registry-read.mjs "$CANDIDATE" | jq -er .image)
+          fi
           [[ "$PINNED" == "$IMAGE@sha256:"* ]]
-          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$VERSION" "$PINNED"
-          jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" --arg image "$PINNED" \
-            '{format:1,version:$version,revision:$revision,image:$image,runtimeSmokePassed:true}' > release-manifest.json
+          CURRENT=$(node scripts/registry-read.mjs "$IMAGE:$VERSION")
+          if [[ "$CURRENT" == null ]]; then
+            docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$VERSION" "$PINNED"
+          else
+            [[ "$(jq -er .image <<< "$CURRENT")" == "$PINNED" ]]
+          fi
           echo "image=$PINNED" >> "$GITHUB_OUTPUT"
 
       - name: Create or resume the release and attach its manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.candidate.outputs.version }}
+          PINNED: ${{ steps.publish.outputs.image }}
         run: |
           if ! gh release view "$VERSION" >/dev/null 2>&1; then
             gh release create "$VERSION" --verify-tag --title "Release $VERSION" --generate-notes
           fi
-          gh release upload "$VERSION" release-manifest.json --clobber
+          ASSETS=$(gh release view "$VERSION" --json assets --jq '.assets[].name')
+          if grep -qxF runtime.cdx.json <<< "$ASSETS"; then
+            gh release download "$VERSION" -p runtime.cdx.json --clobber
+          else
+            node scripts/runtime-inventory.mjs attach "$PINNED" "$RUNNER_TEMP/upgrade/candidate"
+          fi
+          jq -e --arg image "$PINNED" '.bomFormat=="CycloneDX" and (.components|length>0) and ([.metadata.properties[] | select(.name=="accapo.runtime") | .value]==[$image])' runtime.cdx.json >/dev/null
+          if ! grep -qxF runtime.cdx.json <<< "$ASSETS"; then
+            gh release upload "$VERSION" runtime.cdx.json
+          fi
+          HASH=$(sha256sum runtime.cdx.json | cut -d' ' -f1)
+          if grep -qxF release-manifest.json <<< "$ASSETS"; then
+            gh release download "$VERSION" -p release-manifest.json
+            jq -e --arg v "$VERSION" --arg sha "$GITHUB_SHA" --arg image "$PINNED" --arg hash "$HASH" \
+              '.version==$v and .revision==$sha and .image==$image and .inventory.sha256==$hash and .runtimeSmokePassed==true' release-manifest.json
+          else
+            jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" --arg image "$PINNED" --arg hash "$HASH" \
+              '{format:1,version:$version,revision:$revision,image:$image,runtimeSmokePassed:true,inventory:{file:"runtime.cdx.json",sha256:$hash}}' > release-manifest.json
+            gh release upload "$VERSION" release-manifest.json
+          fi
+          node scripts/runtime-inventory.mjs verify release-manifest.json
 
       # Move the mutable convenience reference LAST. Retries reuse commit/version/digest.
       - name: Promote the verified release to stable
@@ -181,11 +261,25 @@ jobs:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           PINNED: ${{ steps.publish.outputs.image }}
         run: |
-          if docker pull "$IMAGE:stable" >/dev/null 2>&1; then
-            PREVIOUS=$(docker image inspect "$IMAGE:stable" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
-            if [[ "$PREVIOUS" =~ ^[a-f0-9]{40}$ ]] && ! git merge-base --is-ancestor "$PREVIOUS" "$GITHUB_SHA"; then
+          STABLE=$(node scripts/registry-read.mjs "$IMAGE:stable")
+          if [[ "$STABLE" != null ]]; then
+            PREVIOUS=$(jq -er .revision <<< "$STABLE")
+            git cat-file -e "$PREVIOUS^{commit}"
+            if ! git merge-base --is-ancestor "$PREVIOUS" "$GITHUB_SHA"; then
               echo 'A newer or unrelated stable release exists; leaving stable unchanged.'
               exit 0
             fi
+            if [[ "$PREVIOUS" == "$GITHUB_SHA" ]]; then
+              [[ "$(jq -er .image <<< "$STABLE")" == "$PINNED" ]]
+            fi
           fi
           docker buildx imagetools create --prefer-index=false --tag "$IMAGE:stable" "$PINNED"
+          node scripts/registry-read.mjs "$IMAGE:stable" > promoted.json
+          jq -e --arg sha "$GITHUB_SHA" --arg image "$PINNED" '.revision==$sha and .image==$image' promoted.json
+      - name: Record actual promotion
+        uses: actions/upload-artifact@v7
+        if: hashFiles('promoted.json') != ''
+        with:
+          name: promoted-${{ github.run_attempt }}
+          path: promoted.json
+          if-no-files-found: error

@@ -103,6 +103,8 @@ test("server capacity retry is visible and completes without another edit", asyn
   });
   let requests = 0;
   await page.route("http://localhost:3001/compile", async (route) => {
+    // The capabilities GET is separate from the compilation and its retry.
+    if (route.request().method() !== "POST") return route.continue();
     requests++;
     if (requests === 1)
       await route.fulfill({

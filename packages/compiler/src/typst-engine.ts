@@ -263,6 +263,14 @@ export class TypstEngine {
     return main;
   }
 
+  private loadStandalone(text: string): void {
+    this.compiler.resetShadow();
+    this.loadedFiles.clear();
+    this.loadedMain = "";
+    this.astCache.clear();
+    this.compiler.addSource(MAIN_PATH, text);
+  }
+
   private async compileVector(
     input: CompileInput,
   ): Promise<{ result?: Uint8Array; diagnostics?: unknown }> {
@@ -278,10 +286,7 @@ export class TypstEngine {
     }
     // Single-file path. `resetShadow()` first so a prior project compile's VFS
     // files (e.g. /lib.typ) can't leak into this single-file compile (ADR-0013).
-    this.compiler.resetShadow();
-    this.loadedFiles.clear();
-    this.loadedMain = "";
-    this.compiler.addSource(MAIN_PATH, input);
+    this.loadStandalone(input);
     return this.compiler.compile({
       mainFilePath: MAIN_PATH,
       format: CompileFormatEnum.vector,
@@ -361,7 +366,11 @@ export class TypstEngine {
    */
   async render(
     input: CompileInput,
-    opts?: { sourceMap?: boolean; onProof?: (proof: RenderResult) => void },
+    opts?: {
+      sourceMap?: boolean;
+      onProof?: (proof: RenderResult) => void;
+      continueNavigation?: () => Promise<boolean>;
+    },
   ): Promise<RenderResult> {
     const start = performance.now();
     const res = await this.compileVector(input);
@@ -413,11 +422,13 @@ export class TypstEngine {
     // engine remains leased until analysis completes; newer jobs cannot mutate
     // the VFS while its AST is being inspected.
     opts?.onProof?.(proof);
+    if (opts?.continueNavigation && !(await opts.continueNavigation())) return proof;
     const sourceMap = opts?.sourceMap
       ? await this.tryBuildSourceMap(input, svg, info)
       : undefined;
     let document: PreviewSourceMap["document"];
     if (opts?.sourceMap) {
+      if (opts.continueNavigation && !(await opts.continueNavigation())) return proof;
       try {
         document = await this.compiler.runWithWorld({ mainFilePath: isProjectInput(input) ? canonicalizePath(input.main) : MAIN_PATH, inputs: {} }, async world => {
           const compiled = await world.compile();
@@ -529,8 +540,7 @@ export class TypstEngine {
     } else {
       // Single-file path. `resetShadow()` first so a prior project compile's VFS
       // files (e.g. /lib.typ) can't leak into this single-file compile (ADR-0013).
-      this.compiler.resetShadow();
-      this.compiler.addSource(MAIN_PATH, input);
+      this.loadStandalone(input);
       compileOpts = {
         mainFilePath: MAIN_PATH,
         format: CompileFormatEnum.pdf,

@@ -309,7 +309,7 @@
     font-size: 0;
   }
   .shell-workspace .pill-kbd::after {
-    content: "⌘K";
+    content: attr(data-chord);
     font-size: 0.75rem;
   }
   .shell-workspace .status-chip {

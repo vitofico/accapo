@@ -1,10 +1,5 @@
-// Article — a two-file scholarly template.
-//
-// Pure built-in Typst: no Universe packages, so it compiles offline in the
-// fail-closed worker and under the math-font-less Node/e2e gate. The shared
-// look lives in `/style.typ`; this file `#import`s it, proving virtual
-// cross-file resolution. Math is real Typst math mode ($...$) — NewCMMath is
-// bundled, so the relations typeset with proper glyphs.
+// Set the title and author in article.with below.
+// Replace the abstract and the paragraph under Introduction.
 
 #import "/style.typ": article, accent, ink-soft, line-strong
 

@@ -1,9 +1,11 @@
 import { MailboxCompileCheck } from "./MailboxCompileCheck.js";
 import type { MailboxReviewResult } from "../mailbox-review.js";
 import { useState } from "react";
+import { reviewWindow, RECORDS_PER_RUN_MAX } from "@galley/collab";
+import { ReviewWindow } from "./ReviewWindow.js";
 import type { ProposalRecord, FileProposalRecord, RunGroup } from "@galley/collab";
 import { isGroupVerified } from "../run-accept-all.js";
-import { McpProposals } from "./McpProposals.js";
+import { McpProposals, MAX_RENDERED_PROPOSALS } from "./McpProposals.js";
 import { McpFileProposals } from "./McpFileProposals.js";
 
 /**
@@ -25,7 +27,7 @@ import { McpFileProposals } from "./McpFileProposals.js";
  * Provenance is never hidden behind a bulk action (§5):
  *  - the header shows whether the run is provenance-VERIFIED (every record signed)
  *    or UNVERIFIED (a mixed/unsigned group) — a VISIBLE chip either way;
- *  - **Accept-all is disabled only while the run is still streaming**
+ *  - **Accept-all requires a complete, closed run**
  *    (`group.streaming` — "run in progress…"), since accepting mid-stream would
  *    race records the agent hasn't finished emitting. It is NOT gated on
  *    provenance: Accept-all merely sequences the SAME conflict-aware per-record
@@ -38,6 +40,8 @@ import { McpFileProposals } from "./McpFileProposals.js";
  */
 export function RunReviewCard({
   group,
+  recordPage = 0,
+  onRecordPage,
   onAcceptAll,
   onRejectAll,
   onAcceptRecord,
@@ -47,6 +51,8 @@ export function RunReviewCard({
   checkRevision,
 }: {
   group: RunGroup;
+  recordPage?: number;
+  onRecordPage?: (page: number) => void;
   onCheck?: () => Promise<MailboxReviewResult>;
   checkRevision?: unknown;
   /** Accept the run's records in seq order, stopping on the first conflict (caller). */
@@ -62,6 +68,7 @@ export function RunReviewCard({
   /** Surface an unexpected async-accept rejection through the parent's error notice. */
   onError?: (message: string) => void;
 }): JSX.Element {
+  const [detailPage, setDetailPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
   // B2: Accept-all is async (it awaits each per-record accept, including the blob
   // gate). Track its in-flight state so the button is disabled while a batch runs —
@@ -70,7 +77,7 @@ export function RunReviewCard({
   // re-enables on BOTH success and failure.
   const [acceptingAll, setAcceptingAll] = useState(false);
   const runAcceptAll = async (): Promise<void> => {
-    if (acceptingAll) return;
+    if (acceptingAll || group.streaming || group.overflow) return;
     setAcceptingAll(true);
     try {
       await onAcceptAll();
@@ -82,19 +89,20 @@ export function RunReviewCard({
   };
 
   const records = group.records;
-  const count = records.length;
-  // The run's human label: the first record's request stands for the run (all
-  // records of one run share the request the agent issued).
+  const count = records.length + group.overflow;
+  const window = reviewWindow(count, RECORDS_PER_RUN_MAX, recordPage);
   const request = records[0]?.request ?? "Agent run";
-  const verified = isGroupVerified(records);
-
-  // Split records back into the two mailbox shapes for the existing card bodies.
-  // (A multi-file record carries `ops`; a single-file record carries `filePath`.)
-  const singles = records.filter(
-    (r): r is ProposalRecord => "filePath" in r,
-  );
-  const files = records.filter(
-    (r): r is FileProposalRecord => "ops" in r,
+  const verified = !group.overflow && isGroupVerified(records);
+  const size = MAX_RENDERED_PROPOSALS;
+  const page = Math.min(detailPage, Math.max(0, Math.ceil(records.length / size) - 1));
+  const start = page * size;
+  const visible = records.slice(start, start + size);
+  const details = visible.map(record =>
+    "ops" in record
+      ? <McpFileProposals key={record.id} proposals={[record]}
+          onAccept={onAcceptRecord} onReject={onRejectRecord} {...(onError ? { onError } : {})} />
+      : <McpProposals key={record.id} proposals={[record]}
+          onAccept={onAcceptRecord} onReject={onRejectRecord} />
   );
 
   // A SINGLE-record run (the common case: one edit, a legacy/un-grouped record)
@@ -112,34 +120,20 @@ export function RunReviewCard({
         data-streaming={group.streaming ? "true" : "false"}
         data-verified={verified ? "true" : "false"}
       >
-        {onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
-        {singles.length > 0 && (
-          <McpProposals
-            proposals={singles}
-            onAccept={(p) => void onAcceptRecord(p)}
-            onReject={(p) => onRejectRecord(p)}
-          />
-        )}
-        {files.length > 0 && (
-          <McpFileProposals
-            proposals={files}
-            onAccept={(p) => onAcceptRecord(p)}
-            onReject={(p) => onRejectRecord(p)}
-            {...(onError ? { onError } : {})}
-          />
-        )}
+        {!group.overflow && onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
+        {details}
       </article>
     );
   }
 
   // Accept-all is a bulk action, but it NEVER bypasses a real check: it just
   // sequences the SAME conflict-aware per-record gate (each record is re-validated
-  // against the live snapshot on apply). So the only thing that blocks it is a run
-  // still STREAMING — accepting mid-stream would race records the agent hasn't
+  // against the live snapshot on apply). Bulk decisions require a complete window and must wait for a run
+  // that is still STREAMING — accepting mid-stream would race records the agent hasn't
   // finished emitting. Provenance stays a VISIBLE signal (the ✓ signed / ⚠
   // unverified chip below) but does not gate the bulk action: an unsigned run is
   // applied through the identical per-record gate, signed or not.
-  const acceptAllDisabled = group.streaming || acceptingAll;
+  const acceptAllDisabled = group.streaming || acceptingAll || group.overflow > 0;
 
   return (
     <article
@@ -149,7 +143,7 @@ export function RunReviewCard({
       data-streaming={group.streaming ? "true" : "false"}
       data-verified={verified ? "true" : "false"}
     >
-      {onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
+      {!group.overflow && onCheck && <MailboxCompileCheck check={onCheck} revision={checkRevision} records={records} />}
       <div className="run-review-head">
         <div className="run-review-title">
           <strong data-testid="run-review-request">{request}</strong>
@@ -184,7 +178,7 @@ export function RunReviewCard({
             data-testid="run-accept-all"
             disabled={acceptAllDisabled}
             title={
-              acceptAllDisabled
+              group.overflow ? "Review large runs individually" : acceptAllDisabled
                 ? "Accept all is unavailable (run in progress…)"
                 : "Apply every change in this run, in order"
             }
@@ -195,7 +189,8 @@ export function RunReviewCard({
           <button
             type="button"
             data-testid="run-reject-all"
-            title="Discard every change currently received for this run"
+            disabled={acceptingAll || group.overflow > 0}
+            title={group.overflow ? "Review large runs individually" : "Discard every change currently received for this run"}
             onClick={onRejectAll}
           >
             Reject all
@@ -211,7 +206,9 @@ export function RunReviewCard({
           </button>
         </div>
       </div>
-      {group.streaming ? (
+      {group.overflow > 0 ? (
+        <p role="status">Review this large run individually. Whole-run actions and checks are available when {RECORDS_PER_RUN_MAX} or fewer changes remain.</p>
+      ) : group.streaming ? (
         <p className="run-review-note" data-testid="run-review-note">
           The agent is still proposing changes — accept individual changes below,
           or wait for the run to finish.
@@ -226,23 +223,16 @@ export function RunReviewCard({
       )}
       {expanded && (
         <div className="run-review-detail" data-testid="run-review-detail">
-          {/* Reuse the EXISTING per-record diff bodies + per-record Accept/Reject;
-              Accept-all above just sequences these same handlers. */}
-          {singles.length > 0 && (
-            <McpProposals
-              proposals={singles}
-              onAccept={(p) => void onAcceptRecord(p)}
-              onReject={(p) => onRejectRecord(p)}
-            />
+          {onRecordPage && <ReviewWindow label="batches" window={window} total={count}
+            onPage={value => { setDetailPage(0); onRecordPage(value); }} />}
+          {records.length > size && (
+            <nav className="diff-actions" aria-label="Changes in this run">
+              <button type="button" disabled={page === 0} onClick={() => setDetailPage(page - 1)}>Previous changes</button>
+              <span role="status">{window.start + start + 1}–{window.start + start + visible.length} of {count}</span>
+              <button type="button" disabled={start + size >= records.length} onClick={() => setDetailPage(page + 1)}>Next changes</button>
+            </nav>
           )}
-          {files.length > 0 && (
-            <McpFileProposals
-              proposals={files}
-              onAccept={(p) => onAcceptRecord(p)}
-              onReject={(p) => onRejectRecord(p)}
-              {...(onError ? { onError } : {})}
-            />
-          )}
+          {details}
         </div>
       )}
     </article>

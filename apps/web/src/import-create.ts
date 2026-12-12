@@ -125,8 +125,10 @@ export async function persistReviewedProject(
 export async function createProjectWithBinaries(
   seed: CreateProjectSeed,
   binaries: ImportedBinary[],
+  prepare?: (id:string)=>void,
 ): Promise<void> {
   const id = mintProjectId();
+  prepare?.(id);
   const backend = new IndexeddbBlobBackend(blobDbName(id));
   try {
     await persistReviewedProject(id, seed, binaries, new PersistentBlobStore(backend));

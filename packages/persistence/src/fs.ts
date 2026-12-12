@@ -35,7 +35,7 @@ import type {
   ProjectStore,
   UserId,
 } from "@galley/shared";
-import { applyProjectPatch } from "@galley/shared";
+import { applyProjectPatch } from "./project-patch.js";
 import { compactUpdates } from "@galley/collab";
 import type { IdGenerator } from "./in-memory.js";
 import { KeyedMutex } from "./keyed-mutex.js";

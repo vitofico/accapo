@@ -119,7 +119,7 @@ export class CompilerClient implements Compiler {
   /** Once disposed, no further respawns (dispose tears the worker down for good). */
   private disposed = false;
   private readonly cacheBinaryAssets: boolean;
-  private assetIds = new WeakMap<Uint8Array, number>();
+  private assetIds = new Map<Uint8Array, number>();
   private assetBytes = 0;
   private nextAssetId = 0;
   private activeRender: number | null = null;
@@ -176,7 +176,7 @@ export class CompilerClient implements Compiler {
   private respawn(): void {
     if (!this.createTransport || this.disposed) return;
     this.transport.terminate();
-    this.assetIds = new WeakMap();
+    this.assetIds.clear();
     this.assetBytes = 0;
     this.transport = this.createTransport();
     this.transport.onMessage((msg) => this.receive(msg));
@@ -193,7 +193,13 @@ export class CompilerClient implements Compiler {
   private receive(msg: WorkerResponse): void {
     if (msg.type === "ready" || msg.type === "init_error") return;
     if (msg.type === "render_result" && msg.sourceMapPending) {
-      this.pending.get(msg.jobId)?.resolve(msg.result);
+      const current = this.pending.get(msg.jobId);
+      current?.resolve(msg.result);
+      // Give a newer edit one frame to cancel optional work after painting.
+      if (current && !current.cancelled) setTimeout(() => {
+        if (this.pending.get(msg.jobId) !== current || current.cancelled) return;
+        this.transport.post({ type: this.queuedRender ? "cancel" : "navigate", jobId: msg.jobId });
+      }, 24);
       return; // physical job/watchdog stays live until metadata is delivered
     }
     const p = this.settle(msg.jobId);
@@ -253,42 +259,38 @@ export class CompilerClient implements Compiler {
       }
       this.pending.set(jobId, entry);
       const request = make(jobId);
-      if (
-        this.cacheBinaryAssets &&
-        typeof request.input !== "string" &&
-        request.input.binaryFiles?.length
-      ) {
-        const binaries = request.input.binaryFiles;
-        const total = binaries.reduce((n, b) => n + b.bytes.byteLength, 0);
-        if (total <= 64 * 1024 * 1024) {
-          const missing = binaries.reduce(
-            (n, b) => n + (this.assetIds.has(b.bytes) ? 0 : b.bytes.byteLength),
-            0,
-          );
-          const resetAssets = this.assetBytes + missing > 64 * 1024 * 1024;
-          if (resetAssets) {
-            this.assetIds = new WeakMap();
-            this.assetBytes = 0;
-          }
+      if (this.cacheBinaryAssets) {
+        const binaries = typeof request.input === "string" ? [] : request.input.binaryFiles ?? [];
+        const live = new Set(binaries.map(({bytes}) => bytes));
+        const releaseAssets: number[] = [];
+        for (const [bytes, id] of this.assetIds) {
+          if (live.has(bytes)) continue;
+          this.assetIds.delete(bytes);
+          this.assetBytes -= bytes.byteLength;
+          releaseAssets.push(id);
+        }
+        if (releaseAssets.length) request.releaseAssets = releaseAssets;
+        if (binaries.length && typeof request.input !== "string") {
           const newAssets: Array<{ id: number; bytes: Uint8Array }> = [];
+          // Negative IDs live for this job only. Aliases share one transfer.
+          const once = new Map<Uint8Array, number>();
           const assetRefs = binaries.map(({ path, bytes }) => {
-            let id = this.assetIds.get(bytes);
+            let id = this.assetIds.get(bytes) ?? once.get(bytes);
             if (id === undefined) {
-              id = ++this.nextAssetId;
-              this.assetIds.set(bytes, id);
-              this.assetBytes += bytes.byteLength;
+              if (this.assetBytes + bytes.byteLength <= 64 * 1024 * 1024) {
+                id = ++this.nextAssetId;
+                this.assetIds.set(bytes, id);
+                this.assetBytes += bytes.byteLength;
+              } else {
+                id = -1 - once.size;
+                once.set(bytes, id);
+              }
               newAssets.push({ id, bytes });
             }
             return { path, id };
           });
           const { binaryFiles: _binaries, ...textInput } = request.input;
-          this.transport.post({
-            ...request,
-            input: textInput,
-            assetRefs,
-            newAssets,
-            ...(resetAssets ? { resetAssets: true } : {}),
-          });
+          this.transport.post({ ...request, input: textInput, assetRefs, newAssets });
           return;
         }
       }
@@ -308,6 +310,8 @@ export class CompilerClient implements Compiler {
   ): Promise<RenderResult> {
     if (this.disposed) return Promise.reject(new CompileCancelledError());
     if (this.activeRender === null) return this.startRender(input, opts);
+    if (this.pending.get(this.activeRender)?.onSourceMap)
+      this.transport.post({ type: "cancel", jobId: this.activeRender });
     // Keep at most one waiting render. An active sync compile cannot be stopped
     // without reloading WASM, so retain its physical watchdog through supersedes.
     this.queuedRender?.reject(new CompileCancelledError());
@@ -331,6 +335,7 @@ export class CompilerClient implements Compiler {
         !this.respawnOnCancel &&
         !this.disposed
       ) {
+        if (!p.cancelled && p.onSourceMap) this.transport.post({ type: "cancel", jobId });
         p.cancelled = true;
         continue; // keep the physical completion/watchdog, not the consumer promise
       }
@@ -351,6 +356,7 @@ export class CompilerClient implements Compiler {
   dispose(): void {
     // Set first so cancel()'s respawn is a no-op — we kill the worker for good.
     this.disposed = true;
+    this.assetIds.clear();
     this.cancel();
     this.transport.terminate();
   }

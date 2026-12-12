@@ -19,13 +19,7 @@ export interface CommandSheetProps {
   onClose: () => void;
 }
 
-/** Best-effort platform check; falls back to non-mac in non-browser contexts. */
-function detectMac(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const platform = nav.userAgentData?.platform ?? nav.platform ?? "";
-  return /mac|iphone|ipad|ipod/i.test(platform);
-}
+import { detectMac } from "../use-shortcuts.js";
 
 const UNGROUPED = "General";
 
@@ -59,7 +53,8 @@ export function CommandSheet({ shortcuts, open, onClose }: CommandSheetProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (!e.isComposing && (e.key === "Escape" ||
+        ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "/"))) {
         e.preventDefault();
         onClose();
       }

@@ -18,10 +18,9 @@
  * — `res.json()` bounds the parse. We still cap the number of mapped papers
  * (`MAX_RESULTS`) so a surprising/hostile body can't make the map walk unbounded.
  */
+import { fetchSearchJson, searchEntries } from "./literature-json.js";
 import {
   type CitationEntry,
-  dedupeEntries,
-  makeCiteKey,
 } from "./citation.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
@@ -141,24 +140,9 @@ export async function searchSemanticScholarDetailed(
     return { ok: true, entries: [] };
   }
 
-  let res: Response;
-  try {
-    res = await opts.fetch(buildSemanticScholarSearchUrl(query, opts.rows), {
-      headers: { accept: "application/json" },
-    });
-  } catch {
-    return { ok: false, reason: "network" };
-  }
-  if (!res.ok) return { ok: false, reason: "server" };
-
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    return { ok: false, reason: "malformed" };
-  }
-  if (typeof json !== "object" || json === null) return { ok: false, reason: "malformed" };
-
+  const response = await fetchSearchJson(opts.fetch, buildSemanticScholarSearchUrl(query, opts.rows));
+  if (!response.ok) return response;
+  const { json } = response;
   const data = (json as S2Envelope).data;
   // An empty `data` array is a real "no matches"; a MISSING array is a body we
   // didn't understand (malformed) — the two must not collapse together.
@@ -171,15 +155,7 @@ export async function searchSemanticScholarDetailed(
     if (entry) mapped.push(entry);
   }
 
-  const deduped = dedupeEntries(mapped);
-  const used = new Set<string>();
-  const out: CitationEntry[] = [];
-  for (const entry of deduped) {
-    const key = makeCiteKey(entry, used);
-    used.add(key);
-    out.push({ ...entry, key });
-  }
-  return { ok: true, entries: out };
+  return searchEntries(mapped);
 }
 
 /**

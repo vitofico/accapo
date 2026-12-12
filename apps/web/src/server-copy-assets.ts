@@ -25,6 +25,7 @@ async function transferHostedAsset(
   signal: AbortSignal,
   uploadBytes?: Uint8Array,
   timeoutMs = ASSET_TRANSFER_TIMEOUT_MS,
+  onStored?: () => void,
 ) {
   signal.throwIfAborted();
   let received!: (bytes: Uint8Array) => void;
@@ -40,6 +41,8 @@ async function transferHostedAsset(
       onBlob: async (blob) => {
         signal.throwIfAborted();
         await store.put(blob.bytes, { mime: file.mime });
+        if (!(await store.get(file.hash))) throw new Error("The recovered file could not be verified.");
+        if (!signal.aborted) onStored?.();
         received(blob.bytes);
       },
     },
@@ -76,6 +79,7 @@ async function syncAsset(
   restore: boolean,
   signal: AbortSignal,
   getShareRoom?: () => string | undefined,
+  onStored?: () => void,
 ) {
   const roomUrl = (id: string) => `${relay}/${encodeURIComponent(id)}`;
   const target = roomUrl(roomId);
@@ -100,6 +104,7 @@ async function syncAsset(
       signal,
       undefined,
       SHARE_ASSET_TIMEOUT_MS,
+      onStored,
     ).catch(() => undefined);
     // These bytes came from the relay's storage for this share. Keep the browser
     // cache neutral and use this proof only for this upload into the owner's copy.
@@ -108,7 +113,7 @@ async function syncAsset(
       return;
     }
   }
-  await transferHostedAsset(target, file, store, signal);
+  await transferHostedAsset(target, file, store, signal, undefined, ASSET_TRANSFER_TIMEOUT_MS, onStored);
 }
 
 const assetKey = (file: BinaryFileSnapshot): string =>
@@ -133,8 +138,10 @@ export async function syncCopyAssets(
   signal = new AbortController().signal,
   completed = new Set<string>(),
   getShareRoom?: () => string | undefined,
+  onStored?: () => void,
 ) {
-  if (!hostedStorageEnabled()) return;
+  const hosted = hostedStorageEnabled();
+  if (!hosted && !restore) return;
   signal.throwIfAborted();
   const files = pendingCopyAssets(project, completed);
   if (!files.length) return;
@@ -148,6 +155,10 @@ export async function syncCopyAssets(
       if (completed.has(key)) continue;
       signal.throwIfAborted();
       try {
+        if (!hosted) {
+          if ((await store.get(file.hash))?.length !== file.size) incomplete = true;
+          continue;
+        }
         await syncAsset(
           relay,
           roomId,
@@ -156,6 +167,7 @@ export async function syncCopyAssets(
           restore,
           signal,
           getShareRoom,
+          onStored,
         );
         signal.throwIfAborted();
         completed.add(key);
@@ -178,12 +190,21 @@ export function watchCopyAssets(
   roomId: string,
   status: (state: "server" | "assets") => void,
   getShareRoom?: () => string | undefined,
+  onStored?: () => void,
 ) {
   const controller = new AbortController();
   const completed = new Set<string>();
   let running = false;
   let pending = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let arrival: ReturnType<typeof setTimeout> | undefined;
+  const notify = () => {
+    if (arrival || !onStored || controller.signal.aborted) return;
+    arrival = setTimeout(() => {
+      arrival = undefined;
+      if (!controller.signal.aborted) onStored();
+    }, 60);
+  };
   const update = async () => {
     pending = true;
     if (running) return;
@@ -206,6 +227,7 @@ export function watchCopyAssets(
           controller.signal,
           completed,
           getShareRoom,
+          notify,
         );
       }
       if (!controller.signal.aborted) status("server");
@@ -222,6 +244,7 @@ export function watchCopyAssets(
   void update();
   return () => {
     clearTimeout(retry);
+    clearTimeout(arrival);
     unsubscribe();
     controller.abort();
   };

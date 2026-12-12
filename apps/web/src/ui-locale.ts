@@ -1,0 +1,255 @@
+/** Scope translations to application controls. Do not translate document content,
+ * project paths or compiler diagnostics. Untranslated messages retain English. */
+const italian: Readonly<Record<string, string>> = {
+  "Project library": "Raccolta progetti",
+  "Saved view": "Vista salvata",
+  "New view name": "Nome della nuova vista",
+  "Your projects, templates & demos": "Progetti, modelli ed esempi",
+  Document: "Documento",
+  "Saved on this device": "Salvato su questo dispositivo",
+  "Saved only in this browser": "Salvato solo in questo browser",
+  "Saved in this browser": "Salvato in questo browser",
+  "Your work is saved on this device.":
+    "Il lavoro è salvato su questo dispositivo.",
+  "Saving your work to this device…": "Salvataggio su questo dispositivo…",
+  "You're offline — your work is still saved on this device.":
+    "Sei offline. Il tuo lavoro resta salvato su questo dispositivo.",
+  "Your latest changes are not confirmed on this device or the server. Keep this tab open and back up a copy.":
+    "Le ultime modifiche non sono confermate sul dispositivo o sul server. Tieni aperta questa scheda e salva una copia.",
+  "Your latest changes are confirmed on the server. This device's cache is unavailable.":
+    "Le ultime modifiche sono confermate sul server. La cache locale non è disponibile.",
+  "Document status — compile, save, and compiler settings":
+    "Stato del documento, salvataggio e impostazioni di compilazione",
+  Projects: "Progetti",
+  "New project": "Nuovo progetto",
+  "Untitled project": "Progetto senza titolo",
+  Templates: "Modelli",
+  "Import project": "Importa progetto",
+  "Search projects": "Cerca progetti",
+  "Sort by": "Ordina per",
+  "Recently edited": "Modifica recente",
+  "Name (A–Z)": "Nome (A–Z)",
+  Sample: "Esempio",
+  "Open example": "Apri esempio",
+  Open: "Apri",
+  Select: "Seleziona",
+  "Show trash": "Mostra cestino",
+  Views: "Viste",
+  "Clear filters": "Azzera filtri",
+  "These projects live only in this browser. Export a copy before clearing its data.":
+    "Questi progetti sono salvati solo nel browser. Esporta una copia prima di cancellarne i dati.",
+  "Start from a template": "Inizia da un modello",
+  "Find a template": "Cerca un modello",
+  Category: "Categoria",
+  "All categories": "Tutte le categorie",
+  "Reports and research": "Relazioni e ricerca",
+  Personal: "Personale",
+  "Work and study": "Lavoro e studio",
+  "Getting started": "Per iniziare",
+  Article: "Articolo",
+  "Technical report": "Relazione tecnica",
+  "Formal letter": "Lettera formale",
+  "Meeting notes": "Verbale",
+  "Empty project": "Progetto vuoto",
+  "Journal layout examples": "Esempi di riviste",
+  "Problem set": "Esercizi",
+  "Einstein 1905 — demo workspace": "Einstein 1905 — esempio",
+  "Document title": "Titolo del documento",
+  Author: "Autore",
+  "Preview and customize": "Anteprima e modifiche",
+  "Back to templates": "Torna ai modelli",
+  "No matching templates. Clear your search or choose another category.":
+    "Nessun modello corrispondente. Azzera la ricerca o scegli un’altra categoria.",
+  "Use template": "Usa modello",
+  Cancel: "Annulla",
+  Close: "Chiudi",
+  "Creating project…": "Creazione progetto…",
+  "Could not create this project. Check available browser storage and try again.":
+    "Impossibile creare il progetto. Controlla lo spazio disponibile nel browser e riprova.",
+  Write: "Scrivi",
+  Page: "Pagina",
+  Split: "Dividi",
+  Agent: "Agente",
+  Contents: "Indice",
+  "Loading compiler…": "Caricamento compilatore…",
+  "Compiling…": "Compilazione…",
+  "Compiled on server": "Compilato sul server",
+  "Compiled locally": "Compilato in locale",
+  Export: "Esporta",
+  "Export PDF": "Esporta PDF",
+  "Search actions": "Cerca azioni",
+  "Search commands": "Cerca comandi",
+  "Type a command or file name…": "Scrivi un comando o il nome di un file…",
+  "Set main file": "Imposta file principale",
+  Rename: "Rinomina",
+  Delete: "Elimina",
+  "More actions": "Altre azioni",
+  Download: "Scarica",
+  Preview: "Anteprima",
+  Name: "Nome",
+  Settings: "Impostazioni",
+  Practice: "Esercitazione",
+  "Back to Projects": "Torna ai progetti",
+  "Back to the editor": "Torna all’editor",
+  Back: "Indietro",
+  "Edited just now": "Modificato ora",
+  "Edited {when}": "Modificato {when}",
+  "1 page": "1 pagina",
+  "{n} pages": "{n} pagine",
+  "1 error": "1 errore",
+  "{n} errors": "{n} errori",
+  "Your projects, templates and demos": "Progetti, modelli ed esempi",
+  "Skip to editor": "Vai all’editor",
+  "Project name": "Nome del progetto",
+  "Project templates": "Modelli di progetto",
+  "Loading projects…": "Caricamento dei progetti…",
+  "Recover projects from this browser": "Recupera progetti da questo browser",
+  "Actions for": "Azioni per",
+  "New file here": "Nuovo file qui",
+  "New subfolder…": "Nuova sottocartella…",
+  "Rename folder": "Rinomina cartella",
+  "Set as main file": "Imposta come file principale",
+  "Start with an outline only (no example text)":
+    "Inizia con una scaletta senza testo di esempio",
+  "These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.":
+    "Questi campi aggiornano i titoli supportati e i metadati del PDF. Controlla il risultato nell’anteprima.",
+  "Browse Typst Universe templates": "Sfoglia i modelli di Typst Universe",
+  "Compile settings": "Impostazioni di compilazione",
+  "Template-defined paper": "Formato del modello",
+  "Selected template proof": "Anteprima del modello selezionato",
+  "Preparing a local proof…": "Preparazione dell’anteprima locale…",
+  "Compiled locally from the selected source":
+    "Compilato in locale dal sorgente selezionato",
+  "Blank project — no pages yet.":
+    "Il progetto vuoto non contiene ancora pagine.",
+  "Export the document or project": "Esporta il documento o il progetto",
+  "Typeset document": "Documento impaginato",
+  "Source bundle": "Archivio sorgente",
+  ".typ project tar": "Progetto .typ in formato tar",
+  "Backup with named history": "Backup con cronologia delle versioni",
+  "Backup with latest version": "Backup con l’ultima versione",
+  "Larger archive; deduplicated historical assets":
+    "Archivio più grande con risorse storiche senza duplicati",
+  "Current source and the newest saved version only":
+    "Sorgente corrente e ultima versione salvata",
+  "Test a backup of this project": "Prova un backup di questo progetto",
+  "Test a temporary copy without downloading it":
+    "Verifica una copia temporanea senza scaricarla",
+  "Verify a saved archive": "Verifica un archivio salvato",
+  "Rebuild a downloaded .tar locally":
+    "Ricostruisci in locale un archivio .tar scaricato",
+  "Git repository": "Repository Git",
+  "Clone-ready bare repo tar":
+    "Archivio tar del repository pronto per la clonazione",
+  "PNG image": "Immagine PNG",
+  "Page image (.png / .tar)": "Immagine della pagina (.png / .tar)",
+  "PNG page range": "Intervallo di pagine PNG",
+  "Choose pages to export": "Scegli le pagine da esportare",
+  "Wait for a successful preview of this revision":
+    "Attendi l’anteprima aggiornata",
+  "Write and review offline": "Scrivi e rivedi offline",
+  "Dismiss practice invitation": "Nascondi invito all’esercitazione",
+  "Document status": "Stato del documento",
+  Compile: "Compilazione",
+  Save: "Salvataggio",
+  "This device": "Questo dispositivo",
+  "Storage details": "Dettagli sullo spazio di archiviazione",
+  "Private windows clear work on close.":
+    "La navigazione privata cancella il lavoro alla chiusura.",
+  "Back up a copy": "Salva una copia",
+  "Export a copy": "Esporta una copia",
+  Press: "Premi",
+  "every action, one search away": "cerca qualsiasi azione",
+  "Open the command palette": "Apri la ricerca dei comandi",
+  "Command palette": "Ricerca dei comandi",
+  Commands: "Comandi",
+  "No matching commands": "Nessun comando corrispondente",
+};
+const descriptions: Readonly<Record<string, string>> = {
+  "einstein-1905":
+    "Annus Mirabilis. Quattro articoli del 1905 con formule, collegamenti tra file e bibliografia in /refs.bib.",
+  "journal-layouts":
+    "Scegli lo stile della rivista sopra l’anteprima tra IEEE Access, Sensors, Applied Energy e Scientific Reports.",
+  article:
+    "Articolo scientifico con titolo, riassunto, sezioni numerate, formule e tabella dei risultati. Lo stile è in /style.typ.",
+  letter:
+    "Lettera con mittente, destinatario, data, oggetto, testo e firma. Modifica i campi iniziali.",
+  report:
+    "Relazione con copertina, indice e tre capitoli in /chapters/. Lo stile è in /style.typ.",
+  cv: "Curriculum con profilo, esperienze, formazione e competenze. Modifica i dati iniziali.",
+  "problem-set":
+    "Esercizi con soluzioni e formule matematiche. Lo stile è in /style.typ.",
+  "meeting-notes":
+    "Verbale con partecipanti, ordine del giorno, decisioni e tabella delle attività.",
+  blank: "Inizia da una pagina vuota e aggiungi i tuoi file.",
+};
+export function templateDescription(template: {
+  id: string;
+  description: string;
+}): string {
+  return uiLocale === "it" && Object.hasOwn(descriptions, template.id)
+    ? descriptions[template.id]!
+    : template.description;
+}
+
+/** Honor an explicit document-level Typst language. Leave dynamic and mixed
+ * declarations alone. A stale proof should not inherit the new source's language. */
+export function readerLanguage(files?: readonly { text: string }[]) {
+  const values = new Set<string>();
+  for (const { text } of files ?? []) {
+    const matches = text.matchAll(
+      /^#set\s+text\([^()\n]*?\blang:\s*([^,)\n]+)/gm,
+    );
+    for (const [, value] of matches) {
+      const language = /^"([a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?)"$/.exec(
+        value!.trim(),
+      )?.[1];
+      if (!language) return undefined;
+      values.add(language.toLowerCase());
+      if (values.size > 1) return undefined;
+    }
+  }
+  return values.values().next().value;
+}
+
+export function interfaceLocale(language: string): "it" | "en" {
+  return /^it(?:-|$)/i.test(language) ? "it" : "en";
+}
+export const uiLocale = interfaceLocale(
+  typeof navigator === "undefined" ? "en" : navigator.language,
+);
+export function ui(message: string, locale = uiLocale): string {
+  return locale === "it" && Object.hasOwn(italian, message)
+    ? italian[message]!
+    : message;
+}
+export function statusCount(
+  n: number,
+  unit: "error" | "page",
+  locale = uiLocale,
+) {
+  return ui(n === 1 ? `1 ${unit}` : `{n} ${unit}s`, locale).replace(
+    "{n}",
+    String(n),
+  );
+}
+/** Some Linux browser builds expose a POSIX locale such as en-US@posix.
+ * Validate once before using it for both sorting and case folding. */
+export function projectLanguage(language: string): string {
+  try {
+    return Intl.getCanonicalLocales(language)[0] ?? uiLocale;
+  } catch {
+    return uiLocale;
+  }
+}
+const projectLocale = projectLanguage(
+  typeof navigator === "undefined" ? uiLocale : navigator.language || uiLocale,
+);
+export function projectSearchKey(text: string, locale: string = projectLocale) {
+  return text.normalize("NFC").toLocaleLowerCase(locale);
+}
+/** Use the reader's alphabet for project names even when interface messages fall back to English. */
+export function nameCollator(locale: string) {
+  return new Intl.Collator(locale, { sensitivity: "accent", numeric: true });
+}
+export const projectCollator = nameCollator(projectLocale);

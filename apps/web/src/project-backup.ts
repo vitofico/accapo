@@ -55,6 +55,34 @@ interface BackupManifest {
 const encode = (text: string) => new TextEncoder().encode(text);
 const fileBytes = (file: ArchiveFile) => file.bytes ?? encode(file.text ?? "");
 
+const historyLimitMessage = "Named history exceeds the 32 MiB entry limit. Choose a smaller history range or export the source bundle.";
+export async function collectBackupHistory<T>(
+  records: T[],
+  load: (record: T) => Promise<PortableVersion>,
+  limit = MAX_ENTRY_BYTES,
+): Promise<PortableVersion[]> {
+  const result: PortableVersion[] = [];
+  let length = encode(JSON.stringify({schema:"accapo.history/v1",versions:[],blobPaths:{}})).length;
+  for (const record of records) {
+    const version = await load(record);
+    length += encode(JSON.stringify(version)).length + (result.length ? 1 : 0);
+    if (length > limit) throw new Error(historyLimitMessage);
+    result.push(version);
+  }
+  return result;
+}
+
+function preflightArchive(sizes: number[]) {
+  let total = 1024;
+  for (const size of sizes) {
+    if (size > MAX_ENTRY_BYTES || !Number.isSafeInteger(size) || size < 0)
+      throw new Error("An archive entry exceeds 32 MiB. Choose a smaller history range or source bundle.");
+    total += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (total > MAX_ZIP_BYTES || sizes.length > MAX_ENTRY_COUNT)
+    throw new Error("The recovery archive exceeds the native import limits. Choose fewer versions or a smaller source bundle.");
+}
+
 export async function buildRecoveryBackup(
   snapshot: ProjectSnapshot,
   getBytes: (hash: string) => Promise<Uint8Array | undefined>,
@@ -71,8 +99,23 @@ export async function buildRecoveryBackup(
   const requested: VersionBinary[] = (snapshot.binaryFiles ?? []).filter(
     (file) => !file.deleted,
   );
-  for (const version of versions)
-    requested.push(...(completeVersion(version.tree)?.binaries ?? []));
+  // Live paths remain distinct even if they share bytes. History stores only
+  // hashes that cannot refer to an existing archive entry.
+  const sizes = text.result.files.map(file => encode(file.text).length);
+  sizes.push(...requested.map(file => file.size));
+  const seen = new Set(requested.map(file => file.hash));
+  let historyBytes = 0;
+  for (const version of versions) {
+    historyBytes += encode(JSON.stringify(version)).length;
+    if (historyBytes > MAX_ENTRY_BYTES) throw new Error(historyLimitMessage);
+    for (const file of completeVersion(version.tree)?.binaries ?? []) {
+      requested.push(file);
+      if (!seen.has(file.hash)) sizes.push(file.size);
+      seen.add(file.hash);
+    }
+  }
+  if (versions.length) sizes.push(historyBytes);
+  preflightArchive([...sizes, 0]); // allow at least one header for the final manifest
   for (const file of requested) {
     if (blobs.has(file.hash)) {
       if (blobs.get(file.hash)!.length !== file.size) missing.add(file.path);
@@ -158,6 +201,7 @@ export async function buildRecoveryBackup(
     throw new Error(
       "This backup exceeds the native import limits. Export smaller projects or fewer named versions.",
     );
+  preflightArchive(entries.map(file => file.bytes.length));
   const bytes = writeUstar(entries.map((file) => ({ type: "file", ...file })));
   if (bytes.length > MAX_ZIP_BYTES)
     throw new Error("This backup exceeds the native archive size limit.");
@@ -299,6 +343,7 @@ export async function readPortableHistory(
 export async function verifyRecoveryBackup(
   bytes: Uint8Array,
   check: (input: CompileInput) => Promise<CheckResult>,
+  options?: { requireManifest?: boolean },
 ): Promise<{
   files: number;
   assets: number;
@@ -310,6 +355,7 @@ export async function verifyRecoveryBackup(
   const manifest = unpacked.files.find(
     (file) => file.path === BACKUP_MANIFEST_PATH,
   );
+  if (!manifest && options?.requireManifest) throw new Error("Choose a native recovery archive with an integrity manifest.");
   if (
     manifest &&
     (

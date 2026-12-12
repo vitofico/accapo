@@ -30,6 +30,39 @@ async function drive(gen: AsyncGenerator<AgentEvent, any, void>) {
 }
 
 describe("runAgent — core-loop acceptance (deterministic, offline)", () => {
+  it.each([
+    ["turn limit", Array.from({ length: 10 }, () => readDocument())],
+    ["failed edit", [proposeEdit([{ search: "absent", replace: "new" }]), compile(), finalAnswer("Stopped")]],
+    ["empty summary", [finalAnswer(" ")]],
+    ["edit limit", [proposeEdit([{ search: "first", replace: "second" }]),
+      proposeEdit([{ search: "second", replace: "third" }]), finalAnswer("Stopped")]],
+  ] as const)("keeps the clean scratch for manual review after %s", async (_, tail) => {
+    const model = new FakeModel([proposeEdit([{ search: "old", replace: "first" }]), ...tail]);
+    const { result, events } = await drive(runAgent({
+      model, compiler: new FakeCompiler(), baseSource: "old", baseRevision: 0,
+      userRequest: "complete all edits", requireCompletion: true, maxIters: 2,
+    }));
+    expect(result.check?.ok).toBe(true);
+    expect(result.finalSource).toMatch(/^(first|second)$/);
+    expect(result.outcome).toBe("max_iters_reached");
+    expect(events.at(-1)).toMatchObject({ type: "run_finished", outcome: result.outcome });
+  });
+
+  it("allows explicit completion after a missed edit is repaired", async () => {
+    const model = new FakeModel([
+      proposeEdit([{ search: "old", replace: "first" }]),
+      proposeEdit([{ search: "absent", replace: "second" }]),
+      proposeEdit([{ search: "first", replace: "second" }]),
+      finalAnswer("Finished both edits."),
+    ]);
+    const { result } = await drive(runAgent({
+      model, compiler: new FakeCompiler(), baseSource: "old", baseRevision: 0,
+      userRequest: "complete all edits", requireCompletion: true,
+    }));
+    expect(result.finalSource).toBe("second");
+    expect(result.outcome).toBe("compiled_clean");
+  });
+
   it("self-corrects a broken edit to a clean compile and accumulates a diff", async () => {
     const base = "= Title\nSome body text.\n";
     // 1) insert a line that breaks compilation; 2) after seeing the error, fix

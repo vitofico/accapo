@@ -1,8 +1,9 @@
+import { ui, uiLocale, projectSearchKey, templateDescription } from "../ui-locale.js";
 import { useEffect, useRef, useState } from "react";
 import { withBase } from "../base.js";
 import { settingsHref } from "../settings-sections.js";
 import type { ProjectTemplate } from "../templates/index.js";
-import { PROJECT_TEMPLATES } from "../templates/index.js";
+import { PROJECT_TEMPLATES, EINSTEIN_TEMPLATE_ID } from "../templates/index.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import { TemplateProof } from "./TemplateProof.js";
 import { UniverseTemplateSetup } from "./UniverseTemplateSetup.js";
@@ -38,7 +39,7 @@ export interface TemplatePickerProps {
   /** Catalog to browse; defaults to the bundled `PROJECT_TEMPLATES`. */
   templates?: ProjectTemplate[];
   /** The user picked a template (their explicit confirm). */
-  onPick: (template: ProjectTemplate) => void;
+  onPick: (template: ProjectTemplate) => void | Promise<void>;
 }
 
 /**
@@ -47,7 +48,8 @@ export interface TemplatePickerProps {
  */
 export function fileCountLabel(template: ProjectTemplate): string {
   const n = template.files.length;
-  if (n === 0) return "Empty project";
+  if (n === 0) return ui("Empty project");
+  if (uiLocale === "it") return `${n} file`;
   return `${n} file${n === 1 ? "" : "s"}`;
 }
 
@@ -72,12 +74,44 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
+  const [clean, setClean] = useState(false);
   const [author, setAuthor] = useState("");
+  const proofRef = useRef<HTMLDivElement>(null);
+  const packagesRef = useRef<HTMLAnchorElement>(null);
+  const pending = useRef(false);
+  const [creating, setCreating] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const close = () => { if (!pending.current) onClose(); };
+  const submit = async (choice: ProjectTemplate) => {
+    if (pending.current) return;
+    pending.current = true;
+    setCreating(true);
+    setFailed(false);
+    try {
+      await onPick(choice);
+      onClose();
+    } catch {
+      setFailed(true);
+    } finally {
+      pending.current = false;
+      setCreating(false);
+    }
+  };
   const visible = catalog.filter(template => (!category || templateCategory(template) === category) &&
-    `${template.name} ${template.description}`.toLowerCase().includes(query.toLowerCase()));
-  const selected = catalog.find((t) => t.id === selectedId) ?? null;
-  const personalized = selected ? personalizeTemplate(selected, documentTitle, author) : null;
-  useEffect(() => { setDocumentTitle(""); setAuthor(""); }, [selectedId]);
+    projectSearchKey(`${template.name} ${ui(template.name)} ${template.description} ${templateDescription(template)}`).includes(projectSearchKey(query.trim())));
+  const selected = visible.find((t) => t.id === selectedId) ?? visible[0] ?? null;
+  const editable = !!selected?.files.length && selected.id !== EINSTEIN_TEMPLATE_ID;
+  const personalized = selected && editable ? personalizeTemplate(selected, documentTitle, author, clean) : selected;
+  useEffect(() => {
+    if (!open) {
+      setClean(false);
+      setDocumentTitle("");
+      setAuthor("");
+      setQuery("");
+      setCategory("");
+      setFailed(false);
+    }
+  }, [open]);
   useEffect(() => {
     if (visible.length && !visible.some(template => template.id === selectedId)) setSelectedId(visible[0]!.id);
   }, [query, category, catalog, selectedId]);
@@ -100,7 +134,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (!pending.current && !e.isComposing && e.key === "Escape") {
         e.preventDefault();
         onClose();
       }
@@ -116,8 +150,8 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
       className="template-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Start from a template"
-      onClick={onClose}
+      aria-label={ui("Start from a template")}
+      onClick={close}
     >
       <div
         ref={dialogRef}
@@ -127,45 +161,32 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
       >
         <header className="template-header">
           <h2 ref={titleRef} tabIndex={-1} className="template-title">
-            Start from a template
+            {ui("Start from a template")}
           </h2>
-          <button type="button" className="template-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="template-package-jump" onClick={() => {
+            packagesRef.current?.focus();
+            packagesRef.current?.scrollIntoView({ block: "start" });
+          }}>Typst Universe ↓</button>
+          <button type="button" className="template-close" aria-label={ui("Close")} onClick={close}>
             ✕
           </button>
         </header>
 
-        <div className="template-intro">
-          <a
-            className="template-universe-link"
-            href="https://typst.app/universe/search/?kind=templates"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Browse Typst Universe templates <span aria-hidden="true">↗</span>
-          </a>
-          <p>
-            Templates below work offline. To use a Universe package, copy its versioned{" "}
-            <code>#import</code> into your source and choose Auto or Server in{" "}
-            <a href={withBase(settingsHref("compile", "/library"))}>Compile settings</a>.
-            The server must support that exact package version.
-          </p>
-        </div>
-
         <div className="template-filters">
-          <label>Find a template<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
-          <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>
-            <option value="">All categories</option>{[...new Set(catalog.map(templateCategory))].map(value => <option key={value}>{value}</option>)}
+          <label>{ui("Find a template")}<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <label>{ui("Category")}<select value={category} onChange={event => setCategory(event.target.value)}>
+            <option value="">{ui("All categories")}</option>{[...new Set(catalog.map(templateCategory))].map(value => <option key={value} value={value}>{ui(value)}</option>)}
           </select></label>
         </div>
 
         <div
           className="template-grid"
           role="radiogroup"
-          aria-label="Project templates"
+          aria-label={ui("Project templates")}
           data-testid="template-grid"
         >
           {visible.map((t, index) => {
-            const active = t.id === selectedId;
+            const active = t.id === selected?.id;
             const needsPackages = requiresPackages(t);
             return (
               <button
@@ -191,10 +212,10 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                   cardRefs.current[target]?.focus();
                 }}
                 onClick={() => setSelectedId(t.id)}
-                onDoubleClick={() => onPick(t.id === selectedId && personalized ? personalized : t)}
+                onDoubleClick={() => { if (active && personalized) void submit(personalized); }}
               >
                 <span className="template-card-name-row">
-                  <span className="template-card-name">{t.name}</span>
+                  <span className="template-card-name">{ui(t.name)}</span>
                   {needsPackages && (
                     <span
                       className="template-card-badge"
@@ -206,41 +227,70 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                     </span>
                   )}
                 </span>
-                <span className="template-card-desc">{t.description}</span>
-                <span className="template-card-meta">{fileCountLabel(t)} · {templatePaper(t)}</span>
+                <span className="template-card-desc">{templateDescription(t)}</span>
+                <span className="template-card-meta">{fileCountLabel(t)} · {ui(templatePaper(t))}</span>
               </button>
             );
           })}
         </div>
-        {visible.length === 0 && <p role="status">No matching templates. Clear your search or choose another category.</p>}
-        {personalized && <div className="template-personalize">
-          {personalized.files.length > 0 && <><label>Document title<input value={documentTitle} placeholder={selected?.name}
+        {visible.length === 0 && <p role="status">{ui("No matching templates. Clear your search or choose another category.")}</p>}
+        {personalized && <div className="template-personalize" tabIndex={-1} ref={proofRef}>
+          <button type="button" className="template-secondary" onClick={() => {
+            const index = visible.findIndex(t => t.id === selected?.id);
+            cardRefs.current[index]?.focus();
+          }}>{ui("Back to templates")}</button>
+          {selected && ["article", "report"].includes(selected.id) && <label>
+            <input type="checkbox" checked={clean} onChange={event => setClean(event.target.checked)} />
+            {ui("Start with an outline only (no example text)")}
+          </label>}
+          {editable && <><label>{ui("Document title")}<input value={documentTitle} placeholder={selected?.name}
             onChange={event => setDocumentTitle(event.target.value)} /></label>
-          <label>Author<input value={author} onChange={event => setAuthor(event.target.value)} /></label>
-          <p>These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.</p></>}
+          <label>{ui("Author")}<input value={author} onChange={event => setAuthor(event.target.value)} /></label>
+          <p>{ui("These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.")}</p></>}
           <TemplateProof template={personalized} />
         </div>}
-        <UniverseTemplateSetup onPick={onPick} />
+        <div className="template-intro">
+          <a
+            ref={packagesRef} className="template-universe-link"
+            href="https://typst.app/universe/search/?kind=templates"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {ui("Browse Typst Universe templates")} <span aria-hidden="true">↗</span>
+          </a>
+          <p>
+            The bundled templates above work offline. To use a Universe package, copy its versioned{" "}
+            <code>#import</code> into your source and choose Auto or Server in{" "}
+            <a href={withBase(settingsHref("compile", "/library"))}>{ui("Compile settings")}</a>.
+            The server must support that exact package version.
+          </p>
+        </div>
+        <UniverseTemplateSetup onPick={submit} />
 
-        <footer className="template-footer">
+        <footer className="template-footer" aria-busy={creating}>
+          {failed && <p role="alert">{ui("Could not create this project. Check available browser storage and try again.")}</p>}
+          {selected && <button type="button" className="template-secondary template-jump" disabled={creating}
+            onClick={() => { proofRef.current?.focus(); proofRef.current?.scrollIntoView({block:"start"}); }}>
+            {ui("Preview and customize")} · {ui(selected.name)}
+          </button>}
           <button
             type="button"
             className="template-secondary"
-            data-testid="template-cancel"
-            onClick={onClose}
+            data-testid="template-cancel" disabled={creating}
+            onClick={close}
           >
-            Cancel
+            {ui("Cancel")}
           </button>
           <button
             type="button"
             className="template-primary"
             data-testid="template-pick"
-            disabled={selected === null}
+            disabled={creating || selected === null}
             onClick={() => {
-              if (personalized) onPick(personalized);
+              if (personalized) void submit(personalized);
             }}
           >
-            Use template
+            {ui(creating ? "Creating project…" : "Use template")}
           </button>
         </footer>
       </div>

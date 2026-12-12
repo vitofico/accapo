@@ -5,6 +5,8 @@
  *   apps/mcp/node_modules/.bin/tsx apps/mcp/src/hosted/main.ts
  */
 import { mkdir } from "node:fs/promises";
+import { drainOnSignal } from "../../../../scripts/drain.mjs";
+import { hostedDependenciesReady } from "./readiness.js";
 import { assertStorageNotQuarantined, cachedReadiness, storageReady, storageIdentity } from "@galley/persistence";
 import { Server as HttpServer } from "node:http";
 import { serve } from "@hono/node-server";
@@ -18,12 +20,7 @@ await assertStorageNotQuarantined([config.dataDir, ...(config.stateDir ? [config
 if (config.stateDir) await mkdir(config.stateDir, { recursive: true });
 const checkReadiness = cachedReadiness(async () => {
   if (!await storageReady([{ path: config.dataDir }, ...(config.stateDir ? [{ path: config.stateDir, writable: true }] : [])])) return false;
-  const relay = new URL(config.syncUrl); relay.protocol = relay.protocol === "wss:" ? "https:" : "http:";
-  const endpoints = [new URL("/readyz", relay)];
-  if (config.compileUrl) endpoints.push(new URL("/readyz", config.compileUrl));
-  return (await Promise.all(endpoints.map(async (url) => {
-    try { return (await fetch(url, { signal: AbortSignal.timeout(800), redirect: "error" })).ok; } catch { return false; }
-  }))).every(Boolean);
+  return hostedDependenciesReady(config);
 });
 const app = createConnectorApp({ ...buildConnectorDeps(config), checkReadiness, isDraining: () => draining,
   operations: {
@@ -52,11 +49,7 @@ const sweep = createStateSweep(config);
 void sweep();
 setInterval(() => void sweep(), 30_000).unref();
 
-const shutdown = () => {
-  if (draining) return;
+drainOnSignal((done) => {
   draining = true;
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 95_000).unref();
-};
-process.once("SIGTERM", shutdown);
-process.once("SIGINT", shutdown);
+  server.close(done);
+}, 95_000);

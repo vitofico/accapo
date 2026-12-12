@@ -194,3 +194,33 @@ before relinquishing it, then have the new holder restore through the last
 confirmed revision. Test owner loss during the transfer, delayed writes from
 the former owner, network partitions and eventual convergence before
 enabling multiple replicas. This deployment has no distributed fencing.
+
+## Release verification and source labels
+
+Set `ACCAPO_SOURCE_URL` to the public repository root and `ACCAPO_REVISION` to the
+40-character build commit before building the web app. Both are Docker runtime
+build arguments too. The notices page links the corresponding source tree and
+loads its attribution texts locally. A build without revision metadata marks
+the revision unknown. See the [font inventory](../apps/web/scripts/font-inventory.json)
+for upstream URLs and original and distributed hashes. New Computer Modern
+uses the embedded GUST statements of the specific staged font files.
+
+The candidate check parses a newly downloaded two-page PDF. The separate
+upgrade test opens the last stable bundle, writes an illustrated two-file
+project with a named version and then serves the new bundle at the same origin.
+Run `node apps/web/scripts/upgrade-dist.mjs PREVIOUS_DIST CANDIDATE_DIST` locally.
+For the public demo run `node apps/web/scripts/pages-smoke.mjs PAGES_DIST`
+after preparing its subpath build and fallback document.
+
+The release inventory covers the tested runtime image. Match the SHA-256 of
+`runtime.cdx.json` against `inventory.sha256` in the release manifest and
+compare its `accapo.runtime` property with the manifest image reference.
+With both files in the current directory, run
+`node scripts/runtime-inventory.mjs verify release-manifest.json` offline.
+Entries of type `file` under `apps/web/dist/` identify bundled browser assets
+by their own SHA-256, separately from installed package metadata.
+The source inventory stays separate. If a registry lookup fails, retry after
+resolving it. An ambiguous reference, a label conflict or a different digest
+requires reconciliation. Automatic Pages deployment checks the actual promoted
+revision and digest again before publishing. A deliberate manual deployment
+remains available to operators.

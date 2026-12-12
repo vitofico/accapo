@@ -9,10 +9,23 @@ type Update = {
   id: string;
   title: string;
   description: string;
+  highlights?: readonly string[];
   action?: { label: string; section: SettingsSectionId };
 };
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
+  {
+    id: "manuscript-review-and-recovery",
+    title: "From first draft to submission",
+    description:
+      "Start a report or article with a clean outline, or choose a journal example and add your title and byline. You can also save a private template for your next project.",
+    highlights: [
+      "Turn on cursor memory in Reading trail and reminders to pick up where you left off on this device.",
+      "Open Context, budget and privacy before an AI edit to limit what the model can read and flag changes to selected numbers, citations or formulas for review.",
+      "Use Before you send to check your manuscript against your own submission rules.",
+      "Test a downloaded backup in a temporary project before clearing browser data.",
+    ],
+  },
   {
     id: "aegean-palette",
     title: "Aegean comes to Appearance",
@@ -42,9 +55,9 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   },
   {
     id: "server-copy-by-default",
-    title: "Your projects are kept on the server when you are signed in",
+    title: "Check what is saved before clearing browser data",
     description:
-      "On a server with sign-in, Accapo now keeps a copy of each project's text there, so clearing your browser's data no longer deletes your work: sign in again and open it from On the server. The copy is readable by whoever runs the server. Choose Keep only in this browser in a project's menu to opt it out. Images and fonts are not in the copy yet. Without an account nothing leaves your browser.",
+      "Sign-in alone does not back up a project. Local-only projects stay on this device. When server copies are enabled the operator can read the stored text. Images and fonts need hosted asset storage and a completed transfer. Check each project’s server confirmation and any missing assets before clearing data. For local projects or named history, make and test a backup first. Agent access is a separate choice.",
   },
   {
     id: "before-you-send",
@@ -186,10 +199,17 @@ export function WhatsNewApp() {
                 <h2 id={id} className="settings-subhead">
                   {title}
                 </h2>
-                {updates.map(({ id, title, description, action }) => (
+                {updates.map(({ id, title, description, highlights, action }) => (
                   <article key={id} className="whats-new-update">
                     <h3 className="settings-card-title">{title}</h3>
                     <p className="settings-card-lead">{description}</p>
+                    {highlights && (
+                      <ul className="settings-card-lead">
+                        {highlights.map((text) => (
+                          <li key={text}>{text}</li>
+                        ))}
+                      </ul>
+                    )}
                     {action && (
                       <SettingsLink
                         href={settingsHref(action.section, from)}

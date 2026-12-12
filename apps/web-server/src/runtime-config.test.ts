@@ -54,6 +54,25 @@ const TREE = {
 
 const URL_OK = "http://compile.example.com/compile";
 
+it("round-trips every deployment key and omits malformed feature flags", () => {
+  const config = {
+    compileUrl: URL_OK,
+    syncUrl: "wss://sync.example.com",
+    auth: true,
+    hostedRuns: { apiPath: "/runs", accountPath: "/account" },
+    hostedStorage: true,
+    hostedConnector: true,
+    serverCopy: true,
+    managedSharing: true,
+  } satisfies Required<Parameters<typeof renderRuntimeConfigScript>[0]>;
+  expect(renderRuntimeConfigScript(config)).toBe(
+    "window.__GALLEY_CONFIG__ = " + JSON.stringify(config) + ";\n",
+  );
+  expect(renderRuntimeConfigScript(JSON.parse('{"auth":"true","serverCopy":false,"managedSharing":1,"hostedConnector":{},"hostedStorage":null}'))).toBe(
+    "window.__GALLEY_CONFIG__ = {};\n",
+  );
+});
+
 describe("optional hosted adapters", () => {
   it("exposes same-origin run/account paths and hosted storage without changing CSP", async () => {
     const app = createWebServerApp({

@@ -39,6 +39,8 @@ import {
   type ConnectorResult,
 } from "./hosted-connector.js";
 import { mintShareRoom } from "./share.js";
+import type { IdbProjectStore } from "./idb-project-store.js";
+import { pendingProjectDeletions } from "./project-deletion.js";
 
 /** One project the server holds a replica of, as its owner sees it. */
 export interface ServerCopy {
@@ -110,11 +112,11 @@ const projectName = (name: string): string =>
     .trim()
     .slice(0, 120);
 
-export function saveCopyPreference(projectId: string, localOnly: boolean) {
+export function saveCopyPreference(projectId: string, localOnly: boolean, expectedRoom:string|null = null, fetchImpl:CapabilityFetch = defaultFetch()) {
   return call(
     "/auth/project-replicas/preference",
-    { projectId, localOnly, roomId: mintShareRoom() },
-    defaultFetch(),
+    { projectId, localOnly, roomId: mintShareRoom(), ...(localOnly ? {expectedRoom} : {}) },
+    fetchImpl,
   );
 }
 
@@ -257,12 +259,14 @@ export async function ensureServerCopy(
   name: string,
   fetchImpl: CapabilityFetch = defaultFetch(),
 ): Promise<ServerCopy | null> {
+  if (pendingProjectDeletions().includes(projectId)) return null;
   if (isLocalOnly(projectId)) {
     await migrateCopyPreference(projectId);
     return null;
   }
   const listed = await listServerCopies(fetchImpl);
   if (!listed.ok) throw new Error(listed.error);
+  if (pendingProjectDeletions().includes(projectId) || isLocalOnly(projectId)) return null;
   const existing = listed.copies.find((c) => c.projectId === projectId);
   if (existing !== undefined) {
     await relabelServerCopy(existing, name, fetchImpl);
@@ -355,6 +359,7 @@ export function watchServerCopyText(
 export { localProjectDbName };
 
 export interface ServerCopySyncDeps {
+  verifyAssets?: boolean;
   socketFactory?: (url: string) => WebSocketLike;
   draftStore?: (dbName: string, doc: Y.Doc) => DraftStore;
   /** How long to wait for the relay before giving up. */
@@ -431,6 +436,7 @@ export async function uploadServerCopy(
     await wait(store.whenSynced);
     signal.throwIfAborted();
     if (!hasContent(project.doc)) return "empty";
+    if (pendingProjectDeletions().includes(held.id)) return "failed";
     let copy = existing;
     if (copy === undefined) {
       const kept = await wait(keepServerCopy(held.id, held.name, fetchImpl));
@@ -450,6 +456,8 @@ export async function uploadServerCopy(
       return "failed";
     if (!(await wait(connection.confirmPersisted(deps.timeoutMs ?? 30_000))))
       return "failed";
+    if (deps.verifyAssets && project.allBinaryFiles().length &&
+        !(await import("./blob-session.js")).hostedStorageEnabled()) return "assets";
     try {
       await wait(
         syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal),
@@ -506,11 +514,18 @@ export async function restoreServerCopy(
     if (!(await whenSynced(connection, deps.timeoutMs ?? 30_000)))
       return "failed";
     if (!hasContent(project.doc)) return "empty";
+    // Freeze the received revision before attaching browser storage. A new
+    // connection will merge later changes when the editor starts.
+    connection.destroy();
+    connection = undefined;
+    if (pendingProjectDeletions().includes(copy.projectId)) return "failed";
     store = (deps.draftStore ?? createIndexeddbDraftStore)(
       localProjectDbName(copy.projectId),
       project.doc,
     );
     await store.whenSynced;
+    if (!store.flush) throw new Error("Cannot verify the restored copy on this device.");
+    await store.flush();
     // Older copies can have missing bytes. Give the initial asset pass a
     // bounded budget and let the editor resume it after text is available.
     const assetsRestored = await syncCopyAssets(
@@ -532,6 +547,73 @@ export async function restoreServerCopy(
     store?.destroy();
     project.destroy();
   }
+}
+
+/** Keep watching the exact remote through the opt-out. The local merge must
+ * not flow back to the server, so hold two distinct documents. */
+export async function keepVerifiedLocalCopy(
+  copy:ServerCopy, syncUrl:string, deps:ServerCopySyncDeps = {},
+):Promise<{ok:true; warning?:string} | {ok:false; error:string}> {
+  const remote = new CollabProject();
+  const local = new CollabProject();
+  let connection:CollabConnection | undefined;
+  let store:DraftStore | undefined;
+  let submitted = false;
+  try {
+    if (copy.kind !== "copy" || pendingProjectDeletions().includes(copy.projectId)) throw new Error();
+    connection = openConnectorReplica(remote,syncUrl,copy.roomId,deps.socketFactory);
+    if (!await whenSynced(connection,deps.timeoutMs ?? 30_000)) throw new Error();
+    const revision = remote.revision();
+    store = (deps.draftStore ?? createIndexeddbDraftStore)(localProjectDbName(copy.projectId),local.doc);
+    await store.whenSynced;
+    if (!store.flush) throw new Error();
+    Y.applyUpdate(local.doc,Y.encodeStateAsUpdate(remote.doc));
+    await store.flush();
+    if (!hasContent(local.doc)) throw new Error();
+    const localRevision = local.revision();
+    await syncCopyAssets(local,copy.projectId,syncUrl,copy.roomId,true,timeoutSignal(10_000));
+    if (hasContent(remote.doc) && !await connection.confirmPersisted(deps.timeoutMs ?? 10_000))
+      throw new Error();
+    if (remote.revision() !== revision || local.revision() !== localRevision ||
+        pendingProjectDeletions().includes(copy.projectId))
+      return {ok:false,error:"The project changed during verification. Both copies were kept. Retry after other editors finish."};
+    submitted = true;
+    const saved = await saveCopyPreference(copy.projectId,true,copy.roomId,deps.fetchImpl);
+    connection.destroy();
+    connection = undefined;
+    if (!saved.ok) return {ok:false,error:"Server change unconfirmed. Reopen Projects and check both copies before retrying."};
+    if (remote.revision() !== revision) {
+      Y.applyUpdate(local.doc,Y.encodeStateAsUpdate(remote.doc));
+      await store.flush();
+      return {ok:true,warning:"Another editor made changes during the switch. Received text was saved. Check files and back up work from the other device."};
+    }
+    return {ok:true};
+  } catch {
+    return {ok:false,error:submitted
+      ? "The switch may have finished, but late edits were not confirmed. Back up work on each device."
+      : "Could not verify the latest text and assets here. Both copies were kept. Open the project to back it up and retry."};
+  } finally {
+    connection?.destroy();
+    store?.destroy();
+    remote.destroy();
+    local.destroy();
+  }
+}
+
+export async function registerRestoredProject(
+  store: Pick<IdbProjectStore, "createProject" | "getProject" | "updateProject" | "addMember">,
+  copy: Pick<ServerCopy, "projectId" | "name">,
+  userId: string,
+) {
+  const id = copy.projectId;
+  if (pendingProjectDeletions().includes(id)) throw new Error("Resume pending cleanup in Projects first.");
+  if (await store.getProject(id)) {
+    await store.addMember(id, userId, "owner");
+    return;
+  }
+  await store.createProject({ id, name: copy.name ?? "Restored project", ownerId: userId });
+  const now = Date.now();
+  await store.updateProject(id, {createdAt: now, updatedAt: now});
 }
 
 /**

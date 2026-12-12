@@ -33,6 +33,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  packages: read
   pages: write
   id-token: write
 
@@ -67,6 +69,9 @@ jobs:
             [.jobs[] | select(.name == "Tag, release & publish image")]
             | length == 1 and .[0].conclusion == "success"
           ' <<< "$jobs" > /dev/null; then
+            artifact="promoted-$RUN_ATTEMPT"
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?name=$artifact" --jq '.total_count')
+            [[ "$count" == 1 ]] || { echo "No promotion for this attempt"; exit 0; }
             echo 'publish-succeeded=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -110,6 +115,9 @@ jobs:
       # Stages the typst WASM + the default font set into public/. Network is
       # available at build (like `pnpm install`); nothing is fetched at runtime.
       - name: Stage the typst WASM + fonts
+        env:
+          ACCAPO_SOURCE_URL: https://github.com/${{ github.repository }}
+          ACCAPO_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: pnpm --filter @galley/web copy-wasm
 
       # `exec vite build` rather than the package's `build` script: this passes
@@ -133,6 +141,11 @@ jobs:
       - name: Add the SPA fallback
         run: cp apps/web/dist/index.html apps/web/dist/404.html
 
+      - name: Exercise the exact Pages artifact with its real fallback
+        run: |
+          pnpm --filter @galley/web exec playwright install --with-deps chromium
+          node apps/web/scripts/pages-smoke.mjs
+
       - name: Configure Pages
         uses: actions/configure-pages@v6
 
@@ -141,6 +154,35 @@ jobs:
         with:
           path: apps/web/dist
 
+      - name: Download promotion identity
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: gh run download "$RUN_ID" -n "promoted-$ATTEMPT" -D promotion
+
+      - name: Log in to compare the live stable digest
+        if: github.event_name == 'workflow_run'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Skip superseded automatic deployments
+        if: github.event_name == 'workflow_run'
+        id: current
+        run: |
+          node scripts/registry-read.mjs ghcr.io/vitofico/galley:stable > current.json
+          if jq -e --arg sha "$(git rev-parse HEAD)" --slurpfile stable current.json \
+            '.revision==$sha and .==$stable[0]' promotion/promoted.json; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipping a superseded deployment'
+          fi
+
       - name: Deploy to Pages
+        if: github.event_name == 'workflow_dispatch' || steps.current.outputs.deploy == 'true'
         id: deployment
         uses: actions/deploy-pages@v5

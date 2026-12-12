@@ -27,6 +27,7 @@ test("#6 citation: paste BibTeX → resolve → insert the @cite", async ({ page
   // Open the Add-citation panel from the rail's docked Insert panel (#19.2).
   await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("add-citation").click();
+  await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 
   // Paste a BibTeX entry and resolve it (offline — no network path is hit).

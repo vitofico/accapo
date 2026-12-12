@@ -148,6 +148,13 @@ describe("planReplacements — basics", () => {
     expect(r.truncated).toBe(false);
   });
 
+  it("replaces each original width without consuming adjacent characters", () => {
+    const files = [file("a", "/f.typ", "İ İstanbul! i\u0307stanbul?")];
+    expect(planReplacements(files, "İstanbul", "X").files[0]!.nextText).toBe("İ X! X?");
+    expect(planSingleReplacement(files, "a", 2, "İstanbul", "X")?.nextText).toBe("İ X! i\u0307stanbul?");
+    expect(planSingleReplacement(files, "a", 0, "i", "X")).toBeNull();
+  });
+
   it("Unicode: an expanding character ('İ') before a match never skews the replace", () => {
     // 'İ' lowercases to 2 code units — a lowercased-haystack offset would land
     // one unit right and produce "İ cdog mat". The plan must use ORIGINAL

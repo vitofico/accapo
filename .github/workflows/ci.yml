@@ -129,6 +129,16 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+      - name: Retain failing cross-browser traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cross-browser-traces-${{ github.run_attempt }}
+          path: .ci-results/test-results/**/trace.zip
+          include-hidden-files: true
+          retention-days: 5
+          if-no-files-found: ignore
+
   k8s-manifests:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}

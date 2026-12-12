@@ -346,3 +346,12 @@
   .proposal-layout-comparison[data-selected="current"] > [data-version="proposed"],
   .proposal-layout-comparison[data-selected="proposed"] > [data-version="current"] { display: none; }
 }
+.proposal-review-inspector .proposal-layout-migration {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+}
+.proposal-layout-migration summary {
+  cursor: pointer;
+  font-weight: 600;
+}

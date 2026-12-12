@@ -46,13 +46,9 @@ These are built and tested; they activate with configuration:
 
 ## Future directions (no commitment, in rough order of pull)
 
-- **"Connect GitHub" repo sync** — distinct from _login with_ GitHub: an
-  account-level GitHub connection (GitHub App preferred; PAT as the minimal
-  v0) that can create a repository and push version snapshots through the
-  existing git projection (`pushTree`/`fetchTree`, ADR-0019). The CRDT stays
-  the single source of truth; git remains a one-way projection. Ladder:
-  v0 paste-a-PAT + manual push → v1 GitHub App with one-click "create repo &
-  sync" → v2 auto-push on version snapshots.
+- **GitHub App integration** could extend today's [manual GitHub snapshot
+  review](github-connect.md) with account-level installation and optional
+  publishing on named versions.
 - **Literature search & citation dedup** on top of the existing Zotero/BibTeX
   support.
 - **HTML export** — blocked upstream: typst.ts has no HTML target yet.
@@ -71,12 +67,10 @@ These are built and tested; they activate with configuration:
 
 ## Invariants that bound all of it
 
-- The human **Accept gate is the default and only apply chokepoint** — the
-  internal agent, quick-fix, import, and figure surfaces never auto-apply. The one
-  exception is operator-armed per-room **MCP auto-accept**
-  ([ADR-0023](decisions/ADR-0023-mcp-auto-accept-provenance.md)): OFF by default,
-  opt-in, signed + conflict-clean + checkpointed + revertable, with an instant
-  kill-switch — and even then it only drives the same Accept gate.
+- **Ask is the default.** In-app Auto requires project consent. Paired agents
+  need separate grants, and only separately enabled hosted changes can proceed
+  with every tab closed. See [who can apply an edit](agent-loop.md#who-can-apply-an-edit)
+  for the current review, checkpoint and conflict rules.
 - **Collaboration is an explicit Share action**, never default-on.
-- **The CRDT is the single source of truth**; git is a one-way projection.
+- **The CRDT is the single source of truth**; Git imports require explicit review.
 - **Local-first stays honest** — server pieces remain optional enhancements.

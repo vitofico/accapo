@@ -318,6 +318,11 @@ browser-reachable endpoint) so Server/Auto "just work"; the default
 
 ## License
 
+The [Galley CLA version 1.0](CLA.md) and [historical branding policy](TRADEMARKS.md)
+use the previous project name. Accapo retains the existing workspace, CLI and
+image identifiers for compatibility. Settings → **Source and licenses** lists
+the distribution notices and build revision when supplied by the builder.
+
 Accapo is licensed under **AGPL-3.0-only** (see [`LICENSE`](LICENSE)): use,
 modify, and self-host freely; if you offer a **modified** Accapo to others over
 a network, you must publish your modified source under the same license. The

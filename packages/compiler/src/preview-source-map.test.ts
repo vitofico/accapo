@@ -617,3 +617,15 @@ describe("orderFilesByDocumentOrder (fix/preview-backref)", () => {
     expect(ordered).toEqual(["/main.typ", "/a.typ", "/orphan.typ", "/refs.bib"]);
   });
 });
+
+import { anchorCandidates } from "./preview-source-map.js";
+it("bounds work on dense label prefixes while retaining every exact candidate", () => {
+  const count = (n:number) => {
+    const labels = Array.from({length:n},(_,i)=>"Figure "+String(i).padStart(6,"0"));
+    let calls=0;
+    const find=anchorCandidates(labels,(left,right)=>{calls++;return left===right});
+    expect(labels.every((label,i)=>find(label).includes(i))).toBe(true);
+    return calls;
+  };
+  expect(count(10000)).toBeLessThan(count(5000)*3);
+});

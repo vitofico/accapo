@@ -27,6 +27,7 @@ const harness = vi.hoisted(() => ({
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
+  useMemo: (make:()=>unknown) => make(),
   useRef: (initial: unknown) => {
     const i = harness.cursor++;
     return (harness.slots[i] ??= { current: initial });
@@ -98,6 +99,7 @@ describe("AgentPanel checkpoint lifetime", () => {
         projectId: "project",
         mode: () => "auto",
         canMutate: true,
+        revision: () => "1",
         checkpoint: () => checkpoint,
         commit,
         restore: vi.fn(),

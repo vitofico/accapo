@@ -16,20 +16,25 @@ export interface PdfInspection {
   checks: PdfCheck[];
 }
 
+export const MAX_INSPECT_BYTES = 64 * 1024 * 1024;
+function sizeCheck(bytes:number,profile:SubmissionProfile): PdfCheck {
+  return {name:"PDF file size",status:bytes<=profile.maxBytes?"passed":"failed",
+    detail:bytes+" bytes · maximum "+profile.maxBytes+" bytes."};
+}
+export function pdfUnavailable(bytes:number,profile:SubmissionProfile,detail:string):PdfInspection{
+  return {bytes,pageCount:null,checks:[{name:"Exported PDF structure",status:"unavailable",detail},sizeCheck(bytes,profile)]};
+}
+
 /** Actual exported bytes, parsed locally. Unknown constructs never earn a pass.
  * Page size checks inspect MediaBox plus rotation. Fonts inspect resource
  * dictionaries including form XObjects, not glyph coverage or accessibility. */
 export async function inspectPdf(
   bytes: Uint8Array,
   profile: SubmissionProfile,
+  anonymous=false,
 ): Promise<PdfInspection> {
-  const unavailable = (detail: string): PdfInspection => ({
-    bytes: bytes.byteLength,
-    pageCount: null,
-    checks: [{ name: "Exported PDF", status: "unavailable", detail }],
-  });
-  if (bytes.byteLength > 64 * 1024 * 1024)
-    return unavailable("PDF exceeds the 64 MiB inspection limit.");
+  const unavailable=(detail:string)=>pdfUnavailable(bytes.byteLength,profile,detail);
+  if(bytes.byteLength>MAX_INSPECT_BYTES)return unavailable("PDF exceeds the 64 MiB inspection limit.");
   try {
     const { PDFDocument, PDFDict, PDFName, PDFArray, PDFStream } =
       await import("pdf-lib");
@@ -46,12 +51,15 @@ export async function inspectPdf(
         detail: `${pages.length} pages; maximum ${profile.maxPages}.`,
         pages: pages.map((_, i) => i + 1).filter((n) => n > profile.maxPages),
       },
-      {
-        name: "PDF file size",
-        status: bytes.byteLength <= profile.maxBytes ? "passed" : "failed",
-        detail: `${bytes.byteLength} bytes; maximum ${profile.maxBytes}.`,
-      },
+      sizeCheck(bytes.byteLength,profile),
     ];
+    if(anonymous){
+      const author=doc.getAuthor()?.trim();
+      checks.push({name:"PDF Author property",status:author?"failed":"passed",detail:author?
+        "Author field populated. Remove the author from #set document or the template and export again.":
+        "No author found in document properties. Check the visible text and other metadata separately."});
+      if(doc.catalog.has(PDFName.of("Metadata")))checks.push({name:"Additional PDF metadata",status:"unavailable",detail:"Embedded metadata stream needs separate review. This check cannot establish anonymity."});
+    }
     if (profile.paper !== "any") {
       const target = profile.paper === "a4" ? [595.28, 841.89] : [612, 792];
       const wrong = pages.flatMap((page, i) => {

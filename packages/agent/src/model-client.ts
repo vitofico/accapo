@@ -120,6 +120,10 @@ class AiSdkClient implements LanguageModelClient {
     private readonly model: LanguageModelV2,
   ) {}
 
+  cachedCapabilities() {
+    return probeCache.get(JSON.stringify(this.config));
+  }
+
   private get providerOptions() {
     return usesOpenAIResponses(this.config)
       ? { openai: { store: false, reasoningEffort: "low" } }

@@ -1,11 +1,19 @@
-# Connect GitHub (v0) — paste-a-PAT + manual snapshot push
+# Review a GitHub snapshot
 
-A one-way bridge from a Galley project to a GitHub repository. You paste a
-personal access token in **Settings → Connect GitHub**, pick (or create) a
-repository, and the project's **Git panel** gains a **Push snapshot to GitHub**
-button. Each push replaces the branch contents with the project's current
-files. Nothing is ever fetched back: the CRDT remains the single source of
-truth, and git stays a one-way projection (ADR-0018).
+1. Open a project, choose **Git sync** and select GitHub. Connect your account
+   and choose the repository and branch for this project. Use a dedicated branch
+   to avoid replacing unrelated files.
+2. Select **Review push** and check the destination, added files and removals.
+   Choose **Cancel push** to change the destination, or **Publish reviewed
+   snapshot** to replace the branch tree. A changed branch tip requires review again.
+3. Choose **Fetch** to compare the remote snapshot with the current project.
+   **Discard** closes the comparison and leaves the manuscript untouched.
+4. Fetch again when ready. Review each difference, then choose **Import these
+   changes**. If the project changed, read the refreshed comparison before
+   approving again. Wait for the local save to finish before closing the editor.
+
+Git operations are manual. The live project remains authoritative. To transfer
+images, fonts and local milestones, use the [project archive](device-transfer.md).
 
 ## Why the REST API, not git smart-HTTP
 
@@ -75,9 +83,8 @@ whether its parser is greedy or lazy — which Galley does not control.
 
 ## Token handling (security posture)
 
-- The PAT is stored in **this browser's localStorage only**
-  (`galley.githubConnect`) and is sent to `api.github.com` directly — never to
-  any Galley server.
+- The connection can last for this session or be remembered in this browser.
+  Requests go directly to `api.github.com`.
 - The token is **write-only from the screen**: the input is a password field
   that is cleared after every attempt; UI renders only the structurally
   token-free redacted view (login + repo + `hasToken`).
@@ -87,13 +94,8 @@ whether its parser is greedy or lazy — which Galley does not control.
 - Failures map to a small typed vocabulary (`bad-token` / `not-found` /
   `rate-limited` / `conflict` / `network` / `invalid` / `too-large`) so the UI
   shows honest copy, never raw wire text alone.
-- The response text that is **parsed/surfaced** is capped (64 K chars). Honest
-  scope: a parse/display cap, not an IO cap — the transport still reads the
-  full response body before truncation.
-- The push button loads the stored connection **once per click** and pushes to
-  exactly what that load returned; the status line names that same target, so
-  a selection changed in another tab can never make the push and the surfaced
-  target diverge.
+- Error excerpts have a short limit. Successful tree and blob responses use
+  separate bounded sizes to accommodate the file listing and base64 encoding.
 
 ### Which token to create
 
@@ -102,30 +104,13 @@ whether its parser is greedy or lazy — which Galley does not control.
 - **Fine-grained PAT**: *Contents: read & write* on the target repository
   (repo creation is not covered by fine-grained contents permissions).
 
-## Caps and v0 limits (deliberate)
+## Snapshot limits
 
-- Push only — no fetch/pull from GitHub (use the git-sync panel against a
-  CORS-serving remote for round-trips).
-- Text files only (the CRDT projection is text); snapshots are capped at 500
-  files / 10 MiB, failing closed with a clear `too-large` error.
-- One connection per browser, one repo selection at a time.
-- A push moments after a burst of edits projects the state y-indexeddb has
-  committed; in practice writes land per keystroke, so this matches the editor.
-- The push-time materialize reads the project's whole stored update log
-  (`getAll()`) **before** the snapshot caps apply — a very large local update
-  history can cost memory/CPU at push time.
-- No fetch/pull from GitHub remains v0 scope (the CRDT is the source of truth;
-  the REST path is a one-way projection).
+Each snapshot covers up to 500 text files and 10 MiB. The browser remembers
+one account connection, with a separate repository and branch per project.
+A GitHub snapshot cannot carry binary assets or serve as a complete backup.
 
-## Surfaces
-
-| Surface | Where | Testids |
-| --- | --- | --- |
-| Connect / validate / disconnect | `/settings#github` | `settings-section-github`, `github-token-input`, `github-validate`, `github-login`, `github-disconnect` |
-| Repo selection (owner/name/branch, create-new) | same section | `github-repo-owner`, `github-repo-name`, `github-repo-branch`, `github-repo-save`, `github-repo-create` |
-| Manual push | project Git panel | `git-github-push` (rendered only when a connection exists — default-OFF) |
-
-Code: `apps/web/src/github-api.ts` (pure REST client, injected fetch),
-`apps/web/src/github-connect.ts` (storage seam), `apps/web/src/git-sync-ops.ts`
-(`pushGithubSnapshot` + the IndexedDB materialize), e2e in
-`apps/web/e2e/github-connect.spec.ts` (fully route-intercepted, offline).
+The REST client lives in `apps/web/src/github-api.ts`, the connection in
+`apps/web/src/github-connect.ts` and the snapshot operations in
+`apps/web/src/git-sync-ops.ts`. See `apps/web/e2e/github-connect.spec.ts`
+for the offline test of comparison, discard, approval and reload.

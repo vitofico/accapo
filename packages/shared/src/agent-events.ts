@@ -12,7 +12,7 @@ import type { EditBlock, EditFailure } from "./edits.js";
 
 export type AgentEvent =
   | { type: "run_started"; runId: string; baseRevision: number }
-  | { type: "usage"; inputTokens: number; outputTokens: number; totalTokens: number }
+  | { type: "usage"; estimated?: boolean; inputTokens: number; outputTokens: number; totalTokens: number }
   | { type: "assistant_text"; text: string } // incremental assistant message chunk
   | { type: "tool_call"; tool: AgentToolName; args: unknown }
   | { type: "tool_result"; tool: AgentToolName; summary: string }

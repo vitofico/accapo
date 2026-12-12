@@ -43,6 +43,31 @@ function loadStagedFonts(): Uint8Array[] {
 
 const stagedFonts = loadStagedFonts();
 
+it("remaps unchanged files after a standalone PDF changes the filesystem", async () => {
+  const project = (chapter: string) => ({
+    kind: "project" as const, main: "/main.typ",
+    files: [{path:"/main.typ",text:'#include "section.typ"'},{path:"/section.typ",text:chapter}],
+  });
+  const create = () => TypstEngine.create({
+    compilerModule: wasmFor("@myriaddreamin/typst-ts-web-compiler","typst_ts_web_compiler_bg.wasm"),
+    rendererModule: wasmFor("@myriaddreamin/typst-ts-renderer","typst_ts_renderer_bg.wasm"),
+    fontBlobs: stagedFonts,
+  });
+  const reused = await create();
+  expect((await reused.check(project("River"))).ok).toBe(true);
+  expect((await reused.export("Mountain")).ok).toBe(true);
+  const clean = await create();
+  for (const text of ["River", "Valley"]) {
+    const actual = await reused.render(project(text));
+    const expected = await clean.render(project(text));
+    expect(actual.ok).toBe(true);
+    expect(actual.diagnostics).toEqual(expected.diagnostics);
+    expect(actual.pageCount).toBe(expected.pageCount);
+    expect(actual.pages[0]?.svg).toContain(text);
+    expect(actual.pages[0]?.svg).not.toContain("Mountain");
+  }
+}, 60_000);
+
 beforeAll(async () => {
   const compilerModule = wasmFor(
     "@myriaddreamin/typst-ts-web-compiler",

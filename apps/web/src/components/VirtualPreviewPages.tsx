@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { svgPageLayout } from "../export-raster.js";
+import { separatorMarkup } from "./preview-page-separators.js";
+import { profileProof } from "./proof-fragments.js";
+
+export function windowSeams(geometry: {y:number}[], range: [number, number]) {
+  return geometry.slice(Math.max(1,range[0]),range[1]+1).map(page => page.y);
+}
 
 export function pageWindow(
   positions: Array<{ y: number; height: number }>,
@@ -28,7 +34,7 @@ export function VirtualPreviewPages({
   scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
   const root = useRef<SVGSVGElement>(null);
-  const { groups, shared } = useMemo(() => svgPageLayout(svg), [svg]);
+  const { groups, shared } = useMemo(() => profileProof("slice", () => svgPageLayout(svg)), [svg]);
   const geometry = useMemo(
     () => groups.map(({ y, heightPt }) => ({ y, height: heightPt })),
     [groups],
@@ -66,6 +72,7 @@ export function VirtualPreviewPages({
         ? null
         : new ResizeObserver(measure);
     observer?.observe(container);
+    if (root.current) observer?.observe(root.current);
     return () => {
       container.removeEventListener("scroll", measure);
       observer?.disconnect();
@@ -91,6 +98,7 @@ export function VirtualPreviewPages({
           dangerouslySetInnerHTML={{ __html: markup }}
         />
       ))}
+      <g aria-hidden="true" dangerouslySetInnerHTML={{ __html: separatorMarkup(width, windowSeams(geometry, window)) }} />
     </svg>
   );
 }

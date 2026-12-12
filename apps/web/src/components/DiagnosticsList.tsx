@@ -17,6 +17,7 @@ export interface DiagnosticsListProps {
   /** Jump the editor to a located diagnostic (no-op when it has no span). */
   onJump: (d: Diagnostic) => void;
   /** Quick-fix a diagnostic via the agent (only shown when available). */
+  available?: (d:Diagnostic)=>boolean;
   onQuickFix: (d: Diagnostic) => void;
   /** Explain a diagnostic via the agent (only shown when available). */
   onExplain: (d: Diagnostic) => void;
@@ -26,6 +27,7 @@ export function DiagnosticsList({
   diagnostics,
   onJump,
   onQuickFix,
+  available=()=>true,
   onExplain,
 }: DiagnosticsListProps) {
   if (diagnostics.length === 0) return null;
@@ -37,18 +39,18 @@ export function DiagnosticsList({
             type="button"
             className="diag-jump"
             data-testid="diagnostic"
-            disabled={!d.span}
+            disabled={!d.span||!available(d)}
             title={d.span ? "Jump to this location" : undefined}
             onClick={() => onJump(d)}
           >
-            {d.span ? `${d.span.start.line}:${d.span.start.column} ` : ""}
+            {d.path&&<bdi>{d.path} </bdi>}{d.span ? `${d.span.start.line}:${d.span.start.column} ` : ""}
             {d.severity}: {d.message}
           </button>
           {quickFixAvailable(d) && (
             <button
               type="button"
               className="diag-quickfix"
-              data-testid="quick-fix"
+              data-testid="quick-fix" disabled={!available(d)}
               title="Ask the agent to fix this"
               aria-label={`Quick-fix: ${d.message}`}
               onClick={() => onQuickFix(d)}
@@ -60,7 +62,7 @@ export function DiagnosticsList({
             <button
               type="button"
               className="diag-quickfix diag-explain"
-              data-testid="explain-error"
+              data-testid="explain-error" disabled={!available(d)}
               title="Ask the agent to explain this error"
               aria-label={`Explain: ${d.message}`}
               onClick={() => onExplain(d)}

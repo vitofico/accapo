@@ -23,6 +23,7 @@ export interface AuthUser {
 
 export type AuthState =
   | { kind: "authenticated"; user: AuthUser }
+  | { kind: "unavailable" }
   | { kind: "unauthenticated" };
 
 /** The minimal fetch surface the gate uses — trivially fakeable in unit tests. */
@@ -62,26 +63,48 @@ export function isAuthEnabled(config: unknown): boolean {
  * header didn't reach).
  */
 export async function fetchAuthState(fetchImpl: AuthFetch): Promise<AuthState> {
+  const state = await checkSession(fetchImpl);
+  return state.kind === "unavailable" ? {kind:"unauthenticated"} : state;
+}
+
+export async function checkSession(fetchImpl: AuthFetch, timeoutMs = 10_000): Promise<AuthState> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readSession(fetchImpl, controller.signal),
+      new Promise<AuthState>(resolve => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve({kind:"unavailable"});
+        }, timeoutMs);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+async function readSession(fetchImpl: AuthFetch, signal: AbortSignal): Promise<AuthState> {
   try {
     const res = await fetchImpl("/auth/me", {
+      signal,
       credentials: "same-origin",
       cache: "no-store",
       headers: { accept: "application/json" },
     });
-    if (!res.ok) return { kind: "unauthenticated" };
+    if (!res.ok) return { kind: res.status === 401 ? "unauthenticated" : "unavailable" };
     const body = (await res.json()) as {
       authenticated?: unknown;
       userId?: unknown;
       display?: unknown;
     };
     if (body === null || typeof body !== "object")
-      return { kind: "unauthenticated" };
+      return { kind: "unavailable" };
     if (
       body.authenticated !== true ||
       typeof body.userId !== "string" ||
       body.userId === ""
     ) {
-      return { kind: "unauthenticated" };
+      return { kind: body.authenticated === false ? "unauthenticated" : "unavailable" };
     }
     const display =
       typeof body.display === "string" && body.display.trim() !== ""
@@ -89,7 +112,7 @@ export async function fetchAuthState(fetchImpl: AuthFetch): Promise<AuthState> {
         : body.userId;
     return { kind: "authenticated", user: { userId: body.userId, display } };
   } catch {
-    return { kind: "unauthenticated" };
+    return { kind: "unavailable" };
   }
 }
 

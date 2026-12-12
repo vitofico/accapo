@@ -57,6 +57,30 @@ async function seedConnection(page: Page) {
   );
 }
 
+test("changing the target in another tab discards approval without publishing", async ({page,context}) => {
+  const writes:string[] = [];
+  await seedConnection(page);
+  await page.route(`${API}/**`, async route => {
+    if (handlePreflight(route)) return;
+    if (route.request().method() !== "GET") writes.push(route.request().method());
+    return fulfillJson(route,404,{message:"No such branch"});
+  });
+  await gotoEditor(page,{id:"cross-tab-git"});
+  await page.evaluate(()=>{
+    localStorage.setItem("galley.sync-destination.v1.cross-tab-git","github");
+    localStorage.setItem("galley.github-repo.v1.cross-tab-git",JSON.stringify({owner:"octocat", name:"paper", branch:"main"}));
+  });
+  await chooseWorkspaceAction(page,"git-sync");
+  await page.getByTestId("git-sync-push").click();
+  await expect(page.getByTestId("git-push-review")).toContainText("octocat/paper");
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.evaluate(()=>localStorage.setItem("galley.github-repo.v1.cross-tab-git",JSON.stringify({owner:"octocat",name:"notes",branch:"review"})));
+  await expect(page.getByTestId("git-dest-summary-repo")).toContainText("octocat/notes");
+  await expect(page.getByTestId("git-push-confirm")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 /** GET /user route → the resolved login (the only call the config flow makes). */
 async function routeUser(page: Page) {
   await page.route(`${API}/**`, async (route) => {
@@ -243,6 +267,10 @@ test("GitHub fetch round-trip: ref → commit → tree → blob surfaces an Acce
   await page.getByTestId("github-repo-save").click();
   await expect(page.getByTestId("git-dest-configured")).toBeVisible();
 
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  const source = () => editor.locator(".cm-line").allTextContents().then(lines => lines.join("\n"));
+  const original = await source();
+  expect(original).not.toContain("Hello from GitHub");
   // Fetch → the candidate routes through the Accept-gated compare overlay (the
   // git panel closes, the compare opens). Nothing has mutated the project yet.
   await page.getByTestId("git-sync-fetch").click();
@@ -251,9 +279,23 @@ test("GitHub fetch round-trip: ref → commit → tree → blob surfaces an Acce
   await expect(compare).toContainText("GitHub"); // the otherLabel for a github fetch
   await expect(page.getByTestId("vcompare-file").filter({ hasText: REMOTE_FILE }).first()).toBeVisible();
 
+  expect(await source()).toBe(original);
+  await page.getByTestId("git-fetch-discard").click();
+  await expect(compare).toHaveCount(0);
+  await expect(page.getByTestId("git-sync-fetch")).toBeFocused();
+  await page.reload();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect.poll(source).toBe(original);
+  await chooseWorkspaceAction(page, "git-sync");
+  await page.getByTestId("git-sync-fetch").click();
+  await expect(compare).toBeVisible();
   // Accept: "Import these changes" applies the remote tree as an explicit edit.
   await page.getByTestId("git-fetch-import").click();
   await expect(compare).toHaveCount(0);
+  await expect.poll(source).toBe(REMOTE_TEXT);
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state","saved");
+  await page.reload();
+  await expect.poll(source, {timeout:60_000}).toBe(REMOTE_TEXT);
 
   // The PAT never reaches the DOM at any point in the round-trip.
   expect(await page.content()).not.toContain(TOKEN);

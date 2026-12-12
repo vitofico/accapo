@@ -91,6 +91,19 @@ for t in "${TARGETS[@]}"; do
     continue
   fi
 
+  pin="registry.example.org/accapo@sha256:$(printf '%064d' 42)"
+  if ! pinned=$(scripts/render-deployment "$t" "$pin") ||
+    ! awk -v expected="$pin" '$1=="image:" {n++; if($2!=expected) bad=1} END{exit(n<3 || bad)}' <<< "$pinned"; then
+    RESULTS+=("FAIL  $t  (inconsistent image pin)")
+    fail=1
+    continue
+  fi
+  if [[ "$t" == */auth-compile-connector ]] &&
+    ! awk '/^---/{connector=0} /^  name: galley-connector$/{connector=1} connector && /type: Recreate/{ok=1} END{exit !ok}' <<< "$pinned"; then
+    RESULTS+=("FAIL  $t  (connector must use Recreate)")
+    fail=1
+    continue
+  fi
   if printf '%s\n' "$rendered" | validate_stream "$t" 2>/tmp/validate-k8s.val.err; then
     RESULTS+=("PASS  $t")
   else

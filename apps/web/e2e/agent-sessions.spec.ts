@@ -119,9 +119,17 @@ test("session switcher: switching back to session 1 restores its transcript", as
   await page.getByTestId("agent-session-title").click();
   await expect(page.getByTestId("agent-session-switcher")).toBeVisible();
 
-  // a11y: the switcher is a menu whose session rows are menuitems.
-  await expect(page.getByRole("menu", { name: "Sessions" })).toBeVisible();
-  expect(await page.getByRole("menuitem").count()).toBeGreaterThanOrEqual(2);
+  // Session rows have independent switch, rename and delete buttons.
+  const sessions = page.getByRole("list", { name: "Sessions" });
+  await expect(sessions).toBeVisible();
+  expect(await sessions.getByRole("listitem").count()).toBeGreaterThanOrEqual(2);
+  await expect(sessions.getByRole("button", {name:"Switcher session-2 prompt",exact:true})).toHaveAttribute("aria-current","true");
+  await expect(sessions.getByRole("button", {name:"Rename Switcher session-1 prompt"})).toBeVisible();
+  await expect(sessions.getByRole("button", {name:"Delete Switcher session-1 prompt"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("agent-session-title")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(sessions).toBeVisible();
 
   // Sessions are listed; pick the one that isn't the active one
   // (it has data-active="false" or is the item NOT labelled "Switcher session-2 prompt").

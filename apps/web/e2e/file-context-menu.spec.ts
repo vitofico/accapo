@@ -48,6 +48,12 @@ test("right-click a file row → context menu → Rename drives the existing ren
   await expect(input).toBeVisible();
   await input.fill("/notes/marginalia.typ");
   await input.press("Enter");
+  const review = page.getByRole("dialog", { name: "Review file move" });
+  await expect(review).toBeVisible();
+  await expect(review.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(review.locator("ins")).toContainText("/notes/marginalia.typ");
+  await review.getByRole("button", { name: "Move and update links" }).click();
+  await expect(review).toHaveCount(0);
 
   // The file re-pathed into a derived folder — exactly the rename-button flow.
   await expect(

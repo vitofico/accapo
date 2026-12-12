@@ -140,7 +140,7 @@ export function durabilityStatus({
   estimate: StorageEstimateResult | null;
   pressureThreshold?: number;
 }): DurabilityStatus {
-  if (persistState === "unsupported") {
+  if (persistState === "unsupported" && (estimate?.percent ?? 0) < pressureThreshold) {
     return {
       level: "unknown",
       reason: "Storage durability can't be determined in this browser.",

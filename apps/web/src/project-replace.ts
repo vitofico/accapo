@@ -9,7 +9,7 @@
  * search panel SHOWS is exactly what a replace CHANGES, span for span. The
  * search scan guarantees its offsets index the ORIGINAL text (Unicode
  * lowercasing that would shift offsets is handled there), and every matched
- * span is exactly the LOWERCASED trimmed query's code-unit length.
+ * span carries its width in the original text.
  *
  * Replacement is a SINGLE pass over spans found in the ORIGINAL text: a
  * replacement string that itself contains the query is inserted verbatim and
@@ -23,6 +23,7 @@
  */
 import {
   searchProjectFiles,
+  foldedMatchEnd,
   type SearchInputFile,
   type SearchOptions,
   type SearchResult,
@@ -136,8 +137,7 @@ export function applySpans(
  * left-to-right non-overlapping, default display caps) so the plan covers
  * exactly the matches the search panel shows. Returns the affected files with
  * their spans + computed next text, the shown/true totals, and the truncation
- * flag. Span length is the LOWERCASED trimmed query's length — the search
- * scan's match-width invariant (original-case length can differ: 'İ' → "i̇").
+ * flag. Use the original width of each displayed match.
  */
 export function planReplacements(
   files: readonly SearchInputFile[],
@@ -198,9 +198,8 @@ export function planSingleReplacement(
   if (needle.length === 0) return null;
   const src = files.find((f) => f.fileId === fileId);
   if (!src) return null;
-  const to = from + needle.length;
-  if (from < 0 || to > src.text.length) return null;
-  if (src.text.slice(from, to).toLowerCase() !== needle) return null;
+  const to = foldedMatchEnd(src.text, from, needle);
+  if (to === null) return null;
   const spans = [{ from, to }];
   return {
     fileId,

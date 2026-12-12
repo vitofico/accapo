@@ -38,6 +38,10 @@ test("templates link to Typst Universe and compile settings", async ({ page }) =
   const picker = page.getByRole("dialog", { name: "Start from a template" });
 
   const universe = picker.getByRole("link", { name: "Browse Typst Universe templates" });
+  const jump = picker.getByRole("button", { name: /Typst Universe/ });
+  await expect(jump).toBeInViewport();
+  await jump.click();
+  await expect(universe).toBeFocused();
   await expect(universe).toBeInViewport();
   await expect(universe).toHaveAttribute("href", "https://typst.app/universe/search/?kind=templates");
   await expect(universe).toHaveAttribute("target", "_blank");

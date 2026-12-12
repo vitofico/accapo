@@ -76,6 +76,13 @@ export function configuredSyncUrlOverride(
   return connectedServices === "none" ? "unavailable:static" : undefined;
 }
 
+/** Static hosts have no relay by design. Only configured hosts can have a malformed URL. */
+export function relayUnavailableMessage(syncUrl: string): string {
+  return syncUrl === "unavailable:static"
+    ? "Sharing needs a configured relay. This deployment keeps projects in your browser."
+    : "The sync server address must start with ws:// or wss://.";
+}
+
 /**
  * Mint a fresh, unguessable room id for a share. We deliberately do NOT reuse the
  * stable local project id: sync rooms are open/unauthenticated until #14-E, so the

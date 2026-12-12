@@ -79,6 +79,7 @@ export interface Project {
  * key as `undefined` is treated as "not present" (exactOptionalPropertyTypes).
  */
 export interface ProjectPatch {
+  tagAction?: { kind: "add" | "remove"; tag: string };
   name?: string;
   tags?: string[];
   archived?: boolean;
@@ -86,27 +87,6 @@ export interface ProjectPatch {
   updatedAt?: number;
   lastOpenedAt?: number;
   ownerGroupId?: GroupId;
-}
-
-/**
- * Apply a `ProjectPatch` to a project, copying only the patch's DEFINED keys
- * (so an absent/`undefined` key never overwrites a stored value, and the result
- * has no `key: undefined` slots under exactOptionalPropertyTypes). Pure — the
- * single merge rule shared by every `ProjectStore` adapter.
- */
-export function applyProjectPatch(
-  project: Project,
-  patch: ProjectPatch,
-): Project {
-  const next: Project = { ...project };
-  if (patch.name !== undefined) next.name = patch.name;
-  if (patch.tags !== undefined) next.tags = patch.tags;
-  if (patch.archived !== undefined) next.archived = patch.archived;
-  if (patch.createdAt !== undefined) next.createdAt = patch.createdAt;
-  if (patch.updatedAt !== undefined) next.updatedAt = patch.updatedAt;
-  if (patch.lastOpenedAt !== undefined) next.lastOpenedAt = patch.lastOpenedAt;
-  if (patch.ownerGroupId !== undefined) next.ownerGroupId = patch.ownerGroupId;
-  return next;
 }
 
 export interface ProjectMember {
@@ -192,7 +172,7 @@ export interface ProjectStore {
   /**
    * Patch a project's mutable metadata (name/tags/archived/timestamps; roadmap
    * #12.2). Returns the updated project; rejects if the project is unknown.
-   * Only the patch's defined keys are written (see `applyProjectPatch`).
+   * Only the patch's defined keys are written (see persistence `applyProjectPatch`).
    */
   updateProject(id: ProjectId, patch: ProjectPatch): Promise<Project>;
   listProjectsForUser(userId: UserId): Promise<Project[]>;

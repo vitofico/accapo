@@ -1,3 +1,5 @@
+import type { RuntimeConfigValues } from "@galley/shared";
+import { createHash } from "node:crypto";
 /**
  * @galley/web-server — the self-host runtime web service (roadmap #5).
  *
@@ -232,21 +234,7 @@ export const RUNTIME_CONFIG_TAG = `<script src="${RUNTIME_CONFIG_PATH}"></script
  * The result is a single statement whose evaluation assigns the EXACT original
  * string — round-trip pinned in runtime-config.test.ts.
  */
-export interface RuntimeConfigValues {
-  /** The browser-reachable server-compile URL (slice 5). */
-  compileUrl?: string;
-  /** The browser-reachable `ws(s)://` collaboration sync-relay URL. */
-  syncUrl?: string;
-  /** OIDC auth is active — mirrors the auth-router mount exactly (14-E). */
-  auth?: true;
-  hostedRuns?: { apiPath: string; accountPath?: string };
-  hostedStorage?: true;
-  /** People may connect a project to the hosted connector (ADR-0033). */
-  hostedConnector?: true;
-  /** Every project is kept on the server unless opted out (ADR-0035). */
-  serverCopy?: true;
-  managedSharing?: true;
-}
+export type { RuntimeConfigValues } from "@galley/shared";
 
 export function renderRuntimeConfigScript(values: RuntimeConfigValues): string {
   // Explicit key order (compileUrl, then syncUrl, then auth) keeps the emitted
@@ -377,7 +365,9 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
   // missing index.html reports 503, so readiness/orchestration won't route to a
   // pod that would only 404. (The Code-Reviewer's no-false-healthy guard.)
   const metrics = createOperationMetrics();
+  const probes = new Set(["/metrics", "/healthz", "/readyz", "/internal/installation"]);
   app.use("*", async (c, next) => {
+    if (probes.has(c.req.path)) return next();
     const finish = metrics.begin();
     try { await next(); finish(c.res.status < 500); } catch (error) { finish(false); throw error; }
   });
@@ -439,7 +429,11 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
     relPath: string,
     head: boolean,
   ): Promise<Response | null> {
-    let bytes = await files.read(relPath);
+    const wasm = /^typst_ts_(?:web_compiler|renderer)_bg\.wasm$/.test(relPath);
+    const encodings = (c.req.header("accept-encoding") ?? "").toLowerCase().split(",").map(token => token.trim().split(/\s*;\s*q\s*=\s*/));
+    const gzip = encodings.find(([name]) => name === "gzip") ?? encodings.find(([name]) => name === "*");
+    const compressed = wasm && gzip && Number(gzip[1] ?? 1) > 0 ? await files.read(relPath + ".gz") : null;
+    let bytes = compressed ?? await files.read(relPath);
     if (bytes === null) return null;
     // Runtime config injection (slice 5 + 14-E): ONLY the SPA shell (index.html
     // — root, explicit, or SPA fallback) and ONLY when configured. Other files
@@ -455,6 +449,15 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
       "x-content-type-options": "nosniff",
       "cache-control": cacheControlFor(relPath),
     };
+    if (wasm) {
+      headers.vary = "Accept-Encoding";
+      if (compressed) headers["content-encoding"] = "gzip";
+      headers.etag = '"' + createHash("sha256").update(bytes).digest("hex") + '"';
+      const tags = c.req.header("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
+      if (tags?.includes(headers.etag) || tags?.includes("*"))
+        return c.body(null, 304, headers);
+      headers["content-length"] = String(bytes.byteLength);
+    }
     if (head) {
       return c.body(null, 200, headers);
     }

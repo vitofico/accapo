@@ -23,6 +23,12 @@ import { isSafeProjectPath } from "@galley/shared";
 /** The resolved-bytes cache: a binary pointer's `hash` -> its bytes. */
 export type ResolvedBinaryCache = Map<string, Uint8Array>;
 
+/** Reclaim only the editor's references. IndexedDB retains bytes for Undo. */
+export function pruneResolvedBinaries(files: readonly BinaryPointerLike[] | undefined, cache: ResolvedBinaryCache) {
+  const live = new Set(files?.filter(file => !file.deleted).map(file => file.hash));
+  for (const hash of cache.keys()) if (!live.has(hash)) cache.delete(hash);
+}
+
 /** The minimal shape of a live binary pointer the resolver helpers need. */
 export interface BinaryPointerLike {
   path: string;

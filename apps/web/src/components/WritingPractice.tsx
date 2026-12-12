@@ -24,6 +24,12 @@ export function WritingPractice({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<"write" | "page" | "agent" | "review">(
     "write",
   );
+  useEffect(() => {
+    // The step action may disappear as it advances. Keep keyboard events
+    // inside this dialog instead of letting focus fall to the page body.
+    if (!ref.current?.contains(document.activeElement))
+      ref.current?.querySelector<HTMLButtonElement>('nav button[aria-current="step"]')?.focus();
+  }, [step]);
   const [source, setSource] = useState(PRACTICE_SOURCE);
   const [proposal, setProposal] = useState<string | null>(null);
   const [svg, setSvg] = useState<string | null>(null);
@@ -71,7 +77,7 @@ export function WritingPractice({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-labelledby="writing-practice-title"
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (!event.nativeEvent.isComposing && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           onClose();
@@ -111,7 +117,12 @@ export function WritingPractice({ onClose }: { onClose: () => void }) {
               <textarea
                 value={source}
                 rows={6}
-                onChange={(event) => setSource(event.target.value)}
+                onChange={(event) => {
+                  setSource(event.target.value);
+                  setProposal(null);
+                  setSvg(null);
+                  setStatus("");
+                }}
               />
             </label>
             <p>
@@ -126,7 +137,7 @@ export function WritingPractice({ onClose }: { onClose: () => void }) {
         {step === "page" && (
           <>
             <p role="status">{status}</p>
-            <Preview svg={svg} placeholder="Practice page preview" />
+            <Preview temporary svg={svg} placeholder="Practice page preview" />
             <button type="button" onClick={() => setStep("agent")}>
               Try a revision
             </button>
@@ -145,7 +156,7 @@ export function WritingPractice({ onClose }: { onClose: () => void }) {
                 setStep("review");
               }}
             >
-              Simulate “make it shorter”
+              {source.includes("very short") ? "Simulate “make it shorter”" : "Simulate adding a next step"}
             </button>
           </>
         )}

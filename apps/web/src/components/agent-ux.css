@@ -515,3 +515,16 @@
   outline: 2px solid var(--accent);
   background: var(--accent-soft);
 }
+
+.agent-literal-options {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.agent-literal-options label {
+  display: block;
+  padding-block: 0.25rem;
+}
+.agent-literal-options code {
+  white-space: pre-wrap;
+}

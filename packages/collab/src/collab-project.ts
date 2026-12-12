@@ -342,12 +342,16 @@ export class CollabProject {
    * files at one path, so a text↔binary collision is just as blocking.
    */
   duplicatePaths(): string[] {
+    return this.duplicates(this.allFiles(), this.allBinaryFiles());
+  }
+
+  private duplicates(files: ProjectFileSnapshot[], binaries: BinaryFileSnapshot[]) {
     const counts = new Map<string, number>();
-    for (const f of this.allFiles()) {
+    for (const f of files) {
       if (f.deleted) continue;
       counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
     }
-    for (const f of this.allBinaryFiles()) {
+    for (const f of binaries) {
       if (f.deleted) continue;
       counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
     }
@@ -357,10 +361,11 @@ export class CollabProject {
   /** A deterministic snapshot of the whole project. */
   snapshot(): ProjectSnapshot {
     const binaryFiles = this.allBinaryFiles();
+    const files = this.allFiles();
     return {
-      files: this.allFiles(),
+      files,
       mainFileId: this.mainFileId(),
-      duplicatePaths: this.duplicatePaths(),
+      duplicatePaths: this.duplicates(files, binaryFiles),
       // Omit when empty so existing text-only snapshots stay byte-for-byte.
       ...(binaryFiles.length > 0 ? { binaryFiles } : {}),
     };
@@ -372,16 +377,13 @@ export class CollabProject {
    * live files share a path (duplicate-path conflict). We never silently pick a
    * winner — an unresolved conflict is the user's to resolve (Architect review).
    */
-  toProjectInput(): ProjectInput | null {
-    const mainId = this.mainFileId();
-    if (mainId === null) return null;
-    const mainMeta = this.fileMeta.get(mainId);
-    if (!mainMeta || mainMeta.get("deleted") === true) return null;
-    if (this.duplicatePaths().length > 0) return null;
-    const files: ProjectFile[] = this.allFiles()
+  toProjectInput(view: ProjectSnapshot = this.snapshot()): ProjectInput | null {
+    const main = view.files.find(f => f.fileId === view.mainFileId);
+    if (!main || main.deleted || view.duplicatePaths.length) return null;
+    const files: ProjectFile[] = view.files
       .filter((f) => !f.deleted)
       .map((f) => ({ path: f.path, text: f.text }));
-    return { kind: "project", files, main: canonicalizePath(String(mainMeta.get("path") ?? "")) };
+    return { kind: "project", files, main: main.path };
   }
 
   /** Local O(1) cache/guard token, including delete-only updates. It is not a

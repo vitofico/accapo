@@ -43,7 +43,7 @@ test("library: dark preference themes the Projects surface dark (R5)", async ({ 
     .evaluate((el) => getComputedStyle(el).backgroundColor);
   const ch = channels(bg);
   expect(ch.length).toBeGreaterThanOrEqual(3);
-  expect(Math.max(ch[0], ch[1], ch[2])).toBeLessThan(80);
+  expect(Math.max(...ch.slice(0, 3))).toBeLessThan(80);
 });
 
 test("library: default boot stays light (no stored preference)", async ({ page }) => {
@@ -71,5 +71,6 @@ test("library: default boot stays light (no stored preference)", async ({ page }
     .getByTestId("library")
     .evaluate((el) => getComputedStyle(el).backgroundColor);
   const ch = channels(bg);
-  expect(Math.min(ch[0], ch[1], ch[2])).toBeGreaterThan(200);
+  expect(ch.length).toBeGreaterThanOrEqual(3);
+  expect(Math.min(...ch.slice(0, 3))).toBeGreaterThan(200);
 });

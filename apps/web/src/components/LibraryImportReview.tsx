@@ -8,6 +8,7 @@ export function LibraryImportReview({
   added,
   onAdd,
   onAddAll,
+  match,
 }: {
   source: "zotero" | "mendeley";
   rows: ImportLibraryResult;
@@ -15,6 +16,7 @@ export function LibraryImportReview({
   added: ReadonlySet<string>;
   onAdd: (key: string) => void;
   onAddAll: () => void;
+  match?: (row:ImportLibraryResult["entries"][number]) => string;
 }) {
   const prefix = `citation-${source}`;
   const label = source === "zotero" ? "Zotero" : "Mendeley";
@@ -23,7 +25,7 @@ export function LibraryImportReview({
       <p className="authoring-status" data-testid={`${prefix}-summary`}>
         {rows.parsedCount === 0
           ? `No references in this ${label} library.`
-          : `Pulled ${rows.parsedCount} reference${rows.parsedCount === 1 ? "" : "s"}${rows.duplicateCount ? ` — ${rows.duplicateCount} already in your bibliography` : ""}.`}
+          : `Pulled ${rows.parsedCount} reference${rows.parsedCount === 1 ? "" : "s"}${rows.duplicateCount ? ` — ${rows.duplicateCount} citation key conflicts` : ""}.`}
       </p>
       {truncated && (
         <p
@@ -62,12 +64,12 @@ export function LibraryImportReview({
                     {row.entry.author?.[0] ?? "Unknown author"}
                     {row.entry.year ? ` · ${row.entry.year}` : ""} ·{" "}
                     <code>{row.key}</code>
-                    {row.duplicate && (
+                    {(row.duplicate || match?.(row)) && (
                       <span
                         className="citation-dup-badge"
                         data-testid={`${prefix}-dup-${row.key}`}
                       >
-                        already in bibliography
+                        {match?.(row) || "Key conflict · new key assigned"}
                       </span>
                     )}
                   </span>

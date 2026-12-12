@@ -15,7 +15,7 @@ deploy/k8s/
   base/                     # the conservative default set + opt-in raw manifests
     00-namespace.yaml … 40-sync.yaml   (in `resources`)
     90-expose-proxy-sync.opt-in.yaml   (NOT in resources — explicit opt-in)
-    kustomization.yaml      # pins the image (images:) ONCE
+    kustomization.yaml      # common resources, prior to digest selection
   components/               # reusable kustomize Components (compose into overlays)
     compile/                # sandbox-only server compile (+ compile.yaml)
     compile-registry/       # compile WITH Universe packages (egress policy + integrity ConfigMap)
@@ -36,15 +36,19 @@ exist as ready-made combinations.
   docker build --target runtime -t <registry>/galley-runtime:<tag> .
   docker push <registry>/galley-runtime:<tag>
   ```
-  Then pin it **once** (instead of editing every Deployment) in
-  `base/kustomization.yaml`, or via:
+  Pin the published digest **after composing all components**. From the repository
+  root, select the desired overlay or use `deploy/k8s` for the default deployment.
+  Supply the image reference from the release manifest. For example:
   ```bash
-  cd deploy/k8s/base
-  kustomize edit set image galley-runtime=<registry>/galley-runtime:<tag>
+  scripts/render-deployment deploy/k8s/overlays/auth-compile-connector \
+    "$(jq -er .image release-manifest.json)" > deployment.yaml
+  # Review the generated manifest before applying it.
+  kubectl apply -f deployment.yaml
   ```
-  **Pin an immutable tag or digest** (`…@sha256:…`) in production — `:latest` +
-  `imagePullPolicy: IfNotPresent` is a stale-image footgun (pods may keep running
-  an old cached image).
+  Direct `kubectl apply -k` examples below use local placeholder images for development.
+  The connector uses one replica and Recreate because the Auto writer lock is
+  process-local. Expect a brief outage while the previous writer drains. Keep its
+  full grace period. Multiple concurrent writers require shared coordination.
 - An ingress controller (manifests assume `ingress-nginx`) + cert-manager (or
   remove the TLS/annotations). Update `galley.example.com` to your host.
 

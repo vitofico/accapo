@@ -26,6 +26,9 @@ export function serveWorker(scope: WorkerScope): void {
   let enginePromise: Promise<TypstEngine> | null = null;
   const assets = new Map<number, Uint8Array>();
   let jobs: Promise<void> = Promise.resolve();
+  // Keep the VFS lease until the client either asks for this proof's navigation
+  // or supersedes it. Cancellation is cooperative between synchronous WASM calls.
+  const navigation = new Map<number, { resume?: () => void; cancelled: boolean }>();
 
   const fetchBytes = async (url: string): Promise<Uint8Array> => {
     const res = await fetch(url);
@@ -61,9 +64,14 @@ export function serveWorker(scope: WorkerScope): void {
       return;
     }
 
-    // MVP runs one job at a time; cancellation is handled main-side by ignoring
-    // superseded results, so there is nothing to abort mid-flight here.
-    if (data.type === "cancel") return;
+    if (data.type === "cancel" || data.type === "navigate") {
+      const current = navigation.get(data.jobId);
+      if (current) {
+        if (data.type === "cancel") current.cancelled = true;
+        current.resume?.();
+      }
+      return;
+    }
 
     if (!enginePromise) {
       scope.postMessage({
@@ -74,15 +82,19 @@ export function serveWorker(scope: WorkerScope): void {
       return;
     }
     const readyEngine = enginePromise;
+    const ticket: { resume?: () => void; cancelled: boolean } = { cancelled: false };
+    if (data.type === "render" && data.deferSourceMap) navigation.set(data.jobId, ticket);
     jobs = jobs
       .then(async () => {
         if (data.resetAssets) assets.clear();
+        for (const id of data.releaseAssets ?? []) assets.delete(id);
+        const once = new Map<number, Uint8Array>();
         for (const asset of data.newAssets ?? [])
-          assets.set(asset.id, asset.bytes);
+          (asset.id < 0 ? once : assets).set(asset.id, asset.bytes);
         if (data.assetRefs && typeof data.input !== "string") {
           const binaries = data.assetRefs.map(({ path, id }) => ({
             path,
-            bytes: assets.get(id),
+            bytes: (id < 0 ? once : assets).get(id),
           }));
           if (binaries.some((b) => !b.bytes)) {
             scope.postMessage({
@@ -100,6 +112,7 @@ export function serveWorker(scope: WorkerScope): void {
         const engine = await readyEngine;
         const deferred = data.type === "render" && data.deferSourceMap;
         let proofSent = false;
+        let started = false;
         const result = await handleCompile(
           engine,
           data as CompileRequest,
@@ -114,6 +127,16 @@ export function serveWorker(scope: WorkerScope): void {
                 });
               }
             : undefined,
+          async () => {
+            if (ticket.cancelled) return false;
+            if (!started) {
+              started = true;
+              await new Promise<void>((resume) => { ticket.resume = resume; });
+            } else {
+              await new Promise<void>((resume) => setTimeout(resume, 0));
+            }
+            return !ticket.cancelled;
+          },
         );
         if (proofSent && result.type === "render_result") {
           scope.postMessage({
@@ -130,6 +153,6 @@ export function serveWorker(scope: WorkerScope): void {
           message: error instanceof Error ? error.message : String(error),
         });
       });
-    await jobs;
+    try { await jobs; } finally { navigation.delete(data.jobId); }
   };
 }

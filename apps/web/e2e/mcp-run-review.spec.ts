@@ -163,6 +163,35 @@ test("a run of 3 proposals shows ONE run card; Accept-all applies all and the ca
   }
 });
 
+test("boundary updates alone refresh an untouched paged run", async ({ page }) => {
+  const { syncUrl, room } = await shareFromUi(page);
+  const peer = joinAsNodePeer(syncUrl, room);
+  try {
+    await expect.poll(() => mainFileText(peer.project)?.text ?? "", { timeout: 30_000 }).toContain("Annus Mirabilis");
+    const main = mainFileText(peer.project)!;
+    const runId = "paged-" + Date.now();
+    markRunOpen(peer.project, runId, Date.now());
+    await publishRun(peer.project, main.path, main.text, runId, 6);
+    const card = page.getByTestId("run-review-card");
+    const accept = card.getByTestId("run-accept-all");
+    await expect(accept).toBeDisabled({ timeout: 30_000 });
+    await card.getByTestId("run-review-expand").click();
+    await expect(card.getByTestId("accept")).toHaveCount(5);
+    await card.getByRole("button", { name: "Next changes" }).click();
+    await expect(card.getByTestId("accept")).toHaveCount(1);
+    markRunClosed(peer.project, runId, Date.now());
+    await expect(accept).toBeEnabled({ timeout: 30_000 });
+    await expect(card.getByTestId("run-review-streaming")).toHaveCount(0);
+    markRunOpen(peer.project, runId, Date.now());
+    await expect(accept).toBeDisabled({ timeout: 30_000 });
+    await expect(card.getByTestId("accept")).toHaveCount(1);
+    await card.getByRole("button", { name: "Previous changes" }).click();
+    await expect(card.getByTestId("accept")).toHaveCount(5);
+  } finally {
+    peer.destroy();
+  }
+});
+
 test("a still-streaming run disables Accept-all but keeps per-record review", async ({ page }) => {
   const { syncUrl, room } = await shareFromUi(page);
   const peer = joinAsNodePeer(syncUrl, room);

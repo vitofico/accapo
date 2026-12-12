@@ -1,0 +1,354 @@
+/* Keep explanatory text available to assistive technology without changing line breaks. */
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+:is(
+    .library-bulk,
+    .library-saved-views,
+    .library-filter-feedback,
+    .template-filters,
+    .template-personalize,
+    .universe-template-setup,
+    .preview-page-nav,
+    .reader-actions,
+    .practice-invite,
+    .doc-count-scope,
+    .authoring-lesson
+  )
+  :is(button:not([class]), select, textarea, input:not([type="checkbox"])),
+.library-views summary,
+.file-touch-menu,
+.doc-count-help summary {
+  box-sizing: border-box;
+  min-height: 2rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+:is(
+    .library,
+    .template-panel,
+    .preview-page-nav,
+    .reader-actions,
+    .practice-invite,
+    .doc-statusbar,
+    .authoring-lesson
+  )
+  :is(summary, select, button:enabled) {
+  cursor: pointer;
+}
+:is(
+    .library,
+    .template-panel,
+    .preview-page-nav,
+    .reader-actions,
+    .practice-invite,
+    .doc-statusbar,
+    .authoring-lesson
+  )
+  :is(summary, button:not([class]):enabled):hover {
+  background: var(--accent-soft);
+}
+:is(
+    .library,
+    .template-panel,
+    .practice-invite,
+    .doc-statusbar,
+    .preview-page-nav,
+    .reader-actions,
+    .authoring-lesson
+  )
+  :focus-visible,
+.cmd-palette-input:focus-visible,
+.project-file-row .file-touch-menu:focus-visible {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 1px;
+}
+:is(
+    .library-bulk,
+    .library-saved-views,
+    .template-panel,
+    .preview-page-nav,
+    .authoring-lesson
+  )
+  :disabled {
+  color: var(--ink-soft);
+  background: var(--paper-sunk);
+  border-color: var(--line);
+  cursor: not-allowed;
+  opacity: 1;
+}
+.library .library-secondary-controls {
+  flex-wrap: wrap;
+  row-gap: 0.4rem;
+}
+.library-views,
+.library-saved-views > *,
+.library-bulk > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.library-views[open] {
+  order: 2;
+  flex: 1 1 100%;
+}
+.library-views summary,
+.doc-count-help summary {
+  width: fit-content;
+}
+.library-filter-feedback,
+.practice-invite,
+.reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.library-filter-feedback button,
+.library-card-selection {
+  overflow-wrap: anywhere;
+}
+.library-sample {
+  color: var(--accent-deep);
+}
+/* The card's open target covers its surface. Keep inline review and recovery actions above it. */
+.library-card > button:not(.library-card-open) {
+  position: relative;
+  z-index: 2;
+  margin: 0.25rem 0.75rem;
+  padding: 0.5rem;
+  font: inherit;
+  color: var(--accent-deep);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+}
+.library-card-confirm .library-card-confirm-buttons {
+  flex-wrap: wrap;
+}
+.practice-invite {
+  padding: 0.5rem;
+  justify-content: space-between;
+}
+.practice-invite button {
+  min-height: 44px;
+}
+.writing-practice-backdrop {
+  grid-template-columns: minmax(0, 1fr);
+}
+.writing-practice-backdrop .writing-practice {
+  box-sizing: border-box;
+}
+.authoring-lesson pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--paper-sunk);
+  padding: 0.5rem;
+}
+.authoring-lesson :is(p, pre) {
+  margin: 0;
+}
+.authoring-lesson .preview-host {
+  height: min(28rem, 42dvh);
+}
+.storage-details-link {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.template-panel .template-header {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.template-panel .template-package-jump {
+  margin-inline-start: auto;
+  padding: 0.4rem;
+  color: var(--accent-deep);
+  background: transparent;
+  border: none;
+  text-decoration: underline;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.template-panel .template-filters label {
+  min-width: 0;
+  flex: 1 1 13rem;
+}
+.template-panel .template-footer {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.template-footer > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.template-panel .template-jump {
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+.template-backdrop .template-panel {
+  scroll-padding-bottom: 9rem;
+}
+.template-panel .template-personalize {
+  scroll-margin-block-start: 1rem;
+}
+.doc-statusbar[data-testid] {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  max-height: 32dvh;
+  overflow: auto;
+}
+.doc-statusbar .doc-statusbar-metrics {
+  flex: 1 1 17rem;
+}
+.doc-statusbar .doc-statusbar-metric {
+  flex-wrap: wrap;
+  color: var(--ink);
+}
+.doc-statusbar .doc-statusbar-metric dt {
+  color: var(--ink-soft);
+}
+.doc-count-scope {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.doc-count-help[open] {
+  flex: 1 1 100%;
+}
+.doc-count-help p {
+  margin: 0.4rem 0;
+}
+.doc-count-help label {
+  display: block;
+}
+.doc-count-stale {
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.preview-zoom-bar .preview-zoom-btn[aria-pressed="true"],
+.preview-page-nav button[aria-pressed="true"],
+.reader-actions button[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--accent-deep);
+  background: var(--accent-soft);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.preview-host .preview-zoom-bar {
+  max-width: calc(100% - 0.5rem);
+  box-sizing: border-box;
+  white-space: nowrap;
+  width: max-content;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.file-touch-menu {
+  display: none;
+}
+@media (pointer: coarse) {
+  .project-file-row:has(.file-touch-menu) .project-file-ops {
+    display: none;
+  }
+  .project-file-row .file-touch-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ui-popover.file-tree-menu {
+    max-height: calc(100dvh - 1rem);
+    overflow: auto;
+  }
+  .file-tree-menu .file-tree-menu-item {
+    min-height: 44px;
+  }
+}
+@media (max-width: 640px) {
+  main.library,
+  .library[data-testid] {
+    gap: 0.65rem;
+    padding-inline: 0.85rem;
+  }
+  .library .library-subtitle {
+    font-size: 0.9rem;
+    line-height: 1.35;
+  }
+  .library .library-secondary-controls {
+    column-gap: 0.6rem;
+    margin-top: 0;
+    font-size: 0.8rem;
+  }
+  .template-panel .template-footer {
+    padding: 0.55rem;
+    gap: 0.4rem;
+  }
+  .template-panel .template-footer button {
+    min-height: 44px;
+    padding: 0.35rem 0.65rem;
+    font-size: 0.85rem;
+  }
+  .template-panel .template-jump {
+    flex-basis: 100%;
+  }
+  .durability-bar > .notice[data-testid="transient-storage-banner"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.3rem;
+    padding: 0.4rem 0.55rem;
+    font-size: 0.81rem;
+    line-height: 1.25;
+    margin: 0;
+  }
+  .notice[data-testid="transient-storage-banner"] .notice-glyph {
+    display: none;
+  }
+  .notice[data-testid="transient-storage-banner"] .notice-action {
+    justify-self: start;
+    min-height: 2rem;
+  }
+  .preview-zoom-bar .preview-zoom-btn {
+    padding-inline: 0.25rem;
+  }
+}
+@media (max-height: 440px) {
+  .template-panel .template-footer {
+    position: static;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .galley-stream[data-streaming="true"]::after,
+  .galley-toast {
+    animation: none !important;
+  }
+}
+@media (forced-colors: active) {
+  :is(.preview-zoom-bar, .preview-page-nav, .reader-actions)
+    button[aria-pressed="true"],
+  .template-card[aria-checked="true"] {
+    outline: 2px solid Highlight;
+  }
+  :is(.library, .template-panel, .doc-statusbar, .authoring-lesson) :disabled {
+    color: GrayText;
+  }
+}

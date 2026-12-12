@@ -80,9 +80,17 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
 }) => {
   const settingsUrl = "/settings?from=%2Fp%2Fexample";
   await page.goto(settingsUrl);
+  await page.evaluate(() =>
+    localStorage.setItem("galley.whatsNew.seenUpdate", "aegean-palette"),
+  );
+  await page.reload();
   const unread = page.getByRole("link", { name: "What’s new, unread updates" });
   await expect(unread).toBeVisible();
   await unread.press("Enter");
+  const latest = page.getByRole("region", { name: "Latest" });
+  await expect(latest.getByRole("heading", { name: "From first draft to submission" })).toBeVisible();
+  await expect(latest.getByRole("listitem")).toHaveCount(4);
+  await expect(latest).toContainText("Test a downloaded backup");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeFocused();
   await expect(
     page.getByRole("heading", { name: "Aegean comes to Appearance" }),
@@ -101,7 +109,8 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   await expect(unread).toBeVisible();
   await unread.click();
   await page.reload();
-  await page.getByRole("region", { name: "Latest" }).getByRole("link", { name: "Open Appearance" }).click();
+  const palette = page.getByRole("article").filter({ hasText: "Aegean comes to Appearance" });
+  await palette.getByRole("link", { name: "Open Appearance" }).click();
   await expect(page).toHaveURL(`${settingsUrl}#appearance`);
   const appearance = page.getByTestId("settings-section-appearance");
   await expect(appearance).toBeInViewport();

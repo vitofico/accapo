@@ -1,3 +1,4 @@
+import { orderRunRecords } from "@galley/collab";
 import {
   CollabProject,
   sha256Hex,
@@ -25,9 +26,7 @@ export async function checkMailboxReview(
   const scratch = new CollabProject();
   try {
     scratch.applyUpdate(state);
-    for (const record of [...records].sort(
-      (a, b) => a.seq - b.seq || a.id.localeCompare(b.id),
-    )) {
+    for (const record of orderRunRecords(records)) {
       if (record.status !== "pending")
         return {
           status: "unchecked",

@@ -117,9 +117,10 @@ test("CX-1 wide: Search actions labels the command and shows the shortcut", asyn
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   const pill = page.getByTestId("palette-button");
-  await expect(pill).toHaveText("Search actions ⌘K");
-  await expect(pill).toHaveAttribute("aria-label", "Command palette");
-  await expect(pill).toHaveAttribute("title", "Command palette (⌘K)");
+  const keys = await page.evaluate(() => /mac|iphone|ipad|ipod/i.test(navigator.platform) ? "⌘K" : "Ctrl+K");
+  await expect(pill).toHaveText(`Search actions ${keys}`);
+  await expect(pill).toHaveAttribute("aria-label", "Search actions");
+  await expect(pill).toHaveAttribute("title", `Search actions (${keys})`);
 });
 
 test("palette: New file… opens Contents and focuses the input (narrow)", async ({

@@ -5,14 +5,14 @@
  * path the compile service's resolver fetches:
  *     GET {baseUrl}/preview/{name}-{version}.tar.gz   →  the gzipped ustar tarball
  * plus `GET /healthz` so Playwright can poll readiness. The bytes are built
- * in-memory at startup and are byte-identical to the committed artifacts +
- * `integrity.json` (the build is deterministic), so the compile service's
+ * in-memory at startup with the same Node runtime as the temporary
+ * integrity manifest, so the compile service's
  * `verifyIntegrity` against that manifest passes.
  *
  * Wiring (playwright.config.ts):
  *   - this server listens on REGISTRY_PORT (default 3101);
  *   - apps/compile runs with REGISTRY_BASE_URL=http://localhost:<port> and
- *     REGISTRY_INTEGRITY_FILE pointed at the committed integrity.json.
+ *     REGISTRY_INTEGRITY_FILE pointed at the per-run integrity.json.
  *
  * This is the OFFLINE substitute for Typst Universe: it never reaches the real
  * internet, and (like everything under e2e/) ships nowhere near the app bundle.

@@ -1,3 +1,4 @@
+import { ui } from "../ui-locale.js";
 import { modelDisplayName } from "../model-display-name.js";
 /**
  * `SettingsApp` — the unified `/settings` surface (#19.7, Rail & Islands).
@@ -29,6 +30,7 @@ import { modelDisplayName } from "../model-display-name.js";
 import { useEffect, useMemo, useState } from "react";
 import type { ProviderConfig } from "@galley/shared";
 import { navigate } from "../router.js";
+import { withBase } from "../base.js";
 import {
   SETTINGS_SECTIONS,
   sectionFromHash,
@@ -292,6 +294,7 @@ export function SettingsApp() {
   const sectionTitle = (id: SettingsSectionId) =>
     SETTINGS_SECTIONS.find((s) => s.id === id)!.label;
 
+  const returnTo = settingsReturnHref(window.location.search);
   return (
     <div className="settings-page" data-testid="settings-page">
       <div className="settings-page-inner">
@@ -300,9 +303,9 @@ export function SettingsApp() {
             type="button"
             className="settings-back"
             data-testid="settings-back"
-            onClick={() => navigate(settingsReturnHref(window.location.search))}
+            onClick={() => navigate(returnTo)}
           >
-            ← Back to the editor
+            ← {ui(returnTo === "/" || returnTo === "/library" ? "Back to Projects" : returnTo.startsWith("/p/") ? "Back to the editor" : "Back")}
           </button>
           {/* Same account chip + popover as the editor / Projects header. The
               "Settings" popover entry is omitted here on purpose — you are
@@ -340,6 +343,7 @@ export function SettingsApp() {
               </a>
             ))}
             <WhatsNewLink />
+            <a href={withBase("/notices.html")}>Source and licenses</a>
           </nav>
 
           <div className="settings-sections">
@@ -374,7 +378,7 @@ export function SettingsApp() {
                     setNameSaved(false);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") saveName();
+                    if (!e.nativeEvent.isComposing && e.key === "Enter") saveName();
                   }}
                 />
                 <button

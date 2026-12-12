@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "e2e/**/*.ts",
+    "playwright.config.ts",
+    "vite.config.ts",
+    "src/**/*.d.ts"
+  ]
+}

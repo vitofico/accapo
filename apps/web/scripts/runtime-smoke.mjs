@@ -1,6 +1,7 @@
 /** Runs from the test-stage image against the exact runtime candidate on an isolated network. */
 import { chromium, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { verifyCandidatePdf } from "./verify-pdf.mjs";
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({
@@ -12,7 +13,8 @@ try {
   await page.addInitScript(() =>
     localStorage.setItem("galley.onboarding.coachOverlay.v1", "dismissed"),
   );
-  await page.goto("/p/runtime-image-smoke");
+  await page.goto("/library");
+  await page.getByTestId("library-new-project").click();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 90_000,
   });
@@ -50,6 +52,13 @@ try {
   expect(
     await page.locator('[data-testid="preview"] svg path').count(),
   ).toBeGreaterThan(0);
+  // Change the final output immediately before download to catch a stale export.
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(
+    "\n\n#set page(width: 411pt, height: 553pt)\n= Final candidate revision\nPage two.",
+  );
+  await expect(page.getByTestId("status")).toHaveText(/2 page\(s\)/, { timeout: 60_000 });
   await page.getByTestId("export-menu-button").click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -58,6 +67,7 @@ try {
   const bytes = await readFile(await download.path());
   expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
   expect(bytes.length).toBeGreaterThan(100);
+  await verifyCandidatePdf(bytes);
   expect(errors).toEqual([]);
 } finally {
   await browser.close();

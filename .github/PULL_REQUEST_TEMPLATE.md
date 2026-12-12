@@ -16,5 +16,6 @@
       (human Accept gate, scratch isolation, framework-agnostic cores,
       no secrets in logs)
 - [ ] No AI-attribution boilerplate in commits or this PR
-- [ ] **First contribution?** State: *"I have read and agree to the Galley CLA
+- [ ] **First contribution to Accapo (formerly Galley)?** Include the declaration
+      *"I have read and agree to the Galley CLA
       (CLA.md), version 1.0."*

@@ -33,6 +33,7 @@
  * with a report note, never silently resolved.
  */
 
+import {parseBibtex} from "./citation.js";
 import { latexToTypst, escapeTypstString, type UnconvertedItem } from "./latex-to-typst.js";
 import type { ProjectTextFile } from "./cross-file-labels.js";
 
@@ -64,6 +65,8 @@ export interface ImportedBinaryFile {
 
 export interface ImportLatexProjectInput {
   files: LatexProjectInputFile[];
+  /** Reviewed workspace import opts into link resolution and formula diagnostics. */
+  resolveDocumentLinks?: boolean;
 }
 
 export type ProjectFileAction = "converted" | "passthrough" | "skipped" | "asset";
@@ -109,6 +112,8 @@ export interface ProjectWarning {
     | "duplicate-path"
     | "invalid-entry"
     | "preamble-include"
+    | "ambiguous-graphic"
+    | "orphan-bibliography"
     | "bib-appended";
   message: string;
   /** The file the warning concerns, when there is one. */
@@ -265,10 +270,16 @@ export function importLatexProject(
   }
 
   // -- Global bibliography resources (biblatex \addbibresource) ----------------
+  const active=texEntries.filter(e=>reachable.has(e.path));
   const bibResources: string[] = [];
-  for (const entry of texEntries) {
+  const referencedBibs=new Set<string>();
+  for (const entry of active) {
     const scan = scanned.get(entry.path)!;
     for (const d of scan.directives) {
+      if(d.kind==="bibliography"&&!d.inPreamble)for(const part of splitArgList(d.arg)){
+        const path=resolveBibTarget(entry.path,part,entries);
+        if(path)referencedBibs.add(path);
+      }
       if (d.kind !== "addbibresource") continue;
       for (const part of splitArgList(d.arg)) {
         const resolved = resolveBibTarget(entry.path, part, entries);
@@ -280,7 +291,7 @@ export function importLatexProject(
 
   // -- Global \graphicspath dirs ------------------------------------------------
   const graphicsDirs: string[] = [];
-  for (const entry of texEntries) {
+  for (const entry of active) {
     for (const dir of scanned.get(entry.path)!.graphicsPaths) {
       if (!graphicsDirs.includes(dir)) graphicsDirs.push(dir);
     }
@@ -295,7 +306,7 @@ export function importLatexProject(
 
   // Does ANY body emit a #bibliography call (\bibliography, or \printbibliography
   // with declared resources)? If not, biblatex resources are appended to main.
-  const anyBibliographyCall = texEntries.some((e) =>
+  const anyBibliographyCall = active.some((e) =>
     scanned
       .get(e.path)!
       .directives.some(
@@ -306,6 +317,15 @@ export function importLatexProject(
       ),
   );
 
+  const keys=new Map<string,number>(),labels=new Map<string,number>();
+  const references=new Map<string,{cmd:"ref"|"cite";key:string;line:number;path:string}>();
+  if(input.resolveDocumentLinks){
+    if(!anyBibliographyCall||active.some(e=>scanned.get(e.path)!.directives.some(d=>d.kind==="printbibliography"&&!d.inPreamble)))
+      for(const path of bibResources)referencedBibs.add(path);
+    for(const path of referencedBibs){
+      for(const entry of parseBibtex(entries.get(path)?.text??""))keys.set(entry.key,(keys.get(entry.key)??0)+1);
+    }
+  }
   for (const entry of sortedEntries) {
     if (entry.kind === "asset") {
       if (!assetRefs.has(entry.path)) assetRefs.set(entry.path, new Set());
@@ -344,7 +364,19 @@ export function importLatexProject(
 
     // entry.kind === "tex"
     const scan = scanned.get(entry.path)!;
-    const result = latexToTypst(scan.rewrittenText);
+    const reachableFile=reachable.has(entry.path);
+    const resources=reachableFile?bibResources:scan.directives.filter(d=>d.kind==="addbibresource").flatMap(d=>splitArgList(d.arg).map(raw=>resolveBibTarget(entry.path,raw,entries)??normalizeOrRaw(entry.path,raw)));
+    if(!reachableFile&&resources.length)warnings.push({kind:"orphan-bibliography",path:entry.path,message:"Unused draft bibliography omitted from main · "+resources.join(", ")});
+    const result = latexToTypst(scan.rewrittenText,input.resolveDocumentLinks?{
+      math:true,
+      image:raw=>resolveAssetTarget(entry.path,raw,graphicsDirs,entries,warnings),
+      label:key=>{if(reachableFile)labels.set(key,(labels.get(key)??0)+1)},
+      ...(reachableFile?{reference:(cmd:"ref"|"cite",key:string,line:number)=>{
+        const id=tokens.next();
+        references.set(id,{cmd,key,line,path:entry.path});
+        return id;
+      }}:{})
+    }:{});
     let typst = result.typst;
 
     // Substitute placeholder tokens with their Typst renderings. Each token is
@@ -362,7 +394,7 @@ export function importLatexProject(
         d,
         entry.path,
         entries,
-        bibResources,
+        resources,
         unresolvedIncludes,
         warnings,
         graphicsDirs,
@@ -433,6 +465,20 @@ export function importLatexProject(
     });
   }
 
+  // Resolve only actual converted references after all reachable figures have
+  // emitted their labels. A name shared with a citation would be ambiguous.
+  if(references.size)for(const file of outFiles){
+    if(!file.path.endsWith(".typ"))continue;
+    file.text=file.text.replace(TOKEN_RE,id=>{
+      const ref=references.get(id);
+      if(!ref||texToTypPath(ref.path)!==file.path)return id;
+      const {cmd,key,line,path}=ref;
+      if(cmd==="cite"?keys.get(key)===1&&!labels.has(key):labels.get(key)===1&&!keys.has(key))
+        return "@"+key;
+      unconverted.push({path,kind:cmd,line,snippet:"\\"+cmd+"{"+key+"}"});
+      return "/* TODO "+cmd+": "+key+" */";
+    });
+  }
   // -- Assemble deterministically ------------------------------------------------
   outFiles.sort((a, b) => cmp(a.path, b.path));
   outcomes.sort((a, b) => cmp(a.sourcePath, b.sourcePath));
@@ -937,6 +983,7 @@ function resolveAssetTarget(
   raw: string,
   graphicsDirs: string[],
   entries: Map<string, Entry>,
+  warnings?:ProjectWarning[],
 ): string {
   const target = raw.trim();
   const hasExt = /\.[A-Za-z0-9]+$/.test(target);
@@ -951,12 +998,16 @@ function resolveAssetTarget(
     "/",
     ...graphicsDirs.flatMap((d) => [normalizePath(fromDir, d), normalizePath("/", d)]),
   ].filter((b): b is string => b !== null);
+  const candidates=new Set<string>();
   for (const base of bases) {
     for (const name of names) {
       const norm = normalizePath(base, name);
-      if (norm !== null && entries.has(norm)) return norm;
+      if (norm !== null && entries.has(norm))candidates.add(norm);
     }
   }
+  if(candidates.size>1)warnings?.push({kind:"ambiguous-graphic",path:fromPath,message:"Review multiple matches for "+raw+" · "+[...candidates].join(", ")});
+  const first=candidates.values().next().value;
+  if(first)return first;
   return normalizeOrRaw(fromPath, target);
 }
 

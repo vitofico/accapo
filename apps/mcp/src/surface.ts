@@ -686,6 +686,7 @@ export function createToolSurface(
       idleTimer = undefined;
     }
   };
+  let nextOrdinal = 0;
   const closeRun = (): void => {
     clearIdleTimer();
     if (currentRunId === undefined) return;
@@ -699,7 +700,10 @@ export function createToolSurface(
   // idle-close timer. Returns the runId to thread into the publish call.
   const beginProposalRun = (): string => {
     const at = now();
-    if (currentRunId === undefined) currentRunId = mintRunId();
+    if (currentRunId === undefined) {
+      currentRunId = mintRunId();
+      nextOrdinal = 0;
+    }
     markRunOpen(project, currentRunId, at);
     clearIdleTimer();
     idleTimer = setTimeout(closeRun, runIdleMs);
@@ -1143,12 +1147,12 @@ export function createToolSurface(
       // Tag this publish with the current run (Task 3): same runId for every
       // proposal in one run; a UI grouping hint only, never gating apply.
       const runId = beginProposalRun();
-      return publishProposal(project, { ...input, runId }, author, signer);
+      return publishProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, signer);
     },
 
     publishFileProposal(input): Promise<string> {
       const runId = beginProposalRun();
-      return publishFileProposal(project, { ...input, runId }, author, signer);
+      return publishFileProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, signer);
     },
 
     getProposal(id): ProposalRecord | undefined {

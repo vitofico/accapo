@@ -54,7 +54,8 @@ test("tags, search, and archive organize the library (#12.4)", async ({
     { hasText: "Chemistry" },
   );
   await chemCard.getByTestId("project-menu").click();
-  await chemCard.getByTestId("archive-project").click();
+  await chemCard.getByTestId("delete-project").click();
+  await chemCard.getByTestId("delete-project-confirm").click();
   await expect(page.getByTestId("project-card")).toHaveCount(1);
   await expect(page.getByTestId("project-card")).toContainText("Relativity");
 

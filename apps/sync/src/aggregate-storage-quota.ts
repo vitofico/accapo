@@ -19,6 +19,42 @@ export class AggregateStorageQuota implements StorageQuota {
   private readonly usage = new Map<string, number>();
   private readonly extraUsage = new Map<string, number>();
   private readonly gitUsage = new Map<string, number>();
+  private readonly totals = new Map<string, number>();
+  private readonly roomsByOwner = new Map<string, Set<string>>();
+  private ownerRefresh: Promise<void> | undefined;
+  private ownershipUncertain = false;
+  private readonly measuring = new Map<string, Promise<void>>();
+  private readonly uncertain = new Set<string>();
+
+  private charge(subject: string, delta: number) {
+    const next = (this.totals.get(subject) ?? 0) + delta;
+    if (next === 0) this.totals.delete(subject);
+    else this.totals.set(subject, next);
+  }
+  private bytes(id: string) {
+    return (this.usage.get(id) ?? 0) + (this.extraUsage.get(id) ?? 0) + (this.gitUsage.get(id) ?? 0);
+  }
+  private assign(id: string, subject?: string) {
+    const previous = this.owners.get(id);
+    if (previous === subject) return;
+    if (previous) {
+      this.charge(previous, -this.bytes(id));
+      const rooms = this.roomsByOwner.get(previous);
+      rooms?.delete(id);
+      if (!rooms?.size) this.roomsByOwner.delete(previous);
+    }
+    if (!subject) { this.owners.delete(id); return; }
+    this.owners.set(id,subject);
+    const rooms = this.roomsByOwner.get(subject) ?? new Set<string>();
+    rooms.add(id);
+    this.roomsByOwner.set(subject,rooms);
+    this.charge(subject,this.bytes(id));
+  }
+  private update(map: Map<string,number>, id: string, bytes: number) {
+    const owner = this.owners.get(id);
+    if (owner) this.charge(owner, bytes - (map.get(id) ?? 0));
+    map.set(id, bytes);
+  }
   private readonly policies = new Map<string, AccountStoragePolicy>();
   private reconcileLive: (() => void) | undefined;
   attachLiveReconciler(reconcile: () => void): void {
@@ -98,15 +134,15 @@ export class AggregateStorageQuota implements StorageQuota {
         if (error instanceof RoomOwnerUnavailable) continue;
         throw error;
       } // unregistered rooms cannot admit writes
-      this.owners.set(room, subject);
-      this.extraUsage.set(
+      this.assign(room, subject);
+      this.update(this.extraUsage,
         room,
         (await this.diskBytes(join(this.options.persistDir, "assets", room))) +
           (await this.diskBytes(
             join(this.options.persistDir, "history", room),
           )),
       );
-      this.gitUsage.set(
+      this.update(this.gitUsage,
         room,
         await this.diskBytes(join(this.options.dataDir, "git", room)),
       );
@@ -122,7 +158,7 @@ export class AggregateStorageQuota implements StorageQuota {
       const updates = retired ? [] : await store.loadUpdates(room);
       // A live update/restore may have already supplied a newer upper bound.
       if (!this.usage.has(room))
-        this.usage.set(
+        this.update(this.usage,
           room,
           updates.length ? compactUpdates(updates).byteLength : 0,
         );
@@ -152,7 +188,7 @@ export class AggregateStorageQuota implements StorageQuota {
     if (!this.allowGrowth(room, bytes)) this.reconcileLive?.();
     if (!this.allowGrowth(room, bytes))
       throw new Error("Owner storage limit reached");
-    this.extraUsage.set(room, (this.extraUsage.get(room) ?? 0) + bytes);
+    this.update(this.extraUsage,room, (this.extraUsage.get(room) ?? 0) + bytes);
     let held = true;
     return () => {
       if (held) {
@@ -162,10 +198,31 @@ export class AggregateStorageQuota implements StorageQuota {
     };
   }
   release(room: string, bytes: number): void {
-    this.extraUsage.set(
+    this.update(this.extraUsage,
       room,
       Math.max(0, (this.extraUsage.get(room) ?? 0) - bytes),
     );
+  }
+  private async refreshOwners() {
+    // The web process can transfer a project independently. Never infer
+    // ownership from a Git directory timestamp or silently trust stale labels.
+    for (const id of this.owners.keys()) {
+      try {
+        const owner = await this.owner(id, false);
+        if (this.owners.has(id)) this.assign(id,owner);
+      } catch (error) {
+        if (!(error instanceof RoomOwnerUnavailable))
+          throw error; /* retain prior charge until retirement */
+      }
+    }
+  }
+  private async refreshGit(subject:string) {
+    // Git revisions may be written outside the relay. Reconcile this owner's
+    // entire allowance before admission, never an unrelated account's files.
+    for (const id of this.roomsByOwner.get(subject) ?? []) {
+      const bytes = await this.diskBytes(join(this.options.dataDir,"git",id));
+      if (this.owners.get(id) === subject) this.update(this.gitUsage,id,bytes);
+    }
   }
   async getCaps(room: string): Promise<{ maxContentBytes: number }> {
     if (!this.initial)
@@ -174,22 +231,23 @@ export class AggregateStorageQuota implements StorageQuota {
         throw error;
       });
     await this.initial;
-    // Ownership transfers must not keep charging an earlier owner.
-    for (const id of this.owners.keys()) {
-      try {
-        this.owners.set(id, await this.owner(id, false));
-      } catch (error) {
-        if (!(error instanceof RoomOwnerUnavailable))
-          throw error; /* retain prior charge until retirement */
-      }
-      this.gitUsage.set(
-        id,
-        await this.diskBytes(join(this.options.dataDir, "git", id)),
-      );
-    }
+    await (this.ownerRefresh ??= this.refreshOwners()
+      .then(() => { this.ownershipUncertain = false; })
+      .catch(error => { this.ownershipUncertain = true; throw error; })
+      .finally(() => { this.ownerRefresh = undefined; }));
     const subject = await this.owner(room);
-    this.owners.set(room, subject);
+    this.assign(room,subject);
+    let active = this.measuring.get(subject);
+    if (!active) {
+      active = this.refreshGit(subject)
+        .then(() => { this.uncertain.delete(subject); })
+        .catch(error => {this.uncertain.add(subject); throw error;})
+        .finally(()=>{this.measuring.delete(subject);});
+      this.measuring.set(subject,active);
+    }
+    await active;
     const policy = await this.options.policy(subject);
+    if (this.owners.get(room)!==subject) throw new Error("Storage ownership changed");
     const now = (this.options.now ?? Date.now)();
     if (
       !Number.isSafeInteger(policy.maxBytes) ||
@@ -213,22 +271,17 @@ export class AggregateStorageQuota implements StorageQuota {
     const policy = this.policies.get(subject);
     if (!policy || policy.expiresAt <= (this.options.now ?? Date.now)())
       return false;
-    let total = 0;
-    for (const id of this.owners.keys())
-      if (this.owners.get(id) === subject)
-        total +=
-          (this.usage.get(id) ?? 0) +
-          (this.extraUsage.get(id) ?? 0) +
-          (this.gitUsage.get(id) ?? 0);
+    if (this.ownershipUncertain || this.uncertain.has(subject)) return false;
+    const total = this.totals.get(subject) ?? 0;
     return total + bytes <= policy.maxBytes;
   }
   recordContent(room: string, bytes: number): void {
-    this.usage.set(room, bytes);
+    this.update(this.usage,room,bytes);
   }
   retire(room: string): void {
+    this.assign(room);
     this.usage.delete(room);
     this.extraUsage.delete(room);
     this.gitUsage.delete(room);
-    this.owners.delete(room);
   }
 }

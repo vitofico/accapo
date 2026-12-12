@@ -1,7 +1,5 @@
-// Technical report — a multi-file template. `main.typ` owns the cover and the
-// global styling, then pulls each chapter in from `/chapters/` with a virtual
-// `#import`. Pure built-in Typst (no Universe packages), so the whole project compiles
-// offline in the fail-closed worker and under the math-font-less gate.
+// Change the large title and author under Cover.
+// Open chapters/introduction.typ to replace the first paragraph.
 
 #import "/style.typ": report-page, accent, ink-soft, line-strong
 #import "/chapters/introduction.typ": introduction

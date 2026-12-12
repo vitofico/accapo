@@ -80,6 +80,7 @@
  *                                      whose projects/groups it reads) fails loud at
  *                                      startup. See server-config.ts.
  */
+import { drainOnSignal } from "../../../scripts/drain.mjs";
 import { Server as HttpServer } from "node:http";
 import { readFile, access, mkdir } from "node:fs/promises";
 import { resolve, sep } from "node:path";
@@ -458,14 +459,10 @@ Promise.all(
 
     // Graceful shutdown on SIGTERM/SIGINT (k8s / `docker stop`): drain in-flight
     // requests then exit; safety timeout forces exit if close hangs.
-    for (const sig of ["SIGTERM", "SIGINT"]) {
-      process.once(sig, () => {
-        if (draining) return;
-        draining = true;
-        setTimeout(() => process.exit(1), 65_000).unref();
-        server.close(() => process.exit(0));
-      });
-    }
+    drainOnSignal((done) => {
+      draining = true;
+      server.close(done);
+    }, 65_000);
   })
   .catch((err: unknown) => {
     // eslint-disable-next-line no-console
