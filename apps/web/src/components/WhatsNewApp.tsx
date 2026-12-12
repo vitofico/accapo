@@ -9,10 +9,23 @@ type Update = {
   id: string;
   title: string;
   description: string;
+  highlights?: readonly string[];
   action?: { label: string; section: SettingsSectionId };
 };
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
+  {
+    id: "manuscript-review-and-recovery",
+    title: "From first draft to submission",
+    description:
+      "Start a report or article with a clean outline, or choose a journal example and add your title and byline. You can also save a private template for your next project.",
+    highlights: [
+      "Turn on cursor memory in Reading trail and reminders to pick up where you left off on this device.",
+      "Open Context, budget and privacy before an AI edit to limit what the model can read and flag changes to selected numbers, citations or formulas for review.",
+      "Use Before you send to check your manuscript against your own submission rules.",
+      "Test a downloaded backup in a temporary project before clearing browser data.",
+    ],
+  },
   {
     id: "press-palette-and-appearance-selection",
     title: "The Press palette returns",
@@ -179,10 +192,17 @@ export function WhatsNewApp() {
                 <h2 id={id} className="settings-subhead">
                   {title}
                 </h2>
-                {updates.map(({ id, title, description, action }) => (
+                {updates.map(({ id, title, description, highlights, action }) => (
                   <article key={id} className="whats-new-update">
                     <h3 className="settings-card-title">{title}</h3>
                     <p className="settings-card-lead">{description}</p>
+                    {highlights && (
+                      <ul className="settings-card-lead">
+                        {highlights.map((text) => (
+                          <li key={text}>{text}</li>
+                        ))}
+                      </ul>
+                    )}
                     {action && (
                       <SettingsLink
                         href={settingsHref(action.section, from)}
