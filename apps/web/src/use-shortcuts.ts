@@ -170,7 +170,7 @@ export function createKeydownHandler(
 export function detectMac(): boolean {
   if (typeof navigator === "undefined") return false;
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  return /mac|iphone|ipad|ipod/i.test(nav.userAgentData?.platform ?? nav.platform ?? "");
+  return /mac|iphone|ipad|ipod/i.test(nav.platform || nav.userAgentData?.platform || "");
 }
 
 /**

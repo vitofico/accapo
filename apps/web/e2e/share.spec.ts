@@ -201,7 +201,7 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
   try {
     const a = await ctxA.newPage();
     await signIn(a);
-    await gotoEditor(a, { id: `managed-sharing-${Date.now()}` });
+    await a.getByTestId("library-new-project").click();
     await expect(a.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
     await a.getByTestId("share-button").click();

@@ -69,3 +69,22 @@ test("two chats keep separate proposals and composer text", async ({
     page.getByRole("button", { name: /Review in .*Beta/ }),
   ).toBeVisible();
 });
+
+test("selected literal locks last for one task", async ({ page }) => {
+  await gotoEditor(page, { id: "literal-review" });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("The value is $x^2$.");
+  await expect(page.getByTestId("status")).toContainText("page(s)", { timeout: 60000 });
+  await openAgentPanel(page);
+  await page.getByText("Context, budget and privacy", { exact: true }).click();
+  const protect = page.getByLabel(/Require manual review when quantities/);
+  await protect.check();
+  await page.getByText(/Protect all literals/).click();
+  await page.getByLabel("$x^2$", { exact: true }).check();
+  await expect(page.getByText(/Protect only selected literals/)).toContainText("(1)");
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 60000 });
+  await expect(protect).not.toBeChecked();
+});

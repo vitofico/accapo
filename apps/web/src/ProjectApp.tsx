@@ -6151,7 +6151,11 @@ export function ProjectApp({
               onChange={(e) => setRenameValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") commitRenameBinary();
+                if (e.key === "Enter") {
+                  // The review dialog takes focus immediately. Do not activate Cancel with this Enter.
+                  e.preventDefault();
+                  commitRenameBinary();
+                }
                 if (e.key === "Escape") cancelRenameBinary();
               }}
               onBlur={commitRenameBinary}
@@ -6240,7 +6244,11 @@ export function ProjectApp({
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
-              if (e.key === "Enter") commitRename();
+              if (e.key === "Enter") {
+                // The review dialog takes focus immediately. Do not activate Cancel with this Enter.
+                e.preventDefault();
+                commitRename();
+              }
               if (e.key === "Escape") cancelRename();
             }}
             onBlur={commitRename}
@@ -6339,7 +6347,11 @@ export function ProjectApp({
               onChange={(e) => setFolderRenameValue(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") commitFolderRename();
+                if (e.key === "Enter") {
+                  // The review dialog takes focus immediately. Do not activate Cancel with this Enter.
+                  e.preventDefault();
+                  commitFolderRename();
+                }
                 if (e.key === "Escape") cancelFolderRename();
               }}
               onBlur={commitFolderRename}

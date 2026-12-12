@@ -461,7 +461,10 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
       page.getByRole("alert").filter({ hasText: "allowance is used" }),
     ).toBeVisible();
     const gets = f.state.gets;
-    await expect.poll(() => f.state.gets).toBeGreaterThan(gets); // background polling never resubmits POST.
+    // Returning to a visible, idle workspace triggers the same background
+    // refresh as the one-minute poll. It must not resubmit a rejected POST.
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => f.state.gets).toBeGreaterThan(gets);
     expect(f.state.creates).toBe(1);
     await expect(
       page.getByRole("alert").filter({ hasText: "allowance is used" }),
