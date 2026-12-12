@@ -8,8 +8,8 @@ const DIR = join(__dirname, "components");
 
 // Brand-family hexes that MUST NOT appear hardcoded in component CSS — they
 // break a skin swap. Allowed only in styles.css/theme.css (the token layer).
-// Covers the Golden Ochre, Studio and saved Press accents.
-const FORBIDDEN = /#(d5a13e|805817|795116|efe2c8|e6b75e|3d3220|f0510e|ab411c|ad4b00|ff6a3d|ff9170|fdeae0|e8b04b|c9912f|8a5a12|f6ead0)\b/i;
+// Covers the Golden Ochre, Studio, Press and Aegean accents.
+const FORBIDDEN = /#(d5a13e|805817|795116|efe2c8|e6b75e|3d3220|f0510e|ab411c|ad4b00|ff6a3d|ff9170|fdeae0|e8b04b|c9912f|8a5a12|f6ead0|25578a|143f68|dceaf5|9ac7e8|d9eeff|21496b|a43f33|f9e0d9|f2a38e|63362a)\b/i;
 
 const CSS_FILES = readdirSync(DIR).filter((n) => n.endsWith(".css"));
 

@@ -2,6 +2,16 @@ import { test, expect, type Page } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 import { openProposalReview } from "./proposal-helpers.js";
 
+async function replaceSource(page: Page, source: string) {
+  // CodeMirror owns its selection. Firefox can prepend locator.fill() to
+  // the existing document, changing the line numbers and page mapping.
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(source);
+  await expect(editor.locator(".cm-line")).toHaveText(source.split("\n"));
+}
+
 async function propose(page: Page) {
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
@@ -165,8 +175,8 @@ test("review opens the appended page and highlights its changed passage in the v
   page,
 }) => {
   await gotoEditor(page, { id: "review-appended-page" });
-  const editor = page.locator('[data-testid="editor"] .cm-content');
-  await editor.fill(
+  await replaceSource(
+    page,
     "= Cover\n#pagebreak()\n= Chapter\nThe first chapter ends here.\n#pagebreak(weak: true)",
   );
   await expect(page.getByTestId("status")).toHaveText("2 page(s)", {
@@ -191,8 +201,7 @@ test("an unmapped proposal leads with the exact source diff on a phone", async (
   page,
 }) => {
   await gotoEditor(page, { id: "review-fixed-cover" });
-  const editor = page.locator('[data-testid="editor"] .cm-content');
-  await editor.fill("#show: body => [Fixed cover.]\nThe source body.");
+  await replaceSource(page, "#show: body => [Fixed cover.]\nThe source body.");
   await expect(page.getByTestId("status")).toHaveText("1 page(s)", {
     timeout: 60_000,
   });

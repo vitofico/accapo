@@ -308,6 +308,7 @@ function loadThemeTokens() {
   const dark = '[data-theme="dark"]';
   const studio = '[data-skin="studio"]';
   const press = '[data-skin="press"]';
+  const aegean = '[data-skin="aegean"]';
   return [
     palette("golden-ochre-light"),
     palette("golden-ochre-dark", dark),
@@ -315,6 +316,8 @@ function loadThemeTokens() {
     palette("studio-dark", dark, studio, studio + dark),
     palette("press-light", press),
     palette("press-dark", dark, press, press + dark),
+    palette("aegean-light", aegean),
+    palette("aegean-dark", dark, aegean, aegean + dark),
   ];
 }
 
@@ -396,6 +399,14 @@ describe("accent contrast for normal-size labels and text", () => {
   for (const { name, tokens } of palettes) {
     const raw = (k: string) => tokens.base.get(k);
     const tok = (k: string) => parseColor(raw(k)!);
+
+    if (name.startsWith("aegean-")) {
+      it(`${name}: terracotta labels clear AA on workspace and tag surfaces`, () => {
+        for (const surface of ["paper", "paper-raised", "secondary-soft"]) {
+          expect(contrast(tok("secondary"), tok(surface))).toBeGreaterThanOrEqual(AA);
+        }
+      });
+    }
 
     it(`${name}: defines the vivid --brand signature token`, () => {
       expect(raw("brand"), `${name} --brand`).toBeTruthy();
