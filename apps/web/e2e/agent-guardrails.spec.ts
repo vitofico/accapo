@@ -88,3 +88,24 @@ test("selected literal locks last for one task", async ({ page }) => {
   await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 60000 });
   await expect(protect).not.toBeChecked();
 });
+
+test("Auto Undo preserves intervening user edits", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (location.protocol === "http:")
+      localStorage.setItem("galley.agentAcceptanceMode.later-edit", "auto");
+  });
+  await gotoEditor(page, { id: "later-edit" });
+  await expect(page.getByTestId("status")).toContainText("page(s)", { timeout: 60000 });
+  await openAgentPanel(page);
+  await page.getByTestId("agent-send").click();
+  const undo = page.getByTestId("agent-auto-undo");
+  await expect(undo).toBeVisible({ timeout: 60000 });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" My next sentence.");
+  await undo.click();
+  await expect(page.getByText(/Newer edits are present/)).toBeVisible();
+  await expect(editor).toContainText("My next sentence.");
+  await expect(page.getByTestId("agent-auto-applied")).not.toContainText("Reverted");
+});

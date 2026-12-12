@@ -99,6 +99,7 @@ describe("AgentPanel checkpoint lifetime", () => {
         projectId: "project",
         mode: () => "auto",
         canMutate: true,
+        revision: () => "1",
         checkpoint: () => checkpoint,
         commit,
         restore: vi.fn(),

@@ -19,11 +19,14 @@ export function changedProtectedText(
   if (selected.length && base !== next) {
     // A duplicated or disappearing token cannot be mapped confidently.
     const wanted = new Set(selected);
-    const matches = (text: string) => tests.flatMap(([, re]) =>
-      (text.match(re) ?? []).filter(value => wanted.has(value)));
+    // Keep the ordinal within each kind. An unchanged value at a different
+    // position (for example a dose swapped with a placebo) still needs review.
+    const matches = (text: string) => tests.flatMap(([kind, re]) =>
+      (text.match(re) ?? []).flatMap((value, ordinal) =>
+        wanted.has(value) ? [{ kind, ordinal, value }] : []));
     const before = matches(base);
     const after = matches(next);
-    if (new Set(before).size !== wanted.size || before.length !== wanted.size)
+    if (new Set(before.map(match => match.value)).size !== wanted.size || before.length !== wanted.size)
       return ["ambiguous protected values"];
     if (JSON.stringify(before) !== JSON.stringify(after))
       return ["selected values"];

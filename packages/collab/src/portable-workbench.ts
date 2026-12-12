@@ -75,7 +75,12 @@ export function validPortableWorkbench(text: string): boolean {
     if (root.submissionProfile !== undefined) {
       const p = root.submissionProfile;
       if (!p || typeof p !== "object" || Array.isArray(p)) return false;
-      const { venue, ...limits } = p as Record<string, unknown>;
+      const { venue, overrideKeys, ...limits } = p as Record<string, unknown>;
+      if (overrideKeys !== undefined && (
+        venue === undefined || !Array.isArray(overrideKeys) ||
+        overrideKeys.length > 4 || new Set(overrideKeys).size !== overrideKeys.length ||
+        !overrideKeys.every(k => typeof k === "string" && Object.hasOwn(limits, k))
+      )) return false;
       if (!validLimits(limits) || (venue !== undefined && !validVenue(venue)))
         return false;
     }

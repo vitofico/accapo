@@ -197,4 +197,7 @@ it("protects only selected exact literals and refuses ambiguous matches", () => 
   for (const [from,to] of [["-2","2"], ["^2","^3"], ["@ref","@other"]] as const)
     expect(changedProtectedText(base, base.replace(from,to), selected)).toContain("selected values");
   expect(changedProtectedText(base + " @ref", base, selected)).toContain("ambiguous protected values");
+  expect(changedProtectedText(
+    "Dose 2 kg. Placebo 3 kg.", "Dose 3 kg. Placebo 2 kg.", ["2 kg"],
+  )).toContain("selected values");
 });

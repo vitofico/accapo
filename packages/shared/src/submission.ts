@@ -7,6 +7,8 @@ interface SubmissionLimits {
 }
 
 export interface SubmissionProfile extends SubmissionLimits {
+  /** Overrides that would otherwise be indistinguishable from a new baseline. */
+  overrideKeys?: (keyof SubmissionLimits)[];
   /** Author-reviewed baseline. The outer limits include manuscript overrides. */
   venue?: {
     version: 1;

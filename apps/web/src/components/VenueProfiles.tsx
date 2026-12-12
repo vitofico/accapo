@@ -166,7 +166,8 @@ export function VenueProfiles({
           disabled={!name.trim()}
           onClick={() => {
             try {
-              apply({ ...profile, venue: proposed() });
+              const venue = proposed();
+              apply({ ...venue.profile, venue });
               setMessage(
                 "Current limits attached. Save the submission profile to keep them in this project.",
               );

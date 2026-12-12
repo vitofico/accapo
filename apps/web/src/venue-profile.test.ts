@@ -83,3 +83,15 @@ it("rejects malformed or extra metadata without relaxing portable limits", () =>
     reviewedVenue({ ...first, source: "http://example.org" }),
   ).toThrow();
 });
+
+it("remembers a manuscript override even when the next venue has the same limit", () => {
+  const local = { ...applyVenue(limits, first), maxPages: 12 };
+  const transferred = applyVenue(local, second);
+  expect(validPortableWorkbench(serialize(transferred))).toBe(true);
+  const restored = readWorkbench(serialize(transferred)).submissionProfile!;
+  expect(venueOverrides(restored)).toEqual({ maxPages: 12 });
+  expect(applyVenue(restored, first)).toEqual(local);
+  for (const overrideKeys of [["other"], ["paper", "paper"], "maxPages", ["venue"]]) {
+    expect(validPortableWorkbench(serialize({ ...transferred, overrideKeys }))).toBe(false);
+  }
+});

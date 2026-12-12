@@ -57,7 +57,10 @@ export function venueOverrides(profile: SubmissionProfile): Partial<Venue["profi
   return baseline
     ? Object.fromEntries(
         Object.entries(venueLimits(profile)).filter(
-          ([key, value]) => baseline[key as keyof Venue["profile"]] !== value,
+          ([key, value]) => {
+            const field = key as keyof Venue["profile"];
+            return baseline[field] !== value || profile.overrideKeys?.includes(field);
+          },
         ),
       )
     : {};
@@ -67,7 +70,13 @@ export function applyVenue(
   current: SubmissionProfile,
   venue: Venue,
 ): SubmissionProfile {
-  return { ...venue.profile, ...venueOverrides(current), venue };
+  const overrides = venueOverrides(current);
+  const keys = Object.keys(overrides) as (keyof Venue["profile"])[];
+  const overrideKeys = keys.filter(key => overrides[key] === venue.profile[key]);
+  return {
+    ...venue.profile, ...overrides, venue,
+    ...(overrideKeys.length ? { overrideKeys } : {}),
+  };
 }
 function venueKey() {
   const scope = libraryOwnerScope();
@@ -92,9 +101,16 @@ export function localVenues(): Venue[] {
 }
 export function storeVenue(entry: Venue): Venue[] {
   entry = reviewedVenue(entry);
-  const entries = localVenues().filter((item) => item.name !== entry.name);
-  localStorage.setItem(venueKey(), JSON.stringify([...entries, entry]));
-  return [...entries, entry];
+  // Preserve presets that a newer or older version may have written.
+  const key = venueKey();
+  const raw: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+  if (!Array.isArray(raw)) throw Error("Unreadable venue list.");
+  const entries = raw.filter(item => {
+    try { return reviewedVenue(item).name !== entry.name; }
+    catch { return true; }
+  });
+  localStorage.setItem(key, JSON.stringify([...entries, entry]));
+  return localVenues();
 }
 export function venueStatus(item: Venue | undefined, today = Date.now()) {
   if (!item?.date || !item.source || !Number.isFinite(Date.parse(item.date)))

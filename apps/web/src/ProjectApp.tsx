@@ -4754,9 +4754,9 @@ export function ProjectApp({
   // version history reads honestly.
   const checkpointBeforeInAppApply = useCallback(
     async (request: string): Promise<string | null> => {
-      const outcome = materializeProject(project.snapshot());
-      if (!outcome.ok) return null;
       try {
+        const tree = await captureCompleteVersion(project.snapshot(),
+          hash => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
         const version = await versionStore.createVersion(
           projectId,
           {
@@ -4764,14 +4764,14 @@ export function ProjectApp({
             message: "Before an in-app agent run (auto-applied)",
             author: { name: "Galley agent", email: "agent@users.galley.local" },
           },
-          outcome.result.files,
+          tree,
         );
         return version.id;
       } catch {
         return null;
       }
     },
-    [project, versionStore, projectId],
+    [project, versionStore, projectId, blobStore],
   );
 
   // Decide + (if eligible) auto-apply ONE pending proposal. Reads the armed state
@@ -7064,6 +7064,7 @@ export function ProjectApp({
             projectId,
             mode: () => getProjectAcceptanceMode(projectId),
             canMutate,
+            revision: () => project.revision(),
             checkpoint: checkpointBeforeInAppApply,
             // H2: the hardened final apply re-reads mode / canMutate / live file
             // text AFTER the checkpoint, then applies behind passesInAppFinalGate.

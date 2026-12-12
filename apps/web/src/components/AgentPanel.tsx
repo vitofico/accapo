@@ -73,6 +73,7 @@ export interface InAppAutoSeam {
     blocks: { search: string; replace: string }[];
     editBatches?: { search: string; replace: string }[][];
   }) => boolean;
+  revision: () => string;
   /** Restore a checkpoint version (the Undo action). */
   restore: (versionId: string) => Promise<boolean>;
   /**
@@ -89,6 +90,7 @@ interface AppliedSummary {
   request: string;
   outcome: string;
   checkpointVersionId: string;
+  appliedRevision: string;
   undone: boolean;
 }
 
@@ -516,6 +518,7 @@ export function AgentPanel({
   ): Promise<void> => {
     const generation = autoApplyGeneration.current;
     const id = runId ?? `run-${Date.now().toString(36)}`;
+    const before = seam.revision();
     let checkpointVersionId: string | null = null;
     try {
       checkpointVersionId = await seam.checkpoint(request);
@@ -523,7 +526,7 @@ export function AgentPanel({
       checkpointVersionId = null;
     }
     if (generation !== autoApplyGeneration.current) return;
-    if (checkpointVersionId === null) {
+    if (checkpointVersionId === null || seam.revision() !== before) {
       setAutoApplyPending(false); // no Undo target ⇒ reveal the Ask gate
       return;
     }
@@ -552,6 +555,7 @@ export function AgentPanel({
       setAutoApplyPending(false); // reveal the Ask gate
       return;
     }
+    const appliedRevision = seam.revision();
     // Applied. Audit it (with the Undo target), clear the agent's held result so
     // the DiffReview unmounts, and show the inline applied summary + Undo.
     appendInAppAudit(seam.projectId, {
@@ -572,6 +576,7 @@ export function AgentPanel({
       request,
       outcome,
       checkpointVersionId,
+      appliedRevision,
       undone: false,
     });
     pushToast("finished", "Applied automatically");
@@ -923,6 +928,10 @@ export function AgentPanel({
                 title="Restore the document to before this run was applied"
                 disabled={undoing}
                 onClick={async () => {
+                  if (appliedSummary.appliedRevision !== autoAccept.revision()) {
+                    pushToast("error", "Newer edits are present. Compare the checkpoint in History before restoring.");
+                    return;
+                  }
                   setUndoing(true);
                   try {
                     const ok = await autoAccept.restore(appliedSummary.checkpointVersionId);
