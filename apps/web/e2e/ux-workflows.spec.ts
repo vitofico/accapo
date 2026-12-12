@@ -136,7 +136,21 @@ test("page forty remains navigable through resize and an unused chapter edit", a
     page.locator(
       '[data-testid="virtual-preview-pages"] [data-page-number="40"]',
     ),
-  ).toBeVisible();
+  ).toBeInViewport();
+
+  // A scroll updates the physical page but leaves an active draft alone.
+  await jump.fill("62");
+  await page.getByTestId("preview").evaluate((pane) => {
+    pane.scrollTo({ top: 0, behavior: "instant" });
+  });
+  await expect(page.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await expect(jump).toHaveValue("62");
+  await jump.press("Escape");
+  await expect(jump).toHaveValue("1");
+  await jump.fill("40");
+  await jump.press("Enter");
+  await expect(page.locator('[data-testid="virtual-preview-pages"] [data-page-number="40"]')).toBeInViewport();
+
   await page.setViewportSize({ width: 1250, height: 900 });
   await expect(jump).toHaveValue("40");
   await openFilesDock(page);

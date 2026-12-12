@@ -127,25 +127,26 @@ export function Preview({
   const [followSource, setFollowSource] = useState(true);
   const pages = useMemo(() => sourceMap?.pages.length ? sourceMap.pages : previewPageSizes(svg), [sourceMap, svg]);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageDraft, setPageDraft] = useState("1");
-  const pageDraftDirty = useRef(false);
+  // Scroll events update only currentPage. A pending render from a smooth
+  // scroll must never replace a number the reader is selecting or typing.
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
   const jumpToPage = (page: number) => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
     if (!container || !Number.isFinite(page) || !pages.length) return;
     const index = Math.max(0, Math.min(Math.trunc(page) - 1, pages.length - 1));
-    pageDraftDirty.current = false;
+    setPageDraft(null);
     if (reader) {
       const el=container.querySelector(`[data-reader-page="${index + 1}"]`);
       if(!el)return;
       el.scrollIntoView({block:"start"});
       readingAnchor.current={page:index,fraction:0};
-      setCurrentPage(index + 1); setPageDraft(String(index + 1)); return;
+      setCurrentPage(index + 1); return;
     }
     if (!rendered) return;
     readingAnchor.current = { page: index, fraction: 0 };
     setFollowSource(false);
-    setCurrentPage(index + 1); setPageDraft(String(index + 1));
+    setCurrentPage(index + 1);
     // Disabling source following can replace the highlighted SVG host. Apply the
     // explicit destination after that commit, cancelling any earlier smooth
     // source-follow scroll against the final geometry.
@@ -155,7 +156,7 @@ export function Preview({
       const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
       const rect = current.getBoundingClientRect();
       container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total, behavior: "instant" });
-      setCurrentPage(index + 1); setPageDraft(String(index + 1));
+      setCurrentPage(index + 1);
     });
   };
   // Preserve the reader's page ordinal and within-page position after reflow.
@@ -170,7 +171,6 @@ export function Preview({
         page=Number(row.dataset.readerPage);
       }
       setCurrentPage(page);
-      if(!pageDraftDirty.current)setPageDraft(String(page));
       readingAnchor.current={page:page-1,fraction:0};
       onReadingPosition?.(readingAnchor.current);
       return;
@@ -189,7 +189,6 @@ export function Preview({
       onReadingPosition?.(readingAnchor.current);
       const page = readingAnchor.current.page + 1;
       setCurrentPage(page);
-      if (!pageDraftDirty.current) setPageDraft(String(page));
     }
   };
   useLayoutEffect(() => {
@@ -529,18 +528,31 @@ export function Preview({
   return (
     <div className="preview-host">
       {svg && pages.length > 0 && <form className="preview-page-nav" aria-label="Page navigation" onSubmit={event => {
-        event.preventDefault(); jumpToPage(Number(pageDraft));
+        event.preventDefault(); jumpToPage(Number(pageDraft ?? currentPage));
       }}>
         <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
-        <label>Page <input type="number" min="1" max={pages.length} aria-label="Jump to page" value={pageDraft}
-          // Freeze before the first input event. A scroll can otherwise
-          // overwrite the selected number between focus and typing.
-          onFocus={() => { pageDraftDirty.current = true; }}
-          onBlur={event=>{if((event.relatedTarget as HTMLElement|null)?.closest("[data-page-go]"))return;
-            pageDraftDirty.current=false;setPageDraft(String(currentPage));}}
-          onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();pageDraftDirty.current=false;setPageDraft(String(currentPage));}}}
-          onChange={event => { pageDraftDirty.current = true; setPageDraft(event.target.value); }} /></label>
-        <span>of {pages.length}</span><button type="submit" data-page-go="" onMouseDown={e=>e.preventDefault()} onBlur={()=>{pageDraftDirty.current=false;setPageDraft(String(currentPage));}}>Go</button>
+        <label>Page <input
+          type="number"
+          min="1"
+          max={pages.length}
+          aria-label="Jump to page"
+          value={pageDraft ?? String(currentPage)}
+          onFocus={event => setPageDraft(event.currentTarget.value)}
+          onBlur={event => {
+            if (!(event.relatedTarget as HTMLElement | null)?.closest("[data-page-go]")) {
+              setPageDraft(null);
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setPageDraft(null);
+            }
+          }}
+          onChange={event => setPageDraft(event.target.value)}
+        /></label>
+        <span>of {pages.length}</span>
+        <button type="submit" data-page-go="" onMouseDown={event => event.preventDefault()} onBlur={() => setPageDraft(null)}>Go</button>
         <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
         <button className="reader-toggle" type="button" aria-pressed={reader} onClick={() => {
           setReader(value => !value);
