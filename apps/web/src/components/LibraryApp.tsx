@@ -954,8 +954,8 @@ export function LibraryApp({
       </div>
       {showArchived && <small>Trash includes previously archived projects. Restore to return a document to Projects.</small>}
       {filtering && <div className="library-filter-feedback">
-        {activeTag && <button type="button" onClick={() => setActiveTag(null)}>× <bdi>{activeTag}</bdi></button>}
-        <button type="button" onClick={() => { setQuery(""); setActiveTag(null); }}>{ui("Clear filters")}</button>
+        {activeTag && <button type="button" onClick={() => { setActiveTag(null); setPickedView(""); }}>× <bdi>{activeTag}</bdi></button>}
+        <button type="button" onClick={() => { setQuery(""); setActiveTag(null); setPickedView(""); }}>{ui("Clear filters")}</button>
       </div>}
       {allTags.length > 0 && (
         <div

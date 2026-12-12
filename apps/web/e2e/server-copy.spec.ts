@@ -574,7 +574,9 @@ test("a stale server listing cannot recreate a permanently deleted project or en
     deleting = true;
     await held.getByTestId("project-menu").click();
     await held.getByTestId("delete-project").click();
-    await held.getByRole("checkbox", { name: /Also revoke sharing/ }).check();
+    const remote = held.getByRole("checkbox", { name: /Also revoke sharing/ });
+    if (!(await remote.isChecked())) await remote.check();
+    await expect(remote).toBeChecked();
     await held.getByTestId("delete-project-confirm").click();
     await expect(held).toHaveCount(0);
     const delivered = page.waitForResponse((response) =>

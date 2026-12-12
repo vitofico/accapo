@@ -3355,7 +3355,7 @@ export function ProjectApp({
     return map;
   };
 
-  const [backupProblem, setBackupProblem] = useState<{ missing: string[]; download: () => void; retry: () => void } | null>(null);
+  const [backupProblem, setBackupProblem] = useState<{ missing: string[]; download: () => void; retry: () => void; verify?: boolean } | null>(null);
   const [backupWorking, setBackupWorking] = useState(false);
   const [rehearsalOpen, setRehearsalOpen] = useState(false);
   const backupDialogRef = useRef<HTMLDivElement | null>(null);
@@ -3391,7 +3391,7 @@ export function ProjectApp({
         setBackupProblem(null);
       };
       if (recovery.missing.length) {
-        setBackupProblem({ missing: recovery.missing, download, retry: () => exportRecovery(includeHistory, verify, latest) });
+        setBackupProblem({ missing: recovery.missing, download, verify, retry: () => exportRecovery(includeHistory, verify, latest) });
         return;
       }
       if (verify) {
@@ -7933,7 +7933,9 @@ export function ProjectApp({
         </div>}
       {backupProblem && <div ref={backupDialogRef} className="authoring-backdrop" onKeyDown={(event) => { if (event.key === "Escape") setBackupProblem(null); }} role="dialog" aria-modal="true" aria-label="Incomplete backup" data-testid="backup-preflight">
         <section className="authoring-panel"><h2>Some files are unavailable</h2>
-          <p>These files would be missing from the download. Wait for synchronization or retry before relying on this copy.</p>
+          <p>{backupProblem.verify
+            ? "The test of this project's temporary backup stopped because these files were missing. Nothing was downloaded."
+            : "These files would be missing from the download. Wait for synchronization or retry before relying on this copy."}</p>
           <ul>{backupProblem.missing.map((path) => <li key={path}>{path}</li>)}</ul>
           <button type="button" data-testid="backup-retry" onClick={backupProblem.retry}>Retry available files</button>
           <button type="button" data-testid="backup-partial" onClick={backupProblem.download}>Download explicitly partial copy</button>

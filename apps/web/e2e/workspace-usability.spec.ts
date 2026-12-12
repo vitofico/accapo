@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, skipDemoSeed } from "./app-helpers.js";
 
 async function openPicker(page: Page) {
   await page.goto("/library");
@@ -167,6 +167,59 @@ test("authoring lesson compiles locally, cancels cleanly and inserts one undoabl
   await editor.focus();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(editor).toHaveText("Original");
+});
+
+test("clearing a saved filter still works when its last tag is removed", async ({page}) => {
+  await page.goto("/library");
+  const card = page.getByTestId("project-card").first();
+  await card.getByTestId("project-menu").click();
+  await card.getByTestId("add-tag-input").fill("draft");
+  await card.getByTestId("add-tag-input").press("Enter");
+  await page.getByTestId("tag-filter-chip").filter({hasText:"draft"}).click();
+  await page.locator(".library-views summary").click();
+  await page.getByLabel("New view name").fill("Drafts");
+  await page.getByRole("button", {name:"Save view", exact:true}).click();
+  await card.getByTestId("project-menu").click();
+  await card.getByTestId("remove-tag").click();
+  await expect(page.getByTestId("project-card")).toHaveCount(0);
+  const clear = page.getByRole("button", {name:"Clear filters"});
+  await clear.click();
+  await expect(card).toBeVisible();
+  const views = page.getByLabel("Saved view", {exact:true});
+  await views.selectOption("Drafts");
+  await expect(page.getByTestId("project-card")).toHaveCount(0);
+  await clear.click();
+  await expect(card).toBeVisible();
+  await expect(views).toHaveValue("");
+  await expect(views.locator("option", {hasText:"Drafts"})).toHaveCount(1);
+});
+
+test("registration failure leaves the picker available and retry creates one project", async ({page}) => {
+  await skipDemoSeed(page);
+  await openPicker(page);
+  await page.evaluate(() => {
+    const transact = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      const [stores, mode] = args;
+      if (mode === "readwrite" && Array.isArray(stores) && stores.includes("projects") && stores.includes("members")) {
+        IDBDatabase.prototype.transaction = transact;
+        throw new DOMException("Registration unavailable", "QuotaExceededError");
+      }
+      return transact.apply(this, args);
+    };
+  });
+  const picker = page.getByTestId("template-picker");
+  await picker.locator('[data-template-id="report"]').click();
+  const title = picker.getByLabel("Document title", {exact:true});
+  await title.fill("Retry this report");
+  await picker.getByTestId("template-pick").click();
+  await expect(picker.getByRole("alert")).toContainText("Could not create this project");
+  await expect(title).toHaveValue("Retry this report");
+  await expect(picker.locator('[data-template-id="report"]')).toHaveAttribute("aria-checked","true");
+  await picker.getByTestId("template-pick").click();
+  await expect(page).toHaveURL(/\/p\//);
+  await page.getByTestId("open-library").click();
+  await expect(page.getByTestId("project-card")).toHaveCount(1);
 });
 
 test.describe("Italian entry flow", () => {
