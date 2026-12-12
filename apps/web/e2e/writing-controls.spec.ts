@@ -25,7 +25,13 @@ test("inserting a reviewed citation keeps the following punctuation", async ({
 }) => {
   await gotoEditor(page);
   const editor = page.locator('[data-testid="editor"] .cm-content');
-  await editor.fill("We follow the earlier method .");
+  // CodeMirror owns its selection. A native fill can leave the starter
+  // document after this line and send the next End to the wrong paragraph.
+  const source = "We follow the earlier method .";
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(source);
+  await expect(editor.locator(".cm-line")).toHaveText([source]);
   await editor.press("ControlOrMeta+End");
   await editor.press("ArrowLeft");
   await chooseWorkspaceAction(page, "generate-figure");
