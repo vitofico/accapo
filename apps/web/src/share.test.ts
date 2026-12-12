@@ -3,6 +3,7 @@ import {
   resolveSyncUrl,
   runtimeSyncUrl,
   configuredSyncUrlOverride,
+  relayUnavailableMessage,
   mintShareRoom,
   buildShareLink,
   roomFromShareLink,
@@ -233,6 +234,10 @@ describe("share links under a subpath deploy", () => {
 
 
 describe("static deployment capabilities", () => {
+  it("explains an intentionally static host separately from a broken configuration", () => {
+    expect(relayUnavailableMessage("unavailable:static")).toMatch(/sharing needs a configured relay/i);
+    expect(relayUnavailableMessage("https://example.test")).toMatch(/must start with ws:/);
+  });
   it("refuses an invented relay in static mode while honoring an explicit configured relay", () => {
     expect(configuredSyncUrlOverride(undefined, "none")).toBe("unavailable:static");
     expect(configuredSyncUrlOverride("wss://operator.test/sync", "none")).toBe("wss://operator.test/sync");

@@ -25,6 +25,7 @@ test("#15/#8 project shell: import inserts into the active file; figure panel re
   // (#19.2: Import is a tab of the rail's docked Insert panel.)
   await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
+  await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await expect(page.getByTestId("import-panel")).toBeVisible();
   await page.getByTestId("import-input").fill("# Imported Heading\n\n- alpha\n- beta\n");
   await page.getByTestId("import-convert").click();
@@ -114,6 +115,7 @@ test("#12.6 project shell: comparing two saved versions shows a read-only diff",
   // (#19.2: Import is a tab of the rail's docked Insert panel).
   await chooseWorkspaceAction(page, "generate-figure");
   await page.getByTestId("import-button").click();
+  await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await page.getByTestId("import-input").fill("# A New Section\n\nadded for compare\n");
   await page.getByTestId("import-convert").click();
   await page.getByTestId("accept").click();

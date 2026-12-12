@@ -132,6 +132,7 @@ import { applyAcceptedFileAsAgent, applyAcceptedFileSetAsAgent } from "@galley/a
 import {
   resolveSyncUrl,
   configuredSyncUrlOverride,
+  relayUnavailableMessage,
   mintShareRoom,
   mintGrantId,
   buildShareLink,
@@ -2419,9 +2420,7 @@ export function ProjectApp({
     );
     if (!/^wss?:\/\//.test(syncUrl)) {
       return {
-        refused: syncUrl === "unavailable:static"
-          ? "Sharing needs a configured relay. This deployment keeps projects in your browser."
-          : "sharing is unavailable: the sync server URL is misconfigured",
+        refused: relayUnavailableMessage(syncUrl),
       };
     }
     // The main file path the handoff hands back (kernel scopes its tools to it).
@@ -2763,7 +2762,7 @@ export function ProjectApp({
     }
     const syncUrl = resolveSyncUrl(configuredSyncUrlOverride(), window.location);
     if (!/^wss?:\/\//.test(syncUrl)) {
-      setShareError("The sync server address must start with ws:// or wss://.");
+      setShareError(relayUnavailableMessage(syncUrl));
       return;
     }
     const conn = connectProjectSession(
@@ -7325,7 +7324,7 @@ export function ProjectApp({
                 {...(capabilities !== undefined ? { capabilities } : {})}
                 {...verifyCompilerFactoryProp}
               />
-              {insertTab==="citation"&&<ProjectCitations
+              {insertTab==="citation"&&<ProjectCitations open={dock === "insert"}
                 project={project} files={liveFiles} active={activeFile} main={snapshot.mainFileId} sessions={editorSessions}
                 author={HUMAN} canEdit={()=>canMutateRef.current} preview={s=>previewInsert(s,true)}
                 close={()=>closePanel("insert")} jump={(fileId,offset)=>{closePanel("insert");navigateToWritingLocation(fileId,offset);}}

@@ -18,6 +18,7 @@ import type { SourceFile } from "../writing-paths.js";
 import type { EditorSessions } from "../editor-session.js";
 
 export function ProjectCitations({
+  open,
   project,
   author,
   files,
@@ -29,6 +30,7 @@ export function ProjectCitations({
   close,
   jump,
 }: {
+  open: boolean;
   project: CollabProject;
   author: Author;
   files: SourceFile[];
@@ -193,7 +195,7 @@ export function ProjectCitations({
       </div>
       <CitationPanel
         docked
-        open
+        open={open}
         onClose={close}
         currentSource={active?.text ?? ""}
         onInsert={() => false}

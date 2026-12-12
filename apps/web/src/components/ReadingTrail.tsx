@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { CollabProject } from "@galley/collab";
 import { resolvePosition } from "../editor-session.js";
@@ -47,7 +47,8 @@ export function useReadingMemory(
   const [reviews, setReviews] = useState(false);
   const latest = useRef({ current, open, revision });
   latest.current = { current, open, revision };
-  useEffect(() => {
+  // Capture the CodeMirror selection before child refs detach on a library switch.
+  useLayoutEffect(() => {
     if (!id || !ready) return;
     if (consumeReviews(id)) setReviews(true);
     function save() {
