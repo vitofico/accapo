@@ -233,8 +233,18 @@ export function statusCount(
     String(n),
   );
 }
-const projectLocale =
-  typeof navigator === "undefined" ? uiLocale : navigator.language || uiLocale;
+/** Some Linux browser builds expose a POSIX locale such as en-US@posix.
+ * Validate once before using it for both sorting and case folding. */
+export function projectLanguage(language: string): string {
+  try {
+    return Intl.getCanonicalLocales(language)[0] ?? uiLocale;
+  } catch {
+    return uiLocale;
+  }
+}
+const projectLocale = projectLanguage(
+  typeof navigator === "undefined" ? uiLocale : navigator.language || uiLocale,
+);
 export function projectSearchKey(text: string, locale: string = projectLocale) {
   return text.normalize("NFC").toLocaleLowerCase(locale);
 }

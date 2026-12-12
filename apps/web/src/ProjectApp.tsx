@@ -5576,6 +5576,9 @@ export function ProjectApp({
         label: "Find in files",
         group: "View",
         global: true,
+        // Linux CodeMirror also handles Ctrl-Shift-F as single-file find.
+        // Reserve only this chord. Plain Mod-F stays with the editor.
+        capture: true,
         run: openSearch,
       },
       // 11.8b — revise the current selection via the agent. Mod-Shift-e is free

@@ -2,7 +2,7 @@
  * Keyboard control + command surface core (roadmap #11.7).
  *
  * A tiny, dependency-light keymap: pure matching/formatting helpers plus a thin
- * React hook that attaches a single `keydown` listener to `window`. The actual
+ * React hook for reserved and bubbling window keydown events. The actual
  * action handlers (Export, Run agent, toggle panes, zoom…) live in the editor
  * shells and are bound by the coordinator during the integration sweep — this
  * module only provides the reusable machinery and the data shape.
@@ -29,6 +29,8 @@ export interface Shortcut {
    * suppresses the binding so typing is never hijacked.
    */
   global?: boolean;
+  /** Reserve a workspace chord before an embedded editor handles it. */
+  capture?: boolean;
   /** The action to run on a match. */
   run: () => void;
 }
@@ -174,7 +176,7 @@ export function detectMac(): boolean {
 }
 
 /**
- * Attach a single `window` keydown listener that dispatches to `shortcuts`.
+ * Attach window keydown listeners that dispatches to `shortcuts`.
  * Re-binds when the list or `enabled` changes and cleans up on unmount. When
  * `enabled` is false no listener is attached at all (default-off friendly — the
  * host decides when the layer is live).
@@ -186,9 +188,14 @@ export function useShortcuts(
   const enabled = opts?.enabled ?? true;
   useEffect(() => {
     if (!enabled) return;
-    const handler = createKeydownHandler(shortcuts);
-    const listener = (e: KeyboardEvent) => handler(e);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    const reserved = shortcuts.filter((s) => s.capture);
+    const capture = createKeydownHandler(reserved);
+    const bubble = createKeydownHandler(shortcuts.filter((s) => !s.capture));
+    if (reserved.length) window.addEventListener("keydown", capture, true);
+    window.addEventListener("keydown", bubble);
+    return () => {
+      window.removeEventListener("keydown", capture, true);
+      window.removeEventListener("keydown", bubble);
+    };
   }, [shortcuts, enabled]);
 }

@@ -29,6 +29,7 @@ test("find in files: shortcut opens search, results carry path/line, click jumps
   await page.locator('[data-testid="editor"] .cm-content').click();
   await page.keyboard.press("ControlOrMeta+Shift+f");
   await expect(page.getByTestId("search-panel")).toBeVisible();
+  await expect(page.locator('[data-testid="editor"] .cm-panel.cm-search')).toHaveCount(0);
   const input = page.getByTestId("search-input");
   await expect(input).toBeFocused();
 

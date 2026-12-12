@@ -1073,6 +1073,8 @@ button.brand:hover {
   .tabbed .sidebar > .agent {
     flex: none;
     height: 100%;
+    padding-block: 0.45rem;
+    gap: 0.4rem;
   }
   /* An open review pane takes the whole space under the header: the cards are
      the task, and the tabs come back when the pane closes or empties. */

@@ -533,6 +533,9 @@ export function Preview({
       }}>
         <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
         <label>Page <input type="number" min="1" max={pages.length} aria-label="Jump to page" value={pageDraft}
+          // Freeze before the first input event. A scroll can otherwise
+          // overwrite the selected number between focus and typing.
+          onFocus={() => { pageDraftDirty.current = true; }}
           onBlur={event=>{if((event.relatedTarget as HTMLElement|null)?.closest("[data-page-go]"))return;
             pageDraftDirty.current=false;setPageDraft(String(currentPage));}}
           onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();pageDraftDirty.current=false;setPageDraft(String(currentPage));}}}

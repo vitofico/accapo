@@ -4,14 +4,18 @@ import { examples, lessonSource, mappedLesson } from "./authoring-lesson.js";
 import { createKeydownHandler } from "./use-shortcuts.js";
 import {
   ui,
+  uiLocale,
   interfaceLocale,
   nameCollator,
+  projectLanguage,
   projectSearchKey,
   readerLanguage,
   statusCount,
 } from "./ui-locale.js";
 
 it("keeps English fallback strings, plural labels and language tags consistent", () => {
+  expect(projectLanguage("en-US@posix")).toBe(uiLocale);
+  expect(projectLanguage("tr-tr")).toBe("tr-TR");
   expect(interfaceLocale("it-IT")).toBe("it");
   expect(interfaceLocale("en-GB")).toBe("en");
   expect(interfaceLocale("sv-SE")).toBe("en");
