@@ -5,6 +5,7 @@ import {
   shouldSeedEinsteinDemo,
   markEinsteinDemoSeeded,
   EINSTEIN_SEEDED_KEY,
+  initialSampleId,
 } from "./durable-seed.js";
 
 function fakeStore(seed?: Record<string, string>) {
@@ -16,6 +17,15 @@ function fakeStore(seed?: Record<string, string>) {
     removeItem: (k: string): void => void m.delete(k),
   };
 }
+
+it("marks a sample by id without relabelling a legacy seed", () => {
+  const store = fakeStore({ [EINSTEIN_SEEDED_KEY]: "1" });
+  expect(shouldSeedEinsteinDemo(store)).toBe(false);
+  expect(initialSampleId(store)).toBeNull();
+  markEinsteinDemoSeeded(store, "seed-1");
+  expect(initialSampleId(store)).toBe("seed-1");
+  expect(shouldSeedEinsteinDemo(store)).toBe(false);
+});
 
 describe("durable seed (consume-once)", () => {
   it("round-trips a stashed seed", () => {

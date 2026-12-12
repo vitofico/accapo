@@ -25,18 +25,12 @@ export function normalizeNewlines(source: string): string {
   return source.replace(/\r\n?/g, "\n");
 }
 
-/** All start indices at which `needle` occurs in `haystack` (non-overlapping). */
-function allMatches(haystack: string, needle: string): number[] {
-  if (needle === "") return []; // empty search never matches; treated as no_match
-  const out: number[] = [];
-  let from = 0;
-  for (;;) {
-    const i = haystack.indexOf(needle, from);
-    if (i === -1) break;
-    out.push(i);
-    from = i + needle.length;
-  }
-  return out;
+/** Count every possible start, including both occurrences of ".." in "...". */
+function matchesIn(haystack: string, needle: string) {
+  const first = needle === "" ? -1 : haystack.indexOf(needle);
+  let count = 0;
+  for (let i = first; i !== -1; i = haystack.indexOf(needle, i + 1)) count++;
+  return { first, count };
 }
 
 interface AppliedSpan {
@@ -75,18 +69,17 @@ export function applyEdits(source: string, blocks: EditBlock[]): ApplyResult {
   for (const block of blocks) {
     const search = normalizeNewlines(block.search);
     const replace = normalizeNewlines(block.replace);
-    const matches = allMatches(running, search);
+    const { first: start, count } = matchesIn(running, search);
 
-    if (matches.length === 0) {
+    if (count === 0) {
       failures.push({ block, reason: "no_match" });
       continue;
     }
-    if (matches.length > 1) {
-      failures.push({ block, reason: "multiple_matches", matchCount: matches.length });
+    if (count > 1) {
+      failures.push({ block, reason: "multiple_matches", matchCount: count });
       continue;
     }
 
-    const start = matches[0]!;
     const end = start + search.length;
     const span: AppliedSpan = { start, end };
     if (applied.some((s) => containedIn(span, s))) {

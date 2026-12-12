@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { renderedProjectText, COUNT_RULES } from "./manuscript-count.js";
-import { countWords, countChars, readingTimeMinutes, countFiguresAndTables } from "./doc-stats.js";
+import { renderedProjectText, COUNT_RULES, displayCounts } from "./manuscript-count.js";
+import { uiLocale } from "../ui-locale.js";
+import { readingTimeMinutes, countFiguresAndTables } from "./doc-stats.js";
 import "./doc-stats.css";
 
 /**
@@ -34,36 +35,49 @@ function formatReadingTime(minutes: number): string {
 
 export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, selection = "", renderedSvg, renderFresh = true }: DocStatusBarProps) {
   const [scope, setScope] = useState<"source" | "selection" | "rendered">("source");
+  const [languageAware, setLanguageAware] = useState(false);
   const rendered = useMemo(() => scope === "rendered" ? renderedProjectText(renderedSvg ?? null) : "", [renderedSvg, scope]);
   const measured = scope === "rendered" ? rendered : scope === "selection" ? selection : source;
   const { words, chars, readingTime, figures, tables } = useMemo(() => {
-    const w = countWords(measured);
+    const counts = displayCounts(measured, languageAware, uiLocale);
     const ft = countFiguresAndTables(scope === "rendered" ? source : measured);
     return {
-      words: w,
-      chars: countChars(measured),
-      readingTime: readingTimeMinutes(w),
+      ...counts,
+      readingTime: readingTimeMinutes(counts.words),
       figures: scope === "rendered" ? 0 : ft.figures,
       tables: scope === "rendered" ? 0 : ft.tables,
     };
-  }, [measured, source, scope]);
+  }, [measured, source, scope, languageAware]);
+  const rule = COUNT_RULES[scope] + (languageAware
+    ? " Language-aware estimate of words and visible characters (graphemes)."
+    : " Words separated by whitespace. Characters counted as Unicode code points.");
 
   return (
     <div className="doc-statusbar" data-testid="doc-stats" aria-label="Document statistics">
-      <label className="doc-count-scope">Count <select aria-label="Word count scope" value={scope} title={COUNT_RULES[scope]}
+      <label className="doc-count-scope">Count <select aria-label="Word count scope" value={scope} title={rule}
         onChange={event => setScope(event.target.value as typeof scope)}>
         <option value="source">Active source</option><option value="selection">Selection</option>
         {renderedSvg !== undefined && <option value="rendered">Rendered project{renderFresh ? "" : " (stale)"}</option>}
       </select></label>
-      <span className="sr-only">{COUNT_RULES[scope]}{scope === "rendered" && !renderFresh ? " Compiled count is stale." : ""}</span>
+      <span className="sr-only">{rule}</span>
+      {scope === "rendered" && !renderFresh && <span className="doc-count-stale" role="status">Stale count</span>}
+      <details className="doc-count-help">
+        <summary>{languageAware ? "Language estimate" : "Count method"}</summary>
+        <p>{rule}</p>
+        {typeof Intl.Segmenter === "function" ? (
+          <label><input type="checkbox" checked={languageAware} onChange={(event) => setLanguageAware(event.target.checked)} />
+            Language-aware estimate
+          </label>
+        ) : <p>This browser lacks language-aware counting. Using whitespace and code points.</p>}
+      </details>
       <dl className="doc-statusbar-metrics">
         <div className="doc-statusbar-metric" data-testid="doc-stats-words">
           <dt>words</dt>
-          <dd>{words.toLocaleString()}</dd>
+          <dd>{words.toLocaleString(uiLocale)}</dd>
         </div>
         <div className="doc-statusbar-metric" data-testid="doc-stats-chars">
           <dt>characters</dt>
-          <dd>{chars.toLocaleString()}</dd>
+          <dd>{chars.toLocaleString(uiLocale)}</dd>
         </div>
         <div className="doc-statusbar-metric" data-testid="doc-stats-reading-time">
           <dt>read</dt>
@@ -72,19 +86,19 @@ export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, se
         {pageCount != null && (
           <div className="doc-statusbar-metric" data-testid="doc-stats-pages">
             <dt>{pageCount === 1 ? "page" : "pages"}</dt>
-            <dd>{pageCount.toLocaleString()}</dd>
+            <dd>{pageCount.toLocaleString(uiLocale)}</dd>
           </div>
         )}
         {figures > 0 && (
           <div className="doc-statusbar-metric" data-testid="doc-stats-figures">
             <dt>{figures === 1 ? "figure" : "figures"}</dt>
-            <dd>{figures.toLocaleString()}</dd>
+            <dd>{figures.toLocaleString(uiLocale)}</dd>
           </div>
         )}
         {tables > 0 && (
           <div className="doc-statusbar-metric" data-testid="doc-stats-tables">
             <dt>{tables === 1 ? "table" : "tables"}</dt>
-            <dd>{tables.toLocaleString()}</dd>
+            <dd>{tables.toLocaleString(uiLocale)}</dd>
           </div>
         )}
       </dl>

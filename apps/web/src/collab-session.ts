@@ -44,6 +44,8 @@ export function readCollabConfig(search: string = window.location.search): Colla
 }
 
 export interface DraftPersistenceState {
+  closed?: "deleted" | "changed";
+  coordinationUnavailable?: boolean;
   hydrated: boolean;
   /** Latest local/inbound update observed by this store. */
   revision: number;
@@ -60,6 +62,7 @@ export interface DraftStore {
   subscribe?(listener: () => void): () => void;
   flush?(): Promise<void>;
   retry?(): Promise<void>;
+  reconcile?(): Promise<void>;
   /** Detach the persistence provider. Does NOT wipe stored data. */
   destroy(): void;
 }

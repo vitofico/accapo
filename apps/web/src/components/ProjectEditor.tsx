@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef } from "react";
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { keymap, placeholder as cmPlaceholder } from "@codemirror/view";
 import {
   autocompletion,
@@ -65,7 +65,9 @@ export function ProjectEditor({
   sessions,
   filePath,
   onSelectionChange,
+  lineWrap,
 }: {
+  lineWrap?: boolean;
   ytext: Y.Text;
   /**
    * The active file's id — the key comment threads are anchored to (Comments
@@ -136,6 +138,7 @@ export function ProjectEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const preferenceSlot = useRef(new Compartment());
   const onViewRef = useRef(onView);
   onViewRef.current = onView;
   const onCursorChangeRef = useRef(onCursorChange);
@@ -197,7 +200,7 @@ export function ProjectEditor({
             : []),
           diagnosticsExtension(),
           searchPanelExtension(),
-          editorPrefsExtensions(loadPrefs()),
+          preferenceSlot.current.of(editorPrefsExtensions(loadPrefs())),
           ...(completionSources && completionSources.length > 0
             ? [autocompletion({ override: completionSources })]
             : []),
@@ -317,6 +320,13 @@ export function ProjectEditor({
       if (!sessions) undoManager.destroy();
     };
   }, [ytext, fileId, awareness, project, readOnly, sessions, filePath]);
+
+  useEffect(() => {
+    if (lineWrap === undefined) return;
+    viewRef.current?.dispatch({effects: preferenceSlot.current.reconfigure(
+      editorPrefsExtensions({...loadPrefs(), lineWrap}),
+    )});
+  }, [lineWrap, ytext, fileId, awareness, project, readOnly, sessions, filePath]);
 
   // Push diagnostics into the existing view (no remount). Undefined → cleared.
   useEffect(() => {

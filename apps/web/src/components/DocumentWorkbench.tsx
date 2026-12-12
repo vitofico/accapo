@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { RevisionHistory } from "../revision-render.js";
 import { LivingNumberPicker } from "./LivingNumberPicker.js";
 import { DiffReview } from "./DiffReview.js";
 import {
@@ -30,6 +31,8 @@ import {
   type WorkbenchAcceptRequest,
 } from "../document-workbench-apply.js";
 
+const ReviewEditions = lazy(() => import("./ReviewEditions.js"));
+
 type Proposal = {
   id: string;
   targetFileId: string;
@@ -59,7 +62,11 @@ export function DocumentWorkbench({
   captureSelection,
   captureAnchor,
   resolveAnchor,
+  revisionHistory,
+  jumpToPassage,
 }: {
+  revisionHistory?: RevisionHistory;
+  jumpToPassage?: (fileId: string, offset: number) => void;
   onImportSource: (name: string, text: string) => boolean;
   captureSelection?: () => { text: string; anchor: string } | null;
   captureAnchor?: (fileId: string, from: number, to: number) => string;
@@ -84,6 +91,7 @@ export function DocumentWorkbench({
   const [reviewPage, setReviewPage] = useState(0);
   const [selectedReview, setSelectedReview] = useState<string | null>(null);
   const [draftLetter, setDraftLetter] = useState(false);
+  const [showEditions, setShowEditions] = useState(false);
   const [sourceSelectionPath, setSourceSelectionPath] = useState("");
   useEffect(() => {
     if (selectedReview)
@@ -390,10 +398,31 @@ export function DocumentWorkbench({
         </p>
       ) : (
         <>
+          <details onToggle={(event) => setShowEditions(event.currentTarget.open)}>
+            <summary>Dataset impact, public evidence and revision letters</summary>
+            {showEditions && (
+              <Suspense fallback={<p role="status">Loading review tools…</p>}>
+                <ReviewEditions
+                  data={data}
+                  files={files}
+                  resolve={resolveAnchor}
+                  jump={jumpToPassage}
+                  history={canMutate ? revisionHistory : undefined}
+                  review={(id) => {
+                    setReviewerFilter("");
+                    setReviewStateFilter("all");
+                    setReviewPage(Math.floor(data.reviews.findIndex(r => r.id === id) / 20));
+                    setSelectedReview(id);
+                    requestAnimationFrame(() => document.getElementById("review-" + id)?.focus());
+                  }}
+                />
+              </Suspense>
+            )}
+          </details>
           <fieldset disabled={!canMutate}>
             <legend>Living numbers</legend>
             <p>
-              Import a CSV or JSON using the file tree, then link one scalar to
+              Import CSV or JSON below, or convert an uploaded data asset. Link one scalar to
               a unique passage. Changed source versions flag potentially stale
               prose.
             </p>
@@ -449,7 +478,7 @@ export function DocumentWorkbench({
               <button type="submit">Bind current value</button>
             </form>
             {data.bindings.map((binding) => (
-              <article key={binding.id}>
+              <article key={binding.id} id={"binding-" + binding.id} tabIndex={-1}>
                 <strong>
                   {binding.name}: {binding.value}
                 </strong>
@@ -630,7 +659,7 @@ export function DocumentWorkbench({
               <button type="submit">Attach source version</button>
             </form>
             {data.evidence.map((item) => (
-              <article key={item.id}>
+              <article key={item.id} id={"evidence-" + item.id} tabIndex={-1}>
                 <p>
                   {evidenceStatus(item, files, resolveAnchor)} ·{" "}
                   {item.targetPath} ← {item.sourcePath}

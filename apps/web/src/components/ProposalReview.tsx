@@ -14,6 +14,7 @@ import "./proposal-review.css";
 import { reviewChangeGroups, stageReviewChanges } from "../review-change-groups.js";
 import type { ProposalRun } from "../proposal-review.js";
 import type { PageAnchor } from "./preview-orientation.js";
+import { compareLayoutAnchors } from "../layout-migration.js";
 
 type RenderState =
   | { status: "pending" }
@@ -104,6 +105,19 @@ export function ProposalReview({
   const [compareLayout, setCompareLayout] = useState(false);
   const [linkedPages, setLinkedPages] = useState(true);
   const [linkedPosition, setLinkedPosition] = useState<PageAnchor | undefined>();
+  const [migration, setMigration] = useState<PageAnchor | undefined>();
+  useEffect(() => setMigration(undefined), [changeIndex, currentInput, proposedInput]);
+  function visitMigration(version: ReviewSide, page: number) {
+    setSide(version);
+    setCompareLayout(false);
+    setViewOverride("preview");
+    setMigration({ page: page - 1, fraction: 0 });
+  }
+  const layout = useMemo(() => {
+    if (!currentInput || !proposedInput || current.status !== "done" || proposed.status !== "done"
+      || !hasPreview(current) || !hasPreview(proposed)) return;
+    return compareLayoutAnchors(currentInput, proposedInput, current, proposed);
+  }, [currentInput, proposedInput, current, proposed]);
   const changes = useMemo(() => reviewChangeGroups(base, next), [base, next]);
   const selectedIds = new Set(selectedChanges ?? changes.map(change => change.id));
   const currentSource = currentInput?.files.find(file => file.path === filePath)?.text ?? base;
@@ -350,6 +364,7 @@ export function ProposalReview({
                     aria-pressed={side === version}
                     onClick={() => {
                       setSide(version);
+                      setMigration(undefined);
                       setViewOverride(null);
                     }}
                   >
@@ -405,7 +420,7 @@ export function ProposalReview({
                 key={side + mobileView}
                 testId="proposal-review-preview"
                 svg={svg}
-                {...(location ? { proofHighlight: location.rect } : {})}
+                {...(migration ? { readingPosition: migration } : location ? { proofHighlight: location.rect } : {})}
                 placeholder={
                   selected.status === "pending"
                     ? "Compiling this snapshot locally…"
@@ -417,6 +432,17 @@ export function ProposalReview({
               className="proposal-review-inspector"
               aria-label="Proposal source and diagnostics"
             >
+              {layout && <details className="proposal-layout-migration">
+                <summary>Layout · {layout.moved.length} moved · {layout.unresolved.length} unresolved · {layout.overflow.length} new overflow notices</summary>
+                <p>Compared unique headings and labeled captions. Page count change {layout.extraPages > 0 ? "+" : ""}{layout.extraPages}.</p>
+                {layout.limited && <p>Only the first 300 anchors in each proof were checked.</p>}
+                {layout.moved.map(({ key, from, to }) => <p key={key}>{key}{" "}
+                  <button type="button" onClick={() => visitMigration("current", from)}>Current page {from}</button>{" → "}
+                  <button type="button" onClick={() => visitMigration("proposed", to)}>Proposed page {to}</button>
+                </p>)}
+                {layout.overflow.map((message, index) => <p key={index}>{message}</p>)}
+                {layout.unresolved.length > 0 && <p>New, removed or ambiguous anchors · {layout.unresolved.join(", ")}</p>}
+              </details>}
               <h3>Source changes</h3>
               {onCandidateReview && !conflict && changes.length > 1 && <details className="proposal-stage-changes">
                 <summary>Choose independent edits to review ({selectedIds.size}/{changes.length})</summary>

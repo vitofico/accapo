@@ -1,3 +1,6 @@
+import { isReservedProjectPath } from "@galley/shared";
+import type { CollabProject } from "@galley/collab";
+
 /**
  * Roadmap #3 — the web app's `ProjectToolsSeam` (the agent's read-only project
  * tools: search_project / list_files / read_file).
@@ -59,4 +62,11 @@ export function buildProjectToolsSeam(getFiles: () => SearchInputFile[]): Projec
     // carries extra per-match fields (offsets/columns) the seam type ignores.
     search: (query) => searchProjectFiles(getFiles(), query),
   };
+}
+
+/** The current author-visible tree before per-run context restrictions. */
+export function visibleAgentFiles(project: Pick<CollabProject, "snapshot">): SearchInputFile[] {
+  return project.snapshot().files
+    .filter(file => !file.deleted && !isReservedProjectPath(file.path))
+    .map(({ fileId, path, text }) => ({ fileId, path, text }));
 }

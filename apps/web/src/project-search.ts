@@ -101,11 +101,7 @@ export function searchProjectFiles(
 
   const maxMatchesPerFile = opts?.maxMatchesPerFile ?? DEFAULT_MAX_MATCHES_PER_FILE;
   const maxFiles = opts?.maxFiles ?? DEFAULT_MAX_FILES;
-  // Case-insensitive literal match: lowercase the query once and scan (NOT a
-  // RegExp — the query is taken verbatim, so "a.b" never matches "axb"). Every
-  // matched span is exactly `needleLen` code units of the ORIGINAL text whose
-  // lowercase equals the needle, so `from`/`columnEnd` are always valid
-  // original-string indices (the invariant replace and highlighting rely on).
+  // Match in folded text, returning both original boundaries for replacements.
   const needle = opts?.caseSensitive ? trimmed : trimmed.toLowerCase();
   const path = opts?.pathContains?.trim().toLowerCase();
   const extension = opts?.extension?.trim().toLowerCase().replace(/^\./,"");
@@ -122,24 +118,24 @@ export function searchProjectFiles(
     const text = file.text;
     if (text.length === 0) continue;
     const hay = opts?.caseSensitive ? text : text.toLowerCase();
-    // OFFSET SAFETY: lowercasing can EXPAND some characters ('İ' U+0130 →
-    // "i̇", two code units), which would shift every later offset of the
-    // lowercased haystack relative to the original. Lowercase mappings never
-    // SHRINK a UTF-16 unit count, so equal total length ⇒ every per-character
-    // mapping is 1:1 ⇒ `hay` offsets ARE original offsets — the common fast
-    // path keeps the cheap indexOf scan. Otherwise fall back to an
-    // offset-preserving per-position scan over the ORIGINAL text: a match is a
-    // `needleLen`-unit original slice whose lowercase equals the needle (string
-    // equality implies equal length, so a length-changing slice never matches).
-    const offsetSafe = hay.length === text.length;
-    const findNext = offsetSafe
-      ? (from: number) => hay.indexOf(needle, from)
-      : (from: number) => {
-          for (let i = from; i + needleLen <= text.length; i++) {
-            if (text.slice(i, i + needleLen).toLowerCase() === needle) return i;
-          }
-          return -1;
-        };
+    // Most folds preserve UTF-16 offsets. For expansions map each original
+    // boundary once. A hit splitting a single folded character is invalid.
+    const offsets = foldedOffsets(text, hay);
+    let matchWidth = needleLen;
+    const findNext = (from: number): number => {
+      if (!offsets) return hay.indexOf(needle, from);
+      let hit = hay.indexOf(needle, offsets.start[from]);
+      while (hit !== -1) {
+        const a = offsets.original[hit]!;
+        const b = offsets.original[hit + needleLen]!;
+        if (a >= 0 && b >= 0) {
+          matchWidth = b - a;
+          return a;
+        }
+        hit = hay.indexOf(needle, hit + 1);
+      }
+      return -1;
+    };
 
     // A file past the file-count cap is still SCANNED (for the honest grand
     // total) but its matches are never materialised.
@@ -154,7 +150,7 @@ export function searchProjectFiles(
     let at = findNext(0);
     while (at !== -1) {
       if (opts?.wholeWord && (/[\p{L}\p{M}\p{N}_]$/u.test(text.slice(Math.max(0,at-2),at)) ||
-          /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(at+needleLen,at+needleLen+2)))) {
+          /^[\p{L}\p{M}\p{N}_]/u.test(text.slice(at+matchWidth,at+matchWidth+2)))) {
         at = findNext(at+1);
         continue;
       }
@@ -171,11 +167,11 @@ export function searchProjectFiles(
           from: at,
           snippet: text.slice(lineStart, lineEnd),
           columnStart: at - lineStart,
-          columnEnd: at - lineStart + needleLen,
+          columnEnd: at - lineStart + matchWidth,
         });
       }
       // Non-overlapping scan: resume past this match.
-      at = findNext(at + needleLen);
+      at = findNext(at + matchWidth);
     }
 
     if (fileMatchCount === 0) continue;
@@ -196,4 +192,26 @@ export function searchProjectFiles(
   }
 
   return { files: results, totalMatches, totalMatchesAll, truncated };
+}
+
+function foldedOffsets(text: string, folded: string) {
+  if (text.length === folded.length) return null;
+  const start = new Uint32Array(text.length + 1);
+  const original = new Int32Array(folded.length + 1).fill(-1);
+  let index = 0;
+  original[0] = 0;
+  for (let i = 0; i < text.length; i++) {
+    index += text[i]!.toLowerCase().length;
+    start[i + 1] = index;
+    original[index] = i + 1;
+  }
+  return { start, original };
+}
+
+/** Return a complete source span only, never half of a casing expansion. */
+export function foldedMatchEnd(text: string, from: number, needle: string): number | null {
+  if (from < 0 || !needle || !Number.isInteger(from)) return null;
+  let to = from, width = 0;
+  while (to < text.length && width < needle.length) width += text[to++]!.toLowerCase().length;
+  return width === needle.length && text.slice(from, to).toLowerCase() === needle ? to : null;
 }

@@ -7,7 +7,7 @@
  * its reopen durability block is skipped here (no persistent backing).
  */
 import { describe, it, expect } from "vitest";
-import { applyProjectPatch } from "@galley/shared";
+import { applyProjectPatch } from "./project-patch.js";
 import type { Project } from "@galley/shared";
 import {
   InMemoryProjectStore,

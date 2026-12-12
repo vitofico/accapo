@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { readerLanguage } from "../ui-locale.js";
+import { useMemo, useState } from "react";
 import { parseSvgTextRuns, lookupSourceAtPoint } from "@galley/compiler";
 import type { PreviewSourceMap, SourceLineCol } from "@galley/shared";
 import {
@@ -15,12 +16,17 @@ export function RenderedTextReader({
   sourceMap,
   files,
   onSourceClick,
+  onLeave,pageCount=0,
 }: {
+  pageCount?:number;
   svg: string;
+  onLeave?: () => void;
   sourceMap?: PreviewSourceMap;
   files?: OutlineFile[];
   onSourceClick?: (pos: SourceLineCol & { filePath?: string }) => void;
 }) {
+  const language = useMemo(() => sourceMap ? readerLanguage(files) : undefined, [sourceMap, files]);
+  const [showSources, setShowSources] = useState(false);
   const runs = useMemo(
     () => parseSvgTextRuns(svg).filter((run) => run.text.trim()),
     [svg],
@@ -37,12 +43,29 @@ export function RenderedTextReader({
     [sourceMap, runs, files],
   );
   const tables = sourceMap?.document?.tables ?? [];
+  const byPage=useMemo(()=>{
+    let physicalPages=pageCount;
+    const groups=new Map<number,typeof runs>();
+    for(const run of runs){
+      physicalPages=Math.max(physicalPages,run.page+1);
+      const page=groups.get(run.page)??[];
+      page.push(run);groups.set(run.page,page);
+    }
+    return Array.from({length:physicalPages},(_,i)=>groups.get(i)??[]);
+  },[runs,pageCount]);
   return (
     <article
       className="rendered-text-reader"
       aria-label="Selectable rendered text"
     >
       <h2>Text reader</h2>
+      <div className="reader-actions">
+        {onLeave && <button type="button" onClick={onLeave}>Exit text reader</button>}
+        {onSourceClick && <button type="button" aria-pressed={showSources}
+          onClick={() => setShowSources(value => !value)}>
+          {showSources ? "Hide passage links" : "Show passage links"}
+        </button>}
+      </div>
       <p>
         Text comes from the rendered proof.{" "}
         {sourceMap?.document
@@ -56,7 +79,7 @@ export function RenderedTextReader({
           <h3>Document headings</h3>
           {evaluated.map((heading, index) => (
             <div key={index}>
-              <div role="heading" aria-level={Math.min(6, heading.level + 1)}>
+              <div dir="auto" lang={language} role="heading" aria-level={Math.min(6, heading.level + 1)}>
                 {heading.title}
               </div>
               {heading.source && onSourceClick && (
@@ -75,7 +98,7 @@ export function RenderedTextReader({
                     });
                   }}
                 >
-                  Open source for {heading.title}
+                  Open source for <bdi>{heading.title}</bdi>
                 </button>
               )}
             </div>
@@ -95,7 +118,7 @@ export function RenderedTextReader({
                     <tr key={rowIndex}>
                       {row.map((cell, cellIndex) =>
                         cell.header ? (
-                          <th
+                          <th dir="auto" lang={language}
                             key={cellIndex}
                             scope="col"
                             colSpan={cell.colspan}
@@ -104,7 +127,7 @@ export function RenderedTextReader({
                             {cell.text}
                           </th>
                         ) : (
-                          <td
+                          <td dir="auto" lang={language}
                             key={cellIndex}
                             colSpan={cell.colspan}
                             rowSpan={cell.rowspan}
@@ -128,7 +151,7 @@ export function RenderedTextReader({
                   {table.cells.map((cell, cellIndex) => (
                     <li key={cellIndex}>
                       {cell.header ? "Header: " : ""}
-                      {cell.text}
+                      <bdi lang={language}>{cell.text}</bdi>
                     </li>
                   ))}
                 </ul>
@@ -148,7 +171,10 @@ export function RenderedTextReader({
           accessible export.
         </p>
       )}
-      {runs.map((run, index) => {
+      {byPage.map((page,ordinal)=><section key={ordinal} data-reader-page={ordinal+1}>
+        <h3>Page {ordinal+1}</h3>
+        {!page.length&&<p>No selectable text on this page. Use Visual proof to inspect it.</p>}
+        {page.map((run,index)=>{
         const heading = headings.find(
           (heading) =>
             heading.page === run.page &&
@@ -163,28 +189,20 @@ export function RenderedTextReader({
             })
           : undefined;
         return (
-          <section
-            key={index}
-            {...(index === 0 || runs[index - 1]!.page !== run.page
-              ? { "data-reader-page": run.page + 1 }
-              : {})}
-          >
-            {(index === 0 || runs[index - 1]!.page !== run.page) && (
-              <h3>Page {run.page + 1}</h3>
-            )}
+          <section key={index}>
             {heading ? (
-              <div role="heading" aria-level={Math.min(6, heading.level + 1)}>
+              <div dir="auto" lang={language} role="heading" aria-level={Math.min(6, heading.level + 1)}>
                 {run.text}
               </div>
             ) : (
-              <p>{run.text}</p>
+              <p dir="auto" lang={language}>{run.text}</p>
             )}
-            {position && onSourceClick && (
+            {showSources && position && onSourceClick && (
               <button
                 type="button"
                 className="reader-source"
                 onClick={() => onSourceClick(position)}
-                aria-label={`Open source for ${run.text.slice(0, 60)}`}
+                aria-label={`Open source for \u2068${run.text.slice(0, 60)}\u2069`}
               >
                 Open source
               </button>
@@ -192,6 +210,7 @@ export function RenderedTextReader({
           </section>
         );
       })}
+      </section>)}
     </article>
   );
 }

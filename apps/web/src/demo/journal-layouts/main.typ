@@ -14,7 +14,7 @@
 #show: manuscript.with(
   style: style,
   title: [Shifting heat pump demand with thermal mass],
-  authors: [Accapo demonstration],
+  authors: "Accapo demonstration",
   affiliation: [Original engineering simulation],
   abstract: [
     Preheating can move heat-pump demand outside a grid event by storing heat in a building.

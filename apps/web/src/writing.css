@@ -1,0 +1,58 @@
+.writing-target,
+.writing-detail {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  padding: 0.55rem 0.8rem;
+  border-block-end: 1px solid var(--line);
+  min-width: 0;
+}
+.writing-target {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.writing-target label,
+.writing-detail label {
+  min-width: 0;
+  display: block;
+}
+.writing-target select,
+.writing-detail select,
+.writing-detail input,
+.writing-detail textarea {
+  max-width: 100%;
+  font: inherit;
+}
+.writing-detail pre {
+  white-space: pre-wrap;
+  max-height: 12rem;
+  overflow: auto;
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+.writing-detail summary {
+  cursor: pointer;
+}
+.writing-detail button,
+.writing-target button {
+  font: inherit;
+  white-space: normal;
+}
+.writing-target small {
+  font-size: 0.8rem;
+}
+.writing-detail[open] {
+  overflow: auto;
+  max-height: 22rem;
+}
+.insert-panel-host > .writing-detail[open] {
+  flex-shrink: 0;
+  max-height: 50%;
+}
+/* Let the final page reach the top, even in an illustration-only proof. */
+.rendered-text-reader > [data-reader-page]:last-child {
+  min-block-size: 100dvh;
+}

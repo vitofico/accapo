@@ -234,3 +234,15 @@ it("builds one isolated project proposal for a chapter extraction", async () => 
   expect(compiled[0]).toHaveLength(2);
   expect(files).toEqual([{ path: "/main.typ", text: "= Chapter\nBody" }]);
 });
+
+it.each(["reported-first","estimated-first","estimated-only"])("counts missing usage at the next turn boundary (%s)", async mode=>{
+  const step = (id:string, reported:boolean)=>({
+    text: reported?"":"e".repeat(mode==="estimated-only"?10500:4000),
+    toolCalls:[{id,name:"read_document" as const,args:{}}],
+    ...(reported?{usage:{inputTokens:4000,outputTokens:20,totalTokens:4020}}:{}),
+  });
+  const model=new FakeModel([step("a",mode==="reported-first"),step("b",mode==="estimated-first"),finalAnswer("over cap")]);
+  const result=await finish({model,compiler:compiler(),userRequest:"edit",baseSource:"old",baseRevision:0,maxTotalTokens:5000,requireCompletion:true});
+  expect(result.outcome).toBe("error");
+  expect(model.seen).toHaveLength(2);
+});

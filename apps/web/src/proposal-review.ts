@@ -2,6 +2,7 @@ import type { EditBlock, ProjectInput } from "@galley/shared";
 import { resolveAccept } from "@galley/agent-apply";
 
 export interface ProposalRun {
+  runId?: string;
   baseSource: string;
   finalSource: string;
   blocks: EditBlock[];

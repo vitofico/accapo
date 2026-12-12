@@ -106,13 +106,15 @@ export class InMemoryBlobBackend implements BlobBackend {
     // ATOMICITY: the dedupe check, the cap check, and the insert run with NO
     // intervening `await`, so two concurrently-issued puts cannot both pass the cap
     // check and then both insert — the second observes the first's updated total.
-    if (this.map.has(hash)) return; // dedupe: never rewrite existing content
+    const previous = this.map.get(hash);
+    if (previous?.length === bytes.length && previous.every((byte,i) => byte === bytes[i])) return;
     const size = bytes.byteLength;
-    if (this.total + size > this.maxBytes) {
+    const delta = size - (previous?.byteLength ?? 0);
+    if (this.total + delta > this.maxBytes) {
       throw new BlobQuotaExceededError(size, this.maxBytes, this.total);
     }
     this.map.set(hash, bytes.slice());
-    this.total += size;
+    this.total += delta;
   }
   async delete(hash: string): Promise<void> {
     // Drop the servable marker in lockstep with the bytes — a marker must never
@@ -274,13 +276,15 @@ export class IndexeddbBlobBackend implements BlobBackend {
       let quotaError: BlobQuotaExceededError | undefined;
       // Dedupe → total → insert, all in ONE transaction (atomic against concurrent
       // puts): a NEW hash is admitted only if it keeps the total within the cap.
-      const existReq = blobs.getKey(hash);
+      const existReq = blobs.get(hash);
       existReq.onsuccess = () => {
-        if (existReq.result !== undefined) return; // dedupe: present, no-op (commit)
+        const previous = existReq.result as BlobRow | undefined;
+        if (previous?.bytes?.length === size && previous.bytes.every((byte,i) => byte === bytes[i])) return;
+        const delta = size - (previous?.size ?? previous?.bytes?.byteLength ?? 0);
         const totalReq = meta.get(TOTAL_KEY);
         totalReq.onsuccess = () => {
           const current = typeof totalReq.result === "number" ? totalReq.result : 0;
-          if (current + size > this.maxBytes) {
+          if (current + delta > this.maxBytes) {
             quotaError = new BlobQuotaExceededError(size, this.maxBytes, current);
             try {
               tx.abort();
@@ -290,7 +294,7 @@ export class IndexeddbBlobBackend implements BlobBackend {
             return;
           }
           blobs.put({ hash, bytes, size } satisfies BlobRow);
-          meta.put(current + size, TOTAL_KEY);
+          meta.put(Math.max(0, current + delta), TOTAL_KEY);
         };
       };
       tx.oncomplete = () => resolve();

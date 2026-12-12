@@ -123,6 +123,8 @@ CMD ["pnpm", "ci:full"]
 #   docker run -p 8080:8080 galley-runtime            # serves the SPA
 FROM source AS runtime
 ENV NODE_ENV=production
+ARG ACCAPO_SOURCE_URL
+ARG ACCAPO_REVISION
 # Build ONLY the web bundle (vite -> apps/web/dist) — the sole build output served
 # at runtime. The Node services run from their TS source via tsx (their @galley/*
 # imports resolve to `src/index.ts`), so no tsc dist is needed at runtime.

@@ -2,6 +2,11 @@
 
 **Start here**
 
+- [Move a project to another device](device-transfer.md) — verify a recovery
+  archive, restore its assets and check a named version.
+- [Draft durability](draft-durability.md) and [operator recovery](operations.md)
+  explain browser commits, server confirmation and deployment recovery.
+
 - [`vision.md`](vision.md) — what Galley is, the three bets, non-goals, honest
   definitions.
 - [`architecture.md`](architecture.md) — the monorepo/system shape, package
@@ -30,8 +35,8 @@
   every flag, both modes, control-room pairing, and troubleshooting.
 - [`server-and-collaboration.md`](server-and-collaboration.md) — sync relay, rooms,
   presence, attribution.
-- [`github-connect.md`](github-connect.md) — Connect GitHub v0: paste-a-PAT +
-  manual one-way snapshot push via the REST Git Data API.
+- [`github-connect.md`](github-connect.md) — review a GitHub push, fetch a remote
+  snapshot and compare it before import.
 - [`self-host.md`](self-host.md) — Docker/k8s packaging.
 - [`storage-migrations.md`](storage-migrations.md) — the forward-only local
   storage schema-migration seam.

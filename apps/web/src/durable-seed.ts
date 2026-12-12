@@ -118,10 +118,17 @@ export function shouldSeedEinsteinDemo(store: SeedStorage | null = defaultStorag
 }
 
 /** Record that the Einstein demo has been created (so a delete never re-creates it). */
-export function markEinsteinDemoSeeded(store: SeedStorage | null = defaultStorage()): void {
+export function initialSampleId(store: SeedStorage | null = defaultStorage()): string | null {
+  try {
+    const value = store?.getItem(EINSTEIN_SEEDED_KEY);
+    return value?.startsWith("sample/") ? value.slice(7) : null;
+  } catch { return null; }
+}
+
+export function markEinsteinDemoSeeded(store: SeedStorage | null = defaultStorage(), id?: string): void {
   if (!store) return;
   try {
-    store.setItem(EINSTEIN_SEEDED_KEY, "1");
+    store.setItem(EINSTEIN_SEEDED_KEY, id ? `sample/${id}` : "1");
   } catch {
     // best-effort
   }

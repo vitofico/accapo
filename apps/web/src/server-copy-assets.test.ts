@@ -155,6 +155,27 @@ it("backs up and restores the bytes of a file already deleted at first backup", 
   });
 });
 
+it("coalesces verified late assets and suppresses notifications after retirement", async () => {
+  vi.useFakeTimers();
+  addImage(project,"/a.png",first);
+  addImage(project,"/b.png",second);
+  state.hosted.set(`${room}:${first.hash}`, first.bytes);
+  state.hosted.set(`${room}:${second.hash}`, second.bytes);
+  const notify = vi.fn();
+  const stop = watchCopyAssets(project,"fresh",relay,room,vi.fn(),undefined,notify);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.browser.get("fresh")?.size).toBe(2);
+  expect(notify).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(notify).toHaveBeenCalledOnce();
+  stop();
+  const retire = watchCopyAssets(project,"second",relay,room,vi.fn(),undefined,notify);
+  await vi.advanceTimersByTimeAsync(1);
+  retire();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(notify).toHaveBeenCalledOnce();
+});
+
 it("reports a missing hosted asset until it can be retrieved without uploading ungranted bytes", async () => {
   vi.useFakeTimers();
   project.deleteBinary(addImage(project, "/figure.png", first), human);

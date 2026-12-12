@@ -59,11 +59,42 @@ function storage(initial: Uint8Array[] = []) {
       return req;
     },
   } as unknown as IDBFactory;
-  return { factory, pending, log };
+  return { factory, pending, log, db: db as unknown as IDBDatabase };
 }
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("commit-aware y-indexeddb draft format", () => {
+  it("applies missed commits without scheduling a write back", async () => {
+    const backend = storage();
+    const doc = new Y.Doc();
+    const store = openIndexeddbDraftStore("draft",doc,backend.factory);
+    await store.whenSynced;
+    const peer = new Y.Doc();
+    peer.getText("body").insert(0,"peer");
+    backend.log.push(Y.encodeStateAsUpdate(peer));
+    await store.reconcile!();
+    await store.reconcile!();
+    expect(doc.getText("body").toString()).toBe("peer");
+    expect(backend.pending).toHaveLength(0);
+    store.destroy();
+    doc.destroy();
+    peer.destroy();
+  });
+
+  it.each([null,2])("distinguishes database closure at version %s from a transient abort",async newVersion => {
+    const backend = storage();
+    const doc = new Y.Doc();
+    const store = openIndexeddbDraftStore("draft",doc,backend.factory);
+    await store.whenSynced;
+    backend.db.onversionchange!({newVersion} as IDBVersionChangeEvent);
+    doc.getText("text").insert(0,"recover me");
+    expect(store.getState().closed).toBe(newVersion === null ? "deleted" : "changed");
+    await expect(store.retry()).rejects.toThrow(/Reload/);
+    expect(doc.getText("text").toString()).toBe("recover me");
+    store.destroy();
+    doc.destroy();
+  });
+
   it("keeps edits pending until their transaction commits, and flush waits", async () => {
     const backend = storage();
     const doc = new Y.Doc();

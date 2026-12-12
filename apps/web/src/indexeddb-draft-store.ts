@@ -27,6 +27,35 @@ export function openIndexeddbDraftStore(
   let writing = false;
   let scheduled = false;
   let writes = 0;
+  let channel: BroadcastChannel | undefined;
+  // Only local projects share updates across tabs. Connected caches follow
+  // the relay's role and membership rules.
+  const local = typeof window !== "undefined" && name.startsWith("galley-local-project-v1-");
+  const reconcile = async () => {
+    if (!db || !state.hydrated || closing || destroyed) return;
+    const tx = db.transaction("updates", "readonly");
+    const rows = tx.objectStore("updates").getAll();
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("Cannot read changes from another tab."));
+    });
+    if (destroyed || closing || !db || !rows.result.length) return;
+    Y.applyUpdate(doc, Y.mergeUpdates(rows.result as Uint8Array[]), origin);
+  };
+  const refresh = () => { void reconcile().catch(fail); };
+  if (local) {
+    try {
+      channel = new BroadcastChannel(name);
+      channel.onmessage = ({ data }) => {
+        if (!closing && state.hydrated && db && data instanceof Uint8Array) {
+          try { Y.applyUpdate(doc, data, origin); } catch { refresh(); }
+        } else refresh();
+      };
+    } catch { state.coordinationUnavailable = true; }
+    if (!navigator.locks) state.coordinationUnavailable = true;
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+  }
   const emit = () => {
     for (const listener of listeners) listener();
   };
@@ -103,6 +132,7 @@ export function openIndexeddbDraftStore(
       tx.oncomplete = () => {
         writing = false;
         state = { ...state, committedRevision: revision };
+        try { channel?.postMessage(Y.mergeUpdates(batch)); } catch { /* reconcile on focus */ }
         emit();
         settle();
         schedule();
@@ -164,9 +194,10 @@ export function openIndexeddbDraftStore(
           return;
         }
         db = opened;
-        opened.onversionchange = () => {
+        opened.onversionchange = (event) => {
           opened.close();
           db = undefined;
+          state = {...state, closed: event.newVersion === null ? "deleted" : "changed"};
           fail(
             new Error(
               "Local draft storage changed in another tab. Reload to reconnect.",
@@ -231,6 +262,7 @@ export function openIndexeddbDraftStore(
       return () => listeners.delete(listener);
     },
     flush,
+    reconcile,
     async retry() {
       if (!state.hydrated || !db)
         throw new Error(
@@ -247,6 +279,10 @@ export function openIndexeddbDraftStore(
     destroy() {
       if (closing) return;
       closing = true;
+      if (local) {
+        window.removeEventListener("focus", refresh);
+        window.removeEventListener("pageshow", refresh);
+      }
       doc.off("update", changed);
       listeners.clear();
       // Closing a tab/session is not permission to discard queued updates. IDB
@@ -255,6 +291,7 @@ export function openIndexeddbDraftStore(
         .catch(() => undefined)
         .finally(() => {
           destroyed = true;
+          channel?.close();
           db?.close();
           for (const waiter of waiters)
             waiter.reject(new Error("Local draft storage is closed"));

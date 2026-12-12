@@ -1,4 +1,4 @@
-Galley
+Accapo (formerly Galley)
 Copyright (C) 2026 Vito Fico
 
 This product is licensed under the GNU Affero General Public License,
@@ -13,13 +13,16 @@ License. See https://github.com/typst/typst for Typst's license and NOTICE.
 
 Bundled fonts
 -------------
-Galley serves and bundles the following fonts so documents compile and render
-fully offline. Each is licensed under the SIL Open Font License, Version 1.1
-(OFL-1.1), which permits bundling and redistribution; the OFL is not modified by
-and does not modify Galley's own LICENSE.
+Accapo serves these fonts locally. The web distribution includes the notices
+and a file-by-file inventory with upstream and distributed SHA-256 digests.
 
-  - Inter — Copyright The Inter Project Authors (https://github.com/rsms/inter).
-  - Libertinus (Serif) and New Computer Modern — bundled from the typst-assets
-    project (https://github.com/typst/typst-assets).
+  - Inter — Copyright The Inter Project Authors, SIL OFL 1.1.
+  - Libertinus Serif — Copyright The Libertinus Project Authors, SIL OFL 1.1.
+  - DejaVu Sans Mono — Bitstream Vera notice with DejaVu additions.
+  - New Computer Modern — Antonis Tsolomitis. The staged versions identify
+    the GUST Font License in their embedded notices. Accapo aliases the
+    family name of four NewCM10 files for consistent Typst lookup.
+
+See apps/web/notices and apps/web/scripts/font-inventory.json for sources.
 
 This NOTICE file is provided for attribution and does not modify the LICENSE.

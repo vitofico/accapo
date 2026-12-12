@@ -113,11 +113,12 @@ function cappedIterator(
  * contract (returns `{ statusCode, statusMessage, body, headers, url, method }`)
  * but adds the no-redirect policy and the inbound byte cap described above.
  */
-async function hardenedRequest(req: GitHttpRequest): Promise<unknown> {
+async function hardenedRequest(req: GitHttpRequest, signal?: AbortSignal): Promise<unknown> {
   const { url, method = "GET", headers = {}, body } = req;
   // Streaming uploads aren't supported in browsers; buffer like the stock client.
   const collected = body ? await collect(body) : undefined;
   const init = {
+    ...(signal ? {signal} : {}),
     method,
     headers,
     // REC-5: refuse ANY redirect (no cross-origin hop, no https→http downgrade).
@@ -161,6 +162,6 @@ async function hardenedRequest(req: GitHttpRequest): Promise<unknown> {
  * inbound byte cap (HIGH-3). Auth never rides inside the client — only via
  * `HttpRemoteSync.onAuth`.
  */
-export function createBrowserGitHttp(): GitHttpClient {
-  return { request: (args: unknown) => hardenedRequest(args as GitHttpRequest) };
+export function createBrowserGitHttp(signal?: AbortSignal): GitHttpClient {
+  return { request: (args: unknown) => hardenedRequest(args as GitHttpRequest, signal) };
 }

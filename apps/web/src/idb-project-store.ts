@@ -27,7 +27,7 @@ import type {
   ProjectStore,
   UserId,
 } from "@galley/shared";
-import { applyProjectPatch } from "@galley/shared";
+import { applyProjectPatch } from "@galley/persistence/project-patch";
 import {
   CURRENT_PROJECT_SCHEMA_VERSION,
   migrateRecord,

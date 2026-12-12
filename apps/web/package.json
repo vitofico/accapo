@@ -9,7 +9,7 @@
     "dev": "pnpm copy-wasm && vite",
     "build": "pnpm copy-wasm && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tooling.json --noEmit",
     "e2e": "playwright test --project=chromium",
     "e2e:cross": "playwright test --project=firefox --project=webkit"
   },

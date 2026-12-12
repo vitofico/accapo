@@ -464,6 +464,34 @@ describe("fetchSnapshot", () => {
     ]);
   });
 
+  it("reviews a streamed 64 KiB chapter and a tree larger than 64 KiB", async () => {
+    const text = "a".repeat(65_536);
+    const routes = happyRoutes({ "chapter.typ": text });
+    const entries = Array.from({length: 1500}, (_, i) => ({
+      type:"tree", path:"subdirectory-" + i, sha:"abc12345",
+    }));
+    routes["GET /repos/octocat/paper/git/trees/tree-sha"] = () =>
+      new Response(JSON.stringify({tree:[...entries, {type:"blob", path:"chapter.typ", mode:"100644", sha:"blob0", size:text.length}]}));
+    routes["GET /repos/octocat/paper/git/blobs/blob0"] = () =>
+      new Response(JSON.stringify(blobBody(text)));
+    const { fetchImpl } = fakeFetch(routes);
+    expect(await fetchSnapshot(TOKEN, TARGET, { fetchImpl })).toEqual([{path:"chapter.typ", text}]);
+  });
+
+  it.each(["100755","120000","160000"])("refuses mode %s before any blob download", async mode => {
+    const routes = happyRoutes({});
+    routes["GET /repos/octocat/paper/git/trees/tree-sha"] = () =>
+      jsonResponse(200, {tree:[{type:mode === "160000" ? "commit" : "blob", mode, path:"tool", size:0, sha:"abc"}]});
+    const { fetchImpl, calls } = fakeFetch(routes);
+    await expect(fetchSnapshot(TOKEN,TARGET,{fetchImpl})).rejects.toThrow(/tool.*dedicated branch/);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("rejects decoded bytes that exceed the tree listing", async () => {
+    const {fetchImpl} = fakeFetch(happyRoutes({"main.typ":"hello"},{sizeOf:()=>3}));
+    await expect(fetchSnapshot(TOKEN,TARGET,{fetchImpl})).rejects.toThrow(/size changed/);
+  });
+
   it("reads ref → commit → tree → blobs and decodes base64 to UTF-8 text", async () => {
     const { fetchImpl, calls } = fakeFetch(
       happyRoutes({ "main.typ": "= Title — café ☕", "refs/a.bib": "@book{x}" }),

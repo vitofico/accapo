@@ -25,6 +25,7 @@ import { useEffect, useRef, type RefObject } from "react";
 /** The interactive elements the trap can move focus to, in document order. */
 export const FOCUSABLE_SELECTOR = [
   "a[href]",
+  "details > summary:first-of-type",
   "button:not([disabled])",
   "input:not([disabled])",
   "select:not([disabled])",
@@ -97,7 +98,8 @@ export function useFocusTrap(
       const focusables = Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
         // Skip elements that aren't actually focusable (hidden / zero-size).
-      ).filter((el) => el.offsetParent !== null || el === doc.activeElement);
+      ).filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") &&
+        (el.getClientRects().length > 0 || el === doc.activeElement));
       const active =
         doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
       const target = nextTrapFocus(focusables, active, e.shiftKey);

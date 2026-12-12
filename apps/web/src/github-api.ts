@@ -48,6 +48,7 @@ export class GithubApiError extends Error {
 
 /** The slice of a `Response` this client reads — injectable fakes stay tiny. */
 export interface GithubResponseLike {
+  body?: ReadableStream<Uint8Array> | null;
   status: number;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
@@ -69,14 +70,46 @@ export interface GithubApiOptions {
 export const GITHUB_API_BASE = "https://api.github.com";
 
 /**
- * Cap on how much response TEXT is parsed/surfaced (chars). NOT an IO cap: the
- * transport reads the body first; we truncate before parsing/error-mapping.
+ * Cap on error excerpts and small API responses.
  */
 export const MAX_BODY_CHARS = 64_000;
 
 /** Caps on a pushed snapshot — beyond these we fail CLOSED with `too-large`. */
 export const MAX_SNAPSHOT_FILES = 500;
 export const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024; // 10 MiB of UTF-8 text
+
+async function responseText(res: GithubResponseLike, path: string, method: string) {
+  const ok = res.status >= 200 && res.status < 300;
+  const limit = !ok ? MAX_BODY_CHARS
+    : path.includes("/git/blobs/") ? 2 * MAX_SNAPSHOT_BYTES + MAX_BODY_CHARS
+    : path.includes("/git/trees") ? MAX_SNAPSHOT_FILES * 8192
+    : method === "GET" && path.includes("/git/commits/") ? 1024 * 1024
+    : MAX_BODY_CHARS;
+  const tooLarge = () => new GithubApiError("too-large", "GitHub response exceeds the review size limit.");
+  if (!res.body) {
+    const text = await res.text();
+    if (ok && new TextEncoder().encode(text).length > limit) throw tooLarge();
+    return text.slice(0, limit);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let remaining = limit;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value.subarray(0, remaining), { stream: true });
+      remaining -= value.length;
+      if (remaining < 0) {
+        void reader.cancel().catch(() => undefined);
+        if (ok) throw tooLarge();
+        break;
+      }
+    }
+    return text + decoder.decode();
+  } finally { reader.releaseLock(); }
+}
 
 /**
  * Strip every encoding of `token` from `text`: the literal, the URL-encoded
@@ -204,9 +237,10 @@ async function request(
   }
   let text = "";
   try {
-    text = (await res.text()).slice(0, MAX_BODY_CHARS);
-  } catch {
-    text = "";
+    text = await responseText(res, path, method);
+  } catch (error) {
+    if (error instanceof GithubApiError) throw error;
+    throw new GithubApiError("network", "The GitHub response was interrupted. Fetch to verify the branch.");
   }
   if (res.status >= 200 && res.status < 300) {
     try {
@@ -603,7 +637,10 @@ function treeBlobs(tree: unknown): { entries: TreeEntry[]; truncated: boolean } 
   for (const raw of rawList) {
     if (typeof raw !== "object" || raw === null) continue;
     const e = raw as Record<string, unknown>;
-    if (e.type !== "blob") continue; // skip subtree (dir) and submodule entries
+    if (e.type === "tree") continue;
+    if (e.type !== "blob" || (e.mode !== undefined && e.mode !== "100644")) {
+      throw new GithubApiError("invalid", `Unsupported Git entry at ${String(e.path).slice(0, 160)}. Use a dedicated branch with regular text files.`);
+    }
     if (typeof e.path === "string" && typeof e.sha === "string" && e.path && e.sha) {
       // `size` is the attacker-influenced byte count; keep it raw (a missing /
       // non-finite value becomes NaN) so the byte preflight can fail closed on it.
@@ -723,7 +760,10 @@ export async function fetchSnapshot(
   for (const entry of entries) {
     const blob = await request(o, "GET", `${repoPath}/git/blobs/${encodeURIComponent(entry.sha)}`);
     const content = entry.size === 0 ? "" : stringField(blob, "content", "blob");
-    files.push({ path: entry.path, text: utf8FromBase64(content) });
+    const text = utf8FromBase64(content);
+    if (new TextEncoder().encode(text).length !== entry.size)
+      throw new GithubApiError("invalid", "GitHub file size changed during transfer. Fetch again.");
+    files.push({ path: entry.path, text });
   }
   return files;
 }

@@ -1,7 +1,5 @@
-// Formal letter — a single-file template built only from built-in Typst, so it
-// compiles offline in the fail-closed worker. Replace the fields at the top and
-// the body; the layout (sender block, date, inside address, salutation, and
-// signature) is laid out by plain `#set`/`#align` rules below.
+// Edit the sender, recipient and subject fields below.
+// Replace the greeting and opening paragraph under Body.
 
 #let accent = rgb("#1f3a5f")
 #let ink = rgb("#1b1b1b")

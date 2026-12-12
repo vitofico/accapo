@@ -170,6 +170,8 @@ export interface ProposalInput {
    * byte-compatible).
    */
   runId?: string;
+  /** UI ordering hint across mailboxes, never used for authorization. */
+  runOrdinal?: number;
 }
 
 /** A flattened, validated proposal record as read from the mailbox. */
@@ -286,6 +288,7 @@ export async function publishProposal(
     // supplied one, so an unsigned/un-grouped publish stores the exact same record
     // shape as before (the security-pinned single-file path stays byte-compatible).
     if (input.runId !== undefined) record.set("runId", input.runId);
+    if (input.runId && input.runOrdinal !== undefined) record.set("runOrdinal", input.runOrdinal);
     mailbox(host).set(id, record);
   }, authorOrigin(author));
   return id;
@@ -356,6 +359,7 @@ function readRecord(entry: unknown, key: string): ProposalRecord | undefined {
   }
   const sig = entry.get("sig");
   const runId = entry.get("runId");
+  const ordinal = entry.get("runOrdinal");
   return {
     id,
     filePath,
@@ -375,6 +379,8 @@ function readRecord(entry: unknown, key: string): ProposalRecord | undefined {
     // grouping key can never freeze the grouping pass (same posture as the size
     // guards above). Omitted entirely when absent (back-compat).
     ...(isValidRunId(runId) ? { runId } : {}),
+    ...(isValidRunId(runId) && typeof ordinal === "number" && Number.isSafeInteger(ordinal) && ordinal >= 0
+      ? { runOrdinal: ordinal } : {}),
   };
 }
 
@@ -641,6 +647,8 @@ export interface FileProposalInput {
    * record when absent.
    */
   runId?: string;
+  /** UI ordering hint across mailboxes, never used for authorization. */
+  runOrdinal?: number;
 }
 
 /** A flattened, validated multi-file proposal record as read from the mailbox. */
@@ -844,6 +852,7 @@ export async function publishFileProposal(
     // Additive + non-authoritative grouping hint — only written when supplied so
     // an un-grouped publish keeps the prior record shape (see publishProposal).
     if (input.runId !== undefined) record.set("runId", input.runId);
+    if (input.runId && input.runOrdinal !== undefined) record.set("runOrdinal", input.runOrdinal);
     fileMailbox(host).set(id, record);
   }, authorOrigin(author));
   return id;
@@ -954,6 +963,7 @@ function readFileRecord(entry: unknown, key: string): FileProposalRecord | undef
   }
   const sig = entry.get("sig");
   const runId = entry.get("runId");
+  const ordinal = entry.get("runOrdinal");
   return {
     id,
     request,
@@ -967,6 +977,8 @@ function readFileRecord(entry: unknown, key: string): FileProposalRecord | undef
     // Non-authoritative grouping hint, clamped to absent when over-length/non-string
     // (see readRecord) — a forged unbounded `runId` falls back to a singleton group.
     ...(isValidRunId(runId) ? { runId } : {}),
+    ...(isValidRunId(runId) && typeof ordinal === "number" && Number.isSafeInteger(ordinal) && ordinal >= 0
+      ? { runOrdinal: ordinal } : {}),
   };
 }
 
@@ -1030,7 +1042,7 @@ export function resolveFileProposal(
 export interface RunGroup {
   /** The shared `runId`, or — for a legacy/un-grouped record — that record's own `id`. */
   runId: string;
-  /** This run's pending records, ordered by publish `seq` (oldest first). */
+  /** This run’s pending records in review order, oldest first within the window. */
   records: Array<ProposalRecord | FileProposalRecord>;
   /**
    * Whether the run is still emitting proposals — read from the persisted
@@ -1050,7 +1062,7 @@ export interface RunGroup {
 
 /** The capped set of pending run groups plus group-level overflow accounting. */
 export interface PendingRunGroups {
-  /** At most {@link RUN_GROUP_MAX} groups, ordered by each group's minimum `seq`. */
+  /** At most {@link RUN_GROUP_MAX} groups, ordered by first publication. */
   groups: RunGroup[];
   /** Total run groups that existed before the {@link RUN_GROUP_MAX} cap was applied. */
   totalGroups: number;
@@ -1058,24 +1070,55 @@ export interface PendingRunGroups {
   overflow: boolean;
 }
 
-/**
- * Group every PENDING proposal (single- and multi-file) by `runId` for the
- * browser's run-card surface (ADR-0025 §5). Pure and read-only:
- *   - reuses the existing pending filters ({@link getPendingProposals} /
- *     {@link getPendingFileProposals}), so only `status: "pending"` records and
- *     only well-formed/in-cap records ever appear;
- *   - records sharing a valid `runId` group together; a record with no valid
- *     `runId` (absent on read, e.g. clamped over-length) becomes a SINGLETON
- *     group keyed by its own `id` — a "legacy run";
- *   - groups are ordered by their minimum `seq`; records within a group by `seq`;
- *   - caps mirror the per-proposal DoS posture: at most {@link RUN_GROUP_MAX}
- *     groups (newest kept) and {@link RECORDS_PER_RUN_MAX} records per group
- *     (newest kept), with overflow FLAGGED (`overflow` count / boolean), never
- *     silently dropped.
- * `runId` is non-authoritative — this view MUST NOT influence whether/how any
- * record is applied.
- */
-export function getPendingRunGroups(host: DocHost): PendingRunGroups {
+/** Observe only the three maps that contribute to manual review. */
+export function observePendingRuns(host: DocHost, changed: () => void): () => void {
+  const stopText = observeProposals(host, changed);
+  const stopFiles = observeFileProposals(host, changed);
+  const runs = runsMap(host);
+  runs.observeDeep(changed);
+  return () => {
+    stopText();
+    stopFiles();
+    runs.unobserveDeep(changed);
+  };
+}
+
+type ReviewRecord = ProposalRecord | FileProposalRecord;
+const bySequence = (a: ReviewRecord, b: ReviewRecord) =>
+  a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+function byPublication(a: ReviewRecord, b: ReviewRecord) {
+  return a.createdAt - b.createdAt ||
+    ((a.runOrdinal ?? Number.MAX_SAFE_INTEGER) - (b.runOrdinal ?? Number.MAX_SAFE_INTEGER)) ||
+    bySequence(a, b);
+}
+
+/** Sequence counters are independent. Merge two ordered streams so a clock
+ * correction never reverses records within one mailbox. Pure and display-only. */
+export function orderRunRecords(records: readonly ReviewRecord[]): ReviewRecord[] {
+  const text = records.filter(r => !("ops" in r)).sort(bySequence);
+  const files = records.filter(r => "ops" in r).sort(bySequence);
+  const result: ReviewRecord[] = [];
+  let i = 0, j = 0;
+  while (i < text.length && j < files.length) {
+    result.push(byPublication(text[i]!, files[j]!) <= 0 ? text[i++]! : files[j++]!);
+  }
+  return result.concat(text.slice(i), files.slice(j));
+}
+
+export function reviewWindow(total: number, size: number, page = 0) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  const current = Number.isSafeInteger(page) ? Math.min(pages - 1, Math.max(0, page)) : 0;
+  const end = total - current * size;
+  return { start: Math.max(0, end - size), end, current, pages };
+}
+
+/** Pages count back from the newest proposals. Total and overflow refer to the full pending set. */
+export function getPendingRunGroups(
+  host: DocHost,
+  page = 0,
+  recordPages?: ReadonlyMap<string, number>,
+): PendingRunGroups {
   const records: Array<ProposalRecord | FileProposalRecord> = [
     ...getPendingProposals(host),
     ...getPendingFileProposals(host),
@@ -1091,30 +1134,18 @@ export function getPendingRunGroups(host: DocHost): PendingRunGroups {
     else buckets.set(key, [rec]);
   }
 
-  const groups: RunGroup[] = [];
-  for (const [runId, bucketRecords] of buckets) {
-    // Intra-group: oldest-first by [seq, id] (deterministic; mirrors getProposals).
-    bucketRecords.sort((a, b) => a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    // Cap records-per-group, keeping the NEWEST (tail) like the "showing newest N
-    // of M" render cap; flag the count dropped rather than hide it.
-    const overflow = Math.max(0, bucketRecords.length - RECORDS_PER_RUN_MAX);
-    const capped = overflow > 0 ? bucketRecords.slice(-RECORDS_PER_RUN_MAX) : bucketRecords;
-    // `streaming` reads the persisted run boundary (Task 3): a real run with an
-    // open `mcpRuns` entry is streaming; a legacy singleton (runId == record id)
-    // has no entry, so readRunOpen returns false. Non-authoritative — UI only.
-    groups.push({ runId, records: capped, streaming: readRunOpen(host, runId), overflow });
-  }
-
-  // Order groups by their minimum `seq` (oldest run first), id as a tie-break.
-  groups.sort(
-    (a, b) =>
-      a.records[0]!.seq - b.records[0]!.seq ||
-      (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0),
-  );
-
-  const totalGroups = groups.length;
+  const ordered = [...buckets.entries()].map(([runId, rows]) => ({
+    runId, rows: orderRunRecords(rows),
+  }));
+  ordered.sort((a, b) => byPublication(a.rows[0]!, b.rows[0]!) ||
+    (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0));
+  const totalGroups = ordered.length;
   const overflow = totalGroups > RUN_GROUP_MAX;
-  // Cap the group COUNT, keeping the NEWEST runs (tail) like the per-record cap.
-  const cappedGroups = overflow ? groups.slice(-RUN_GROUP_MAX) : groups;
+  const window = reviewWindow(totalGroups, RUN_GROUP_MAX, page);
+  const cappedGroups = ordered.slice(window.start, window.end).map(({ runId, rows }) => {
+    const { start, end } = reviewWindow(rows.length, RECORDS_PER_RUN_MAX, recordPages?.get(runId));
+    const records = rows.slice(start, end);
+    return { runId, records, streaming: readRunOpen(host, runId), overflow: rows.length - records.length };
+  });
   return { groups: cappedGroups, totalGroups, overflow };
 }

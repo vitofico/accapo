@@ -46,6 +46,18 @@ function browserSyncWith(http: GitHttpClient): HttpRemoteSync {
 }
 
 describe("browser RemoteSync (in-memory fs + scratch router)", () => {
+  it("only an explicitly missing branch maps to empty", async () => {
+    const config = { url: "https://h/r.git", auth: {token:SECRET} };
+    const ref = "refs/heads/main";
+    const failure = (error:Error) => browserSyncWith({request:async () => {throw error;}});
+    const missing = (what:string) => failure(Object.assign(new Error("not found"), {code:"NotFoundError", data:{what}}));
+    await expect(missing(ref).fetchTree(config, ref)).resolves.toBeNull();
+    await expect(missing("blob").fetchTree(config, ref)).rejects.toThrow();
+    const network = failure(new Error("offline " + SECRET));
+    await expect(network.fetchTree(config, ref)).rejects.toThrow(/offline/);
+    await expect(network.fetchTree(config, ref)).rejects.not.toThrow(SECRET);
+  });
+
   it("push fails FAST with a redacted error when the http transport rejects (no hang)", async () => {
     // A transport that always rejects (stands in for an unreachable/`.invalid` host).
     const http: GitHttpClient = {

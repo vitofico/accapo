@@ -14,7 +14,7 @@ const junitDirectory = process.env.GALLEY_JUNIT_DIR;
  */
 export default defineConfig({
   test: {
-    include: ["packages/*/src/**/*.test.ts", "apps/*/src/**/*.test.ts"],
+    include: ["packages/*/src/**/*.test.ts", "apps/*/src/**/*.test.ts", "scripts/**/*.vitest.mjs"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/e2e/**"],
     environment: "node",
     ...(junitDirectory && {

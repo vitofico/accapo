@@ -38,7 +38,8 @@ export interface ImportPanelProps {
   /** The live document the converted Typst will be appended to (for the diff). */
   currentSource: string;
   /** Insert the converted Typst (conflict-aware). Returns true if applied. */
-  onInsert: (snippet: string) => boolean;
+  onInsert: (snippet: string, generated?:boolean) => boolean;
+  previewInsert?: (snippet:string)=>string|null;
   /**
    * OPTIONAL agent-repair step (roadmap #15.1). When provided, a "Repair with
    * agent" affordance appears on a converted result; running it drives the
@@ -58,7 +59,7 @@ export interface ImportPanelProps {
 /** Run the chosen converter, normalizing both result shapes to one report list. */
 export function convert(format: ImportFormat, input: string): Conversion {
   if (format === "latex") {
-    const r = latexToTypst(input);
+    const r = latexToTypst(input,{math:true});
     return { typst: r.typst, report: r.unconverted };
   }
   const r = markdownToTypst(input);
@@ -70,6 +71,7 @@ export function ImportPanel({
   onClose,
   currentSource,
   onInsert,
+  previewInsert,
   repair,
   docked,
 }: ImportPanelProps) {
@@ -87,6 +89,7 @@ export function ImportPanel({
   // The repair compiler, created lazily on first repair (its own worker, like
   // the agent's / Figure flow's) and disposed on unmount / close.
   const compilerRef = useRef<RepairCompiler | null>(null);
+  const generation=useRef(0);
 
   const disposeCompiler = () => {
     compilerRef.current?.dispose?.();
@@ -100,7 +103,7 @@ export function ImportPanel({
   // Dispose the compiler whenever the panel closes, mirroring the lazy-create on
   // open — a closed panel holds no worker.
   useEffect(() => {
-    if (!open) disposeCompiler();
+    if (!open) {generation.current++;setRepairing(false);disposeCompiler();}
   }, [open]);
 
   useEffect(() => {
@@ -118,6 +121,8 @@ export function ImportPanel({
   if (!open) return null;
 
   const clearRepair = () => {
+    generation.current++;
+    setRepairing(false);
     setRepaired(null);
     setRepairOk(false);
     setRepairStatus(null);
@@ -135,11 +140,15 @@ export function ImportPanel({
 
   const runRepair = async () => {
     if (!repair || !conversion || repairing) return;
+    const token=++generation.current;
     setRepairing(true);
     setRepairError(null);
     try {
-      if (!compilerRef.current)
-        compilerRef.current = await repair.compilerFactory();
+      if (!compilerRef.current){
+        const created=await repair.compilerFactory();
+        if(generation.current!==token){created.dispose?.();return;}
+        compilerRef.current=created;
+      }
       const compiler = compilerRef.current;
       const result = await runImportRepair(
         {
@@ -155,13 +164,14 @@ export function ImportPanel({
             : {}),
         },
       );
+      if(generation.current!==token)return;
       setRepaired(result.typst);
       setRepairOk(result.ok);
       setRepairStatus(repairStatusLabel(result));
     } catch (err) {
-      setRepairError(err instanceof Error ? err.message : String(err));
+      if(generation.current===token)setRepairError(err instanceof Error ? err.message : String(err));
     } finally {
-      setRepairing(false);
+      if(generation.current===token)setRepairing(false);
     }
   };
 
@@ -169,7 +179,7 @@ export function ImportPanel({
   // conversion. Accept always inserts whatever is currently under review.
   const reviewTypst = repaired ?? conversion?.typst ?? "";
   const next = conversion
-    ? appendSnippet(currentSource, reviewTypst)
+    ? (previewInsert?previewInsert(reviewTypst)??currentSource:appendSnippet(currentSource, reviewTypst))
     : currentSource;
 
   const panel = (
@@ -202,7 +212,7 @@ export function ImportPanel({
               name="import-format"
               data-testid="import-format-markdown"
               checked={format === "markdown"}
-              onChange={() => setFormat("markdown")}
+              onChange={() => {setConversion(null);clearRepair();setFormat("markdown");}}
             />
             Markdown
           </label>
@@ -212,7 +222,7 @@ export function ImportPanel({
               name="import-format"
               data-testid="import-format-latex"
               checked={format === "latex"}
-              onChange={() => setFormat("latex")}
+              onChange={() => {setConversion(null);clearRepair();setFormat("latex");}}
             />
             LaTeX
           </label>
@@ -224,7 +234,7 @@ export function ImportPanel({
           placeholder={`Paste ${format === "latex" ? "LaTeX" : "Markdown"} here…`}
           aria-label="Source to import"
           rows={6}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {setConversion(null);clearRepair();setInput(e.target.value);}}
         />
         <div className="authoring-actions">
           <button
@@ -310,7 +320,7 @@ export function ImportPanel({
               next={next}
               outcome="import"
               onAccept={() => {
-                if (onInsert(reviewTypst)) onClose();
+                if (onInsert(reviewTypst,repaired!==null)) onClose();
               }}
               onReject={reset}
             />

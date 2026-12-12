@@ -1,8 +1,5 @@
-// Problem set / homework — a two-file template. `main.typ` supplies the content;
-// the look and the `problem` / `solution` helpers live in `/style.typ`, which
-// this file `#import`s (proving virtual cross-file resolution). Pure built-in
-// Typst with real math mode ($...$) — NewCMMath is bundled, so the relations
-// typeset with proper glyphs and compile offline in the fail-closed worker.
+// Change the course and title inside pset.with below.
+// Replace the text in the first problem and its solution.
 
 #import "/style.typ": pset, problem, solution
 

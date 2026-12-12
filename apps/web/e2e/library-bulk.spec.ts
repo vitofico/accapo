@@ -43,6 +43,7 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
   await page.getByTestId("library-search").fill("Synthetic 00");
   await page.getByTestId("tag-filter-chip").filter({ hasText: "work" }).click();
   await expect(page.getByTestId("project-card")).toHaveCount(10);
+  await page.locator(".library-views summary").click();
   await page.getByLabel("New view name").fill("Review ten");
   await page.getByRole("button", { name: "Save view", exact: true }).click();
   await page.getByLabel("Select Synthetic 001", { exact: true }).focus();
@@ -70,6 +71,7 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
     .click();
   await expect(page.getByTestId("project-card")).toHaveCount(8);
   await page.reload();
+  await page.locator(".library-views summary").click();
   await page
     .getByLabel("Saved view", { exact: true })
     .selectOption({ label: "Review ten" });

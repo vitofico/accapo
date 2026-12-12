@@ -160,7 +160,7 @@ export function UniverseTemplateSetup({
       {message && <p role="status">{message}</p>}
       {proof?.key === key && (
         <>
-          <Preview svg={proof.svg} placeholder="Tested template proof" />
+          <Preview temporary svg={proof.svg} placeholder="Tested template proof" />
           <button
             type="button"
             disabled={!consent}

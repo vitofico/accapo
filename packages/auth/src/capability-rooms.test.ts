@@ -857,6 +857,18 @@ describe("copy rooms (ADR-0035)", () => {
     expect(await listProjectReplicas(store, "bob", NOW)).toEqual([]);
   });
 
+  it("keeps a concurrently registered or replaced replica during a local-only transition", async () => {
+    const store = new MemStore();
+    const preference = (expectedRoom: string | null) => setProjectCopyPreference(store, {
+      body:{roomId: room(2), projectId:"p", localOnly:true, expectedRoom}, nowMs:NOW, userId:"alice",
+    });
+    await keep(store,{roomId:room(1),projectId:"p"});
+    expect((await preference(null)).status).toBe(409);
+    expect((await preference(room(3))).status).toBe(409);
+    expect(await listProjectReplicas(store,"alice",NOW)).toHaveLength(1);
+    expect((await preference(room(1))).status).toBe(200);
+  });
+
   it("serializes account opt-outs with automatic copies and preserves explicit connector access", async () => {
     const store = new MemStore();
     const preference = (localOnly: boolean) => setProjectCopyPreference(store, {

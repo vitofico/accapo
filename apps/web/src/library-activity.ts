@@ -22,6 +22,7 @@ export function libraryCacheKey(id: string, scope: string): string {
   return libraryProjectPrefix(id) + encodeURIComponent(scope);
 }
 
+export const READING_PREFIX = "galley.library.reading.";
 const EDITED_PREFIX = "galley.library.edited.";
 
 export function recordLibraryEdit(id: string, scope: string | null): void {
@@ -49,10 +50,10 @@ export function localEditTime(id: string, scope: string | null): number {
 }
 
 export function forgetLibraryEdits(id: string): void {
-  const prefix = EDITED_PREFIX + libraryProjectPrefix(id);
+  const prefixes = [EDITED_PREFIX, READING_PREFIX].map(base => base + libraryProjectPrefix(id));
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(prefix)) localStorage.removeItem(key);
+      if (prefixes.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key);
     }
   } catch {
     // Storage can be unavailable in a restricted browser.

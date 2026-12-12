@@ -157,7 +157,7 @@ function createWorkerCompiler(): Promise<Compiler> {
 export function createServerCompiler(inputs?: ServerUrlInputs): Compiler | null {
   const url = resolveServerCompileUrl(inputs ?? readServerUrlInputs());
   if (!url) return null;
-  return new RemoteCompilerClient({ url });
+  return new RemoteCompilerClient({ url, discoverLimits: true });
 }
 
 /**
@@ -209,7 +209,7 @@ export function initCompiler(mode?: CompileMode): Promise<Compiler> {
   // No-argument path: byte-for-byte the historical behaviour.
   if (mode === undefined) {
     const url = legacyServerCompileUrl();
-    if (url) return Promise.resolve(new RemoteCompilerClient({ url }));
+    if (url) return Promise.resolve(new RemoteCompilerClient({ url, discoverLimits: true }));
     return createWorkerCompiler();
   }
 

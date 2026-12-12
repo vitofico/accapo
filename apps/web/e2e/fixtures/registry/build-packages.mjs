@@ -28,7 +28,7 @@ import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = join(HERE, "preview");
@@ -159,13 +159,20 @@ export function buildAll() {
 }
 
 // When invoked directly, (re)materialize the artifacts + manifest on disk.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { integrity, artifacts } = buildAll();
-  mkdirSync(OUT_DIR, { recursive: true });
-  for (const [file, bytes] of Object.entries(artifacts)) {
-    writeFileSync(join(OUT_DIR, file), bytes);
+  const json = JSON.stringify(integrity, null, 2) + "\n";
+  if (process.argv[2] === "--manifest-only") {
+    const output = process.env.REGISTRY_INTEGRITY_FILE;
+    if (!output) throw Error("--manifest-only requires REGISTRY_INTEGRITY_FILE");
+    writeFileSync(output, json);
+  } else {
+    if (process.argv.length !== 2) throw Error("Expected --manifest-only or no arguments");
+    mkdirSync(OUT_DIR, { recursive: true });
+    for (const [file, bytes] of Object.entries(artifacts)) {
+      writeFileSync(join(OUT_DIR, file), bytes);
+    }
+    writeFileSync(join(HERE, "integrity.json"), json);
+    console.log("[registry-fixture] regenerated committed packages and integrity.json");
   }
-  writeFileSync(join(HERE, "integrity.json"), JSON.stringify(integrity, null, 2) + "\n");
-  // eslint-disable-next-line no-console
-  console.log("[registry-fixture] wrote", Object.keys(artifacts).join(", "), "+ integrity.json");
 }

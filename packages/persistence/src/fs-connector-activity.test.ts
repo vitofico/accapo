@@ -10,10 +10,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  foldConnectorActivity,
-  type ConnectorActivityEntry,
-} from "@galley/shared";
+import { foldConnectorActivity } from "./activity-summary.js";
+import type { ConnectorActivityEntry } from "@galley/shared";
 import {
   FsConnectorActivityLog,
   FsConnectorCheckpoints,

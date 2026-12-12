@@ -37,6 +37,7 @@ const REF_TOKEN = /@[\w\-.:]*/;
  */
 export function labelCompletionSource(
   getLabels: () => string[],
+  locations?:()=>Map<string,string[]>,
 ): CompletionSource {
   return (context: CompletionContext): CompletionResult | null => {
     const token = context.matchBefore(REF_TOKEN);
@@ -44,7 +45,9 @@ export function labelCompletionSource(
     // `matchBefore` returns a match starting with `@`; require the `@` itself.
     if (token.text[0] !== "@") return null;
 
+    const map=locations?.();
     const options: Completion[] = getLabels().map((name) => ({
+      ...(map?.has(name)?{detail:(map.get(name)!.length>1?"Ambiguous · ":"")+map.get(name)!.join(", ")}:{}) ,
       label: name,
       type: "constant",
       apply: name,

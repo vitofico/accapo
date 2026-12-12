@@ -142,6 +142,38 @@ async function openAndType(page: Page, projectId: string, text: string) {
     .toContain(text);
 }
 
+test("copy discovery retries in place and a clean bookmark restores before any seed", async ({browser}) => {
+  test.setTimeout(75_000);
+  const first = await signedIn(browser);
+  const id = await createProject(first.page, "Bookmark recovery");
+  const marker = `bookmark-${Date.now()}`;
+  let failures = 0;
+  await first.page.route("**/auth/project-replicas", route => {
+    if (failures < 2) {
+      failures++;
+      return route.fulfill({ status:503, body:"temporary failure" });
+    }
+    return route.continue();
+  });
+  try {
+    await openAndType(first.page,id,marker);
+    await expect.poll(()=>failures, {timeout:20_000}).toBe(2);
+    await first.page.evaluate(()=>window.dispatchEvent(new Event("online")));
+    await expect(first.page.getByTestId("server-copy-status")).toHaveAttribute("data-state","server",{timeout:25_000});
+    const rooms = await liveRoomsOf(id);
+    expect(rooms).toHaveLength(1);
+    await expect.poll(()=>storedText(rooms[0]!.roomId)).toContain(marker);
+  } finally { await first.context.close(); }
+  const fresh = await signedIn(browser);
+  try {
+    await fresh.page.goto("/p/" + id);
+    await expect(fresh.page.locator('[data-testid="editor"] .cm-content')).toContainText(marker);
+    const snapshot = await localProjectSnapshot(fresh.page,id);
+    expect(snapshot.files).toHaveLength(1);
+    expect(snapshot.files[0]?.text).toContain(marker);
+  } finally { await fresh.context.close(); }
+});
+
 test("a signed-in person's project survives a wiped browser", async ({
   browser,
 }) => {
@@ -264,13 +296,16 @@ test("a deleted project never reappears in the open library's server list", asyn
       `[data-testid="connected-project-card"][data-project-id="${projectId}"]`,
     );
     await held.getByTestId("project-menu").click();
-    await held.getByTestId("archive-project").click();
+    await held.getByTestId("delete-project").click();
+    await held.getByTestId("delete-project-confirm").click();
     await page.getByTestId("show-archived").check();
     const confirmDeletion = async () => {
       if (!(await held.getByTestId("delete-confirm").isVisible())) {
         await held.getByTestId("project-menu").click();
         await held.getByTestId("delete-project").click();
       }
+      const scope = held.getByRole("checkbox", { name: /Also revoke sharing/ });
+      if (!await scope.isChecked()) await scope.check();
       await held.getByTestId("delete-project-confirm").click();
     };
 
@@ -304,6 +339,7 @@ test("a project kept only in this browser is never written to the server", async
 
   await card(page, optedOut).getByTestId("project-menu").click();
   await page.getByTestId("toggle-server-copy").click();
+  await page.getByTestId("confirm-keep-local").click();
   await expect(
     card(page, optedOut).getByTestId("server-copy-state"),
   ).toHaveAttribute("data-state", "local");
@@ -532,11 +568,13 @@ test("a stale server listing cannot recreate a permanently deleted project or en
     await listed;
     const held = card(page, projectId);
     await held.getByTestId("project-menu").click();
-    await held.getByTestId("archive-project").click();
+    await held.getByTestId("delete-project").click();
+    await held.getByTestId("delete-project-confirm").click();
     await page.getByTestId("show-archived").check();
     deleting = true;
     await held.getByTestId("project-menu").click();
     await held.getByTestId("delete-project").click();
+    await held.getByRole("checkbox", { name: /Also revoke sharing/ }).check();
     await held.getByTestId("delete-project-confirm").click();
     await expect(held).toHaveCount(0);
     const delivered = page.waitForResponse((response) =>

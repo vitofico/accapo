@@ -75,7 +75,11 @@ export function insertPageSeparators(svg: string): string {
   const closeIdx = svg.lastIndexOf("</svg>");
   if (closeIdx < 0) return svg;
 
-  const W = vb.w;
+  return svg.slice(0, closeIdx) + separatorMarkup(vb.w, seams) + svg.slice(closeIdx);
+}
+
+export function separatorMarkup(W: number, seams: number[]): string {
+  if (!Number.isFinite(W) || !seams.length || !seams.every(Number.isFinite)) return "";
   const G = GUTTER_HALF_PT;
   // `pointer-events="none"` so the decorative seams never intercept an inverse-
   // sync click that lands on a boundary — the click passes through to the page.
@@ -95,5 +99,5 @@ export function insertPageSeparators(svg: string): string {
     })
     .join("");
 
-  return svg.slice(0, closeIdx) + `<g pointer-events="none">${rects}</g>` + svg.slice(closeIdx);
+  return `<g pointer-events="none">${rects}</g>`;
 }

@@ -1136,3 +1136,7 @@ button.brand:hover {
     animation: none;
   }
 }
+
+.status-popover { max-height: min(80dvh, 42rem); overflow: auto; overflow-wrap: anywhere; }
+.reading-trail :is(input,button), [data-testid="before-send"] textarea { max-width: 100%; }
+.reading-trail label, [data-testid="before-send"] label { display:block; }

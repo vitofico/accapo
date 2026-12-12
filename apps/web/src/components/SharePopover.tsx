@@ -256,7 +256,7 @@ export function SharePopover({
                     setNameSaved(false);
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && nameDraft.trim()) {
+                    if (!e.nativeEvent.isComposing && e.key === "Enter" && nameDraft.trim()) {
                       onSetDisplayName(nameDraft.trim());
                       setNameSaved(true);
                     }

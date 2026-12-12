@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import type { SyncDestinationKind } from "../sync-destination.js";
 import type { PushReview } from "../git-review.js";
 import type { GitSyncFetchOutcome } from "../git-sync-types.js";
@@ -24,8 +24,10 @@ export interface ConfiguredSummary {
 
 export interface ConfiguredDestinationProps {
   summary: ConfiguredSummary;
-  onPush: () => Promise<PushReview>;
-  onFetch: () => Promise<GitSyncFetchOutcome>;
+  onPush: (signal: AbortSignal) => Promise<PushReview>;
+  onFetch: (signal: AbortSignal) => Promise<GitSyncFetchOutcome>;
+  isCurrent?: () => boolean;
+  refreshChanged?: () => void;
   /** Return to the destination chooser (clears the kind marker; keeps credentials). */
   onChange: () => void;
   setStatus: (status: { ok: boolean; text: string } | null) => void;
@@ -33,6 +35,8 @@ export interface ConfiguredDestinationProps {
 
 export function ConfiguredDestination({
   summary,
+  isCurrent = () => true,
+  refreshChanged = () => {},
   onPush,
   onFetch,
   onChange,
@@ -41,38 +45,54 @@ export function ConfiguredDestination({
   const [busy, setBusy] = useState<null | "push" | "fetch">(null);
 
   const [review, setReview] = useState<Extract<PushReview,{ok:true}> | null>(null);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+  const start = () => {
+    const controller = new AbortController();
+    active.current = controller;
+    const timer = setTimeout(() => controller.abort(), 120_000);
+    return {signal:controller.signal, finish:() => {clearTimeout(timer);active.current = null;}};
+  };
   const push = async () => {
     if (busy) return;
+    if (!isCurrent()) { setReview(null); refreshChanged(); return; }
+    const op = start();
     setBusy("push");
     setStatus(null);
     try {
       if (!review) {
-        const plan = await onPush();
+        const plan = await onPush(op.signal);
+        if (op.signal.aborted) throw new Error("Review cancelled or timed out.");
+        if (!isCurrent()) { refreshChanged(); return; }
         if (plan.ok) setReview(plan);
         else setStatus({ok:false,text:plan.error});
         return;
       }
       setReview(null);
-      const r = await review.publish();
+      const r = await review.publish(op.signal);
       setStatus(
         r.ok
           ? { ok: true, text: `Pushed. Commit ${r.oid?.slice(0, 10) ?? ""}.` }
-          : { ok: false, text: r.error ?? "Push failed." },
+          : { ok: false, text: (r.error ?? "Push failed.") + " Publication unconfirmed. Fetch to verify the branch before retrying." },
       );
     } catch (err) {
       setStatus({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
+      op.finish();
       setBusy(null);
     }
   };
 
   const fetchRemote = async () => {
     if (busy) return;
+    if (!isCurrent()) { setReview(null); refreshChanged(); return; }
+    const op = start();
     setReview(null);
     setBusy("fetch");
     setStatus(null);
     try {
-      const r = await onFetch();
+      const r = await onFetch(op.signal);
+      if (op.signal.aborted) throw new Error("Fetch cancelled or timed out.");
       if (!r.ok) {
         setStatus({ ok: false, text: r.error ?? "Fetch failed." });
       } else if (r.hasCandidate === false) {
@@ -83,6 +103,7 @@ export function ConfiguredDestination({
     } catch (err) {
       setStatus({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
+      op.finish();
       setBusy(null);
     }
   };
@@ -126,6 +147,7 @@ export function ConfiguredDestination({
       </div>
 
       {review && <section aria-label="Review push" data-testid="git-push-review">
+        <p>Publish to <strong>{summary.primary} · {summary.branch}</strong> {summary.identity && `as ${summary.identity}`}</p>
         <p>This snapshot replaces the entire branch. Files marked removed will disappear from its latest version. To keep unrelated files, change the destination to a dedicated branch.</p>
         <ul style={{maxHeight:"30vh",overflow:"auto"}}>
           {review.comparison.files.map(file=><li key={file.path}><strong>{file.status}</strong> <code>{file.path}</code></li>)}
@@ -133,6 +155,7 @@ export function ConfiguredDestination({
         <button type="button" onClick={()=>setReview(null)}>Cancel push</button>
       </section>}
       <div className="authoring-actions git-sync-sync-actions">
+        {busy && <button type="button" onClick={()=>active.current?.abort()}>Cancel operation</button>}
         <button
           type="button"
           className="authoring-primary"

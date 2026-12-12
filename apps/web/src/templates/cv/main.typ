@@ -1,8 +1,5 @@
-// Curriculum vitae — a single-file résumé built only from built-in Typst, so it
-// compiles offline in the fail-closed worker and under the math-font-less gate.
-// Edit the field block at the top and the section entries below; the layout (a
-// two-column header, ruled section headings, and dated entries) is laid out by
-// the small `entry`/`section` helpers.
+// Change your name, title and contact details in the me block.
+// Write a short summary below the Profile heading.
 
 #let accent = rgb("#2c5f4f")
 #let ink = rgb("#1b1b1b")

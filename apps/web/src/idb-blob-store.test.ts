@@ -411,6 +411,22 @@ function memoryIdbFactory(): IDBFactory {
 }
 
 describe("IndexeddbBlobBackend — durable servable markers across reopen (fake IDB)", () => {
+  it("repairs incorrect bytes at a known digest without changing sharing or double charging", async () => {
+    const factory = memoryIdbFactory();
+    const name = blobDbName("repair");
+    const backend = new IndexeddbBlobBackend(name, factory);
+    const hash = await sha256Hex(PNG);
+    await backend.put(hash, bytes(1,2,3));
+    await backend.markServable(hash);
+    const store = new PersistentBlobStore(backend);
+    expect(await store.get(hash)).toBeUndefined();
+    await store.put(PNG);
+    const fresh = new PersistentBlobStore(new IndexeddbBlobBackend(name, factory));
+    expect(await fresh.get(hash)).toEqual(PNG);
+    expect(await fresh.totalBytes()).toBe(PNG.length);
+    expect(await fresh.isServable(hash)).toBe(true);
+  });
+
   it("a marker (and its bytes) SURVIVE reopening the same DB", async () => {
     const factory = memoryIdbFactory();
     const dbName = blobDbName("reload");

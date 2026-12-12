@@ -23,11 +23,11 @@
  *     An exposed compile endpoint should ALSO sit behind auth / an ingress
  *     rate-limit — this cap bounds the pod, not the spend.
  */
+import { drainOnSignal } from "../../../scripts/drain.mjs";
 import { readFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import type { CompileBackend } from "./index.js";
 import {
-  createCachedReadiness,
   createCompileApp,
   parseMaxConcurrentCompiles,
 } from "./index.js";
@@ -134,7 +134,7 @@ buildBackend()
       allowedOrigins,
       isDraining: () => draining,
       ...(process.env.GALLEY_METRICS_TOKEN ? { metricsToken: process.env.GALLEY_METRICS_TOKEN } : {}),
-      checkReadiness: createCachedReadiness(backend),
+      syntheticReadiness: true,
       ...(maxConcurrentCompiles !== undefined ? { maxConcurrentCompiles } : {}),
     });
     const server = serve({ fetch: app.fetch, port, hostname: "0.0.0.0" });
@@ -145,18 +145,10 @@ buildBackend()
 
     // Graceful shutdown: stop accepting + drain in-flight requests before exit on
     // SIGTERM/SIGINT (k8s / `docker stop`). Safety timeout forces exit if close hangs.
-    for (const sig of ["SIGTERM", "SIGINT"]) {
-      // `once` so a second signal can't re-enter server.close() on an
-      // already-closing server (ERR_SERVER_NOT_RUNNING fires the callback
-      // synchronously, exiting early and bypassing the drain).
-      process.once(sig, () => {
-        if (draining) return;
-        draining = true;
-        const deadline = Math.max(30_000, (parseIsolationTimeoutMs(process.env.GALLEY_COMPILE_TIMEOUT_MS) ?? 20_000) + 5_000);
-        setTimeout(() => process.exit(1), deadline).unref();
-        server.close(() => process.exit(0));
-      });
-    }
+    drainOnSignal((done) => {
+      draining = true;
+      server.close(done);
+    }, Math.max(30_000, (parseIsolationTimeoutMs(process.env.GALLEY_COMPILE_TIMEOUT_MS) ?? 20_000) + 5_000));
   })
   .catch((err: unknown) => {
     // eslint-disable-next-line no-console

@@ -25,7 +25,7 @@ import {
   CompileTimeoutError,
 } from "./compiler-client.js";
 import { base64ToBytes } from "./base64.js";
-import { encodeCompileInput } from "./compile-wire.js";
+import { encodeCompileInput, preflightCompile, readServerLimits, type ServerLimits } from "./compile-wire.js";
 
 export interface RemoteCompilerOptions {
   /** The compile service endpoint (a single POST handler). */
@@ -36,6 +36,7 @@ export interface RemoteCompilerOptions {
   timeoutMs?: number;
   /** Retry only explicit capacity responses carrying Retry-After. */
   maxBusyRetries?: number;
+  discoverLimits?: boolean;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -46,9 +47,12 @@ export class RemoteCompilerClient implements Compiler {
   private readonly timeoutMs: number;
   private readonly maxBusyRetries: number;
   private readonly inflight = new Set<AbortController>();
+  private discover: boolean;
+  private limits: ServerLimits | undefined;
 
   constructor(options: RemoteCompilerOptions) {
     this.url = options.url;
+    this.discover = options.discoverLimits === true;
     // Bind the default to globalThis: the browser's `fetch` throws "Illegal
     // invocation" if called as a method (`this` would be this client). An injected
     // fetch (tests) is used as-is.
@@ -75,6 +79,17 @@ export class RemoteCompilerClient implements Compiler {
       }, this.timeoutMs);
     }
     try {
+      if (this.discover) {
+        try {
+          const response = await this.doFetch(this.url,{method:"GET",signal:controller.signal,redirect:"error"});
+          if (response.ok) this.limits = readServerLimits(await response.json());
+          this.discover = false;
+        } catch {
+          // Legacy deployments may expose only POST. Their own limits remain authoritative.
+          controller.signal.throwIfAborted();
+        }
+      }
+      if (this.limits) preflightCompile(op,input,this.limits);
       const body = JSON.stringify({ op, input: encodeCompileInput(input) });
       for (let attempt = 0; ; attempt++) {
         if (controller.signal.aborted)

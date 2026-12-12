@@ -35,9 +35,9 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   },
   {
     id: "server-copy-by-default",
-    title: "Your projects are kept on the server when you are signed in",
+    title: "Check what is saved before clearing browser data",
     description:
-      "On a server with sign-in, Accapo now keeps a copy of each project's text there, so clearing your browser's data no longer deletes your work: sign in again and open it from On the server. The copy is readable by whoever runs the server. Choose Keep only in this browser in a project's menu to opt it out. Images and fonts are not in the copy yet. Without an account nothing leaves your browser.",
+      "Sign-in alone does not back up a project. Local-only projects stay on this device. When server copies are enabled the operator can read the stored text. Images and fonts need hosted asset storage and a completed transfer. Check each project’s server confirmation and any missing assets before clearing data. For local projects or named history, make and test a backup first. Agent access is a separate choice.",
   },
   {
     id: "before-you-send",

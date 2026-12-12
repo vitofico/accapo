@@ -13,11 +13,11 @@
  * close on Tab (the ARIA menu pattern), they don't trap a Tab cycle the way
  * the blocking dialogs do.
  */
+import { ui } from "../ui-locale.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   firstEnabledIndex,
-  lastEnabledIndex,
-  moveEnabledIndex,
+  handleMenuKey,
 } from "./menu-nav.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import {
@@ -120,23 +120,8 @@ export function FileTreeMenu({
     if (active >= 0) itemRefs.current[active]?.focus();
   }, [active]);
 
-  const onMenuKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => moveEnabledIndex(items, i, 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => moveEnabledIndex(items, i, -1));
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      setActive(firstEnabledIndex(items));
-    } else if (e.key === "End") {
-      e.preventDefault();
-      setActive(lastEnabledIndex(items));
-    } else if (e.key === "Tab") {
-      // Tab leaves the menu; close so focus lands where the user expects.
-      close("outside");
-    }
+  const onMenuKeyDown = (event: React.KeyboardEvent) => {
+    handleMenuKey(event, items, setActive, close);
   };
 
   return (
@@ -170,7 +155,7 @@ export function FileTreeMenu({
             close("action");
           }}
         >
-          {item.label}
+          {ui(item.label)}
         </button>
       ))}
     </div>

@@ -49,11 +49,12 @@ export type CompileRequest = (
   assetRefs?: Array<{ path: string; id: number }>;
   newAssets?: Array<{ id: number; bytes: Uint8Array }>;
   resetAssets?: boolean;
+  releaseAssets?: number[];
 };
 
 export type CancelRequest = { type: "cancel"; jobId: number };
 
-export type WorkerRequest = InitRequest | CompileRequest | CancelRequest;
+export type WorkerRequest = InitRequest | CompileRequest | CancelRequest | { type: "navigate"; jobId: number };
 
 export type WorkerResponse =
   | { type: "ready" }
@@ -78,6 +79,7 @@ export async function handleCompile(
   engine: TypstEngine,
   req: CompileRequest,
   onProof?: (proof: RenderResult) => void,
+  continueNavigation?: () => Promise<boolean>,
 ): Promise<WorkerResponse> {
   try {
     switch (req.type) {
@@ -99,6 +101,7 @@ export async function handleCompile(
           result: await engine.render(req.input, {
             sourceMap: req.sourceMap === true,
             ...(req.deferSourceMap && onProof ? { onProof } : {}),
+            ...(req.deferSourceMap && continueNavigation ? { continueNavigation } : {}),
           }),
         };
       case "export":

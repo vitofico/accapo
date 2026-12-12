@@ -124,6 +124,8 @@ export interface CompileAppOptions {
    * Wire `createCachedReadiness(backend)` in production.
    */
   checkReadiness?: () => Promise<boolean>;
+  /** Use the same admission cap for user jobs and synthetic backend checks. */
+  syntheticReadiness?: boolean;
   /**
    * Max compiles allowed to run CONCURRENTLY before the service sheds load with
    * `503 Retry-After` (SEC: /compile DoS). Defaults to
@@ -155,18 +157,22 @@ export function createCachedReadiness(
   backend: CompileBackend,
   opts: { ttlMs?: number; timeoutMs?: number } = {},
 ): () => Promise<boolean> {
-  const ttlMs = opts.ttlMs ?? 5_000;
+  // Idle failure detection target: 30s cache + 10s polling + 5s deadline.
+  const ttlMs = opts.ttlMs ?? 30_000;
   const timeoutMs = opts.timeoutMs ?? 5_000;
   let cached: { at: number; ready: boolean } | null = null;
   let inflight: Promise<boolean> | null = null;
 
   const probe = async (): Promise<boolean> => {
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () =>
-            reject(new Error(`readiness probe timed out after ${timeoutMs}ms`)),
+          () => {
+            controller.abort();
+            reject(new Error(`readiness probe timed out after ${timeoutMs}ms`));
+          },
           timeoutMs,
         );
         timer.unref?.();
@@ -174,7 +180,7 @@ export function createCachedReadiness(
       // The probe input is a fixed empty source — never user-controlled. Success
       // = the backend completed a compile (diagnostics don't matter); a throw =
       // the backend is unavailable.
-      await Promise.race([backend.check(""), timeout]);
+      await Promise.race([backend.check("", {signal: controller.signal}), timeout]);
       return true;
     } catch {
       return false;
@@ -221,7 +227,7 @@ function parseRequest(
 }
 
 export function createCompileApp(options: CompileAppOptions): Hono {
-  const { backend, allowedOrigins = [], checkReadiness } = options;
+  const { backend, allowedOrigins = [] } = options;
   const limits: CompileLimits = {
     ...DEFAULT_COMPILE_LIMITS,
     ...options.limits,
@@ -235,6 +241,9 @@ export function createCompileApp(options: CompileAppOptions): Hono {
   // it is atomic on the single JS thread — no lock needed.
   let inFlight = 0;
   const metrics = {
+    syntheticStarts: 0,
+    syntheticProcessCpuMicros: 0,
+    syntheticBusy: 0,
     admitted: 0,
     completed: 0,
     failed: 0,
@@ -245,6 +254,25 @@ export function createCompileApp(options: CompileAppOptions): Hono {
     latencyBuckets: [0, 0, 0, 0, 0],
   };
   const app = new Hono();
+  const checkReadiness = options.checkReadiness ?? (options.syntheticReadiness
+    ? createCachedReadiness({
+        render: backend.render.bind(backend),
+        export: backend.export.bind(backend),
+        async check(input, job) {
+          inFlight++;
+          metrics.syntheticStarts++;
+          const started = process.cpuUsage();
+          try { return await backend.check(input, job); }
+          finally {
+            // This process-wide counter includes any overlapping user work.
+            const cpu = process.cpuUsage(started);
+            metrics.syntheticProcessCpuMicros += cpu.user + cpu.system;
+            inFlight--;
+          }
+        },
+      })
+    : undefined);
+  let lastReady = true; // isolated backend already passed the startup check
   if (options.metricsToken) {
     app.get("/metrics", (c) => {
       if (c.req.header("authorization") !== `Bearer ${options.metricsToken}`)
@@ -263,7 +291,7 @@ export function createCompileApp(options: CompileAppOptions): Hono {
     "*",
     cors({
       origin: (origin) => (allowedOrigins.includes(origin) ? origin : null),
-      allowMethods: ["POST", "OPTIONS"],
+      allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["content-type"],
       exposeHeaders: ["Retry-After"],
       maxAge: 600,
@@ -278,6 +306,7 @@ export function createCompileApp(options: CompileAppOptions): Hono {
   // production-readiness audit's L7-OPS4 follow-up; deepening /healthz conflates
   // liveness with readiness and would flap a healthy process on one bad input.
   app.get("/healthz", (c) => c.json({ ok: true }));
+  app.get("/compile", (c) => c.json({limits}));
 
   // /readyz is the backend-READINESS probe (L7-OPS4): it reflects whether the
   // backend can actually complete a compile, via a cached synthetic probe (see
@@ -287,7 +316,12 @@ export function createCompileApp(options: CompileAppOptions): Hono {
   app.get("/readyz", async (c) => {
     if (options.isDraining?.()) return c.json({ ready: false }, 503);
     if (!checkReadiness) return c.json({ ready: true });
+    if (options.syntheticReadiness && inFlight >= maxConcurrent) {
+      metrics.syntheticBusy++;
+      return c.json({ready:lastReady, busy:true}, lastReady ? 200 : 503);
+    }
     const ready = await checkReadiness();
+    lastReady = ready;
     return ready ? c.json({ ready: true }) : c.json({ ready: false }, 503);
   });
 

@@ -18,6 +18,9 @@ import { readCollabConfig, type CollabConfig } from "./collab-session.js";
 import { loadLocalProfile } from "./local-profile.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { navigate } from "./router.js";
+import { pendingProjectDeletions } from "./project-deletion.js";
+import { isLocalOnly, listServerCopies, registerRestoredProject, restoreServerCopy, serverCopyEnabled } from "./server-copy.js";
+import { configuredSyncUrlOverride, resolveSyncUrl } from "./share.js";
 import { takePendingSeed } from "./pending-seed.js";
 import { takeDurableSeed } from "./durable-seed.js";
 import { randomProjectName } from "./random-project-name.js";
@@ -211,7 +214,44 @@ export function UnifiedRoot({ projectId: explicitId }: { projectId?: string } = 
   // resolves synchronously, so there is no flash and boot is unchanged.
   if (projectId === null) return null;
   // Keyed by id so the registry fallback resolving to a project remounts cleanly.
-  return <UnifiedProject key={projectId} projectId={projectId} />;
+  return <ResolveBookmark key={projectId} id={projectId} explicit={!!explicitId} />;
+}
+
+// Explicit library creates always register first. An unknown signed-in URL
+// must never manufacture a starter and publish it into an existing replica.
+function ResolveBookmark({id, explicit}: {id:string; explicit:boolean}) {
+  const [attempt, retry] = useState(0);
+  const [ready, setReady] = useState(!explicit || !serverCopyEnabled());
+  const [error, setError] = useState("");
+  const pending = pendingProjectDeletions().includes(id);
+  useEffect(() => {
+    if (ready || pending) return;
+    let active = true;
+    setError("");
+    void (async () => {
+      const store = new IdbProjectStore();
+      if (await store.getProject(id)) return;
+      if (!active) return;
+      if (isLocalOnly(id)) throw new Error("Recover the local project from Projects.");
+      const listed = await listServerCopies();
+      if (!active) return;
+      if (!listed.ok) throw new Error("Cannot check for an existing server copy. Reconnect and retry.");
+      const copy = listed.copies.find(item => item.projectId === id);
+      if (!copy) throw new Error("This project is unavailable. Check Projects or create a new document.");
+      const restored = await restoreServerCopy(copy, resolveSyncUrl(configuredSyncUrlOverride(), window.location));
+      if (restored === "empty" || restored === "failed") throw new Error("The copy could not be restored. Check storage and retry.");
+      if (active) await registerRestoredProject(store, copy, loadLocalProfile().userId);
+    })().then(() => { if (active) setReady(true); }, reason => {
+      if (active) setError(reason instanceof Error ? reason.message : "Could not open this project.");
+    });
+    return () => {active = false;};
+  }, [id, ready, pending, attempt]);
+  if (pending || error) return <main className="authoring-panel" role="alert">
+    <p>{pending ? "Deletion is pending. Resume cleanup in Projects." : error}</p>
+    {!pending && <button onClick={()=>retry(n=>n+1)}>Retry</button>}
+    <button onClick={()=>navigate("/library")}>Projects</button>
+  </main>;
+  return ready ? <UnifiedProject projectId={id}/> : <p role="status">Opening your saved project…</p>;
 }
 
 function UnifiedProject({ projectId }: { projectId: string }) {

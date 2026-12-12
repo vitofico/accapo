@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { examples, lessonSource, lessonTypes } from "../authoring-lesson.js";
 import { TypstEngine } from "@galley/compiler";
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
 import { PROJECT_TEMPLATES, findTemplate } from "./index.js";
@@ -63,6 +64,16 @@ beforeAll(async () => {
   engine = await TypstEngine.create({ compilerModule, rendererModule, fontBlobs: loadFontBlobs() });
 }, 60_000);
 
+describe("offline authoring lessons", () => {
+  it.each(lessonTypes)("renders a local %s example", async kind => {
+    const source = lessonSource(examples[kind]);
+    expect(source).toBeTruthy();
+    const result = await engine.render(source!);
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+    expect(result.pages[0]?.svg).toContain("<svg");
+  });
+});
+
 describe("project templates compile gate (#2)", () => {
   // Guard the breadth: the loop below is data-driven, so a dropped template would
   // silently shrink the gate. Pin the full set so the suite fails loud instead.
@@ -92,6 +103,23 @@ describe("project templates compile gate (#2)", () => {
     expect(flagship).toBeDefined();
     expect(flagship!.files).toBe(DEMO_FILES);
     expect(flagship!.main).toBe(DEMO_MAIN);
+  });
+
+  it.each(["article", "report"])("renders a clean %s with author prompts offline", async id => {
+    const outline = personalizeTemplate(findTemplate(id)!, "Lab $& #1", "Author", true);
+    expect(outline.files).toHaveLength(1);
+    expect(outline.files[0]?.text).toContain("// Add your");
+    const result = await engine.render({ kind: "project", main: outline.main, files: outline.files });
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+  });
+
+  it("keeps journal fonts and derives the byline and metadata from the same field", () => {
+    const seed = personalizeTemplate(findTemplate("journal-layouts")!, "Lab $& #1", "A. Writer");
+    expect(seed.id).toBe("journal-layouts");
+    expect(seed.files[0]?.text).toContain('authors: "A. Writer"');
+    expect(seed.files[0]?.text).toContain("Lab $& #1");
+    expect(seed.files.map(f => f.text).join("")).not.toMatch(/Accapo demonstration|Shifting heat pump demand with thermal mass/);
+    expect(seed.files.find(f => f.path === "/styles.typ")!.text).toContain("author: authors");
   });
 
   // Skip einstein (compiled by its own gate) AND the blank "start from scratch"

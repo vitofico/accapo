@@ -43,7 +43,7 @@ function makeTransport(manual = false) {
   const queue: WorkerResponse[] = [];
   const transport: WorkerTransport = {
     post(msg: WorkerRequest) {
-      if (msg.type === "cancel" || msg.type === "init") return;
+      if (msg.type === "cancel" || msg.type === "init" || msg.type === "navigate") return;
       void handleCompile(engine, msg).then((res) => {
         if (manual) queue.push(res);
         else handler?.(res);
@@ -434,4 +434,45 @@ describe("latest render scheduling and immutable assets", () => {
       client.dispose();
     }
   });
+});
+
+it("reuses a stable subset over 64 MiB with aliases, replacement and reordering", async () => {
+  const {createTransport,transports} = makeRespawnFactory();
+  const client = new CompilerClient(createTransport(), {cacheBinaryAssets:true});
+  const payload = () => new Uint8Array(24*1024*1024);
+  const a=payload(), b=payload(), c=payload();
+  async function send(arrays:Uint8Array[]) {
+    const promise = client.render({kind:"project",main:"/a.typ",files:[{path:"/a.typ",text:"A"}],binaryFiles:arrays.map((bytes,i)=>({path:"/"+i,bytes}))});
+    const msg=transports[0]!.posts.filter(m=>m.type==="render").at(-1)!;
+    transports[0]!.deliver({type:"render_result",jobId:msg.jobId,result:{ok:true,pages:[],diagnostics:[],durationMs:0}});
+    await promise;
+    return msg;
+  }
+  expect((await send([a,b,c,c])).newAssets).toHaveLength(3);
+  const reordered=await send([c,b,a,c]);
+  expect(reordered.newAssets).toHaveLength(1);
+  expect(reordered.newAssets?.[0]?.bytes).toBe(c);
+  expect(reordered.assetRefs?.[0]?.id).toBe(reordered.assetRefs?.[3]?.id);
+  expect((await send([b,c])).releaseAssets).toHaveLength(1);
+  expect((await send([c,b])).newAssets).toHaveLength(0);
+  client.dispose();
+});
+
+it("requests navigation only for a settled proof", async () => {
+  vi.useFakeTimers();
+  const {createTransport,transports}=makeRespawnFactory();
+  const client=new CompilerClient(createTransport());
+  const transport=transports[0]!;
+  try {
+    for(const jobId of [1,2]){
+      const proof=client.render("text"+jobId,{sourceMap:true,onSourceMap:()=>{}});
+      transport.deliver({type:"render_result",jobId,sourceMapPending:true,result:{ok:true,pages:[],durationMs:0,diagnostics:[]}});
+      await proof;
+      if(jobId===1) client.cancel();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(transport.posts).toContainEqual({type:jobId===1?"cancel":"navigate",jobId});
+      transport.deliver({type:"source_map_result",jobId,sourceMap:null});
+    }
+    expect(transport.posts.filter(m=>m.type==="navigate")).toHaveLength(1);
+  } finally { client.dispose();vi.useRealTimers(); }
 });

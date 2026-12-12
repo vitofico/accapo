@@ -39,7 +39,7 @@ function positionAt(source: string, offset: number): SourcePosition {
 }
 
 /** Build a `SourceSpan` from absolute offsets (`end` exclusive). */
-function spanAt(source: string, offset: number, endOffset: number): SourceSpan {
+export function spanAt(source: string, offset: number, endOffset: number): SourceSpan {
   return {
     offset,
     endOffset,

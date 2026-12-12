@@ -1,4 +1,8 @@
-# Galley Trademark Policy
+# Accapo branding and the Galley Trademark Policy
+
+Accapo is the current public name of the project previously called Galley.
+The historical policy text below uses Galley. See the [README](README.md#license)
+for current fork guidance. Technical identifiers such as `@galley` remain in use.
 
 "Galley" — the name, the wordmark, and any associated logos — identifies the
 Galley project and its official hosted offering. The AGPL-3.0 license covers the

@@ -50,6 +50,8 @@ metadata:
   labels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: connector }
 spec:
   replicas: 1
+  # Auto serializes per room inside one process. Do not overlap writers.
+  strategy: { type: Recreate }
   selector:
     matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: connector }
   template:

@@ -1,0 +1,203 @@
+[
+  {
+    "file": "DejaVuSansMono-Bold.ttf",
+    "family": "DejaVu Sans Mono",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/DejaVuSansMono-Bold.ttf",
+    "notice": "DejaVu.txt",
+    "sourceSha256": "bce60f1b4421acd9ea51ba6623d7024ecbe6817a953e3654df62a5e6bdf8f769",
+    "sha256": "bce60f1b4421acd9ea51ba6623d7024ecbe6817a953e3654df62a5e6bdf8f769",
+    "bytes": 331992
+  },
+  {
+    "file": "DejaVuSansMono-BoldOblique.ttf",
+    "family": "DejaVu Sans Mono",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/DejaVuSansMono-BoldOblique.ttf",
+    "notice": "DejaVu.txt",
+    "sourceSha256": "91713a71d550bba22c2a6b2bb2a9ad8f9a159e12e4e9f0a5b2677998ba21213e",
+    "sha256": "91713a71d550bba22c2a6b2bb2a9ad8f9a159e12e4e9f0a5b2677998ba21213e",
+    "bytes": 253580
+  },
+  {
+    "file": "DejaVuSansMono-Oblique.ttf",
+    "family": "DejaVu Sans Mono",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/DejaVuSansMono-Oblique.ttf",
+    "notice": "DejaVu.txt",
+    "sourceSha256": "742097840c541870e8d6dc5c9b37bb1ceeea6c0dedd1d475faf903ef9df734b0",
+    "sha256": "742097840c541870e8d6dc5c9b37bb1ceeea6c0dedd1d475faf903ef9df734b0",
+    "bytes": 251932
+  },
+  {
+    "file": "DejaVuSansMono.ttf",
+    "family": "DejaVu Sans Mono",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/DejaVuSansMono.ttf",
+    "notice": "DejaVu.txt",
+    "sourceSha256": "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582",
+    "sha256": "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582",
+    "bytes": 340712
+  },
+  {
+    "file": "Inter_400Regular.ttf",
+    "family": "Inter",
+    "version": "0.2.3",
+    "source": "https://cdn.jsdelivr.net/npm/@expo-google-fonts/inter@0.2.3/Inter_400Regular.ttf",
+    "notice": "Inter-OFL.txt",
+    "sourceSha256": "41ab0f707a2bfab8133ccdfcdab52282f5f79e5751f43a264805451c7bb95fb8",
+    "sha256": "41ab0f707a2bfab8133ccdfcdab52282f5f79e5751f43a264805451c7bb95fb8",
+    "bytes": 309828
+  },
+  {
+    "file": "Inter_700Bold.ttf",
+    "family": "Inter",
+    "version": "0.2.3",
+    "source": "https://cdn.jsdelivr.net/npm/@expo-google-fonts/inter@0.2.3/Inter_700Bold.ttf",
+    "notice": "Inter-OFL.txt",
+    "sourceSha256": "790c108befe859dac2ddbd20af3fbb6917c601b3d544c8a05761519f3b5508fe",
+    "sha256": "790c108befe859dac2ddbd20af3fbb6917c601b3d544c8a05761519f3b5508fe",
+    "bytes": 316100
+  },
+  {
+    "file": "LibertinusSerif-Bold.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-Bold.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "0264914210ed51b3231ebc92ce529e9f2e166ba9eebf0cd4a579558690a27b64",
+    "sha256": "0264914210ed51b3231ebc92ce529e9f2e166ba9eebf0cd4a579558690a27b64",
+    "bytes": 293908
+  },
+  {
+    "file": "LibertinusSerif-BoldItalic.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-BoldItalic.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "47a665259f09f554f5d133d7718cdad43ff462c6a6b2328f38023465e62d57ce",
+    "sha256": "47a665259f09f554f5d133d7718cdad43ff462c6a6b2328f38023465e62d57ce",
+    "bytes": 259176
+  },
+  {
+    "file": "LibertinusSerif-Italic.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-Italic.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "9a393d63d6e05f620d3dc0190dfd35a8ede58c0808cf0fc9de7fcb9c723e4c24",
+    "sha256": "9a393d63d6e05f620d3dc0190dfd35a8ede58c0808cf0fc9de7fcb9c723e4c24",
+    "bytes": 332312
+  },
+  {
+    "file": "LibertinusSerif-Regular.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-Regular.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "fcf06307a77367394fcb0ccb241e59eea70dba3d732be309647611224679c733",
+    "sha256": "fcf06307a77367394fcb0ccb241e59eea70dba3d732be309647611224679c733",
+    "bytes": 337132
+  },
+  {
+    "file": "LibertinusSerif-Semibold.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-Semibold.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "a4b3f28e85881db34695c1f005e4c79233a6caf3a2bd286c9b418c025fb99308",
+    "sha256": "a4b3f28e85881db34695c1f005e4c79233a6caf3a2bd286c9b418c025fb99308",
+    "bytes": 291640
+  },
+  {
+    "file": "LibertinusSerif-SemiboldItalic.otf",
+    "family": "Libertinus Serif",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/LibertinusSerif-SemiboldItalic.otf",
+    "notice": "Libertinus.txt",
+    "sourceSha256": "397f0d7aba35ae6a988948ae046c14c6b1e0d270fcc6e292b8bc29fd625c6101",
+    "sha256": "397f0d7aba35ae6a988948ae046c14c6b1e0d270fcc6e292b8bc29fd625c6101",
+    "bytes": 343148
+  },
+  {
+    "file": "NewCM10-Bold.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCM10-Bold.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "947931c42ca3a87c369b81d6de98533e0d5e4b2d713950781664644fb7d59724",
+    "sha256": "67603559e38c785dbdf1fc65c57b4fc078aa78829bfd798ed713598d66e3a095",
+    "bytes": 517332,
+    "attribution": "(C) 2019-2020 Antonis Tsolomitis. This work is released under the GUST Font License --  see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+    "alias": "NewComputerModern10 → New Computer Modern (name ID 1, revision 1)"
+  },
+  {
+    "file": "NewCM10-BoldItalic.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCM10-BoldItalic.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "0ddd9bab5b7d524602a27604f43e3be5f7c0968f7956b73733f7095f2036f1d2",
+    "sha256": "e30c87501cae2f1d323d6474f22170e6d721b2bc1d3eaac0e3f04f04dda11e1f",
+    "bytes": 465316,
+    "attribution": "Antonis Tsolomitis. This work is released under the GUST Font License --  see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+    "alias": "NewComputerModern10 → New Computer Modern (name ID 1, revision 1)"
+  },
+  {
+    "file": "NewCM10-Italic.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCM10-Italic.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "70c9c811bb0e4bcb36d1f18e364cd770cc5b781f36f127506e2bd46be19376d1",
+    "sha256": "73411b2def87b5fc6133de4f3d9df7f540e6bf283fb07aa889096d61a311f7be",
+    "bytes": 607160,
+    "attribution": "Antonis Tsolomitis. This work is released under the GUST Font License --  see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+    "alias": "NewComputerModern10 → New Computer Modern (name ID 1, revision 1)"
+  },
+  {
+    "file": "NewCM10-Regular.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCM10-Regular.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "2f751e3082cee78652f6f07f1614e653d2b395b33a0834b324990e354e31d077",
+    "sha256": "7e949cf32719549e2d99f0c46e85f12f23247d8554556dbc39b24fac999f5084",
+    "bytes": 586328,
+    "attribution": "(C) 2019-2024 Antonis Tsolomitis. This work is released under the GUST Font License --  see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details.",
+    "alias": "NewComputerModern10 → New Computer Modern (name ID 1, revision 1)"
+  },
+  {
+    "file": "NewCMMath-Bold.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCMMath-Bold.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "8956f7ef6c212ea647fe689abb66a3f3359126abcbb673fb58f3ecf033c7d1a7",
+    "sha256": "8956f7ef6c212ea647fe689abb66a3f3359126abcbb673fb58f3ecf033c7d1a7",
+    "bytes": 1073052,
+    "attribution": "(C) 2019-2021 Antonis Tsolomitis. \nThis work is released under the GUST Font License -- see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details."
+  },
+  {
+    "file": "NewCMMath-Book.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCMMath-Book.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "b2e655d5cae5ab9569fa6f5d94e929156fe70bd3548d916b4b23d1a1c1a55693",
+    "sha256": "b2e655d5cae5ab9569fa6f5d94e929156fe70bd3548d916b4b23d1a1c1a55693",
+    "bytes": 1277868,
+    "attribution": "(C) 2019-2021 Antonis Tsolomitis. \nThis work is released under the GUST Font License -- see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details."
+  },
+  {
+    "file": "NewCMMath-Regular.otf",
+    "family": "New Computer Modern",
+    "version": "v0.13.1",
+    "source": "https://cdn.jsdelivr.net/gh/typst/typst-assets@v0.13.1/files/fonts/NewCMMath-Regular.otf",
+    "notice": "GUST.txt",
+    "sourceSha256": "bfd2f9b22caacd41b8b29cfe3f6d72f976f221a65362e07eda35cbae863721b7",
+    "sha256": "bfd2f9b22caacd41b8b29cfe3f6d72f976f221a65362e07eda35cbae863721b7",
+    "bytes": 1150844,
+    "attribution": "(C) 2019-2021 Antonis Tsolomitis. \nThis work is released under the GUST Font License -- see http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt for details."
+  }
+]

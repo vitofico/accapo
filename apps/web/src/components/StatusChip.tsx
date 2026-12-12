@@ -16,6 +16,7 @@
  * the chip; an outside pointerdown closes without stealing focus.
  */
 import { useCallback, useRef, useState, type ReactNode } from "react";
+import { ui } from "../ui-locale.js";
 import type { DraftPersistenceState } from "../collab-session.js";
 import { saveStateLabel, type SaveState } from "../use-save-state.js";
 import { statusGlyph, type StatusGlyphInputs } from "./status-chip.js";
@@ -25,6 +26,7 @@ import "./rail-and-pills.css";
 export interface StatusChipProps {
   /** The compile status text (unchanged contract: "3 page(s)", "2 error(s)"…). */
   status: string;
+  displayStatus?: string;
   localSaveLabel?: string;
   /** The calm three-way save status (#18.2). */
   saveState: SaveState;
@@ -72,6 +74,7 @@ function saveDetail(state: SaveState): string {
 
 export function StatusChip({
   status,
+  displayStatus,
   localSaveLabel,
   saveState,
   localPersistence,
@@ -106,7 +109,7 @@ export function StatusChip({
         data-testid="status-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="Document status — compile, save, and compiler settings"
+        title={ui("Document status — compile, save, and compiler settings")}
         onClick={() => (open ? close("action") : setOpen(true))}
       >
         <span className="status-chip-glyph" aria-hidden="true">
@@ -123,9 +126,9 @@ export function StatusChip({
           data-testid="save-state"
           data-state={saveState}
           role="status"
-          aria-label={`Document ${saveLabel}`}
+          aria-label={`${ui("Document")} ${ui(saveLabel)}`}
         >
-          {saveLabel}
+          {ui(saveLabel)}
         </span>
         <span className="status-chip-caret" aria-hidden="true">
           ▾
@@ -135,18 +138,18 @@ export function StatusChip({
         <div
           className="ui-popover status-popover"
           role="dialog"
-          aria-label="Document status"
+          aria-label={ui("Document status")}
           data-testid="status-popover"
         >
           <dl className="status-popover-rows">
             <div className="status-popover-row">
-              <dt>Compile</dt>
-              <dd>{status}</dd>
+              <dt>{ui("Compile")}</dt>
+              <dd>{displayStatus ?? status}</dd>
             </div>
             <div className="status-popover-row">
-              <dt>Save</dt>
+              <dt>{ui("Save")}</dt>
               <dd>
-                {saveDetail(saveState)}
+                {ui(saveDetail(saveState))}
                 {onBackup && (
                   <span
                     className="status-popover-backup"
@@ -166,14 +169,14 @@ export function StatusChip({
                         close("action");
                       }}
                     >
-                      Export a copy
+                      {ui("Export a copy")}
                     </button>
                   </span>
                 )}
               </dd>
             </div>
             {localPersistence && <div className="status-popover-row" data-testid="local-save-details">
-              <dt>This device</dt>
+              <dt>{ui("This device")}</dt>
               <dd>{localPersistence.error
                 ? `Cache unavailable: ${localPersistence.error}`
                 : !localPersistence.hydrated ? "Loading the local cache…"

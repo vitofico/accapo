@@ -11,7 +11,7 @@ export type PushReview =
   | {
       ok: true;
       comparison: VersionComparison;
-      publish: () => Promise<GitSyncPushOutcome>;
+      publish: (signal?: AbortSignal) => Promise<GitSyncPushOutcome>;
     };
 
 /** The manifest and private project settings are part of the approval too. */
@@ -28,6 +28,7 @@ export async function reviewPush(
   publish: (
     files: VersionedFile[],
     tip: string | null,
+    signal?: AbortSignal,
   ) => Promise<GitSyncPushOutcome>,
 ): Promise<PushReview> {
   const local = read();
@@ -50,7 +51,7 @@ export async function reviewPush(
   return {
     ok: true,
     comparison,
-    publish: async () => {
+    publish: async (signal) => {
       if (used) return { ok: false, error: "Review the branch again." };
       used = true;
       const current = read();
@@ -60,7 +61,7 @@ export async function reviewPush(
           ok: false,
           error: "The project changed. Review the push again.",
         };
-      return publish(local.files, tip);
+      return signal ? publish(local.files, tip, signal) : publish(local.files, tip);
     },
   };
 }

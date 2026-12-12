@@ -81,3 +81,5 @@ export type { HostedCheckpoint, HostedStorage } from "@galley/shared";
 
 export { assertStorageNotQuarantined, cachedReadiness, storageReady, storageIdentity, operationalResponse, createOperationMetrics } from "./operations.js";
 export type { StorageDependency, OperationalEndpoints } from "./operations.js";
+export { foldConnectorActivity } from "./activity-summary.js";
+export { applyProjectPatch } from "./project-patch.js";

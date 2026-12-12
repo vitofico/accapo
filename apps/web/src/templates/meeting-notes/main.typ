@@ -1,8 +1,5 @@
-// Meeting notes / memo — a single-file template built only from built-in Typst,
-// so it compiles offline in the fail-closed worker and under the math-font-less
-// gate. Edit the field block and the sections below; the layout (a titled header
-// strip, an attendee/metadata grid, and an action-item table) is laid out by
-// plain `#set`/`#grid`/`#table` rules.
+// Set the title and date in the meeting block.
+// Replace the Agenda list and write your notes under Discussion.
 
 #let accent = rgb("#b25a00")
 #let ink = rgb("#1b1b1b")

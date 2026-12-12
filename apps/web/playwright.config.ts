@@ -15,10 +15,8 @@ const junitDirectory = process.env.GALLEY_JUNIT_DIR;
 // The built SPA bundle, served by BOTH `vite preview` and the real web-server below.
 const WEB_DIST = resolve(HERE, "dist");
 // Test-only @preview registry fixture (e2e/fixtures/registry): a node:http server
-// + the committed integrity manifest the package-aware compile service verifies
+// + a per-run integrity manifest the package-aware compile service verifies
 // against. Used ONLY to prove the positive server package path hermetically.
-const REGISTRY_DIR = resolve(HERE, "e2e/fixtures/registry");
-const REGISTRY_INTEGRITY = resolve(REGISTRY_DIR, "integrity.json");
 
 // Roadmap 23.3 — cross-browser SMOKE subset. The canonical green-gate runs the
 // FULL suite on chromium only (the `e2e` script pins --project=chromium). A
@@ -36,6 +34,7 @@ const COPY_DIR = (process.env.GALLEY_E2E_COPY_DIR ??= mkdtempSync(
   join(tmpdir(), "galley-e2e-copy-"),
 ));
 const POLICY_KEY = join(COPY_DIR, "policy.key");
+const REGISTRY_INTEGRITY = join(COPY_DIR, "registry-integrity.json");
 if (!existsSync(POLICY_KEY))
   writeFileSync(POLICY_KEY, randomBytes(32), { mode: 0o600, flag: "wx" });
 const COPY_WEB = "http://localhost:4179";
@@ -59,6 +58,7 @@ const SMOKE = [
   "**/save-state.spec.ts",
   // Native picker + reload, reviewed proposals, server restore, and real export bytes.
   "**/cross-browser-workflow.spec.ts",
+  "**/phone-touch.spec.ts",
   "**/proposal-review-workspace.spec.ts",
   "**/server-copy.spec.ts",
   "**/export-png.spec.ts",
@@ -148,7 +148,7 @@ export default defineConfig({
       // deterministic within one environment, so the registry server (same builder)
       // and this freshly-built manifest agree byte-for-byte. THEN start the service.
       command:
-        "node e2e/fixtures/registry/build-packages.mjs && pnpm --filter @galley/compile start",
+        "node e2e/fixtures/registry/build-packages.mjs --manifest-only && pnpm --filter @galley/compile start",
       url: "http://localhost:3002/healthz",
       env: {
         PORT: "3002",

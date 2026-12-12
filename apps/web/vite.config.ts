@@ -1,6 +1,31 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { buildSocialMetaTags } from "./src/social-meta.js";
+
+function offlineBundle(): Plugin {
+  let directory = "";
+  const hash = (input:string | Uint8Array) => createHash("sha256").update(input).digest("hex");
+  return {
+    name: "accapo-local-offline",
+    apply: "build",
+    configResolved(config) {directory = resolve(config.root,config.build.outDir);},
+    closeBundle() {
+      const source = readFileSync(new URL("./scripts/offline-worker.js",import.meta.url),"utf8");
+      const entries = readdirSync(directory,{recursive:true,withFileTypes:true})
+        .filter(f=>f.isFile())
+        .map(f=>resolve(f.parentPath,f.name).slice(directory.length+1).replaceAll("\\","/"))
+        .filter(path=>/^(?:index\.html|notices\.html|font-inventory\.json|assets\/|fonts\/|notices\/|attribution|[^/]+\.(?:png|ico|webp|svg|wasm|webmanifest)$)/i.test(path) && !/\.(?:gz|br|map)$/.test(path))
+        .sort()
+        .map(path=>[path,hash(readFileSync(resolve(directory,path)))]);
+      const assets = JSON.stringify(entries);
+      writeFileSync(resolve(directory,"offline-worker.js"),
+        `const version="${hash(source+assets)}", assets=${assets};\n${source}`);
+    },
+  };
+}
 
 /**
  * Inject Open Graph / Twitter Card tags into index.html at build time.
@@ -35,7 +60,7 @@ export default defineConfig(({ mode }) => {
   // way it does for every other VITE_ variable the app reads.
   const env = loadEnv(mode, process.cwd(), "");
   return {
-  plugins: [react(), socialMeta(env["VITE_GALLEY_PUBLIC_URL"])],
+  plugins: [react(), socialMeta(env["VITE_GALLEY_PUBLIC_URL"]), offlineBundle()],
   worker: { format: "es" },
   server: { port: 5173, strictPort: true },
   preview: { port: 4173, strictPort: true },

@@ -106,6 +106,8 @@ export interface ModelTurnInput {
  */
 export interface LanguageModelClient {
   readonly config: ProviderConfig;
+  /** Session-only result for this exact configuration. Never makes a request. */
+  cachedCapabilities?(): ProviderCapabilities | undefined;
   /** Probe the endpoint before first use (the "Test connection" button). */
   probe(options?: { capability?: "connection" | "streaming" | "tools" | "vision"; refresh?: boolean }): Promise<ProviderCapabilities>;
   /** Execute one model turn over the conversation + tools. */

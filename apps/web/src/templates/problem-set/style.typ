@@ -1,7 +1,5 @@
-// Shared style for the Problem Set template. Pure built-in Typst — no packages,
-// so the project compiles offline in the fail-closed worker and under the
-// math-font-less gate. `main.typ` applies `#show: pset.with(...)` for the header
-// and page rules, and uses the `problem` / `solution` helpers for each item.
+// Edit the accent color below to change the headings.
+// Use main.typ to write your problems and solutions.
 
 #let accent = rgb("#5a3e8c")
 #let ink = rgb("#1b1b1b")

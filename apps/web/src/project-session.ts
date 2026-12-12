@@ -30,7 +30,7 @@ import {
   createBlobChannelSession,
   type BlobChannelSession,
 } from "./blob-session.js";
-import { scheduleBlobSweep } from "./blob-gc.js";
+import { scheduleBlobSweep, isSweepable, sweepOrphanBlobs } from "./blob-gc.js";
 import { localProjectDbName } from "./project-db-name.js";
 import {
   isReservedProjectPath,
@@ -186,9 +186,7 @@ export function createProjectSession(
       dbName,
       project.doc,
     );
-    const whenReady = store.whenSynced
-      .catch(() => undefined)
-      .then(async () => {
+    const seed = async (persisted: boolean) => {
         // Seed FIRST (registering an author writes history, which would suppress a
         // pristine-gated seed), THEN record this peer's clientID → author.
         const created = project.seedIfPristine(initialFiles, mainPath, author);
@@ -200,12 +198,39 @@ export function createProjectSession(
         // versions. NEVER triggered by an empty version list alone: a restored
         // project returns null above and is untouched. `seedDemoHistory` is
         // fail-soft and additionally guards exactly-once.
-        if (created !== null && deps.demoHistory === true) {
+        if (persisted && created !== null && deps.demoHistory === true) {
           // Same projectId derivation as ProjectApp's HistoryPanel wiring.
           const versionStore = deps.versionStore ?? new IdbVersionStore();
           await seedDemoHistory(versionStore, config.room ?? "default");
         }
+    };
+    // Keep a shared lease through the last pointer commit. A second tab can
+    // edit immediately, but its startup sweep may not race another writer.
+    let release!: () => void;
+    const retired = new Promise<void>(resolve => { release = resolve; });
+    const whenReady = store.whenSynced.then(async () => {
+      const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+      if (!locks || !store.reconcile) return seed(true);
+      await locks.request(`seed:${dbName}`, async () => {
+        await store.reconcile!();
+        await seed(true);
+        await store.flush?.();
+        await locks.request(`assets:${dbName}`, {ifAvailable:true}, async lock => {
+          if (!lock || !isSweepable(deps.blobStore)) return;
+          await store.reconcile!();
+          await sweepOrphanBlobs(deps.blobStore, () => project.snapshot());
+        });
+        await new Promise<void>((resolve, reject) => {
+          void locks.request(`assets:${dbName}`, {mode:"shared"}, async () => {
+            resolve();
+            await retired;
+          }).catch(reject);
+        });
       });
+    }, () => seed(false)).catch(async () => {
+      // If the browser refuses coordination leave the draft usable but skip GC.
+      if (!project.mainFileId()) await seed(false);
+    });
     // Cleanup requires successful raw hydration as well as session readiness.
     // A fail-soft fallback seed is not an authoritative reference set. Never
     // clean up after a rejected load or before its stored pointers arrive:
@@ -213,7 +238,7 @@ export function createProjectSession(
     // about-to-load pointers. A no-op unless a sweepable blob store was supplied.
     const whenHydrated = store.whenSynced.then(() => whenReady);
     void whenHydrated.catch(() => undefined);
-    scheduleBlobSweep(whenHydrated, deps.blobStore, () => project.snapshot());
+    if (!store.reconcile) scheduleBlobSweep(whenHydrated, deps.blobStore, () => project.snapshot());
     const session: ProjectSession = {
       project,
       awareness,
@@ -229,6 +254,7 @@ export function createProjectSession(
         // Close a connection added by a later Share upgrade, too.
         session.blobChannel?.destroy();
         session.connection?.destroy();
+        void (store.flush?.() ?? Promise.resolve()).catch(() => {}).finally(release);
         store.destroy();
         awareness.destroy();
         project.destroy();

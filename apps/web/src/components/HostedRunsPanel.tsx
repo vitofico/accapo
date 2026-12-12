@@ -9,6 +9,7 @@ import {
   type HostedSnapshot,
 } from "../hosted-runs-client.js";
 import { useFocusTrap } from "./use-focus-trap.js";
+import { hostedPolling } from "../hosted-poll.js";
 import "./hosted-runs.css";
 
 export function HostedRunsPanel({
@@ -50,6 +51,7 @@ export function HostedRunsPanel({
   } | null>(null);
   const mounted = useRef(true);
   const generation = useRef(0);
+  const polling = useRef<ReturnType<typeof hostedPolling> | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const deny = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -63,29 +65,27 @@ export function HostedRunsPanel({
       if (mounted.current && stamp === generation.current) {
         setStatus(value);
         setConnectionError(null);
+        polling.current?.schedule(value.runs.some(run => run.state === "running" || run.state === "queued") ? "active" : "idle");
       }
     } catch (e) {
       if (mounted.current && stamp === generation.current) {
         setStatus(null);
         setConnectionError((e as Error).message);
+        polling.current?.schedule("failed");
       }
     }
   }, [client, keyName]);
   useEffect(() => {
     mounted.current = true;
-    let done = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      if (validName) await refresh();
-      if (!done) timer = setTimeout(() => void poll(), 3000);
-    };
+    const poll = validName ? hostedPolling(refresh) : null;
+    polling.current = poll;
     setStatus(null);
-    void poll();
+    poll?.resume();
     return () => {
-      done = true;
+      poll?.stop();
+      polling.current = null;
       mounted.current = false;
       generation.current++;
-      clearTimeout(timer);
     };
   }, [refresh, validName]);
   useEffect(() => {

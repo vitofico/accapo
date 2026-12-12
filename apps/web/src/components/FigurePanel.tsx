@@ -1,3 +1,4 @@
+import {ImageDescription} from "./ImageDescription.js";
 import { useEffect, useRef, useState } from "react";
 import { figureToTypst, cetzScaffold } from "@galley/agent";
 import type {
@@ -48,6 +49,8 @@ export interface FigurePanelProps {
   model: LanguageModelClient;
   currentSource: string;
   onInsert: (snippet: string) => boolean;
+  previewInsert?: (s:string)=>string|null;
+  applySource?: (source:string,generated:boolean)=>boolean;
   /**
    * OPTIONAL server-side verify step (roadmap #8). When provided, the panel
    * renders a "Verify compile" affordance on a generated draft and uses this
@@ -87,11 +90,13 @@ export function FigurePanel({
   model,
   currentSource,
   onInsert,
+  previewInsert,applySource,
   verifyCompilerFactory,
   capabilities,
   previewSvg,
   docked,
 }: FigurePanelProps) {
+  const [suggestion,setSuggestion]=useState("");
   const [description, setDescription] = useState("");
   const [kind, setKind] =
     useState<NonNullable<FigureRequest["kind"]>>("diagram");
@@ -201,7 +206,8 @@ export function FigurePanel({
       ? result.typst
       : cetzScaffold(description)
     : "";
-  const next = result ? appendSnippet(currentSource, snippet) : currentSource;
+
+  const next = result ? (previewInsert?previewInsert(snippet)??currentSource:appendSnippet(currentSource,snippet)) : currentSource;
 
   // Verify the DISPLAYED snippet (what Accept would insert) on the injected
   // server-capable compiler. No-op when the factory is absent — the affordance
@@ -251,6 +257,7 @@ export function FigurePanel({
       </header>
 
       <div className="authoring-body">
+        {applySource&&<ImageDescription key={suggestion} source={currentSource} suggestion={suggestion} apply={applySource}/>}
         <div
           className="authoring-format"
           role="radiogroup"
@@ -383,6 +390,7 @@ export function FigurePanel({
             model={model}
             currentSource={currentSource}
             onInsert={onInsert}
+            onDescription={setSuggestion}
             capabilities={capabilities}
             {...(previewSvg !== undefined ? { previewSvg } : {})}
             {...(verifyCompilerFactory ? { verifyCompilerFactory } : {})}

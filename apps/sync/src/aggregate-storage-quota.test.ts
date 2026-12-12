@@ -169,3 +169,31 @@ it("charges group-owned data to the group and refuses closed personal owners", a
     await rm(root, { recursive: true, force: true });
   }
 });
+it("coalesces owner Git walks and moves charges on a project ownership change",async()=>{
+  const {mkdir,writeFile}=await import("node:fs/promises");
+  const {vi}=await import("vitest");
+  const root=await mkdtemp(join(tmpdir(),"quota-owners-"));
+  try {
+    const projects=new FsProjectStore(root);
+    for(const id of ["one","two","other"]){
+      await projects.createProject({id,name:id,ownerId:id==="other"?"bob":"alice"});
+      await mkdir(join(root,"git",id),{recursive:true});
+      await writeFile(join(root,"git",id,"revision"),"12345");
+    }
+    const quota=new AggregateStorageQuota({dataDir:root,persistDir:root,policy:async()=>({maxBytes:20,expiresAt:Date.now()+60000})});
+    await quota.getCaps("one");
+    const calls=vi.spyOn(quota as unknown as {diskBytes(path:string):Promise<number>},"diskBytes");
+    await Promise.all([quota.getCaps("one"),quota.getCaps("two")]);
+    expect(calls.mock.calls.flat().filter(path=>path.includes("/other"))).toHaveLength(0);
+    expect(quota.allowGrowth("one",11)).toBe(false);
+    await projects.updateProject("two",{ownerGroupId:"team"});
+    await quota.getCaps("one");
+    expect(quota.allowGrowth("one",15)).toBe(true);
+    await writeFile(join(root,"git","one","revision"),"0123456789");
+    await quota.getCaps("one");
+    expect(quota.allowGrowth("one",11)).toBe(false);
+    calls.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(quota.getCaps("one")).rejects.toThrow("unavailable");
+    expect(quota.allowGrowth("one",1)).toBe(false);
+  } finally {await rm(root,{recursive:true,force:true});}
+});

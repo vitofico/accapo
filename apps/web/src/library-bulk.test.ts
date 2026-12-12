@@ -4,6 +4,19 @@ import {
   IdbProjectStore,
   InMemoryKeyValueBackend,
 } from "./idb-project-store.js";
+it("applies bulk and single tag operations to the latest shared record", async () => {
+  const backend = new InMemoryKeyValueBackend();
+  const first = new IdbProjectStore({backend});
+  const second = new IdbProjectStore({backend});
+  await first.createProject({id:"p",name:"Draft",ownerId:"u"});
+  await first.updateProject("p",{tags:["old"]});
+  const stale = await second.getProject("p");
+  await first.updateProject("p",{tagAction:{kind:"add",tag:"ready"}});
+  await applyLibraryBulkAction(second,[stale!.id],{kind:"tag",tag:"translated"});
+  await second.updateProject("p",{tagAction:{kind:"remove",tag:"old"}});
+  expect(await first.getProject("p")).toMatchObject({name:"Draft", tags:["ready","translated"]});
+});
+
 it("tags and archives only the explicit selection among 200 projects and reports partial failures", async () => {
   const backend = new InMemoryKeyValueBackend();
   const store = new IdbProjectStore({ backend });

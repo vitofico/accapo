@@ -2,6 +2,30 @@ import { describe, expect, it } from "vitest";
 import { createWebServerApp } from "./index.js";
 
 describe("web operational boundaries", () => {
+  it("counts held requests exactly once and excludes monitoring traffic", async () => {
+    let release!: () => void, entered!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    const waiting = new Promise<void>((done) => { entered = done; });
+    const app = createWebServerApp({
+      files: { read: async (name) => {
+        if (name === "held.js") { entered(); await held; }
+        return new Uint8Array([1]);
+      } },
+      operations: { token: "test" },
+    });
+    const poll = async () => {
+      for (const path of ["/healthz", "/readyz", "/internal/installation"]) await app.request(path);
+      return (await app.request("/metrics", { headers: { authorization: "Bearer test" } })).json();
+    };
+    expect(await poll()).toMatchObject({ active: 0, completed: 0 });
+    const pending = app.request("/held.js");
+    await waiting;
+    expect(await poll()).toMatchObject({ active: 1, completed: 0 });
+    release();
+    await pending;
+    expect(await poll()).toMatchObject({ active: 0, completed: 1 });
+    expect(await poll()).toMatchObject({ active: 0, completed: 1 });
+  });
   it("withdraws readiness on dependency loss and drain while keeping liveness", async () => {
     let healthy = true,
       draining = false;

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Render a selected deployment with the operator's release digest applied last.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target="${1:?Usage: scripts/render-deployment deploy/k8s[/overlays/NAME] REGISTRY/IMAGE@sha256:DIGEST}"
+image="${2:?An immutable image digest is required}"
+[[ "$target" =~ ^deploy/k8s(/base|/overlays/[a-z-]+)?$ && -f "$target/kustomization.yaml" ]] || exit 2
+[[ "$image" =~ ^[a-zA-Z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]] || exit 2
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R deploy/k8s "$work/k8s"
+cat > "$work/kustomization.yaml" <<EOF
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ${target#deploy/}
+images:
+  - name: galley-runtime
+    newName: ${image%@*}
+    digest: ${image#*@}
+EOF
+if command -v kustomize >/dev/null; then
+  kustomize build "$work"
+else
+  kubectl kustomize "$work"
+fi

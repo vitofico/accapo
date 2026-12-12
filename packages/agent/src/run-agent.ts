@@ -243,7 +243,10 @@ export async function* runAgent(
   }
 
   const messages: ModelMessage[] = [...(opts.history ?? []).slice(-6), { role: "user", content: opts.userRequest }];
-  let reportedTokens = 0;
+  let chargedTokens = 0;
+  // A prior clean compile cannot establish completion of a later refused edit.
+  // An ordinary search miss is recoverable via a successful follow-up edit.
+  let refusedEdit = false;
 
   // Bound total model turns so a misbehaving model can't loop forever even if it
   // never triggers the compile-iteration cap (e.g. only ever reads).
@@ -255,7 +258,10 @@ export async function* runAgent(
       return result("cancelled");
     }
 
-    const projectedTokens = reportedTokens || Math.ceil((system.length + JSON.stringify(messages).length) / 4);
+    const inputEstimate = Math.ceil((system.length + JSON.stringify(messages).length) / 4);
+    // Before the first call guard its prompt. After it, account each completed
+    // request exactly once, including providers with intermittent usage.
+    const projectedTokens = turn === 0 ? inputEstimate : chargedTokens;
     if (opts.maxTotalTokens && opts.maxTotalTokens > 0 && projectedTokens >= opts.maxTotalTokens) {
       yield { type: "error", message: "Run token budget reached before the next model turn. Review the current draft or raise the limit for a new run." };
       yield { type: "run_finished", runId, outcome: "error" };
@@ -318,8 +324,13 @@ export async function* runAgent(
     }
 
     if (step.usage && step.usage.totalTokens > 0) {
-      reportedTokens += step.usage.totalTokens;
+      chargedTokens += step.usage.totalTokens;
       yield { type: "usage", ...step.usage };
+    } else {
+      const outputTokens = Math.ceil((step.text.length + JSON.stringify(step.toolCalls).length) / 4);
+      const totalTokens = inputEstimate + outputTokens;
+      chargedTokens += totalTokens;
+      yield { type: "usage", estimated: true, inputTokens: inputEstimate, outputTokens, totalTokens };
     }
     if (step.text && !textAlreadyStreamed) yield { type: "assistant_text", text: step.text };
     messages.push({
@@ -335,8 +346,11 @@ export async function* runAgent(
       // labelled `max_iters_reached` — the enum's catch-all for "stopped, still
       // with errors" — and gets the same UI treatment (present + warn) whether
       // the model gave up early or the cap was hit.
+      const completed = !opts.requireCompletion ||
+        (step.text.trim().length > 0 && state.failedConsecutive === 0 && !refusedEdit);
       const outcome: AgentRunOutcome =
-        state.blocks.length === 0 && !projectDraft?.ops().length ? "no_edits" : cleanNow() ? "compiled_clean" : "max_iters_reached";
+        state.blocks.length === 0 && !projectDraft?.ops().length ? "no_edits"
+          : completed && cleanNow() ? "compiled_clean" : "max_iters_reached";
       yield { type: "run_finished", runId, outcome };
       return result(outcome);
     }
@@ -352,6 +366,7 @@ export async function* runAgent(
         return result("cancelled");
       }
       if ((call.name === "propose_edit" || call.name === "propose_files") && state.compileIters >= max) {
+        refusedEdit = true;
         messages.push({ role: "tool", content: "Edit budget reached. Summarize fulfilled and unresolved parts without more edits.", toolCallId: call.id, toolName: call.name });
         continue;
       }
@@ -392,6 +407,7 @@ export async function* runAgent(
         // A hallucinated / unsupported tool name. Surface it to the model as a
         // tool-result error (so it can correct on the next turn) instead of
         // silently routing it into propose_edit/parseEdits, and don't crash the loop.
+        if (call.name === "propose_files") refusedEdit = true;
         resultText = `Unknown tool "${call.name}". Available tools: ${availableToolsLine(hasProjectTools)}.`;
         summary = `unknown tool: ${call.name}`;
       }
@@ -432,7 +448,7 @@ export async function* runAgent(
 
   // Exhausted the total turn budget (a model that never finalizes). Same
   // catch-all classification as a voluntary stop with unresolved errors.
-  const outcome: AgentRunOutcome = cleanNow()
+  const outcome: AgentRunOutcome = !opts.requireCompletion && cleanNow()
     ? "compiled_clean"
     : (state.blocks.length > 0 || !!projectDraft?.ops().length)
       ? "max_iters_reached"

@@ -29,16 +29,5 @@ resources:
   - 30-proxy.yaml
   - 40-sync.yaml
 
-# Pin the runtime image ONCE here (overrides the `galley-runtime:latest`
-# placeholder baked into every Deployment). Set newName to your registry and
-# newTag to an IMMUTABLE tag or digest in production — `latest` +
-# imagePullPolicy: IfNotPresent is a stale-image footgun. Override per-deploy:
-#
-#   cd deploy/k8s/base && kustomize edit set image \
-#     galley-runtime=registry.example.com/galley-runtime:2026.06.10
-#
-# or, for a digest:  ...galley-runtime@sha256:<digest>
-images:
-  - name: galley-runtime
-    newName: galley-runtime
-    newTag: latest
+# Keep the placeholder until all components have been assembled.
+# scripts/render-deployment pins the entire result at the outermost layer.

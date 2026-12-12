@@ -147,10 +147,10 @@ export function ZoomPill({
         aria-pressed={mode === "fit-width"}
         title="Fit width"
       >
-        Fit
+        Width
       </button>
       {onFitPage && <button type="button" className="preview-zoom-btn" aria-label="Fit page"
-        aria-pressed={mode === "fit-page"} onClick={onFitPage}>Page</button>}
+        aria-pressed={mode === "fit-page"} onClick={onFitPage}>Whole page</button>}
     </div>
   );
 }

@@ -15,7 +15,7 @@ test("before-send distinguishes fresh SVG checks from failed current source", as
   });
   await openDocumentTools(page);
   const panel = page.getByTestId("before-send");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await panel.getByLabel("Maximum pages").fill("1");
   await replaceSource(page, "TODO: verify 12 kg.");
   await expect(panel).toContainText("failed: Editorial markers", {
@@ -38,7 +38,7 @@ test("layout auditions compile previews, enforce changed cap and reject stale ed
   );
   await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await panel.getByLabel("Center margin (mm)").fill("22");
   await panel
     .getByRole("button", { name: "Compile layout auditions", exact: true })
@@ -69,7 +69,7 @@ test("layout audition acceptance uses the normal reviewed source edit", async ({
   await replaceSource(page, "A statement of 12 kg.");
   await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await panel
     .getByRole("button", { name: "Compile layout auditions", exact: true })
     .click();
@@ -96,7 +96,7 @@ test("failed layout scratch compiles cannot be selected or accepted", async ({
   await replaceSource(page, "#missing-function()");
   await openDocumentTools(page);
   const panel = page.getByTestId("layout-auditions");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await panel
     .getByRole("button", { name: "Compile layout auditions", exact: true })
     .click();
@@ -126,7 +126,7 @@ test("saved submission profile inspects the exact exported PDF after reopening",
   );
   await openDocumentTools(page);
   const panel = page.getByTestId("before-send");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await panel.getByLabel("Maximum pages").fill("1");
   await panel.getByLabel("Paper size", { exact: true }).selectOption("a4");
   await panel
@@ -139,7 +139,7 @@ test("saved submission profile inspects the exact exported PDF after reopening",
     timeout: 60_000,
   });
   await openDocumentTools(page);
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await expect(panel.getByLabel("Maximum pages")).toHaveValue("1");
   await expect(panel.getByLabel("Paper size", { exact: true })).toHaveValue(
     "a4",

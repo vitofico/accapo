@@ -39,18 +39,28 @@ runs and who applies a change.
 | Made for | Coding agents that run on your machine: Claude Code, Codex, and the like | Chat apps that connect to a remote MCP server, from any device |
 | Needs a Accapo tab open | Yes. The tab is the other end of the bridge | No |
 | Who applies a change | Your browser, after your Accept (or its own auto-accept) | **Ask:** your browser, after your Accept the next time you open Accapo. **Auto:** the server, with nobody watching |
-| Where your document lives | In your browser. A project you share also passes through the relay | In your browser **and** as a plain-text copy on the server, for each project you connect and only those |
+| Where your document lives | The bridge uses a relay. Storage depends on the deployment and your project choice. | Connecting a project keeps a server replica. Other projects may have independent server copies. |
 | What the client presents | A room id you mint, or a one-time pairing code and then a key kept on your machine | An access token you create in Settings: shown once, expiring, revocable |
 | Which projects it reaches | The one you scope it to or approve with `open_project`, one per run. Files of other projects you granted can still be read | Every project you connected |
 | Tools | The same seven, plus `open_project`, versions, export, bibliography, search and creating a project | `list_projects`, `list_files`, `read_file`, `project_context`, `compile`, `propose_edit`, `propose_files` |
-| Not available | | Images and other binary files in `compile`, export, versions, creating a project |
+| Not available | | Export, versions, creating a project. Compile needs hosted storage for binary assets. |
 | Needs from the deployment | Nothing beyond the relay | Sign-in, and an operator who enabled it ([`self-host.md`](self-host.md#hosted-connector-connected-projects)) |
 | How to undo an applied change | The checkpoint taken before it, in History | The server's checkpoint taken before it, in the project's History |
 
-**Which one?** If your agent runs in a terminal next to your browser, use the
-local bridge: the server keeps no copy of your project. If you want to say "tighten chapter 3" from a chat app on your phone, use
-the hosted connector, and accept that the server keeps a copy of that project.
-You can use both on the same project.
+**Which one?** Use the local bridge for an agent running alongside your browser.
+Use the hosted connector for an agent that needs to work while the browser is
+closed. You can use both on the same project. A server copy alone grants no
+connector access. Disconnecting an agent can leave the ordinary server copy intact.
+
+| Project storage | What can be recovered on another device |
+| --- | --- |
+| Local only, including a signed-in deployment without copies or an opted-out project | Use a verified archive from the original browser. |
+| Server text copy | Confirmed text. Transfer images and fonts separately in the archive. |
+| Server copy with hosted assets | Confirmed text and successfully transferred assets. Check for incomplete transfers. |
+
+Before clearing browser data, check the project’s current server confirmation and
+follow the [device transfer walkthrough](device-transfer.md). The operator can
+read server copies. [Storage configuration](self-host.md) describes the prerequisites.
 
 The rest of this page covers the **local bridge**. For the hosted connector:
 connect a project and create a token in **Settings → Agent Access → Hosted
@@ -61,9 +71,8 @@ connector**, which also shows the address to give your chat app, and choose
 To look at the result where you asked for it: sign in to Accapo on that device.
 Its Projects page lists your connected projects that live on another device
 under **On the server**. One opens from its server copy, where you can read it,
-fix a typo and accept or reject what is waiting. Images and project fonts are
-not part of the server copy yet, so a project that uses them renders without
-them there ([ADR-0034](decisions/ADR-0034-connected-project-second-device.md)).
+fix a typo and accept or reject what is waiting. Hosted compile checks authorized
+assets within its input budget. Resolve incomplete inputs before relying on output.
 
 > **This is a how-to.** For the exhaustive reference, including every flag,
 > control-mode detail and troubleshooting case, see

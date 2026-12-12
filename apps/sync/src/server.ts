@@ -8,6 +8,7 @@
  * `GALLEY_SESSION_DIR` / `GALLEY_DATA_DIR` throws here at startup rather than
  * running an "enforcing" relay that silently enforces nothing.
  */
+import { drainOnSignal } from "../../../scripts/drain.mjs";
 import { mkdir } from "node:fs/promises";
 import { assertStorageNotQuarantined, cachedReadiness, storageReady, storageIdentity } from "@galley/persistence";
 import { startSyncServer } from "./sync-server.js";
@@ -42,14 +43,10 @@ startSyncServer(port, { ...options, checkReadiness, isDraining: () => draining,
     // the handle's close() before exiting, so k8s / `docker stop` doesn't sever
     // in-flight collab abruptly. A short safety timeout guarantees exit even if a
     // close hangs.
-    for (const sig of ["SIGTERM", "SIGINT"]) {
-      process.once(sig, () => {
-        if (draining) return;
-        draining = true;
-        setTimeout(() => process.exit(1), 30_000).unref();
-        handle.close().finally(() => process.exit(0));
-      });
-    }
+    drainOnSignal((done) => {
+      draining = true;
+      handle.close().then(done, () => process.exit(1));
+    }, 30_000);
   })
   .catch((err: unknown) => {
     // eslint-disable-next-line no-console

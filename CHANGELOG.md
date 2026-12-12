@@ -1,10 +1,11 @@
 # Changelog
 
-Galley releases are tagged [CalVer](https://calver.org) (`vYYYY.MM.PATCH`) by
-the release workflow on merge to `main`. Notable changes land here; the
-granular record is the git history.
+See [Accapo releases](https://github.com/vitofico/accapo/releases) for current
+changes and runtime manifests. Published tags use [CalVer](https://calver.org)
+(`YYYY.MM.PATCH`). The [agent guide](docs/agent-loop.md#who-can-apply-an-edit)
+describes current review and Auto controls.
 
-## Unreleased — current state (2026-06)
+## Historical snapshot of the first public cut (2026-06)
 
 The first public cut. Everything below is built, tested (2300+ unit tests,
 120+ Playwright e2e, all in Docker), and on by default unless marked opt-in.

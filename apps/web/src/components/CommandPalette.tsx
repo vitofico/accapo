@@ -1,3 +1,4 @@
+import { ui } from "../ui-locale.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   filterCommands,
@@ -25,17 +26,12 @@ import "./command-palette.css";
  */
 export interface CommandPaletteProps {
   commands: readonly Command[];
+  onPractice?: () => void;
   open: boolean;
   onClose: () => void;
 }
 
-/** Best-effort platform check; falls back to non-mac in non-browser contexts. */
-function detectMac(): boolean {
-  if (typeof navigator === "undefined") return false;
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const platform = nav.userAgentData?.platform ?? nav.platform ?? "";
-  return /mac|iphone|ipad|ipod/i.test(platform);
-}
+import { detectMac } from "../use-shortcuts.js";
 
 /**
  * PURE: the palette's result pipeline — availability gate, then the fuzzy
@@ -81,7 +77,16 @@ export function executePaletteCommand(
   return true;
 }
 
-export function CommandPalette({ commands, open, onClose }: CommandPaletteProps) {
+export function CommandPalette({ commands, open, onClose, onPractice }: CommandPaletteProps) {
+  const [invited, setInvited] = useState(() => {
+    try { return localStorage.getItem("galley.practice.dismissed") !== "1"; }
+    catch { return true; }
+  });
+  const dismissInvitation = () => {
+    setInvited(false);
+    try { localStorage.setItem("galley.practice.dismissed", "1"); } catch { /* session only */ }
+    inputRef.current?.focus();
+  };
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -118,10 +123,7 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       setSelected((i) => moveSelection(i, 1, flat.length));
     } else if (e.key === "ArrowUp") {
@@ -143,7 +145,15 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
       data-testid="command-palette"
       role="dialog"
       aria-modal="true"
-      aria-label="Command palette"
+      aria-label={ui("Command palette")}
+      onKeyDown={(event) => {
+        if (!event.nativeEvent.isComposing && (event.key === "Escape" ||
+          ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k"))) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       onClick={onClose}
     >
       <div className="cmd-palette" onClick={(e) => e.stopPropagation()}>
@@ -158,8 +168,8 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
           {...(flat.length > 0
             ? { "aria-activedescendant": `cmd-palette-opt-${selectedIndex}` }
             : {})}
-          aria-label="Search commands"
-          placeholder="Type a command or file name…"
+          aria-label={ui("Search commands")}
+          placeholder={ui("Type a command or file name…")}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -169,10 +179,16 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
           }}
           onKeyDown={onKeyDown}
         />
-        <div className="cmd-palette-body" id="cmd-palette-options" role="listbox" aria-label="Commands">
+        {onPractice && invited && !query && <div className="practice-invite">
+          <button type="button" onClick={() => { dismissInvitation(); onClose(); onPractice(); }}>
+            {ui("Practice")} · {ui("Write and review offline")}
+          </button>
+          <button type="button" onClick={dismissInvitation} aria-label={ui("Dismiss practice invitation")}>×</button>
+        </div>}
+        <div className="cmd-palette-body" id="cmd-palette-options" role="listbox" aria-label={ui("Commands")}>
           {flat.length === 0 ? (
             <div className="cmd-palette-empty" data-testid="command-palette-empty">
-              No matching commands
+              {ui("No matching commands")}
             </div>
           ) : (
             groups.map(({ group, items }) => (
@@ -191,6 +207,7 @@ export function CommandPalette({ commands, open, onClose }: CommandPaletteProps)
                           data-testid="command-palette-item"
                           data-command-id={command.id}
                           role="option"
+                          tabIndex={-1}
                           aria-selected={index === selectedIndex}
                           aria-disabled={!isAvailable(command)}
                           // Keep focus in the search input while clicking.

@@ -3,9 +3,10 @@ import { paletteAffordance } from "./palette-affordance.js";
 
 describe("paletteAffordance (CX-1)", () => {
   it("labels Search actions and shows its shortcut on desktop", () => {
-    const a = paletteAffordance(false);
+    const a = paletteAffordance(false, true);
+    expect(paletteAffordance(false, false).content).toBe("Search actions Ctrl+K");
     expect(a.content).toBe("Search actions ⌘K");
-    expect(a.label).toBe("Command palette");
+    expect(a.label).toBe("Search actions");
     // The wide tooltip keeps the shortcut hint.
     expect(a.title).toMatch(/⌘K/);
     expect(a.variantClass).toBe("pill-kbd");

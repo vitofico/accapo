@@ -147,13 +147,16 @@ cannot inspect a VFS changed by another request.
 
 Binary inputs use generation-scoped immutable byte identities: unchanged asset
 arrays are registered once without detaching the UI buffers. The registry is
-bounded to 64 MiB and reset before exceeding that budget; larger inputs use the
-ordinary full-input path. Callers must retain the existing immutable-byte contract.
+bounded to 64 MiB of distinct arrays. The client retires obsolete IDs with
+`releaseAssets`. Negative IDs live for only the current request, so projects
+larger than the budget can reuse a stable subset. Callers must retain the
+existing immutable-byte contract.
 
 A local render may pass `onSourceMap` with `sourceMap: true`. The complete SVG
-result arrives first; a later generation-correlated metadata message delivers the
-map. The physical job remains leased until metadata finishes. Clients cancel or
-ignore superseded metadata. Ordinary render callers still receive a single full
+result arrives first. The client sends a deferred `navigate` message for this job
+or a `cancel` when superseded. The worker checks cancellation at phase boundaries.
+The physical job remains leased until metadata finishes or the cancellation
+is acknowledged. Ordinary render callers still receive a single full
 result. Unchanged source AST extraction is cached; its alignment remains heuristic.
 
 Project compiles retain a manifest of mapped paths and content. With the same
@@ -165,6 +168,13 @@ Controlled measurements live in `apps/compile/src/compile-paths.bench.test.ts`
 (`BENCH=1`, optional `BENCH_SAMPLES` and `BENCH_OUTPUT`). Browser edit-to-proof is
 an opt-in Playwright benchmark; its JS heap samples exclude worker WASM and full
 browser-process RSS. No machine-dependent wall-clock assertion is in the unit gate.
+
+Use `?proofProfile=baseline` to collect the latest `proof-sanitize`, `proof-slice`
+and `proof-next-paint` measures. The last uses a frame boundary as an estimate.
+`?proofProfile=fragments` trials a bounded cache of separately
+sanitized page groups, invalidated on shared-definition changes. Uncertain
+boundaries use the full sanitizer. Keep whole-document sanitization as the
+default until 30, 100 and 300 page comparisons confirm parity and a lower p95.
 
 ## Evaluated document metadata
 

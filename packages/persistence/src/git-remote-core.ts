@@ -439,7 +439,18 @@ export async function readTreeAtRef(
   } catch {
     return null; // unknown ref → nothing to import
   }
-  const paths = await git.listFiles({ fs, gitdir, ref: oid });
+  const paths: string[] = [];
+  await git.walk({
+    fs, gitdir, trees: [git.TREE({ref: oid})],
+    map: async (path, [entry]) => {
+      if (!entry || path === "." || (await entry.type()) === "tree") return;
+      if (await entry.mode() !== 0o100644)
+        throw new Error(`Unsupported Git entry at ${path.slice(0,160)}. Use a dedicated branch with regular text files.`);
+      paths.push(path);
+      if (paths.length > limits.maxFiles)
+        throw new Error(`fetch candidate exceeds the file-count cap (${limits.maxFiles})`);
+    },
+  });
   if (paths.length > limits.maxFiles) {
     throw new Error(`fetch candidate exceeds the file-count cap (${limits.maxFiles})`);
   }
@@ -552,7 +563,7 @@ export class HttpRemoteSync implements RemoteSync {
         // first/root push; the scratch repo is empty so there's nothing stale.
         let parent: string[] = [];
         try {
-          await git.fetch({
+          const fetched = await git.fetch({
             fs: this.fs,
             http: this.http as never,
             gitdir,
@@ -563,12 +574,14 @@ export class HttpRemoteSync implements RemoteSync {
             ...(this.onAuth(config) ? { onAuth: this.onAuth(config) } : {}),
           });
           const tip = await resolveFetchedTip(this.fs, gitdir, fullRef);
+          if (!tip && fetched.fetchHead !== null) throw new Error("Could not verify the remote branch. Fetch again.");
           if (tip) {
             await git.writeRef({ fs: this.fs, gitdir, ref: fullRef, value: tip, force: true });
             parent = [tip];
           }
-        } catch {
-          parent = []; // remote ref absent → root commit (fresh repo, no stale state)
+        } catch (error) {
+          if (!absentRef(error, fullRef)) throw error;
+          parent = [];
         }
 
         if (config.reviewedTip !== undefined && config.reviewedTip !== (parent[0] ?? null)) {
@@ -601,7 +614,7 @@ export class HttpRemoteSync implements RemoteSync {
       this.assertNoUrlCredentials(config);
       return await this.withScratch(async (gitdir) => {
         try {
-          await git.fetch({
+          const fetched = await git.fetch({
             fs: this.fs,
             http: this.http as never,
             gitdir,
@@ -611,13 +624,14 @@ export class HttpRemoteSync implements RemoteSync {
             depth: 1,
             ...(this.onAuth(config) ? { onAuth: this.onAuth(config) } : {}),
           });
+          if (fetched.fetchHead === null) return null; // Explicit empty repository.
         } catch (error) {
           // A failed review must not make an unreachable branch look empty.
-          if (config.onFetchedTip && (error as {code?: string})?.code !== "NotFoundError") throw error;
+          if (!absentRef(error, fullRef)) throw error;
           return null; // no such ref / nothing to import
         }
         const tip = await resolveFetchedTip(this.fs, gitdir, fullRef);
-        if (!tip) return null;
+        if (!tip) throw new Error("Could not verify the remote branch. Fetch again.");
         config.onFetchedTip?.(tip);
         await git.writeRef({ fs: this.fs, gitdir, ref: fullRef, value: tip, force: true });
         return readTreeAtRef(this.fs, gitdir, fullRef, this.limits);
@@ -628,11 +642,13 @@ export class HttpRemoteSync implements RemoteSync {
   }
 }
 
-/**
- * Resolve the tip that a just-completed `git.fetch` landed in THIS fresh gitdir:
- * the local ref if `git.fetch` wrote it, else the remote-tracking ref it always
- * writes. Returns `undefined` if neither exists (nothing was fetched).
- */
+/** Match only the requested branch, never an unrelated missing object. */
+export function absentRef(error: unknown, ref: string): boolean {
+  const e = error as {code?: string; data?: {what?: string}} | null;
+  return e?.code === "NotFoundError" &&
+    (e.data?.what === ref || e.data?.what === ref.replace(/^refs\/heads\//, ""));
+}
+
 async function resolveFetchedTip(
   fs: GitFs,
   gitdir: string,

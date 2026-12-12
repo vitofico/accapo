@@ -141,6 +141,8 @@ function isEditableTarget(target: unknown): boolean {
 
 /** The full event shape the keydown handler consumes (event-like + DOM bits). */
 interface HandlerEvent extends KeyEventLike {
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
   preventDefault: () => void;
   target: unknown;
 }
@@ -155,12 +157,20 @@ export function createKeydownHandler(
   shortcuts: readonly Shortcut[],
 ): (event: HandlerEvent) => void {
   return (event: HandlerEvent) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"], dialog[open]')) return;
     const hit = matchShortcut(event, shortcuts);
     if (!hit) return;
     if (!hit.global && isEditableTarget(event.target)) return;
     event.preventDefault();
     hit.run();
   };
+}
+
+export function detectMac(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  return /mac|iphone|ipad|ipod/i.test(nav.userAgentData?.platform ?? nav.platform ?? "");
 }
 
 /**

@@ -137,11 +137,11 @@
   v(9pt)
 }
 
-#let manuscript(style: "ieee-access", title: [], authors: [], affiliation: [], abstract: [], keywords: (), highlights: (), body) = {
+#let manuscript(style: "ieee-access", title: [], authors: "", affiliation: [], abstract: [], keywords: (), highlights: (), body) = {
   let settings = modes.at(style)
   let ieee = style == "ieee-access"
   let scientific = style == "scientific-reports"
-  set document(title: title, author: ("Accapo demonstration",))
+  set document(title: title, author: authors)
   set page(
     width: settings.width, height: settings.height, margin: settings.margin,
     header: context if counter(page).get().first() > 1 [

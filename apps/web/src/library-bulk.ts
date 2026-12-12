@@ -23,12 +23,10 @@ export async function applyLibraryBulkAction(
   for (const id of selected) {
     try {
       if (action.kind === "tag") {
-        const project = await store.getProject(id);
-        if (!project) throw new Error("Project no longer exists");
         const tag = action.tag.trim();
         if (!tag) throw new Error("Enter a tag");
         await store.updateProject(id, {
-          tags: [...new Set([...(project.tags ?? []), tag])],
+          tagAction: {kind:"add", tag},
           updatedAt: Date.now(),
         });
       } else

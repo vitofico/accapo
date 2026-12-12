@@ -816,7 +816,7 @@ export async function setProjectCopyPreference(
   store: CapabilityRoomStore,
   input: { userId: string; nowMs: number; body: unknown },
 ): Promise<CapabilityRoomRouteResult> {
-  const { projectId, localOnly, roomId } = (input.body ?? {}) as Record<
+  const { projectId, localOnly, roomId, expectedRoom } = (input.body ?? {}) as Record<
     string,
     unknown
   >;
@@ -842,6 +842,11 @@ export async function setProjectCopyPreference(
         isProjectReplicaKind(r.kind) &&
         isActiveCapabilityRoom(r, input.nowMs),
     );
+    // Older clients omit the compare guard. New clients verify a particular
+    // replica (or its absence) before asking to remove the server side.
+    if (localOnly && expectedRoom !== undefined &&
+        ((active?.roomId ?? null) !== expectedRoom || active?.kind === "connector"))
+      return fail(409, "exists");
     if (
       localOnly &&
       !previous &&

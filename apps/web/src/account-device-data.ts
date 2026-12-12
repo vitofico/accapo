@@ -12,7 +12,7 @@ import {
   liveProjectSessions,
   type LiveProjectDraft,
 } from "./project-live-sessions.js";
-import { buildRecoveryBackup, type PortableVersion } from "./project-backup.js";
+import { buildRecoveryBackup, collectBackupHistory, type PortableVersion } from "./project-backup.js";
 export interface DeviceExportReceipt {
   schema: "accapo.device-export/v1";
   createdAt: number;
@@ -108,16 +108,14 @@ export async function prepareDeviceProjectExport(
       ? await deps.history()
       : await (async () => {
           const versions = new IdbVersionStore();
-          const result: PortableVersion[] = [];
-          for (const version of await versions.listVersionMetadata(
-            project.id,
-          )) {
+          const records = await versions.listVersionMetadata(project.id);
+          return collectBackupHistory(records, async (version) => {
             const tree = await versions.getVersionTree(version.id);
             if (!tree)
               throw new Error(
                 `Saved version “${version.name}” is missing its tree`,
               );
-            result.push({
+            return {
               name: version.name,
               tree,
               ...(version.message === undefined
@@ -129,9 +127,8 @@ export async function prepareDeviceProjectExport(
               ...(version.createdAt === undefined
                 ? {}
                 : { createdAt: version.createdAt }),
-            });
-          }
-          return result;
+            };
+          });
         })();
     const result = await buildRecoveryBackup(
       doc.snapshot(),

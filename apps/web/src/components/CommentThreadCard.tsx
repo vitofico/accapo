@@ -16,12 +16,11 @@
  * observed comments map on every change, so a remote reply / status flip is
  * reflected the moment it arrives.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { Author } from "@galley/shared";
 import type { ThreadView } from "@galley/collab";
 import { authorLabel } from "../attribution-style.js";
-import { clampMenuPosition, type MenuPoint } from "./file-tree-menu.js";
-import { useDismissable, type DismissReason } from "./use-dismissable.js";
+import { useCommentPopover } from "./use-comment-popover.js";
 import "./comments.css";
 
 /** Short relative-ish timestamp, e.g. "14:05" today or a date otherwise. PURE. */
@@ -63,44 +62,9 @@ export function CommentThreadCard({
   onReopen: () => void;
   onClose: () => void;
 }) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const { rootRef, position, close } = useCommentPopover(anchor, onClose);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
-  const restoreRef = useRef<Element | null>(
-    typeof document !== "undefined" ? document.activeElement : null,
-  );
   const [draft, setDraft] = useState("");
-  // Anchor below the opener's bottom-left; clamped once the card size is known.
-  const desired: MenuPoint = useMemo(
-    () => ({ x: anchor.left, y: anchor.bottom + 6 }),
-    [anchor.left, anchor.bottom],
-  );
-  const [position, setPosition] = useState<MenuPoint>(desired);
-
-  const close = useCallback(
-    (reason: DismissReason | "action") => {
-      if (reason !== "outside") {
-        const restore = restoreRef.current;
-        if (restore instanceof HTMLElement && restore.isConnected) restore.focus();
-      }
-      onClose();
-    },
-    [onClose],
-  );
-  useDismissable(true, rootRef, close);
-
-  // Clamp into the viewport once the real card size is measurable (pre-paint).
-  useLayoutEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setPosition(
-      clampMenuPosition(
-        desired,
-        { width: rect.width, height: rect.height },
-        { width: window.innerWidth, height: window.innerHeight },
-      ),
-    );
-  }, [desired]);
 
   const submitReply = () => {
     const body = draft.trim();

@@ -1,9 +1,16 @@
+import {ReadingTrail, useReadingMemory} from "./components/ReadingTrail.js";
+import {remember, reading} from "./portable-receipt.js";
+import {privacyStatement} from "@galley/agent";
 import { checkMailboxReview } from "./mailbox-review.js";
 import { registerProjectRetirement } from "./project-session-retirement.js";
+import {commitMoves, planMoves, type FileMove, type MovePlan} from "./writing-paths.js";
+import {MoveReview} from "./components/MoveReview.js";
 import { useFileTreeController } from "./components/use-file-tree-controller.js";
 import { modelDisplayName } from "./model-display-name.js";
 import { EditorSessions, relativePosition, resolvePosition } from "./editor-session.js";
 import { WritingNavigation, type WritingLocation } from "./writing-navigation.js";
+import { AuthoringLesson } from "./components/AuthoringLesson.js";
+import { mappedLesson, type Lesson } from "./authoring-lesson.js";
 import { WritingPractice } from "./components/WritingPractice.js";
 /**
  * `ProjectApp` — the minimal multi-file project shell (roadmap #2, slice 6),
@@ -32,8 +39,7 @@ import type { EditorView } from "@codemirror/view";
 import {
   createModelClient,
   listModels,
-  buildLabelIndex,
-  labelNames,
+
   citeKeysFromBibliography,
   crossFileRefDiagnostics,
   allProjectLabelNames,
@@ -53,17 +59,14 @@ import {
   getFileProposal,
   observeFileProposals,
   resolveFileProposal,
-  getPendingRunGroups,
   publishFileProposal,
   fileProposalSizeViolation,
   sha256Hex,
-  createThreadAnchored,
   addMessage,
   setThreadStatus,
   getThreads,
   getThread,
   observeComments,
-  resolveThreadRange,
   SINGLE_FILE_ID,
   type CollabConnection,
   type CollabProject,
@@ -91,6 +94,9 @@ import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
 import { exportFailureNotice } from "./export-notice.js";
 import { versionErrorNotice } from "./version-error-notice.js";
+import { ui, statusCount } from "./ui-locale.js";
+import { useEditorPrefs } from "./use-editor-prefs.js";
+import { detectMac, formatKeys } from "./use-shortcuts.js";
 import { paletteAffordance } from "./palette-affordance.js";
 import { errorNotice, infoNotice, type AppNotice } from "./app-notice.js";
 import {
@@ -189,7 +195,7 @@ import {
 } from "./version-compare.js";
 import { IdbVersionStore } from "./idb-version-store.js";
 import { applyCompleteVersion, captureCompleteVersion, completeVersion, verifyVersionAssets, type RestoreSettings } from "./complete-version.js";
-import { buildRecoveryBackup, verifyRecoveryBackup, type PortableVersion } from "./project-backup.js";
+import { buildRecoveryBackup, collectBackupHistory, verifyRecoveryBackup, type PortableVersion } from "./project-backup.js";
 import { captureWorkbenchAnchor, resolveWorkbenchAnchor } from "./workbench-anchors.js";
 import { registerLiveProjectSession } from "./project-live-sessions.js";
 import {
@@ -212,10 +218,12 @@ import {
   openConnectorReplica,
 } from "./hosted-connector.js";
 import { watchCopyAssets } from "./server-copy-assets.js";
+import { pendingProjectDeletions } from "./project-deletion.js";
 import { hostedStorageEnabled } from "./blob-session.js";
 import {
   ensureServerCopy,
   serverCopyEnabled,
+  keepRecoveredProjectLocal,
   watchServerCopyText,
   type ServerCopyTextState,
 } from "./server-copy.js";
@@ -224,11 +232,10 @@ import { queueLibraryThumbnail } from "./library-thumbnail.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { FigurePanel } from "./components/FigurePanel.js";
-import {
-  CitationPanel,
-  type ResolvedCitation,
-} from "./components/CitationPanel.js";
-import { bibEntryText } from "./components/citation-library.js";
+import {ProjectCitations} from "./components/ProjectCitations.js";
+import {captureInsertion,insertionRange,placeSnippet,type Insertion} from "./writing-insert.js";
+import "./writing.css";
+import {TableInsert,DataAssets} from "./components/DataInsert.js";
 import { reviewImport, reviewPush, type ImportReview, type PushReview } from "./git-review.js";
 import { GitSyncPanel } from "./components/GitSyncPanel.js";
 import {
@@ -267,9 +274,8 @@ import {
   enabledAutoSnapshotPolicy,
   loadAutoSnapshotPolicy,
   saveAutoSnapshotPolicy,
-  shouldSnapshot,
+  scheduleSnapshots,
   type AutoSnapshotPolicy,
-  type AutoSnapshotState,
 } from "./auto-snapshot.js";
 import { quickFixForDiagnostic } from "./components/quick-fix.js";
 import {
@@ -277,7 +283,8 @@ import {
   selectionFromEditor,
 } from "./revise-selection.js";
 import { snapshotAgentInput, substituteAgentScratch } from "./agent-check-input.js";
-import { buildProjectToolsSeam } from "./agent-project-tools.js";
+import { ReviewWindow, usePendingReview } from "./components/ReviewWindow.js";
+import { buildProjectToolsSeam, visibleAgentFiles } from "./agent-project-tools.js";
 import { ReviseSelectionPrompt } from "./components/ReviseSelectionPrompt.js";
 import { explainForDiagnostic } from "./components/explain-error.js";
 import {
@@ -342,7 +349,9 @@ import type {
   CompileDiagnostics,
 } from "./control-responder.js";
 import { downloadBytes } from "./download.js";
-import { buildRasterExport, browserRasterize } from "./export-raster.js";
+import { usePngExport } from "./components/use-png-export.js";
+import { RecoveryRehearsal } from "./components/RecoveryRehearsal.js";
+import { recordVerifiedCopy } from "./portable-receipt.js";
 import {
   requestPersistentStorage,
   estimateStorage,
@@ -382,11 +391,13 @@ import { createProject, einsteinSeed } from "./project-create.js";
 import { ProjectEditor } from "./components/ProjectEditor.js";
 import {
   PersistentBlobStore,
+  BlobQuotaExceededError,
   IndexeddbBlobBackend,
   blobDbName,
 } from "./idb-blob-store.js";
 import {
   pendingHashes,
+  pruneResolvedBinaries,
   buildBinaryFilesInput,
   formatBytes,
   type ResolvedBinaryCache,
@@ -417,6 +428,7 @@ import {
   type TreeMenuTarget,
 } from "./components/file-tree-menu.js";
 import { FileTreeMenu } from "./components/FileTreeMenu.js";
+import { projectThreadRange, submitComment } from "./comment-destination.js";
 import { CommentThreadCard } from "./components/CommentThreadCard.js";
 import { CommentCreateComposer } from "./components/CommentCreateComposer.js";
 import {
@@ -456,6 +468,7 @@ import {
   type InstructionsEditFile,
 } from "./instructions-edit.js";
 import { writeProjectInstructions } from "./instructions-write.js";
+import {completeMath,labelTargets,wrapEquation} from "./components/writing-completion.js";
 import { DiagnosticsList } from "./components/DiagnosticsList.js";
 import { previewPlaceholder } from "./components/preview-placeholder.js";
 import { staleRenderNotice } from "./components/preview-stale-notice.js";
@@ -488,7 +501,7 @@ import {
   type LocalStyleEntry,
 } from "./local-styles.js";
 import { useStyleSources } from "./use-style-sources.js";
-import type { Compiler } from "@galley/compiler";
+import { StyleCompiler } from "./style-compiler.js";
 import type { Diagnostic } from "@galley/shared";
 import {
   createCommandRegistry,
@@ -569,7 +582,7 @@ function lineColToOffset(text: string, line: number, column: number): number {
  */
 function caretRectForThread(
   view: EditorView | null,
-  host: { doc: import("yjs").Doc },
+  host: CollabProject,
   threadId: string,
 ): DOMRect {
   const fallback = (): DOMRect =>
@@ -581,7 +594,7 @@ function caretRectForThread(
     );
   if (!view) return fallback();
   const thread = getThread(host, threadId);
-  const range = thread ? resolveThreadRange(host, thread) : null;
+  const range = thread ? projectThreadRange(host, thread) : null;
   if (!range) return fallback();
   const pos = Math.max(0, Math.min(range.from, view.state.doc.length));
   const coords = view.coordsAtPos(pos);
@@ -709,6 +722,7 @@ export function ProjectApp({
   }
   const session = sessionRef.current!;
   const project = session.project;
+  const [editorPreferences, setEditorPreferences] = useEditorPrefs();
   const [practiceOpen, setPracticeOpen] = useState(false);
   const editorSessions = useMemo(() => new EditorSessions(), [project]);
   useEffect(() => () => editorSessions.destroy(), [editorSessions]);
@@ -737,6 +751,8 @@ export function ProjectApp({
   );
 
   const [refreshTick, forceRefresh] = useState(0);
+  const projectRevision = project.revision();
+  const snapshot = useMemo(() => project.snapshot(), [project, projectRevision, refreshTick]);
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
   const [newFilePath, setNewFilePath] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
@@ -856,7 +872,7 @@ export function ProjectApp({
   const reloadDraftRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(reloadDraftRef, reloadDraftConfirm);
   const retryDraftSave = () => {
-    if (!draftPersistence?.hydrated) { setReloadDraftConfirm(true); return; }
+    if (!draftPersistence?.hydrated || draftPersistence.closed) { setReloadDraftConfirm(true); return; }
     void session.persistence?.retry?.().catch((error) => {
       setNotice(errorNotice(error instanceof Error ? error.message : "Local draft retry failed."));
     });
@@ -883,7 +899,8 @@ export function ProjectApp({
   // — an unanswered socket produces no status edge and no error.
   const [shareConnectTimedOut, setShareConnectTimedOut] = useState(false);
   // C2: the link cue to render (null = healthy/no connection → no banner).
-  const linkCue = connection ? linkStatusCue(linkStatus) : null;
+  const committedLocal = saveState === "saved" || saveState === "offline";
+  const linkCue = connection ? linkStatusCue(linkStatus, committedLocal) : null;
   // B2: the storage-full cue — ORTHOGONAL to the link phase. The relay refused a
   // growth write (a room storage cap was hit), so this peer's edits are saved
   // locally but no longer reaching the room. Dismissible; cleared on a reconnect
@@ -891,22 +908,10 @@ export function ProjectApp({
   // no connection → no banner.
   const [storageCueState, setStorageCueState] =
     useState<StorageCueState | null>(null);
-  const storageBanner = connection ? storageCue(storageCueState) : null;
+  const storageBanner = connection ? storageCue(storageCueState, committedLocal) : null;
   // H3: the join-sync cue (null once resolved → no banner).
   const joinCue = joinSyncCue(joinSync);
-  // MCP agent proposals (#16.1, ADR-0020): pending records from the shared
-  // mailbox, observed ONLY while a connection exists (a local-only project has
-  // no kernel peer by design). Default OFF — empty/disconnected renders nothing.
-  const [mcpProposals, setMcpProposals] = useState<ProposalRecord[]>([]);
-  // Multi-file agent proposals (`propose_files`): the sibling mailbox, same
-  // connection-gated observation, default OFF.
-  const [fileProposals, setFileProposals] = useState<FileProposalRecord[]>([]);
-  // ADR-0025 §5/§6: the pending mailbox re-projected as RUN GROUPS — one card per
-  // agent run (records sharing a `runId`; legacy records form singleton runs).
-  // The badge counts these groups (pending runs), and the review pane hosts one
-  // RunReviewCard per group. Mirrored from the SAME observers as the flat lists
-  // above so it appears/clears without polling.
-  const [runGroups, setRunGroups] = useState<RunGroup[]>([]);
+  const review = usePendingReview(project);
   // ADR-0024 §4: the global pending-review surface. The shell-root badge (count
   // of pending proposals, always visible regardless of the sidebar's collapse
   // state) toggles an inline review pane that hosts the EXISTING proposal cards.
@@ -1072,8 +1077,10 @@ export function ProjectApp({
   // by default — additive, the shipped path is byte-for-byte unchanged until opened.
   const [styleLibraryOpen, setStyleLibraryOpen] = useState(false);
   const [styleBusy, setStyleBusy] = useState(false);
+  const styleCheck = useRef(0);
   const [styleTrial, setStyleTrial] = useState<{
     style: Style;
+    revision: string;
     errors: Diagnostic[];
   } | null>(null);
   // Save-your-own (styles Phase 2): the user's locally-saved styles, loaded once
@@ -1091,7 +1098,15 @@ export function ProjectApp({
   } = useStyleSources();
   // A lazily-created OFFLINE worker for the pre-apply trial compile (built-in
   // styles never need server/packages); cached across applies for the session.
-  const trialCompilerRef = useRef<Promise<Compiler> | null>(null);
+  const trialCompilerRef = useRef<StyleCompiler | null>(null);
+  useEffect(() => {
+    const lease = new StyleCompiler(() => initCompiler("local"));
+    trialCompilerRef.current = lease;
+    return () => {
+      trialCompilerRef.current = null;
+      lease.dispose();
+    };
+  }, [project]);
   // #13 follow-up: the "Insert reference…" label picker modal (⌘K affordance).
   // Closed by default — additive, shipped path unchanged until opened.
   const [insertRefOpen, setInsertRefOpen] = useState(false);
@@ -1105,6 +1120,7 @@ export function ProjectApp({
   // when "Revise selection…" is invoked, plus the prompt's open state. Closed by
   // default — additive, the shipped path is byte-for-byte unchanged until opened.
   const [revisePrompt, setRevisePrompt] = useState<{
+    fileId: string; path: string; base: string;
     text: string;
     startLine: number;
     endLine: number;
@@ -1194,7 +1210,9 @@ export function ProjectApp({
   const navigateToWritingLocation = (fileId: string, from?: number, record = true) => {
     const file = project.getFile(fileId);
     if (!file || file.deleted) return;
-    if (record) writingNavigation.record(currentWritingLocation());
+    if (record && (fileId!==activeFileId || (from!==undefined && from!==editorViewRef.current?.state.selection.main.head)))writingNavigation.record(currentWritingLocation());
+    if(narrow)setActiveTab("editor");
+    else if(agentMode||workspaceView==="preview")selectWorkspaceView("write");
     refreshNavigation(n => n + 1);
     if (fileId !== activeFileId) setActiveFileId(fileId);
     // Source actions may switch from Page to Write even in the current
@@ -1227,6 +1245,7 @@ export function ProjectApp({
     anchor: DOMRect;
   } | null>(null);
   const [commentDraft, setCommentDraft] = useState<{
+    fileId: string;
     selection: CommentSelection;
     anchor: DOMRect;
   } | null>(null);
@@ -1242,8 +1261,8 @@ export function ProjectApp({
   const [cursorPos, setCursorPos] = useState<SourceLineCol | undefined>(
     undefined,
   );
-  // Live active-file text mirror for the lazy `@`-completion getters.
-  const activeTextRef = useRef<string>("");
+  // Build the cross-file index only when an @ completion asks for it.
+  const labelsRef = useRef<() => Map<string, string[]>>(() => new Map());
   // H2: live mirrors of the active file id + the role's mutate-ability, re-read by
   // the in-app Auto final-apply seam AFTER its checkpoint await (never the stale
   // run-finish closure).
@@ -1253,7 +1272,7 @@ export function ProjectApp({
   // `@`-completion (roadmap #6: closes the "wired but unfed" gap — a project
   // bibliography now drives real citation autocomplete).
   const bibTextRef = useRef<string>("");
-  // `@`-completion (#13/#6): known `<labels>` from the active file alongside cite
+  // `@`-completion (#13/#6): known `<labels>` across the project alongside cite
   // keys parsed from the project's bibliography file(s).
   // Tier E #2: jump to a search result. If the match is in another file, switch
   // to it and STASH the offset — the editor remounts on the switch, so the
@@ -1297,9 +1316,8 @@ export function ProjectApp({
   );
   const completionSources = useMemo(
     () => [
-      labelCompletionSource(() =>
-        labelNames(buildLabelIndex(activeTextRef.current)),
-      ),
+      labelCompletionSource(() => Array.from(labelsRef.current().keys()), () => labelsRef.current()),
+      completeMath,
       citeCompletionSource(() => citeKeysFromBibliography(bibTextRef.current)),
     ],
     [],
@@ -1488,7 +1506,35 @@ export function ProjectApp({
   // rendered directly in this shell (no dedicated component), so its focus trap +
   // restore lives here. Inert until `compareData` is set.
   const compareDialogRef = useRef<HTMLDivElement | null>(null);
+  const compareTrigger = useRef<HTMLElement | null>(null);
+  const comparisonRun = useRef(0);
+  const beginComparison = (id: "compare-versions" | "git-sync-fetch") => {
+    compareTrigger.current = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    return ++comparisonRun.current;
+  };
+  const closeComparison = () => {
+    comparisonRun.current++;
+    setCompareData(null);
+    const trigger = compareTrigger.current;
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected && trigger.getClientRects().length) trigger.focus();
+      else document.querySelector<HTMLButtonElement>('[data-testid="palette-button"]')?.focus();
+    });
+  };
   useFocusTrap(compareDialogRef, compareData !== null);
+  const styleWarningRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(styleWarningRef, styleTrial !== null);
+  const closeStyleWarning = () => {
+    setStyleTrial(null);
+    // Styles opens from Search actions, whose command list has already closed.
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="palette-button"]')?.focus());
+  };
+  useEffect(() => {
+    if (styleTrial) styleWarningRef.current?.querySelector<HTMLButtonElement>(".style-secondary")?.focus();
+  }, [styleTrial]);
+  useEffect(() => {
+    if (compareData) compareDialogRef.current?.querySelector<HTMLButtonElement>(".authoring-close")?.focus();
+  }, [compareData]);
 
   // --- #16.3 Agent Access: per-request open-project consent refs --------------
   // The registered open-project handler is kept stable while always calling the
@@ -1568,8 +1614,9 @@ export function ProjectApp({
     useState<AutoSnapshotPolicy>(() => loadAutoSnapshotPolicy());
   // Quick-fix (#11.4b) / explain (#18.4): a monotonic-nonce request handed to
   // the AgentPanel. `adviceOnly` marks an explain run (text answer, no diff).
+  const commandNonce=useRef(0);
   const [pendingRun, setPendingRun] = useState<
-    { request: string; nonce: number; adviceOnly?: boolean } | undefined
+    { request: string; nonce: number; adviceOnly?: boolean;valid?:()=>boolean } | undefined
   >(undefined);
   // Responsive collapse (#11.9): below the breakpoint the 4-column project grid
   // becomes a tabbed files/editor/preview/agent stack. At/above it the layout is
@@ -1648,6 +1695,9 @@ export function ProjectApp({
   // #15 model picker: the model id chosen for THIS session (null = the provider's
   // configured default). Lets the agent run against a different model of the same
   // provider without re-saving settings.
+  const agentSwitchGuard=useRef(false);
+  const [agentScope,setAgentScope]=useState<"active"|"files"|"selection">("active");
+  const [previousModel,setPreviousModel]=useState<string>();
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const model = useMemo(
     () =>
@@ -1669,10 +1719,14 @@ export function ProjectApp({
             // Bind the global fetch — passing the bare reference would call it as
             // a method inside listModels and throw "Illegal invocation".
             list: () => listModels(provider, globalThis.fetch.bind(globalThis)),
-            onSelect: (id: string) => setSelectedModel(id),
+            previous: previousModel,
+            onSelect: (id: string) => {
+              setPreviousModel(selectedModel ?? provider.model);
+              setSelectedModel(id);
+            },
           }
         : undefined,
-    [provider, selectedModel],
+    [provider, selectedModel, previousModel],
   );
 
   // FigurePanel verify (#8): the CeTZ verify step needs a server compiler to
@@ -1740,7 +1794,8 @@ export function ProjectApp({
   // project has no pointers, so this is a no-op (no fetch, no tick).
   useEffect(() => {
     if (!blobStore) return;
-    const pointers = project.snapshot().binaryFiles;
+    const pointers = snapshot.binaryFiles;
+    pruneResolvedBinaries(pointers, binaryCacheRef.current);
     const missing = pendingHashes(pointers, binaryCacheRef.current);
     if (missing.length === 0) return;
     let cancelled = false;
@@ -1766,7 +1821,7 @@ export function ProjectApp({
     // refreshTick: re-evaluate the pending set after every doc change (a new
     // binary pointer, e.g. just-seeded import binaries, must get fetched).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blobStore, project, refreshTick, binaryArrivalTick]);
+  }, [blobStore, snapshot.binaryFiles, binaryArrivalTick]);
 
   // #7 7D window-level drag guard. Two jobs, both independent of any dropzone:
   //  1. NAVIGATION guard — a Files drop that misses every registered dropzone
@@ -1861,13 +1916,13 @@ export function ProjectApp({
   // file, else the first live file, else nothing.
   useEffect(() => {
     setActiveFileId((cur) => {
-      const live = project.snapshot().files.filter((f) => !f.deleted);
+      const live = snapshot.files.filter((f) => !f.deleted);
       if (cur && live.some((f) => f.fileId === cur)) return cur;
-      const main = project.mainFileId();
+      const main = snapshot.mainFileId;
       if (main && live.some((f) => f.fileId === main)) return main;
       return live[0]?.fileId ?? null;
     });
-  }, [project, refreshTick]);
+  }, [snapshot]);
 
   // Tier E #2: flush a pending cross-file search jump once the editor for the
   // newly-active file has mounted (it remounts on the file switch and re-sets
@@ -1939,7 +1994,7 @@ export function ProjectApp({
     // this the editor stays at the top and the card floats centered, disconnected
     // from the off-screen anchor.
     const thread = getThread(project, id);
-    const range = thread ? resolveThreadRange(project, thread) : null;
+    const range = thread ? projectThreadRange(project, thread) : null;
     if (range) jumpToOffset(view, range.from);
     const rect = caretRectForThread(view, project, id);
     setActiveThread({ id, anchor: rect });
@@ -2088,14 +2143,16 @@ export function ProjectApp({
   // client that is genuinely alone (no peer renewals arriving) stays quiet long
   // enough to degrade (see STALE_AFTER_MS for the 3×-outdatedTimeout derivation).
   useEffect(() => {
-    if (linkStatus !== "online" || !connection) return;
+    if ((linkStatus !== "online" && linkStatus !== "stale") || !connection) return;
     const timer = createStaleTimer(() =>
       setLinkStatus((prev) => reduceLinkStatus(prev, "stale")),
     );
     const ydoc = project.doc;
     const aw = connection.awareness;
     const onInbound = (_payload: unknown, origin: unknown) => {
-      if (origin === connection) timer.bump();
+      if (origin !== connection) return;
+      if (linkStatus === "stale") setLinkStatus(prev => prev === "stale" ? "online" : prev);
+      else timer.bump();
     };
     ydoc.on("update", onInbound);
     aw.on("update", onInbound);
@@ -2141,81 +2198,35 @@ export function ProjectApp({
     setAutoAcceptAudit(merged);
   }, [projectId]);
 
-  // `observeProposals` is deep (a record arriving OR its status flipping), so
-  // the cards appear and clear without any polling. Disconnected → cleared.
-  // A project connected to the hosted connector counts as connected here: its
-  // proposals arrive over the connector replica, with no Share session at all,
-  // and wait for exactly this manual Accept (ADR-0033 §4, Ask mode).
-  useEffect(() => {
-    if (!connection && !connectorLinked) return;
-    const refresh = () => {
-      const pending = getPendingProposals(project);
-      setMcpProposals(pending);
-      // ADR-0025 §5: re-project the whole pending mailbox into run groups for the
-      // run-card surface (single- + multi-file alike, so refresh from either
-      // observer keeps the grouping current).
-      setRunGroups(getPendingRunGroups(project).groups);
-      // ADR-0023: drive each pending record through the auto-accept gate (a no-op
-      // unless armed + signed + clean). The decision core + the started-tombstone
-      // make repeated fires idempotent, so fire-and-forget is safe.
-      // Serialize through the chain so each apply reads a FRESH seq/volume snapshot
-      // (concurrent applies sharing a pre-loop snapshot would slip the burst gates).
-      // ADR-0025 §8.1: capture each record's mode-at-first-sight; only records first
-      // SEEN under Auto are eligible — a flip Ask→Auto never auto-applies the backlog.
-      const liveMode =
-        getControlResponderManager().getActiveGrant()?.mode ?? null;
-      for (const p of pending) {
-        const eligible = observeAutoEligibility(
-          autoEligibilityRef.current,
-          p.id,
-          liveMode,
-        );
-        if (!eligible) continue;
-        autoAcceptChain.current = autoAcceptChain.current
-          .then(() => runAutoAcceptRef.current("single", p))
-          .catch(() => {});
-      }
-    };
-    refresh();
-    const unobserve = observeProposals(project, refresh);
-    return () => {
-      unobserve();
-      setMcpProposals([]);
-      setRunGroups([]);
-    };
-  }, [connection, connectorLinked, project]);
+  // Paired Auto has its own lifecycle. Neither pagination nor a run-close
+  // notification may enqueue an apply. Preserve serialized, fresh gate reads.
+  const enqueuePaired = useCallback((p: ProposalRecord | FileProposalRecord) => {
+    autoAcceptChain.current = autoAcceptChain.current
+      .then(() => runAutoAcceptRef.current("ops" in p ? "file" : "single", p))
+      .catch(() => {});
+  }, []);
+  const promoteBacklog = useCallback(() => {
+    const pending = [...getPendingProposals(project), ...getPendingFileProposals(project)];
+    promotePendingToEligible(autoEligibilityRef.current, pending.map(p => p.id));
+    for (const p of pending) enqueuePaired(p);
+  }, [project, enqueuePaired]);
 
-  // The sibling multi-file mailbox (`propose_files`): same connection-gated
-  // mirror into state, observed deeply so cards appear/clear without polling.
   useEffect(() => {
     if (!connection && !connectorLinked) return;
-    const refresh = () => {
-      const pending = getPendingFileProposals(project);
-      setFileProposals(pending);
-      setRunGroups(getPendingRunGroups(project).groups);
-      // ADR-0025 §8.1: same future-records-only capture as the single mailbox.
-      const liveMode =
-        getControlResponderManager().getActiveGrant()?.mode ?? null;
+    const queueEligible = (pending: (ProposalRecord | FileProposalRecord)[]) => {
+      const mode = getControlResponderManager().getActiveGrantForProject(projectId)?.mode ?? null;
       for (const p of pending) {
-        const eligible = observeAutoEligibility(
-          autoEligibilityRef.current,
-          p.id,
-          liveMode,
-        );
-        if (!eligible) continue;
-        autoAcceptChain.current = autoAcceptChain.current
-          .then(() => runAutoAcceptRef.current("file", p))
-          .catch(() => {});
+        if (observeAutoEligibility(autoEligibilityRef.current, p.id, mode)) enqueuePaired(p);
       }
     };
-    refresh();
-    const unobserve = observeFileProposals(project, refresh);
-    return () => {
-      unobserve();
-      setFileProposals([]);
-      setRunGroups([]);
-    };
-  }, [connection, connectorLinked, project]);
+    const text = () => queueEligible(getPendingProposals(project));
+    const files = () => queueEligible(getPendingFileProposals(project));
+    const stopText = observeProposals(project, text);
+    const stopFiles = observeFileProposals(project, files);
+    text();
+    files();
+    return () => { stopText(); stopFiles(); };
+  }, [connection, connectorLinked, project, projectId, enqueuePaired]);
 
   // ADR-0024 §4: keep the global review pane in step with the pending set for an
   // EDITOR — auto-open it the moment a proposal lands (so the review surface is
@@ -2223,15 +2234,10 @@ export function ProjectApp({
   // once nothing is pending so a stale empty pane never lingers. The badge stays
   // a manual toggle in between. A viewer never opens a pane (no Accept), so this
   // is gated on `canMutate`.
-  // The empty→pending EDGE that auto-opens/closes the pane is driven by whether
-  // ANY record is pending (unchanged from ADR-0024); the badge itself now COUNTS
-  // RUNS (`runGroups.length`, ADR-0025 §6), which is zero exactly when nothing is
-  // pending — so the auto-open/close behavior is preserved.
-  const pendingReviewCount = mcpProposals.length + fileProposals.length;
-  const pendingRunCount = runGroups.length;
+  const pendingRunCount = review.totalGroups;
   const hadPendingRef = useRef(false);
   useEffect(() => {
-    if (pendingReviewCount === 0) {
+    if (pendingRunCount === 0) {
       if (reviewPaneOpen) setReviewPaneOpen(false);
       hadPendingRef.current = false;
       return;
@@ -2239,7 +2245,7 @@ export function ProjectApp({
     // Open once on the empty→pending edge (editors only); leave manual toggles be.
     if (canMutate && !hadPendingRef.current) setReviewPaneOpen(true);
     hadPendingRef.current = true;
-  }, [pendingReviewCount, canMutate, reviewPaneOpen]);
+  }, [pendingRunCount, canMutate, reviewPaneOpen]);
 
   // Reload re-bind (ADR-0023 §4): a page reload drops the project-room connection,
   // and open_project is one-shot per kernel session — so without this the tab is
@@ -2292,6 +2298,7 @@ export function ProjectApp({
         const room = grant!.shareRoom;
         const url = grant!.syncUrl;
         void session.whenReady.then(async () => {
+          if (session.persistence?.getState?.().hydrated === false) return;
           const registered = await shareRegistrationHandoffGate(room, projectId);
           if (!shareMounted.current || manager.getActiveGrant()?.shareRoom !== room) return;
           if (session.connection) return; // a Share/open raced us to it
@@ -2344,27 +2351,12 @@ export function ProjectApp({
         session.connection !== undefined
       ) {
         reattachReevaluated.current = true;
-        const singles = getPendingProposals(project);
-        const files = getPendingFileProposals(project);
-        promotePendingToEligible(autoEligibilityRef.current, [
-          ...singles.map((p) => p.id),
-          ...files.map((p) => p.id),
-        ]);
-        for (const p of singles) {
-          autoAcceptChain.current = autoAcceptChain.current
-            .then(() => runAutoAcceptRef.current("single", p))
-            .catch(() => {});
-        }
-        for (const p of files) {
-          autoAcceptChain.current = autoAcceptChain.current
-            .then(() => runAutoAcceptRef.current("file", p))
-            .catch(() => {});
-        }
+        promoteBacklog();
       }
     };
     sync();
     return manager.subscribe(sync);
-  }, [projectId, project, canMutate, refreshAutoAcceptAudit]);
+  }, [projectId, project, canMutate, refreshAutoAcceptAudit, promoteBacklog]);
 
   // ADR-0025 §1 (Task 8): seed the IN-APP acceptance-mode mirror from the persisted
   // per-project setting whenever the project changes, so the unified panel reflects
@@ -2589,6 +2581,7 @@ export function ProjectApp({
 
   const serverCopyShare = useRef(humanShare);
   serverCopyShare.current = humanShare;
+  const [copyAttempt, retryCopy] = useState(0);
 
   // Server replica (ADR-0035, ADR-0033 §1): while a project this browser holds
   // is open, keep its server replica current over a connection of its own,
@@ -2611,20 +2604,31 @@ export function ProjectApp({
     let replica: ReturnType<typeof openConnectorReplica> | undefined;
     // The name is read from the library's registry once the project has
     // loaded: the header's own copy of it may not have arrived yet.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const retry = () => {if (!disposed) retryCopy(n => n + 1);};
+    const request = new AbortController();
+    const loaded = Promise.all([session.whenReady, session.whenPersisted]);
     const room = copies
-      ? session.whenReady
+      ? loaded
           .then(() => new IdbProjectStore().getProject(projectId))
-          .catch(() => null)
-          .then((row) => ensureServerCopy(projectId, row?.name ?? ""))
+          .then((row) => {
+            if (disposed) return null;
+            if (!row) throw new Error("Missing local project");
+            return ensureServerCopy(projectId, row.name, (url, init) => fetch(url, {
+              ...init,
+              signal: init?.signal && typeof AbortSignal.any === "function"
+                ? AbortSignal.any([request.signal, init.signal]) : init?.signal ?? request.signal,
+            }));
+          })
       : listConnectedProjects().then((listed) => {
           if (!listed.ok) throw new Error(listed.error);
           const found = listed.projects.find((p) => p.projectId === projectId);
           return found ? { roomId: found.roomId, kind: "connector" } : null;
         });
-    void Promise.all([session.whenReady, room])
+    void Promise.all([loaded, room])
       .then(([, found]) => {
         if (disposed) return;
-        if (!found) {
+        if (!found || pendingProjectDeletions().includes(projectId)) {
           setServerCopy("local");
           return;
         }
@@ -2641,6 +2645,7 @@ export function ProjectApp({
         if (includeAssets) {
           stopSynced = replica.onSynced(() => {
             if (disposed) return;
+            stopAssets?.();
             stopAssets = watchCopyAssets(
               session.project,
               projectId,
@@ -2651,6 +2656,7 @@ export function ProjectApp({
                 render();
               },
               () => serverCopyShare.current?.roomId,
+              () => {if (!disposed) BINARY_STORAGE_UPDATES.get(project)?.();},
             );
           });
         }
@@ -2660,10 +2666,18 @@ export function ProjectApp({
         }
       })
       .catch(() => {
-        if (!disposed) setServerCopy("unconfirmed");
+        if (disposed) return;
+        setServerCopy("unconfirmed");
+        if (session.persistence?.getState?.().hydrated) {
+          window.addEventListener("online", retry, {once:true});
+          if (copyAttempt < 4) timer = setTimeout(retry, 4000 * (2 ** copyAttempt));
+        }
       });
     return () => {
       disposed = true;
+      clearTimeout(timer);
+      window.removeEventListener("online", retry);
+      request.abort();
       stopSynced?.();
       stopAssets?.();
       stopText?.();
@@ -2672,7 +2686,7 @@ export function ProjectApp({
       setConnectorLinked(false);
       setServerCopy(null);
     };
-  }, [projectId, session]);
+  }, [projectId, session, copyAttempt]);
 
   // Rejoin only a mailbox explicitly consented to on this browser and bound to
   // this configured host. This recovers proposals after a closed tab/restart;
@@ -2687,7 +2701,7 @@ export function ProjectApp({
     const target = readHostedRunTarget(projectId, hosted.apiPath, expected);
     if (!target) return;
     let disposed = false;
-    void session.whenReady
+    void Promise.all([session.whenReady, session.whenPersisted])
       .then(async () => {
         if (disposed || session.connection) return;
         const registered = await shareRegistrationHandoffGate(target.room, projectId);
@@ -2790,7 +2804,7 @@ export function ProjectApp({
         setShareError(result.error);
       } else if (result.share) {
         setHumanShare(result.share);
-        await session.whenReady;
+        await Promise.all([session.whenReady, session.whenPersisted]);
         if (!disposed) attachHumanShare(result.share.roomId);
       }
     }).catch(() => {
@@ -3343,15 +3357,16 @@ export function ProjectApp({
 
   const [backupProblem, setBackupProblem] = useState<{ missing: string[]; download: () => void; retry: () => void } | null>(null);
   const [backupWorking, setBackupWorking] = useState(false);
+  const [rehearsalOpen, setRehearsalOpen] = useState(false);
   const backupDialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(backupDialogRef, backupProblem !== null);
   useEffect(() => {
     if (backupProblem) backupDialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
   }, [backupProblem]);
-  const localBackupHistory = async (): Promise<PortableVersion[]> => {
+  const localBackupHistory = async (latest?: number): Promise<PortableVersion[]> => {
     const local = new IdbVersionStore();
     const versions = await local.listVersionMetadata(projectId);
-    return Promise.all(versions.map(async (version) => {
+    return collectBackupHistory(latest ? versions.slice(-latest) : versions, async (version) => {
       const tree = await local.getVersionTree(version.id);
       if (!tree) throw new Error(`Saved version is unavailable: ${version.name}`);
       return { name: version.name, tree,
@@ -3359,26 +3374,31 @@ export function ProjectApp({
         ...(version.contributors === undefined ? {} : { contributors: version.contributors }),
         ...(version.createdAt === undefined ? {} : { createdAt: version.createdAt }),
       };
-    }));
+    });
   };
-  const exportRecovery = (includeHistory = false, verify = false) => {
+  const exportRecovery = (includeHistory = false, verify = false, latest?: number) => {
     if (backupWorking) return;
     setBackupWorking(true);
     setBackupProblem(null);
     void (async () => {
+      const requestedRevision = project.revision();
       const saved = project.snapshot();
-      const history = includeHistory ? await localBackupHistory() : [];
+      const history = includeHistory ? await localBackupHistory(latest) : [];
       const recovery = await buildRecoveryBackup(saved, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), history);
-      const download = () => { downloadBytes(recovery.bytes, includeHistory ? "project-with-history.tar" : "project.tar"); setBackupProblem(null); };
+      const download = () => {
+        downloadBytes(recovery.bytes, includeHistory ? "project-with-history.tar" : "project.tar");
+        if (libraryProjectId) remember(libraryProjectId, {requested:{revision:requestedRevision,at:Date.now()}});
+        setBackupProblem(null);
+      };
       if (recovery.missing.length) {
-        setBackupProblem({ missing: recovery.missing, download, retry: () => exportRecovery(includeHistory, verify) });
+        setBackupProblem({ missing: recovery.missing, download, retry: () => exportRecovery(includeHistory, verify, latest) });
         return;
       }
       if (verify) {
         const compiler = await initCompiler("local");
         try {
           const result = await verifyRecoveryBackup(recovery.bytes, (input) => compiler.check(input));
-          setNotice(infoNotice(`Recovery verified in isolation: ${result.files} text files, ${result.assets} assets and ${result.versions} named versions. ${result.check.ok ? "The restored source compiles." : "All bytes verified; the restored source has compile errors."}`));
+          setNotice(infoNotice(`Tested a temporary backup of this project. Nothing was downloaded. Verified ${result.files} text files, ${result.assets} assets and ${result.versions} named versions. ${result.check.ok ? "The restored source compiles." : "All bytes verified. The restored source has compile errors."}`));
         } finally { compiler.dispose(); }
       } else download();
     })().catch((error) => setNotice(errorNotice(error instanceof Error ? error.message : "Backup could not be prepared.")))
@@ -3407,8 +3427,6 @@ export function ProjectApp({
   // mount→unmount→remount would otherwise destroy the project doc (the lazy ref
   // reuses the same session on remount), leaving a dead doc that never recompiles.
 
-  const projectRevision = project.revision();
-  const snapshot = useMemo(() => project.snapshot(), [project, projectRevision, refreshTick]);
   const allLiveFiles = useMemo(() => snapshot.files.filter((f) => !f.deleted), [snapshot]);
   useEffect(() => {
     editorSessions.prune(new Set(allLiveFiles.flatMap(file => {
@@ -3466,32 +3484,53 @@ export function ProjectApp({
     }, HUMAN);
   };
 
+  const closeStyleLibrary = () => {
+    styleCheck.current++;
+    setStyleBusy(false);
+    setStyleLibraryOpen(false);
+  };
   const doApplyStyle = (style: Style) => {
+    if (!canMutateRef.current || project.revision() !== styleTrial?.revision) {
+      setNotice(errorNotice("The project changed. Check this style again before applying it."));
+      closeStyleWarning();
+      return;
+    }
     applyStyle(project, style, styleability, HUMAN);
     setStyleTrial(null);
     setStyleLibraryOpen(false);
   };
   const onStyleApply = async (style: Style) => {
-    if (!canMutate) return;
+    const lease = trialCompilerRef.current;
+    if (!canMutate || !lease || styleBusy) return;
+    const run = ++styleCheck.current;
+    const revision = project.revision();
     setStyleBusy(true);
     try {
-      trialCompilerRef.current ??= initCompiler("local");
-      const compiler = await trialCompilerRef.current;
+      const compiler = await lease.get();
+      if (run !== styleCheck.current || lease !== trialCompilerRef.current) return;
       const errors = await trialCompileStyle(
         project,
         style,
         styleability,
         (input) => compiler.check(input),
       );
+      if (run !== styleCheck.current || lease !== trialCompilerRef.current || !canMutateRef.current) return;
+      if (project.revision() !== revision) {
+        setNotice(errorNotice("The project changed. Check this style again before applying it."));
+        closeStyleLibrary();
+        return;
+      }
       if (errors.length === 0) {
         applyStyle(project, style, styleability, HUMAN);
         setStyleLibraryOpen(false);
       } else {
-        setStyleTrial({ style, errors });
+        setStyleTrial({ style, errors, revision });
         setStyleLibraryOpen(false);
       }
+    } catch {
+      if (run === styleCheck.current && lease === trialCompilerRef.current) setNotice(errorNotice("The local style check failed. Choose the style again to retry."));
     } finally {
-      setStyleBusy(false);
+      if (run === styleCheck.current && lease === trialCompilerRef.current) setStyleBusy(false);
     }
   };
 
@@ -3536,7 +3575,10 @@ export function ProjectApp({
     mainFileSnapshot?.deleted === true && liveFiles.length > 0;
   const activeFile = activeFileId ? project.getFile(activeFileId) : undefined;
   const activeText = activeFileId ? project.fileText(activeFileId) : undefined;
-  activeTextRef.current = activeFile?.text ?? "";
+  labelsRef.current = useMemo(() => {
+    let labels: ReturnType<typeof labelTargets> | undefined;
+    return () => (labels ??= labelTargets(liveFiles));
+  }, [liveFiles]);
   // H2: live mirrors of the two React-state values the in-app Auto final gate
   // re-reads AFTER the checkpoint window — so a role drop or an active-file switch
   // during that await is seen by `commit`, never the stale run-finish closure.
@@ -3618,9 +3660,24 @@ export function ProjectApp({
   };
   const beginRename = (fileId: string, path: string) => treeEditor.begin("text", fileId, path);
   const cancelRename = () => treeEditor.cancel(treeEdit?.token);
+  const [movePlan,setMovePlan]=useState<MovePlan|null>(null);
+  const finishMove=(plan:MovePlan,rewrite:boolean)=>{
+    setMovePlan(null);
+    if(!canMutateRef.current)return;
+    try{commitMoves(project,plan,rewrite,HUMAN);}
+    catch(error){setNotice(errorNotice(error instanceof Error?error.message:"Unable to move files."));}
+  };
+  const proposeMove=(steps:FileMove[])=>{
+    if(!canMutateRef.current || !steps.length)return;
+    try{
+      const plan=planMoves(project,steps);
+      if(plan.changes.length || plan.manual.length)setMovePlan(plan);
+      else finishMove(plan,false);
+    }catch(error){setNotice(errorNotice(error instanceof Error?error.message:"Unable to move files."));}
+  };
   const commitRename = () => {
     const edit = treeEditor.take("text", treeEdit?.token);
-    if (edit && !isViewer && edit.value.trim()) project.rename(edit.target, edit.value.trim(), HUMAN);
+    if (edit && !isViewer && edit.value.trim()) proposeMove([{fileId:edit.target,newPath:edit.value.trim()}]);
   };
 
   const deleteFile = (fileId: string) => {
@@ -3667,8 +3724,13 @@ export function ProjectApp({
           const bytes = new Uint8Array(await files[a.index]!.arrayBuffer());
           const asset = await blobStore.put(bytes, { filename: a.path });
           stored.push({ path: a.path, asset, bytes });
-        } catch {
-          plan.rejected.push({ name: a.name, reason: "could not be read" });
+        } catch (error) {
+          const reason = error instanceof BlobQuotaExceededError
+            ? `needs ${formatBytes(error.attemptedBytes)}. Project space available is ${formatBytes(Math.max(0, error.capBytes - error.currentBytes))}. Back up this project or upload a smaller file`
+            : error instanceof Error && error.name === "QuotaExceededError"
+              ? "exceeds available browser storage. Back up your work and free device space"
+              : "could not be read";
+          plan.rejected.push({ name: a.name, reason });
         }
       }
       // A role can flip during the async put window: bytes already stored are
@@ -3742,20 +3804,26 @@ export function ProjectApp({
   // edit, like typing: no Accept gate, correct local attribution). NON-image
   // uploads (a picked PDF/zip) still store, but inserting `image("/x.pdf")` would
   // break the compile, so they are surfaced as a notice instead.
+  const [deferredImages,setDeferredImages]=useState<string[]>([]);
+  const uploadAnchor=useRef<Insertion>(null);
+  const placeUploadedImage=(anchor:Insertion,insert:string)=>{
+    const view=editorViewRef.current;
+    const range=insertionRange(project,activeFileIdRef.current,anchor);
+    if(!view||!canMutateRef.current||!range||!anchor||project.fileText(anchor.fileId)?.toString()!==view.state.doc.toString()){
+      setDeferredImages(old=>[...old,insert]);return;
+    }
+    view.dispatch({changes:{...range,insert}});
+    view.focus();
+  };
   const insertImageFiguresAtCursor = (
+    anchor:Insertion,
     uploaded: { path: string; mime: string }[],
   ) => {
     if (!canMutate || uploaded.length === 0) return;
     const insertable = (m: string) =>
       isDisplayableRasterMime(m) || m === "image/svg+xml";
     const figures = uploaded.filter((u) => insertable(u.mime));
-    const view = editorViewRef.current;
-    if (view && figures.length > 0) {
-      const snippet = figures.map((u) => imageSnippet(u.path)).join("\n\n");
-      const { from, to } = view.state.selection.main;
-      view.dispatch({ changes: { from, to, insert: snippet } });
-      view.focus();
-    }
+    if(figures.length)placeUploadedImage(anchor,figures.map(u=>imageSnippet(u.path)).join("\n\n"));
     const skipped = uploaded.filter((u) => !insertable(u.mime));
     if (skipped.length > 0) {
       const names = skipped
@@ -3773,6 +3841,7 @@ export function ProjectApp({
     const input = uploadInputRef.current;
     if (!input) return;
     uploadModeRef.current = mode;
+    uploadAnchor.current = mode==="insert"?captureTarget():null;
     input.accept = mode === "insert" ? "image/*" : "";
     input.click();
   };
@@ -3781,27 +3850,20 @@ export function ProjectApp({
     e.target.value = ""; // reset so re-picking the SAME file fires change again
     if (files.length === 0) return;
     const mode = uploadModeRef.current;
+    const anchor=uploadAnchor.current;
     const uploaded = await uploadBinaryFiles(files);
-    if (mode === "insert") insertImageFiguresAtCursor(uploaded);
+    if (mode === "insert") insertImageFiguresAtCursor(anchor,uploaded);
   };
 
   // Shared upload-then-insert-INLINE path for editor paste + editor drop: upload
   // the image files, then insert a bare `#image(...)` at `at` (the drop position)
   // or the cursor. Direct human view.dispatch (correct attribution + undoable).
-  const uploadAndInsertInline = (files: File[], at: number | null): void => {
-    if (isViewer || !blobStore) return;
-    void (async () => {
-      const uploaded = await uploadBinaryFiles(files);
-      if (uploaded.length === 0) return;
-      const view = editorViewRef.current;
-      if (!view || !canMutate) return;
-      const snippet = uploaded
-        .map((u) => inlineImageSnippet(u.path))
-        .join("\n");
-      const pos = at ?? view.state.selection.main.from;
-      view.dispatch({ changes: { from: pos, to: pos, insert: snippet } });
-      view.focus();
-    })();
+  const uploadAndInsertInline = (files:File[],at:number|null)=>{
+    if(!canMutate||!blobStore)return;
+    const anchor=at===null?captureTarget():captureInsertion(project,activeFileId,{from:at,to:at});
+    void uploadBinaryFiles(files).then(uploaded=>{
+      if(uploaded.length)placeUploadedImage(anchor,uploaded.map(u=>inlineImageSnippet(u.path)).join("\n"));
+    });
   };
 
   // Editor image PASTE: the clipboard carried image FILES. Rename each to a stable
@@ -3883,7 +3945,7 @@ export function ProjectApp({
     const raw = edit.value.trim();
     const path = raw.startsWith("/") ? raw : `/${raw}`;
     if (!isSafeProjectPath(path)) { setNotice(infoNotice("That isn't a valid asset path.")); return; }
-    project.renameBinary(edit.target, path, HUMAN);
+    proposeMove([{fileId:edit.target,newPath:path}]);
   };
   const deleteBinary = (fileId: string) => {
     if (isViewer) return;
@@ -3967,12 +4029,9 @@ export function ProjectApp({
     if (!canMutate || !edit || !edit.value.trim()) return;
     const oldPrefix = edit.target;
     const newPrefix = edit.value.trim();
-    const steps = planFolderRename(liveFiles, oldPrefix, newPrefix);
+    const steps = planFolderRename([...liveFiles,...liveBinaryFiles], oldPrefix, newPrefix);
     if (steps.length === 0) return;
-    project.doc.transact(() => {
-      for (const step of steps)
-        project.rename(step.fileId, step.newPath, HUMAN);
-    }, authorOrigin(HUMAN));
+    proposeMove(steps);
     // Keep the (renamed) folder's collapse state attached to its new canonical
     // prefix (mirror the helper's leading-slash canonicalization).
     const canonicalNew = newPrefix.startsWith("/")
@@ -4020,6 +4079,9 @@ export function ProjectApp({
   };
 
   const runTreeMenuAction = (id: TreeMenuItemId, target: TreeMenuTarget) => {
+    if ((id === "delete-file" || id === "delete-binary") &&
+        window.matchMedia?.("(pointer: coarse)").matches &&
+        !window.confirm(`${ui("Delete")} “${target.path}”?`)) return;
     if (target.kind === "binary") {
       // Preview + download are READ ops (allowed even for a viewer); rename +
       // delete mutate and are gated. Bytes may be absent → the ops degrade.
@@ -4095,14 +4157,15 @@ export function ProjectApp({
   const onSaveVersion = (input: { name: string; message?: string }) => {
     const savedSnapshot = project.snapshot();
     const { contributors, author } = commitAttribution();
-    void captureCompleteVersion(savedSnapshot, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), author)
+    return captureCompleteVersion(savedSnapshot, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), author)
       .then((tree) => versionStore.createVersion(projectId, {
         ...input, author, ...(contributors.length ? { contributors } : {}),
       }, tree))
-      .then(() => setHistoryEpoch((n) => n + 1))
+      .then(() => {setHistoryEpoch((n) => n + 1); return true;})
       .catch((error) => {
         setHistoryEpoch((n) => n + 1);
         setNotice(errorNotice(error instanceof Error ? error.message : versionErrorNotice("save")));
+        return false;
       });
   };
 
@@ -4121,37 +4184,12 @@ export function ProjectApp({
   useEffect(() => {
     if (!autoSnapshotPolicy.enabled || !canMutate) return; // default-OFF: no-op
     const ydoc = project.doc;
-    // Per-subscription state (not React state — avoids a render per keystroke).
-    const state: AutoSnapshotState = {
-      lastSnapshotTime: Date.now(),
-      editsSinceLast: 0,
-    };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const AUTO_SNAPSHOT_DEBOUNCE_MS = 1_000;
-
-    const check = () => {
-      timer = undefined;
-      const now = Date.now();
-      if (!shouldSnapshot(state, now, autoSnapshotPolicy)) return;
-      const stamp = new Date(now).toLocaleTimeString();
-      onSaveVersionRef.current({ name: `Auto-snapshot ${stamp}` });
-      state.lastSnapshotTime = now;
-      state.editsSinceLast = 0;
-    };
-
-    const onUpdate = () => {
-      state.editsSinceLast += 1;
-      // Coalesce a burst into one check ~1s after edits settle. The interval
-      // cadence is also re-evaluated here, so a quiet doc that crosses the time
-      // threshold snapshots on its next edit (no idle wakeup timer needed).
-      if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(check, AUTO_SNAPSHOT_DEBOUNCE_MS);
-    };
-
-    ydoc.on("update", onUpdate);
+    const scheduler = scheduleSnapshots(autoSnapshotPolicy, () =>
+      onSaveVersionRef.current({name: `Auto-snapshot ${new Date().toLocaleTimeString()}`}));
+    ydoc.on("update", scheduler.edit);
     return () => {
-      ydoc.off("update", onUpdate);
-      if (timer !== undefined) clearTimeout(timer);
+      ydoc.off("update", scheduler.edit);
+      scheduler.stop();
     };
   }, [project, autoSnapshotPolicy, canMutate]);
 
@@ -4166,12 +4204,13 @@ export function ProjectApp({
     saveAutoSnapshotPolicy(policy);
   };
 
-  const [restoreUndo, setRestoreUndo] = useState<string | null>(null);
+  const [restoreUndo, setRestoreUndo] = useState<{ id: string; revision: string } | null>(null);
+  const offerRestoreUndo = (id: string) => setRestoreUndo({ id, revision: project.revision() });
   const restoreInProgress = useRef(false);
   // Every restore first commits a complete local checkpoint. A changed live
   // revision while history/assets load cancels the operation rather than clobbering.
-  const onRestoreVersion = (versionId: string, settings: RestoreSettings = {}) => {
-    if (!canMutate || restoreInProgress.current) return;
+  const onRestoreVersion = async (versionId: string, settings: RestoreSettings = {}): Promise<boolean> => {
+    if (!canMutate || restoreInProgress.current) return false;
     restoreInProgress.current = true;
     setNotice(null);
     const revision = project.revision();
@@ -4179,7 +4218,7 @@ export function ProjectApp({
       if (!canMutateRef.current || project.revision() !== revision)
         throw new Error("The project changed while preparing restore. Review it and restore again.");
     };
-    void (async () => {
+    try {
       const before = await captureCompleteVersion(project.snapshot(), (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
       const checkpoint = await new IdbVersionStore().createVersion(projectId, {
         name: `Before restore ${new Date().toLocaleString()}`,
@@ -4196,12 +4235,17 @@ export function ProjectApp({
         guard();
         applyCompleteVersion(project, tree, HUMAN, settings);
       }
-      setRestoreUndo(checkpoint.id);
+      offerRestoreUndo(checkpoint.id);
       setHistoryEpoch((n) => n + 1);
       setActiveFileId(project.mainFileId());
       closePanel("history");
-    })().catch((error) => setNotice(errorNotice(error instanceof Error ? error.message : versionErrorNotice("restore"))))
-      .finally(() => { restoreInProgress.current = false; });
+      return true;
+    } catch (error) {
+      setNotice(errorNotice(error instanceof Error ? error.message : versionErrorNotice("restore")));
+      return false;
+    } finally {
+      restoreInProgress.current = false;
+    }
   };
 
   // Compare two saved versions (#12.6): load both already-materialized trees and
@@ -4211,6 +4255,7 @@ export function ProjectApp({
   // insertion order (oldest first) so the OLDER version is always the base —
   // otherwise added/removed would invert depending on selection order.
   const onCompareVersions = (aId: string, bId: string) => {
+    const run = beginComparison("compare-versions");
     setNotice(null);
     void versionStore
       .listVersions(projectId)
@@ -4226,6 +4271,7 @@ export function ProjectApp({
           versionStore.getVersionTree(olderId),
           versionStore.getVersionTree(newerId),
         ]).then(([olderTree, newerTree]) => {
+          if (run !== comparisonRun.current) return;
           if (!olderTree || !newerTree) {
             setNotice(
               errorNotice(
@@ -4239,7 +4285,6 @@ export function ProjectApp({
             baseLabel: label(olderId),
             otherLabel: label(newerId),
           });
-          closePanel("history");
         });
       })
       .catch((err) => {
@@ -4272,26 +4317,27 @@ export function ProjectApp({
   // GitHub repo (REST snapshot via api.github.com) or a generic git remote (the
   // BROWSER RemoteSync, smart-HTTP). The token stays in this browser; the ops
   // layer redacts every error.
-  const onGitPush = async (): Promise<PushReview> => {
+  const onGitPush = async (signal: AbortSignal): Promise<PushReview> => {
     if (resolveSyncKind() === "github") {
       const connection = loadGithubConnection();
       const repo = loadRepoTarget(projectId);
       const { contributors, author } = commitAttribution();
       return reviewPush(
         materializeLiveTree,
-        (onFetchedTip) => fetchGithubSnapshot({ connection, repo, onFetchedTip }),
-        (files, reviewedTip) => pushGithubSnapshot(async () => ({ ok: true, files }), {
+        (onFetchedTip) => fetchGithubSnapshot({ connection, repo, onFetchedTip, fetchImpl: (url, init) => fetch(url, {...init, signal}) }),
+        (files, reviewedTip, publishSignal) => pushGithubSnapshot(async () => ({ ok: true, files }), {
+          fetchImpl: (url, init) => fetch(url, {...init, signal: publishSignal ?? signal}),
           connection, repo, author, contributors, reviewedTip,
         }),
       );
     }
     const cfg = loadRemoteConfig(projectId);
     if (!cfg) return { ok: false, error: "Save a remote URL first." };
-    const sync = createBrowserRemoteSync();
+    const sync = createBrowserRemoteSync(undefined, undefined, signal);
     return reviewPush(
       materializeLiveTree,
       (onFetchedTip) => fetchGitRemote(sync, { ...cfg, onFetchedTip }),
-      (files, reviewedTip) => pushGitRemote(sync, { ...cfg, reviewedTip }, () => ({ ok: true, files })),
+      (files, reviewedTip, publishSignal) => pushGitRemote(createBrowserRemoteSync(undefined, undefined, publishSignal), { ...cfg, reviewedTip }, () => ({ ok: true, files })),
     );
   };
 
@@ -4299,11 +4345,13 @@ export function ProjectApp({
   // the SAME Accept-gated compare/restore overlay as version-compare (ADR-0018 —
   // never a silent restore), for BOTH transports. The compare is current-project
   // → remote; Accept applies the remote tree via restoreProjectFromTree.
-  const onGitFetch = async () => {
+  const onGitFetch = async (signal: AbortSignal) => {
+    const run = beginComparison("git-sync-fetch");
     const kind = resolveSyncKind();
     let result;
     if (kind === "github") {
       result = await fetchGithubSnapshot({
+        fetchImpl: (url, init) => fetch(url, {...init, signal}),
         connection: loadGithubConnection(),
         repo: loadRepoTarget(projectId),
       });
@@ -4311,18 +4359,21 @@ export function ProjectApp({
       const cfg = loadRemoteConfig(projectId);
       if (!cfg)
         return { ok: false, error: "No remote configured — save a URL first." };
-      result = await fetchGitRemote(createBrowserRemoteSync(), cfg);
+      result = await fetchGitRemote(createBrowserRemoteSync(undefined, undefined, signal), cfg);
     }
-    if (result.ok && result.candidate) {
+    signal.throwIfAborted();
+    if (run === comparisonRun.current && result.ok && result.candidate) {
       const candidate = result.candidate;
+      let importing = false;
       const review = reviewImport(materializeLiveTree, candidate, () => {
-        restoreProjectFromTree(project, candidate, HUMAN);
+        project.doc.transact(() => restoreProjectFromTree(project, candidate, HUMAN), authorOrigin(HUMAN));
         setActiveFileId(project.mainFileId());
       });
       if (!review.ok) return { ok: false, error: review.error };
       const show = (next: ImportReview | null) => {
+        if (run !== comparisonRun.current) return;
         if (!next?.ok) {
-          setCompareData(null);
+          closeComparison();
           if (next) setNotice(errorNotice(next.error));
           return;
         }
@@ -4331,18 +4382,32 @@ export function ProjectApp({
           refreshed: next.refreshed,
           baseLabel: "This project",
           otherLabel: kind === "github" ? "GitHub" : "Remote",
-          onImport: () => {
-            if (!canMutateRef.current) return;
+          onImport: async () => {
+            if (!canMutateRef.current || importing) return;
+            importing = true;
             try {
-              show(next.accept());
+              const revision = project.revision();
+              const tree = await captureCompleteVersion(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
+              if (run !== comparisonRun.current) return;
+              const checkpoint = await new IdbVersionStore().createVersion(projectId, {
+                name: `Before Git import ${new Date().toLocaleString()}`,
+              }, tree);
+              setHistoryEpoch(n => n + 1);
+              if (!canMutateRef.current || revision !== project.revision())
+                throw new Error("Project changed while saving the checkpoint. Review the import again.");
+              if (run !== comparisonRun.current) return;
+              const refreshed = next.accept();
+              if (!refreshed) offerRestoreUndo(checkpoint.id);
+              show(refreshed);
             } catch (error) {
               setNotice(errorNotice(error instanceof Error ? error.message : String(error)));
+            } finally {
+              importing = false;
             }
           },
         });
       };
       show(review);
-      closePanel("git");
     }
     return result;
   };
@@ -4404,44 +4469,16 @@ export function ProjectApp({
       return false;
     }
     setNotice(null);
-    applyAcceptedFileAsAgent(project, latest.fileId, source, AGENT_RUN_ID);
+    applyAcceptedFileAsAgent(project, latest.fileId, source, run.runId ?? AGENT_RUN_ID);
     return true;
   };
 
-  // #3: the agent's read-only project tools (search_project / list_files /
-  // read_file) read the LIVE project AT CALL TIME — a closure over the CRDT,
-  // never a render-time copy — over the SAME visible set as the file tree and
-  // the Search panel (reserved `.galley/*` config excluded), so the agent can
-  // read exactly what the human can see and nothing more. Memoized on the
-  // stable session so the seam identity never churns a run.
-  const projectTools = useMemo(
-    () =>
-      buildProjectToolsSeam(() =>
-        project
-          .snapshot()
-          .files.filter((f) => !f.deleted && !isReservedProjectPath(f.path))
-          .map((f) => ({
-            fileId: f.fileId,
-            path: f.path,
-            text: project.getFile(f.fileId)?.text ?? "",
-          })),
-      ),
-    [project],
-  );
-
-  // #15 @-mention seam: the live, non-reserved files (path + text) the agent
-  // composer can reference with `@<path>`. A lazy getter so the suggestion list
-  // and the per-run attachment always read the current snapshot.
-  const mentionFiles = useMemo(
-    () => () =>
-      project
-        .snapshot()
-        .files.filter((f) => !f.deleted && !isReservedProjectPath(f.path))
-        .map((f) => ({
-          path: f.path,
-          text: project.getFile(f.fileId)?.text ?? "",
-        })),
-    [project],
+  // The picker reads current text. The tools seam separately freezes each run.
+  const readVisibleFiles = useCallback(() => visibleAgentFiles(project), [project]);
+  const projectTools = useMemo(() => buildProjectToolsSeam(readVisibleFiles), [readVisibleFiles]);
+  const mentionFiles = useCallback(
+    () => readVisibleFiles().map(({ path, text }) => ({ path, text })),
+    [readVisibleFiles],
   );
 
   // Accept the agent's run into the ACTIVE file, conflict-aware, attributing the
@@ -4491,6 +4528,7 @@ export function ProjectApp({
   // the panel falls back to the mandatory Ask `DiffReview` gate. This is the in-app
   // analogue of the MCP `passesFinalApplyGate`.
   const commitInAppAuto = (run: {
+    runId?: string;
     baseSource: string;
     finalSource: string;
     blocks: { search: string; replace: string }[];
@@ -4504,7 +4542,7 @@ export function ProjectApp({
     // A fresh active ref alone could redirect a delayed run to another file.
     if (liveFileId === null || liveFileId !== activeFileId) return false;
     const liveFileRec = project.getFile(liveFileId);
-    if (liveFileRec === undefined) return false;
+    if (!liveFileRec || liveFileRec.deleted) return false;
     const liveText = liveFileRec.text;
     // The conflict-aware re-plan against the LIVE text (a concurrent edit during
     // the checkpoint window surfaces here as a conflict, never a clobber).
@@ -4529,7 +4567,7 @@ export function ProjectApp({
       project,
       liveFileId,
       outcome.source!,
-      AGENT_RUN_ID,
+      run.runId ?? AGENT_RUN_ID,
     );
     return true;
   };
@@ -4670,28 +4708,11 @@ export function ProjectApp({
         // applier lock still runs inside runAutoAccept — promotion only lifts the
         // first-sight suppression, never widens trust. Guarded by writes.grant, so a
         // no-grant in-app setting can never trigger an MCP apply.
-        if (writes.mode === "auto") {
-          const singles = getPendingProposals(project);
-          const files = getPendingFileProposals(project);
-          promotePendingToEligible(autoEligibilityRef.current, [
-            ...singles.map((p) => p.id),
-            ...files.map((p) => p.id),
-          ]);
-          for (const p of singles) {
-            autoAcceptChain.current = autoAcceptChain.current
-              .then(() => runAutoAcceptRef.current("single", p))
-              .catch(() => {});
-          }
-          for (const p of files) {
-            autoAcceptChain.current = autoAcceptChain.current
-              .then(() => runAutoAcceptRef.current("file", p))
-              .catch(() => {});
-          }
-        }
+        if (writes.mode === "auto") promoteBacklog();
       }
       refreshAutoAcceptAudit();
     },
-    [canMutate, projectId, project, refreshAutoAcceptAudit],
+    [canMutate, projectId, promoteBacklog, refreshAutoAcceptAudit],
   );
 
   // The EFFECTIVE mode the panel DISPLAYS: Auto when either authoritative store is
@@ -4814,21 +4835,47 @@ export function ProjectApp({
   const runAutoAcceptRef = useRef(runAutoAccept);
   runAutoAcceptRef.current = runAutoAccept;
 
-  // Insert a generated snippet (#8 figure / #15 import) into the ACTIVE file as a
-  // reviewable change through the SAME conflict-aware Accept flow: append it to
-  // the active file's text and route the whole-source block through
-  // `onAcceptActive` (fast path when unchanged; conflicts, never clobbers, if the
-  // file moved meanwhile). Accept stays mandatory — never auto-apply.
-  const onInsertSnippet = (snippet: string): boolean => {
-    if (!activeFile) return false;
-    const baseSource = activeFile.text;
-    const finalSource = appendSnippet(baseSource, snippet);
-    return onAcceptActive({
-      baseSource,
-      finalSource,
-      blocks: wholeSourceBlock(baseSource, finalSource),
+  const [lesson, setLesson] = useState<{ initial: Lesson; anchor: Insertion; source: string } | null>(null);
+  const openLesson = () => {
+    const view = editorViewRef.current;
+    if (!activeFile || !view || !canMutateRef.current || activeFile.text !== view.state.doc.toString()) return;
+    const line = view.state.doc.lineAt(view.state.selection.main.head);
+    setLesson({
+      initial: mappedLesson(renderFresh ? sourceMap ?? undefined : undefined, activeFile.path, line.number, line.text),
+      anchor: captureInsertion(project, activeFile.fileId, { from: line.to, to: line.to }),
+      source: activeFile.text,
     });
   };
+  const [insertAnchor,setInsertAnchor]=useState<Insertion>(null);
+  const [appendAtEnd,setAppendAtEnd]=useState(false);
+  const captureTarget=()=>captureInsertion(project,activeFileIdRef.current,editorViewRef.current?.state.selection.main);
+  useEffect(()=>{
+    if(dock==="insert"){
+      setInsertAnchor(captureTarget());
+      // An unopened document has no intentional caret yet. Preserve Append
+      // until the author chooses a location or moves the editor selection.
+      setAppendAtEnd(!cursorPos&&editorViewRef.current?.state.selection.main.head===0);
+    }
+  },[dock]);
+  const insertRange=dock==="insert"?insertionRange(project,activeFileId,insertAnchor):null;
+  const previewInsert=(snippet:string,inline=false)=>{
+    if(!activeFile||(!appendAtEnd&&!insertRange))return null;
+    return placeSnippet(activeFile.text,appendAtEnd?null:insertRange,snippet,inline&&!appendAtEnd);
+  };
+  const reviewedSource=(finalSource:string|null,generated=false):boolean=>{
+    if(!canMutateRef.current||!activeFile||!activeText||activeFileIdRef.current!==activeFile.fileId||finalSource===null||
+        activeText.toString()!==activeFile.text||project.getFile(activeFile.fileId)?.deleted){
+      setNotice(errorNotice("The insertion point changed. Select a location and refresh the preview."));return false;
+    }
+    const baseSource=activeFile.text;
+    if(generated)return onAcceptActive({baseSource,finalSource,blocks:wholeSourceBlock(baseSource,finalSource)});
+    const undo=editorSessions.get(activeText).undo;
+    undo.stopCapturing();
+    project.doc.transact(()=>applyMinimalDiff(activeText,finalSource));
+    undo.stopCapturing();
+    return true;
+  };
+  const onInsertSnippet=(snippet:string,generated=true)=>reviewedSource(previewInsert(snippet),generated);
 
   // #13 — draft a CRediT-style author-contribution statement from this project's
   // REAL attributed history and open it for REVIEW (never auto-applied). Evidence:
@@ -4880,9 +4927,9 @@ export function ProjectApp({
     const draft = contributionDraft;
     if (draft === null) return;
     if (!canMutate) return; // SEC: redundant with the modal gate, fail closed anyway
-    onInsertSnippet(draft);
+    reviewedSource(appendSnippet(activeFile?.text??"",draft),true);
     setContributionDraft(null);
-  }, [contributionDraft, canMutate, onInsertSnippet]);
+  }, [contributionDraft, canMutate, reviewedSource]);
 
   // Focus / Zen mode (#18.5): persist + apply the boolean. Toggling collapses the
   // agent panel and the file pane via a `data-focus` attribute on the shell root.
@@ -4917,67 +4964,6 @@ export function ProjectApp({
     });
   }, []);
 
-  // Citation → bibliography (#6): route the resolved citation into the project's
-  // bibliography library as BibTeX (a `.bib` is compiled AS BibTeX and read back by
-  // `parseBibtex` — see `bibEntryText`). Append it to the first `.bib` file via the
-  // existing CRDT file-write path (transactFile), creating `/refs.bib` if the
-  // project has none yet. The in-text `@cite` is inserted separately by the panel
-  // through `onInsertSnippet`; both reference the same deterministic key.
-  const onAddToBibliography = useCallback(
-    (resolved: ResolvedCitation) => {
-      if (!canMutate) return; // SEC: writing a .bib entry mutates the shared doc
-      // A `.bib` is compiled AS BibTeX and parsed by every Galley reader with
-      // `parseBibtex` — emit BibTeX (via `bibEntryText`/`toBibtex`), NOT the
-      // review-only Hayagriva YAML, so the entry is visible + compiles.
-      const entry = bibEntryText(resolved).trimEnd();
-      const bibFile = project
-        .snapshot()
-        .files.find((f) => !f.deleted && f.path.toLowerCase().endsWith(".bib"));
-      if (bibFile) {
-        project.transactFile(
-          bibFile.fileId,
-          (t) => {
-            const sep =
-              t.length > 0 && !t.toString().endsWith("\n")
-                ? "\n\n"
-                : t.length > 0
-                  ? "\n"
-                  : "";
-            t.insert(t.length, `${sep}${entry}\n`);
-          },
-          HUMAN,
-        );
-      } else {
-        project.create("/refs.bib", `${entry}\n`, HUMAN);
-      }
-    },
-    [project, canMutate],
-  );
-
-  // Citation library deduplication (#6): replace the first `.bib` file's text with
-  // the de-duplicated library in ONE CRDT transaction (so a single Undo reverts the
-  // whole merge). A DIRECT user edit — no Accept gate. The transaction is run with
-  // a NULL origin (not author-tagged) ON PURPOSE: the active editor's Yjs
-  // UndoManager tracks only the null origin, so a null-origin write lands in the
-  // editor's undo stack and a single ⌘Z reverts the merge (an author-tagged write
-  // would not be undoable). Like every mutating bib affordance, it fails closed for
-  // a viewer.
-  const onRewriteBibliography = useCallback(
-    (text: string) => {
-      if (!canMutate) return; // SEC: rewriting the .bib mutates the shared doc
-      const bibFile = project
-        .snapshot()
-        .files.find((f) => !f.deleted && f.path.toLowerCase().endsWith(".bib"));
-      if (!bibFile) return;
-      const ytext = project.fileText(bibFile.fileId);
-      if (!ytext) return;
-      project.doc.transact(() => {
-        if (ytext.length > 0) ytext.delete(0, ytext.length);
-        ytext.insert(0, text);
-      });
-    },
-    [project, canMutate],
-  );
 
   // 14-D authoring: persist the project-instructions editor. A deliberate HUMAN
   // config edit (NOT an agent document edit) — it writes straight to the CRDT and
@@ -5038,33 +5024,27 @@ export function ProjectApp({
     setNameEditing(false);
   }, []);
 
-  // Quick-fix (#11.4b): build the scoped agent request from a diagnostic on the
-  // active file and hand it to the AgentPanel to run. Accept stays mandatory (the
-  // run yields a reviewable diff). Mirrors App.tsx's onQuickFix.
-  const onQuickFix = (
-    diagnostic: Parameters<typeof quickFixForDiagnostic>[0],
-  ) => {
-    if (!canMutate || !activeFile) return; // SEC: a quick-fix run yields an Accept-gated doc edit
-    const qf = quickFixForDiagnostic(diagnostic, activeFile.text);
-    revealAgentPanel();
-    setPendingRun((p) => ({ request: qf.request, nonce: (p?.nonce ?? 0) + 1 }));
+  const diagnosticFile=(d:Diagnostic)=>{
+    if(!diagnosticsFresh&&!refLint.includes(d))return undefined;
+    const matches=liveFiles.filter(f=>d.path?f.path===d.path:f.fileId===snapshot.mainFileId);
+    return matches.length===1?matches[0]:undefined;
   };
-
-  // Explain (#18.4): build the scoped advice-only request from a diagnostic on
-  // the active file and hand it to the AgentPanel. The answer is a plain-text
-  // explanation — the run is flagged adviceOnly, so no diff/Accept gate and the
-  // document never changes. Mirrors App.tsx's onExplain.
-  const onExplain = (
-    diagnostic: Parameters<typeof explainForDiagnostic>[0],
-  ) => {
-    if (!activeFile) return;
-    const ex = explainForDiagnostic(diagnostic, activeFile.text);
+  const requestDiagnostic=(d:Diagnostic,adviceOnly:boolean)=>{
+    const target=diagnosticFile(d);
+    if(!target||(!adviceOnly&&!canMutate))return;
+    const valid=()=>{
+      const f=project.getFile(target.fileId);
+      return !!f&&!f.deleted&&f.path===target.path&&f.text===target.text&&activeFileIdRef.current===target.fileId;
+    };
+    if (agentScope==="selection" || (target.fileId!==activeFileId && agentSwitchGuard.current)) {
+      setNotice(infoNotice(agentScope==="selection" ? "This shortcut needs file context. Choose file context or ask about the selected passage." :
+        "Switch files explicitly after finishing private or pending work, then try the diagnostic again."));
+      return;
+    }
+    if(target.fileId!==activeFileId)setActiveFileId(target.fileId);
+    const action=adviceOnly?explainForDiagnostic(d,target.text):quickFixForDiagnostic(d,target.text);
     revealAgentPanel();
-    setPendingRun((p) => ({
-      request: ex.request,
-      nonce: (p?.nonce ?? 0) + 1,
-      adviceOnly: true,
-    }));
+    setPendingRun({request:"File "+target.path+"\n"+action.request,nonce:++commandNonce.current,adviceOnly,valid});
   };
 
   // #13 follow-up: insert `@<label>` at the live editor cursor (replacing any
@@ -5119,12 +5099,18 @@ export function ProjectApp({
       );
       return;
     }
+    const id=activeFileIdRef.current;
+    const sourceFile=id && project.getFile(id);
+    if(!sourceFile || sourceFile.deleted || sourceFile.text!==editorViewRef.current?.state.doc.toString()) {
+      setNotice(infoNotice("The selected file changed. Select the passage again."));return;
+    }
     setRevisePrompt({
+      fileId: sourceFile.fileId, path:sourceFile.path, base:sourceFile.text,
       text: sel.text,
       startLine: sel.startLine,
       endLine: sel.endLine,
     });
-  }, [readEditorSelection, canMutate]);
+  }, [readEditorSelection, canMutate,project]);
 
   // Submit the revise prompt: compose the scoped request from the snapshot + the
   // typed instruction and hand it to the AgentPanel via `pendingRun` (mirrors
@@ -5142,7 +5128,10 @@ export function ProjectApp({
       instruction,
     });
     revealAgentPanel();
-    setPendingRun((p) => ({ request, nonce: (p?.nonce ?? 0) + 1 }));
+    setPendingRun({request,nonce:++commandNonce.current,valid:()=>{
+      const f=project.getFile(snap.fileId);
+      return !!f && !f.deleted && f.path===snap.path && f.text===snap.base && activeFileIdRef.current===snap.fileId;
+    }});
   };
 
   // -- Comments Phase A: create / open / reply / resolve / reopen / jump --------
@@ -5152,7 +5141,7 @@ export function ProjectApp({
   // selection's on-screen head. Gated on `canMutate` — a viewer can't author.
   const onComment = useCallback(
     (selection: CommentSelection) => {
-      if (!canMutate) return;
+      if (!canMutate || !activeFileId || activeFileIdRef.current !== activeFileId) return;
       const view = editorViewRef.current;
       const coords = view?.coordsAtPos(selection.to);
       const anchor = coords
@@ -5165,37 +5154,16 @@ export function ProjectApp({
           );
       // Opening a fresh thread closes any open card (one floating surface at a time).
       setActiveThread(null);
-      setCommentDraft({ selection, anchor });
+      setCommentDraft({ fileId: activeFileId, selection, anchor });
     },
-    [canMutate],
+    [canMutate, activeFileId],
   );
 
-  // L3 submit: open the thread through `createThread` (an author-tagged CRDT
-  // transaction) anchored to the snapshotted range in the active file's text.
-  const onCommentSubmit = useCallback(
-    (body: string) => {
-      const draft = commentDraft;
-      setCommentDraft(null);
-      if (!draft || !canMutate) return;
-      // Anchors were encoded at SELECTION time (carried on the draft), not now — so
-      // a concurrent remote edit before the range during the compose window can't
-      // mis-anchor the thread. `createThreadAnchored` stores those bytes verbatim.
-      createThreadAnchored(
-        project,
-        {
-          fileId: activeFileId ?? SINGLE_FILE_ID,
-          anchorStart: draft.selection.anchorStart,
-          anchorEnd: draft.selection.anchorEnd,
-          anchorText: draft.selection.text,
-          body,
-        },
-        session.author,
-      );
-      // Restore keyboard focus to the editor (the composer host unmounts on submit).
-      editorViewRef.current?.focus();
-    },
-    [commentDraft, canMutate, activeFileId, project, session],
-  );
+  const onCommentSubmit = useCallback((body: string) => {
+    if (!commentDraft || !submitComment(project, commentDraft, body, session.author, canMutateRef.current)) return;
+    setCommentDraft(null);
+    editorViewRef.current?.focus();
+  }, [commentDraft, project, session]);
 
   // L4 open: a gutter marker (or overview row) was clicked — open its card at the
   // clicked rect. Closes any in-flight create composer.
@@ -5230,7 +5198,7 @@ export function ProjectApp({
     (threadId: string) => {
       const thread = getThread(project, threadId);
       if (!thread) return;
-      const range = resolveThreadRange(project, thread);
+      const range = projectThreadRange(project, thread);
       // An ORPHANED thread (range null) has nothing to scroll to — switching files
       // would land on a file with nothing to see. Open its card over the CURRENT
       // view at a centered rect instead (caretRectForThread falls back to that).
@@ -5257,7 +5225,7 @@ export function ProjectApp({
     : undefined;
   const activeThreadOrphaned =
     activeThreadView !== undefined &&
-    resolveThreadRange(project, activeThreadView) === null;
+    projectThreadRange(project, activeThreadView) === null;
 
   // L5: project every thread into an overview row — file path + document-order key
   // (file index in the tree order, then resolved offset) + orphan flag.
@@ -5265,7 +5233,7 @@ export function ProjectApp({
     const fileIndex = new Map<string, number>();
     liveFiles.forEach((f, i) => fileIndex.set(f.fileId, i));
     return threads.map((t) => {
-      const range = resolveThreadRange(project, t);
+      const range = projectThreadRange(project, t, fileIndex);
       const idx = fileIndex.get(t.fileId) ?? Number.MAX_SAFE_INTEGER;
       const path =
         liveFiles.find((f) => f.fileId === t.fileId)?.path ??
@@ -5296,9 +5264,8 @@ export function ProjectApp({
   // refreshTick also covers deletion-only updates that leave that vector intact.
   // Cursor and awareness changes leave both inputs intact.
   const baseProjectInput = useMemo(
-    () => project.toProjectInput(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- both keys follow Y.Doc content
-    [project, projectRevision, refreshTick],
+    () => project.toProjectInput(snapshot),
+    [project, snapshot],
   );
   // `binaryTick` participates so the build re-runs when new bytes resolve.
   void binaryTick;
@@ -5333,6 +5300,9 @@ export function ProjectApp({
     packagesUnavailableReason,
   } = useCompiler(projectInput ?? "", { mode: compileMode });
 
+  const openReviews = threads.filter(t => t.status === "open").length;
+  const openReviewQueue = useReadingMemory(libraryProjectId, ready, currentWritingLocation, openReviews, projectRevision);
+  const [copyReminder,setCopyReminder] = useState(false);
   const libraryScope = useMemo(() => libraryProjectId ? libraryOwnerScope() : null, [libraryProjectId]);
   useEffect(() => {
     if (libraryProjectId && libraryScope && renderFresh && svg && !serverActive && !packagesOnServer) {
@@ -5349,6 +5319,8 @@ export function ProjectApp({
     let timer: number | undefined;
     const flush = () => {
       recordLibraryEdit(libraryProjectId, libraryScope);
+      const receipt = reading(libraryProjectId);
+      if (receipt.verified && !receipt.dismissed && Date.now() - receipt.verified.at > 86400000) setCopyReminder(true);
       timer = undefined;
     };
     void session.whenReady.then(() => {
@@ -5374,21 +5346,8 @@ export function ProjectApp({
    * canvas seam; pure splitting/packing lives in export-raster.ts. Read-only —
    * nothing is written back to the document. No-op until a render exists.
    */
-  const onExportPng = () => {
-    if (!svg) return;
-    void (async () => {
-      try {
-        const out = await buildRasterExport(svg, {
-          rasterize: browserRasterize,
-        });
-        downloadBytes(out.bytes, out.filename, out.type);
-      } catch (err) {
-        // H4: surface the failure (the C3 banner) in addition to the console.
-        console.error("export png failed:", err);
-        setNotice(errorNotice(exportFailureNotice("PNG")));
-      }
-    })();
-  };
+  const png = usePngExport(renderFresh ? svg : null, message => setNotice(errorNotice(message)));
+  const onExportPng = () => png.start();
 
   /**
    * H4: the entry point for "Export PDF". `exportPdf` used
@@ -5557,6 +5516,9 @@ export function ProjectApp({
           ? `${pageCount} page(s)`
           : "ready";
 
+  // Keep the hidden machine status stable, localize the visible label.
+  const displayStatus = status.endsWith(" error(s)") ? statusCount(errors.length, "error")
+    : status.endsWith(" page(s)") && pageCount != null ? statusCount(pageCount, "page") : ui(status);
   const toggleThemeNow = useCallback(() => {
     toggleTheme(readAppliedTheme());
   }, []);
@@ -5585,7 +5547,7 @@ export function ProjectApp({
       {
         id: "export",
         keys: "Mod-e",
-        label: "Export PDF",
+        label: ui("Export PDF"),
         group: "File",
         global: true,
         run: runPdfExport,
@@ -5731,9 +5693,17 @@ export function ProjectApp({
   // through the same Accept flow). Rebuilt per render so the closures are
   // never stale; this is a tiny array, so no memo gymnastics.
   const paletteRegistry = createCommandRegistry([
+    ...(narrow ? [
+      {id: "wrap-lines", title: editorPreferences.lineWrap ? "Turn off line wrapping" : "Wrap long lines",
+        group: "View", keywords: ["wrap", "soft", "lines"], run: () => setEditorPreferences({lineWrap: !editorPreferences.lineWrap})},
+      {id: "writing-back", title: "Back to previous writing location", group: "View",
+        available: () => writingNavigation.canBack, run: () => moveWritingLocation("back")},
+      {id: "writing-forward", title: "Forward to next writing location", group: "View",
+        available: () => writingNavigation.canForward, run: () => moveWritingLocation("forward")},
+    ] : []),
     {
       id: "export-pdf",
-      title: "Export PDF",
+      title: ui("Export PDF"),
       keywords: ["pdf", "download", "save"],
       shortcut: "Mod-e",
       group: "File",
@@ -5754,7 +5724,7 @@ export function ProjectApp({
       run: () => exportRecovery(true),
     },
     {
-      id: "verify-recovery-backup", title: "Verify recovery copy", keywords: ["backup", "verify", "restore", "integrity"], group: "File",
+      id: "verify-recovery-backup", title: "Test a backup of this project", keywords: ["backup", "verify", "restore", "integrity"], group: "File",
       run: () => exportRecovery(true, true),
     },
     {
@@ -5769,7 +5739,7 @@ export function ProjectApp({
       title: "Export PNG image",
       keywords: ["png", "image", "picture", "raster", "share", "screenshot"],
       group: "File",
-      available: () => ready && svg !== null,
+      available: () => renderFresh && svg !== null,
       run: onExportPng,
     },
     {
@@ -5877,6 +5847,12 @@ export function ProjectApp({
       run: () => openPanel("outline"),
     },
     {
+      id: "authoring-lesson", title: "Learn Typst offline", group: "Help",
+      keywords: ["lesson", "example", "heading", "reference", "table", "equation", "insert"],
+      available: () => canMutate && !!activeFile,
+      run: openLesson,
+    },
+    {
       id: "writing-practice", title: "Practice the writing loop", group: "Help",
       keywords: ["onboarding", "tutorial", "phone", "learn", "demo"], run: () => setPracticeOpen(true),
     },
@@ -5884,6 +5860,16 @@ export function ProjectApp({
       // #13 follow-up — an explicit cross-reference affordance beyond
       // `@`-completion: opens a picker of the project-wide `<label>` union and
       // inserts `@<label>` at the cursor (a direct edit, no Accept gate).
+      id:"equation-inline",title:"Wrap selection in inline math",group:"Edit",
+      keywords:["formula","equation","math"],available:()=>canMutate,
+      run:()=>{if(editorViewRef.current)wrapEquation(editorViewRef.current,false);},
+    },
+    {
+      id:"equation-display",title:"Wrap selection in display math",group:"Edit",
+      keywords:["formula","equation","math"],available:()=>canMutate,
+      run:()=>{if(editorViewRef.current)wrapEquation(editorViewRef.current,true);},
+    },
+    {
       id: "insert-reference",
       title: "Insert reference…",
       keywords: ["ref", "label", "cross-reference", "@", "link", "cite"],
@@ -5929,6 +5915,7 @@ export function ProjectApp({
       // B19-sharing-roles: a viewer can't Accept the resulting diff, so the
       // mutating affordance is hidden (it also needs a non-empty selection).
       available: () => canMutate && hasSelection(),
+      ...(canMutate ? { unavailableReason: "Select text in Write before asking for a revision." } : {}),
       run: openReviseSelection,
     },
     {
@@ -5995,6 +5982,7 @@ export function ProjectApp({
       title: "Toggle focus mode",
       keywords: ["zen", "distraction", "panes"],
       group: "View",
+      available: () => !narrow,
       run: toggleFocusMode,
     },
     {
@@ -6002,6 +5990,7 @@ export function ProjectApp({
       title: "Toggle agent mode",
       keywords: ["agent", "preview"],
       group: "View",
+      available: () => !narrow,
       run: toggleAgentMode,
     },
     {
@@ -6122,6 +6111,12 @@ export function ProjectApp({
   // row's hint. Empty for a text-only project.
   const binaryMetaByPath = new Map(liveBinaryFiles.map((f) => [f.path, f]));
 
+  const touchActions = (target: TreeMenuTarget) => !isViewer && (
+    <button type="button" className="file-touch-menu" aria-haspopup="menu"
+      aria-label={`${ui("More actions")} ${target.path}`}
+      onClick={event => openTreeMenu(event, target)}>•••</button>
+  );
+
   const renderFileRow = (
     node: Extract<TreeNode, { type: "file" }>,
     depth: number,
@@ -6151,10 +6146,12 @@ export function ProjectApp({
             <input
               className="project-file-rename"
               data-testid="rename-input"
+              aria-label={`${ui("Rename")} ${node.path}`}
               value={renameValue}
               autoFocus
               onChange={(e) => setRenameValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter") commitRenameBinary();
                 if (e.key === "Escape") cancelRenameBinary();
               }}
@@ -6181,12 +6178,14 @@ export function ProjectApp({
             </button>
           )}
           {/* B19-sharing-roles: viewers get NO asset ops (handlers also fail closed). */}
+          {touchActions(menuTarget)}
           {!isViewer && (
             <span className="project-file-ops">
               <button
                 type="button"
                 title="rename asset"
                 data-testid="rename-binary"
+                aria-label={`${ui("Rename")} ${node.path}`}
                 data-path={node.path}
                 onPointerDown={() => treeEditor.cancel()}
                 onClick={() => beginRenameBinary(node.fileId, node.path)}
@@ -6197,6 +6196,7 @@ export function ProjectApp({
                 type="button"
                 title="download asset"
                 data-testid="download-binary"
+                aria-label={`${ui("Download")} ${node.path}`}
                 data-path={node.path}
                 onClick={() => void downloadBinary(node.fileId)}
               >
@@ -6206,6 +6206,7 @@ export function ProjectApp({
                 type="button"
                 title="delete asset"
                 data-testid="delete-binary"
+                aria-label={`${ui("Delete")} ${node.path}`}
                 data-path={node.path}
                 onClick={() => deleteBinary(node.fileId)}
               >
@@ -6234,10 +6235,12 @@ export function ProjectApp({
           <input
             className="project-file-rename"
             data-testid="rename-input"
+            aria-label={`${ui("Rename")} ${node.path}`}
             value={renameValue}
             autoFocus
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter") commitRename();
               if (e.key === "Escape") cancelRename();
             }}
@@ -6262,6 +6265,7 @@ export function ProjectApp({
           </button>
         )}
         {/* B19-sharing-roles: viewers get NO file-ops (handlers also fail closed). */}
+        {touchActions(menuTarget)}
         {!isViewer && (
           <span className="project-file-ops">
             {node.fileId !== snapshot.mainFileId && (
@@ -6269,6 +6273,7 @@ export function ProjectApp({
                 type="button"
                 title="set as main file"
                 data-testid="set-main"
+                aria-label={`${ui("Set main file")} ${node.path}`}
                 data-path={node.path}
                 onClick={() => setMain(node.fileId)}
               >
@@ -6279,6 +6284,7 @@ export function ProjectApp({
               type="button"
               title="rename file"
               data-testid="rename-file"
+              aria-label={`${ui("Rename")} ${node.path}`}
               data-path={node.path}
               onClick={() => beginRename(node.fileId, node.path)}
             >
@@ -6288,6 +6294,7 @@ export function ProjectApp({
               type="button"
               title="delete file"
               data-testid="delete-file"
+              aria-label={`${ui("Delete")} ${node.path}`}
               data-path={node.path}
               onClick={() => deleteFile(node.fileId)}
             >
@@ -6327,10 +6334,12 @@ export function ProjectApp({
             <input
               className="project-file-rename"
               data-testid="rename-folder-input"
+              aria-label={`${ui("Rename")} ${node.path}`}
               value={folderRenameValue}
               autoFocus
               onChange={(e) => setFolderRenameValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter") commitFolderRename();
                 if (e.key === "Escape") cancelFolderRename();
               }}
@@ -6352,6 +6361,7 @@ export function ProjectApp({
             </button>
           )}
           {/* B19-sharing-roles: viewers get NO folder-ops either. */}
+          {touchActions(menuTarget)}
           {!isViewer && (
             <span className="project-file-ops">
               <button
@@ -6377,6 +6387,7 @@ export function ProjectApp({
                 type="button"
                 title="rename folder"
                 data-testid="rename-folder"
+                aria-label={`${ui("Rename")} ${node.path}`}
                 data-path={node.path}
                 onPointerDown={() => treeEditor.cancel()}
                 onClick={() => beginFolderRename(node.path)}
@@ -6402,6 +6413,7 @@ export function ProjectApp({
               autoFocus
               onChange={(e) => setSubfolderValue(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter") commitSubfolder();
                 if (e.key === "Escape") cancelSubfolder();
               }}
@@ -6519,6 +6531,7 @@ export function ProjectApp({
   );
   const editorNode = activeText ? (
     <ProjectEditor
+      lineWrap={editorPreferences.lineWrap}
       key={activeFileId}
       ytext={activeText}
       sessions={editorSessions}
@@ -6552,6 +6565,11 @@ export function ProjectApp({
   ) : (
     <div className="editor" data-testid="editor" key="editor" />
   );
+  const jumpFromProof=(pos:SourceLineCol&{filePath?:string})=>{
+    if(!renderFresh)return;
+    const target=pos.filePath?liveFiles.find(f=>f.path===pos.filePath):activeFile;
+    if(target)navigateToWritingLocation(target.fileId,lineColToOffset(target.text,pos.line,pos.column));
+  };
   const centerNode = (
     <div className="center" key="center" role="region" aria-label="Preview">
       {journalStyle && (
@@ -6583,71 +6601,26 @@ export function ProjectApp({
           hasRender: svg !== null,
           errorCount: errors.length,
         })}
-        {...(sourceMap ? { sourceMap } : {})}
+        {...(sourceMap&&renderFresh ? { sourceMap } : {})}
         {...(cursorPos ? { activeSourcePos: cursorPos } : {})}
         {...(activeFile ? { activeFilePath: activeFile.path } : {})}
         {...(previewJump ? { navigationTarget: previewJump } : {})}
         documentFiles={searchFiles}
-        onOpenSource={pos => {
-          const target = pos.filePath ? liveFiles.find(file => file.path === pos.filePath) : activeFile;
-          if (!target) return;
-          navigateToWritingLocation(target.fileId, lineColToOffset(project.getFile(target.fileId)?.text ?? "", pos.line, pos.column));
-          if (narrow) setActiveTab("editor");
-          else selectWorkspaceView("write");
-        }}
-        {...(sourceMap
-          ? {
-              // #11.3 inverse sync: click the preview → move the editor cursor.
-              // Gated on `sourceMap` so it only activates when the forward index exists.
-              //
-              // B14: the clicked source position may carry a `filePath` (multi-file
-              // source map) pointing at an `#import`ed file that ISN'T the active
-              // one. When it does and differs from the active file, switch to that
-              // file first and STASH the target offset — the editor remounts on a
-              // file switch (it is keyed on `activeFileId`), so the pending-jump
-              // effect flushes `jumpToOffset` once the new view is live (the SAME
-              // mechanism the cross-file search jump uses). Same-file clicks (or a
-              // map without `filePath`) jump straight through, byte-for-byte as
-              // before.
-              onSourceClick: (pos) => {
-                const target =
-                  pos.filePath != null
-                    ? liveFiles.find((f) => f.path === pos.filePath)
-                    : undefined;
-                if (target && target.fileId !== activeFileId) {
-                  // Cross-file: compute the offset against the TARGET file's text
-                  // (the active editor's doc is the wrong file) and switch + stash.
-                  const targetText = project.getFile(target.fileId)?.text ?? "";
-                  setPendingJumpOffset(
-                    lineColToOffset(targetText, pos.line, pos.column),
-                  );
-                  setActiveFileId(target.fileId);
-                  return;
-                }
-                // Same file (or no file context): jump within the active editor.
-                const v = editorViewRef.current;
-                if (!v) return;
-                const lineNo = Math.min(
-                  Math.max(pos.line, 1),
-                  v.state.doc.lines,
-                );
-                const lineInfo = v.state.doc.line(lineNo);
-                jumpToOffset(v, lineInfo.from + Math.max(0, pos.column));
-              },
-            }
-          : {})}
+        {...(sourceMap&&renderFresh?{onOpenSource:jumpFromProof,onSourceClick:jumpFromProof}:{})}
       />
+      {svg&&!renderFresh&&sourceMap&&<small>Source links resume when the current preview compiles.</small>}
       <DiagnosticsList
         diagnostics={[...diagnostics, ...refLint]}
+        available={d=>!!diagnosticFile(d)}
         onJump={(d) => {
-          const target = d.path ? liveFiles.find(file => file.path === d.path) : activeFile;
+          const target = diagnosticFile(d);
           if (!target || !d.span) return;
           navigateToWritingLocation(target.fileId, lineColToOffset(project.getFile(target.fileId)?.text ?? "", d.span.start.line, d.span.start.column));
           if (narrow) setActiveTab("editor");
           else if (workspaceView === "preview") selectWorkspaceView("write");
         }}
-        onQuickFix={onQuickFix}
-        onExplain={onExplain}
+        onQuickFix={d=>requestDiagnostic(d,false)}
+        onExplain={d=>requestDiagnostic(d,true)}
       />
       <DocStatusBar
         source={activeFile?.text ?? ""}
@@ -6670,6 +6643,13 @@ export function ProjectApp({
   }, [narrow, activeTab, workspaceView, agentMode, activeFileId]);
   const documentToolsNode = (
     <div className="workspace-document-tools">
+      {canMutate&&<DataAssets assets={liveBinaryFiles} load={loadBinaryBytes} convert={(asset,text)=>{
+        const snap=project.snapshot();
+        if(!canMutateRef.current || !snap.binaryFiles?.some(f=>!f.deleted&&f.fileId===asset.fileId&&f.hash===asset.hash&&f.path===asset.path)||
+          snap.files.some(f=>!f.deleted&&f.path===asset.path)||snap.binaryFiles.some(f=>!f.deleted&&f.path===asset.path&&f.fileId!==asset.fileId))return false;
+        project.doc.transact(()=>{project.create(asset.path,text,HUMAN);project.deleteBinary(asset.fileId,HUMAN)},authorOrigin(HUMAN));
+        return true;
+      }}/>}
       {activeFile && (
         <DocumentWorkbench
           key={`workbench:${activeFile.fileId}`}
@@ -6680,6 +6660,12 @@ export function ProjectApp({
           }))}
           activePath={activeFile.path}
           activeFileId={activeFile.fileId}
+          jumpToPassage={navigateToWritingLocation}
+          revisionHistory={{
+            projectId,
+            store: versionStore,
+            getAsset: (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined),
+          }}
           captureSelection={() => {
             const view = editorViewRef.current;
             const range = view?.state.selection.main;
@@ -6710,11 +6696,8 @@ export function ProjectApp({
             if (!canMutateRef.current || !/^[^/\\]+\.(csv|json)$/i.test(name))
               return false;
             const path = `/${name}`;
-            if (
-              project
-                .snapshot()
-                .files.some((f) => !f.deleted && f.path === path)
-            )
+            const snap=project.snapshot();
+            if ([...snap.files,...(snap.binaryFiles??[])].some(f=>!f.deleted&&f.path===path))
               return false;
             project.create(path, text, HUMAN);
             return true;
@@ -6828,6 +6811,8 @@ export function ProjectApp({
         />
       )}
       <BeforeSend
+        projectInput={projectInput} journalStyle={journalStyle || undefined}
+        files={liveFiles} onJump={navigateToWritingLocation}
         source={projectInput?.files.map((f) => f.text).join("\n") ?? ""}
         fresh={renderFresh}
         pageCount={pageCount}
@@ -7010,6 +6995,7 @@ export function ProjectApp({
           agent — mirroring how the file-ops affordances are hidden. */}
       {canMutate ? (
         <AgentPanel
+          switchGuard={agentSwitchGuard} scope={agentScope} onScope={setAgentScope}
           key={activeFileId}
           model={model}
           provider={provider}
@@ -7056,6 +7042,7 @@ export function ProjectApp({
           onEditInstructions={() => setInstructionsOpen(true)}
           instructionsActive={agentInstructions !== undefined}
           {...(pendingRun ? { pendingRun } : {})}
+          onConsumed={()=>setPendingRun(undefined)}
           {...(agentInstructions ? { instructions: agentInstructions } : {})}
           // ADR-0025 §4 — in-app Auto seam: when this project's in-app acceptance
           // mode is Auto and the role can mutate, a finished run auto-applies via
@@ -7086,9 +7073,9 @@ export function ProjectApp({
     </aside>
   );
   const tabs: { id: PaneTab; label: string }[] = [
-    { id: "editor", label: "Write" },
-    { id: "preview", label: "Page" },
-    { id: "agent", label: "Agent" },
+    { id: "editor", label: ui("Write") },
+    { id: "preview", label: ui("Page") },
+    { id: "agent", label: ui("Agent") },
   ];
 
   // The rail dock (#19.2): ONE floating card beside the rail hosts the active
@@ -7316,7 +7303,18 @@ export function ProjectApp({
               role="tabpanel"
               aria-labelledby={`insert-tab-${insertTab}`}
             >
+              <div className="writing-target">
+                {canMutate && activeFile && <button type="button" onClick={openLesson}>Learn Typst offline</button>}
+                <label>Insert <select value={appendAtEnd?"end":"selection"} onChange={event=>setAppendAtEnd(event.target.value==="end")}>
+                  <option value="selection">{insertAnchor?.selected?"Replace selection":"At caret"}</option>
+                  <option value="end">At end</option>
+                </select></label>
+                <button type="button" onClick={()=>{setInsertAnchor(captureTarget());setAppendAtEnd(false);}}>Use current location</button>
+                {!insertRange&&!appendAtEnd&&<small role="alert">Select a location and refresh before inserting.</small>}
+              </div>
               <FigurePanel
+                previewInsert={previewInsert}
+                applySource={reviewedSource}
                 docked
                 open={dock === "insert" && insertTab === "figure"}
                 onClose={() => closePanel("insert")}
@@ -7327,20 +7325,16 @@ export function ProjectApp({
                 {...(capabilities !== undefined ? { capabilities } : {})}
                 {...verifyCompilerFactoryProp}
               />
-              <CitationPanel
-                docked
-                open={dock === "insert" && insertTab === "citation"}
-                onClose={() => closePanel("insert")}
-                currentSource={activeFile?.text ?? ""}
-                onInsert={onInsertSnippet}
-                onAddToBibliography={onAddToBibliography}
-                bibliographySource={bibTextRef.current}
-                onRewriteBibliography={onRewriteBibliography}
-                existingKeys={citeKeysFromBibliography(bibTextRef.current)}
-              />
+              {insertTab==="citation"&&<ProjectCitations
+                project={project} files={liveFiles} active={activeFile} main={snapshot.mainFileId} sessions={editorSessions}
+                author={HUMAN} canEdit={()=>canMutateRef.current} preview={s=>previewInsert(s,true)}
+                close={()=>closePanel("insert")} jump={(fileId,offset)=>{closePanel("insert");navigateToWritingLocation(fileId,offset);}}
+              />}
               {/* Paste-text → Typst stays here (document-scoped); the zip/project
                 import moved to the Projects page (a zip is usually a project). */}
+              {insertTab==="import"&&<TableInsert files={liveFiles} accept={s=>{const ok=onInsertSnippet(s,false);if(ok)closePanel("insert");return ok;}}/>}
               <ImportPanel
+                previewInsert={previewInsert}
                 docked
                 open={dock === "insert" && insertTab === "import"}
                 onClose={() => closePanel("insert")}
@@ -7388,7 +7382,7 @@ export function ProjectApp({
           confirmation. Both render absent until opened — shipped path unchanged. */}
       <StyleLibrary
         open={styleLibraryOpen}
-        onClose={() => setStyleLibraryOpen(false)}
+        onClose={closeStyleLibrary}
         styles={styleCatalog}
         listing={{ loading: styleSourcesLoading, errors: styleSourceErrors }}
         styleability={styleability}
@@ -7398,13 +7392,21 @@ export function ProjectApp({
           ? { onSaveCurrent: onSaveCurrentStyle, onDeleteStyle }
           : {})}
       />
+      {movePlan && <MoveReview plan={movePlan} onClose={()=>setMovePlan(null)} apply={rewrite=>finishMove(movePlan,rewrite)} />}
       {styleTrial !== null && (
         <div
           className="style-backdrop"
           role="dialog"
           aria-modal="true"
+          ref={styleWarningRef}
           aria-label="Style compile warning"
-          onClick={() => setStyleTrial(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeStyleWarning();
+            }
+          }}
+          onClick={closeStyleWarning}
         >
           <div className="style-panel" onClick={(e) => e.stopPropagation()}>
             <header className="style-header">
@@ -7427,7 +7429,7 @@ export function ProjectApp({
               <button
                 type="button"
                 className="style-secondary"
-                onClick={() => setStyleTrial(null)}
+                onClick={closeStyleWarning}
               >
                 Cancel
               </button>
@@ -7506,7 +7508,7 @@ export function ProjectApp({
           requestAnimationFrame(() => editorViewRef.current?.focus());
         }}
       >
-        Skip to editor
+        {ui("Skip to editor")}
       </button>
       <header className="shell-top">
         <div className="pill brand-pill">
@@ -7514,13 +7516,13 @@ export function ProjectApp({
             type="button"
             className="brand"
             data-testid="open-library"
-            title="Your projects, templates & demos"
-            aria-label="Your projects, templates and demos"
+            title={ui("Your projects, templates & demos")}
+            aria-label={ui("Your projects, templates and demos")}
             onClick={() =>
               onOpenLibrary ? onOpenLibrary() : navigate("/library")
             }
           >
-            <span className="brand-word">Projects</span>
+            <span className="brand-word">{ui("Projects")}</span>
             <span className="brand-caret" aria-hidden="true">
               ›
             </span>
@@ -7530,12 +7532,13 @@ export function ProjectApp({
               <input
                 className="pill-project-name pill-project-name--edit"
                 data-testid="project-name-input"
-                aria-label="Project name"
+                aria-label={ui("Project name")}
                 value={nameDraft}
                 autoFocus
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={commitNameEdit}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     commitNameEdit();
@@ -7582,6 +7585,7 @@ export function ProjectApp({
                 ? (serverCopy === "local" ? "Saved only in this browser" : "Saved in this browser")
                 : "Saved on this device"}
               status={status}
+              displayStatus={displayStatus}
               saveState={saveState}
               localPersistence={draftPersistence}
               serverConfirmed={serverConfirmed}
@@ -7621,6 +7625,20 @@ export function ProjectApp({
                   configured compile service.
                 </span>
               )}
+              {libraryProjectId && ready && <ReadingTrail id={libraryProjectId} project={project}
+                current={currentWritingLocation} open={openReviews} revision={projectRevision}
+                jump={(fileId, offset) => {
+                  navigateToWritingLocation(fileId,offset);
+                  if(narrow) setActiveTab("editor"); else if(workspaceView==="preview") selectWorkspaceView("write");
+                }} />}
+              <details><summary>Where this work runs</summary>
+                <p>Save · Browser ({saveState}){connection ? " and shared relay" : serverCopy ? " · server copy " + serverCopy : ""}</p>
+                <p>Preview · {serverActive || packagesOnServer ? "Server" : "This device"}</p>
+                <p>Model · {provider ? modelDisplayName(selectedModel ?? provider.model) + ". " + privacyStatement(provider) : "Demo on this device"}</p>
+                <p>Online services · {hostedRunsConfig() ? "Hosted agent available" : "Hosted agent off"} · {serverCopyEnabled() ? "Server copies enabled" : "Server copies off"}</p>
+                <button type="button" onClick={()=>gotoSettings("ai")}>Model settings</button>
+                <button type="button" onClick={()=>gotoSettings()}>Workspace settings</button>
+              </details>
               <div className="status-popover-compiler">
                 <span
                   className="status-popover-compiler-label"
@@ -7692,7 +7710,7 @@ export function ProjectApp({
                       : serverCopy === "uploading"
                         ? "Saving to server"
                         : serverCopy === "unconfirmed"
-                          ? "Server copy unconfirmed"
+                          ? <>Server copy unconfirmed {draftPersistence?.hydrated && <button type="button" onClick={() => retryCopy(n=>n+1)}>Retry</button>}</>
                           : "Only in this browser"}
                 </span>
               )}
@@ -7766,9 +7784,9 @@ export function ProjectApp({
                 [
                   {
                     testId: "export-pdf",
-                    label: "Export PDF",
+                    label: ui("Export PDF"),
                     hint: "Typeset document",
-                    shortcut: "⌘E",
+                    shortcut: formatKeys("Mod-e", detectMac()),
                     disabled: !ready,
                     run: runPdfExport,
                   },
@@ -7779,7 +7797,9 @@ export function ProjectApp({
                     run: onExportBundle,
                   },
                   { testId: "export-history-backup", label: "Backup with named history", hint: "Larger archive; deduplicated historical assets", run: () => exportRecovery(true) },
-                  { testId: "verify-recovery-backup", label: "Verify recovery copy", hint: "Restore and compile in isolation", run: () => exportRecovery(true, true) },
+                  { testId: "export-latest-backup", label: "Backup with latest version", hint: "Current source and the newest saved version only", run: () => exportRecovery(true, false, 1) },
+                  { testId: "verify-recovery-backup", label: "Test a backup of this project", hint: "Test a temporary copy without downloading it", run: () => exportRecovery(true, true) },
+                  { testId: "verify-saved-archive", label: "Verify a saved archive", hint: "Rebuild a downloaded .tar locally", run: () => setRehearsalOpen(true) },
                   {
                     testId: "export-git-repo",
                     label: "Git repository",
@@ -7789,10 +7809,11 @@ export function ProjectApp({
                   {
                     testId: "export-png",
                     label: "PNG image",
-                    hint: "Page image (.png / .tar)",
-                    disabled: !ready || svg === null,
+                    hint: renderFresh ? "Page image (.png / .tar)" : "Wait for a successful preview of this revision",
+                    disabled: !renderFresh || svg === null,
                     run: onExportPng,
                   },
+                  { testId: "export-png-range", label: "PNG page range", hint: "Choose pages to export", disabled: !renderFresh || !svg, run: () => png.start(true) },
                 ] satisfies ExportMenuItem[]
               }
             />
@@ -7808,6 +7829,7 @@ export function ProjectApp({
                   type="button"
                   className={`pill-icon-btn ${palette.variantClass}`}
                   data-testid="palette-button"
+                  data-chord={formatKeys("Mod-k", detectMac())}
                   aria-label={palette.label}
                   title={palette.title}
                   onClick={() => setPaletteOpen(true)}
@@ -7821,6 +7843,7 @@ export function ProjectApp({
                 dropdown lists every thread; clicking one focus-jumps + opens it. */}
             <span className="pill-sep" aria-hidden="true" />
             <CommentsOverview
+              initiallyOpen={openReviewQueue}
               threads={overviewThreads}
               onJump={onJumpToThread}
             />
@@ -7850,6 +7873,10 @@ export function ProjectApp({
           (it's an ongoing condition, not a transient nudge); backup exports the
           editable source without requiring a clean compile. The save chip
           independently reads "Not saved", so the signal is doubly honest. */}
+      {copyReminder && libraryProjectId && <p role="status">New edits since your last verified archive.
+        <button onClick={()=>exportRecovery()}>Download copy</button>
+        <button onClick={()=>{remember(libraryProjectId,{dismissed:Date.now()}); setCopyReminder(false);}}>Dismiss</button></p>}
+      {draftPersistence?.coordinationUnavailable && <p role="status">Multi-tab editing is limited in this browser. Keep this project open in one tab.</p>}
       {saveState === "at-risk" && (
         <div className="durability-bar">
           <Notice
@@ -7870,11 +7897,40 @@ export function ProjectApp({
       {reloadDraftConfirm && <div ref={reloadDraftRef} className="authoring-backdrop" role="dialog" aria-modal="true" aria-label="Reload local draft" onKeyDown={(event) => { if (event.key === "Escape") setReloadDraftConfirm(false); }}>
         <section className="authoring-panel"><h2>Export before reloading</h2><p>The stored draft could not be loaded. Reloading will discard any changes held only in this tab. Export a recovery copy first.</p>
           <button type="button" autoFocus onClick={onExportBundle}>Export a recovery copy</button>
-          <button type="button" onClick={() => window.location.reload()}>Reload and discard in-memory changes</button>
+          {draftPersistence?.closed === "deleted" ? <button type="button" onClick={()=>{
+            const snapshot = project.snapshot();
+            const live = snapshot.files.filter(file=>!file.deleted);
+            const main = live.find(file=>file.fileId===snapshot.mainFileId);
+            if (!main) { setNotice(errorNotice("Choose a main file first.")); return; }
+            void import("./import-create.js").then(async ({createProjectWithBinaries})=>{
+              const assets = (snapshot.binaryFiles ?? []).filter(asset=>!asset.deleted);
+              const binaries = assets.map(asset=>{
+                const bytes = binaryCacheRef.current.get(asset.hash);
+                if (!bytes) throw new Error("Missing assets. Export a recovery copy first.");
+                return {path:asset.path,bytes};
+              });
+              await createProjectWithBinaries({kind:"import",name:"Recovered manuscript",files:live.map(({path,text})=>({path,text})),mainPath:main.path,demoHistory:false},binaries,keepRecoveredProjectLocal);
+            }).catch(error=>{setReloadDraftConfirm(false);setNotice(errorNotice(error.message));});
+          }}>Save current files as a new project</button>
+          : <button type="button" onClick={() => window.location.reload()}>Reload and discard in-memory changes</button>}
           <button type="button" onClick={() => setReloadDraftConfirm(false)}>Keep editing</button>
         </section>
       </div>}
       {backupWorking && <div role="status" data-testid="backup-progress">Preparing recovery copy…</div>}
+      {png.controls}
+      {rehearsalOpen && <RecoveryRehearsal project={project} live={renderFresh ? svg : null}
+        close={() => setRehearsalOpen(false)} onVerified={(view, revision) => {
+          if (libraryProjectId) return recordVerifiedCopy(libraryProjectId, view, revision).then(()=>setCopyReminder(false));
+        }} />}
+      {deferredImages.length>0&&<div className="writing-target" role="status">Image saved. Its original location changed.
+          <button type="button" disabled={!canMutate} onClick={()=>{
+            const view=editorViewRef.current;
+            if(!view||!canMutateRef.current)return;
+            view.dispatch({changes:{from:view.state.selection.main.head,insert:deferredImages.join("\n")}});
+            setDeferredImages([]);
+          }}>Insert at current caret</button>
+          <button type="button" onClick={()=>setDeferredImages([])}>Keep in Files</button>
+        </div>}
       {backupProblem && <div ref={backupDialogRef} className="authoring-backdrop" onKeyDown={(event) => { if (event.key === "Escape") setBackupProblem(null); }} role="dialog" aria-modal="true" aria-label="Incomplete backup" data-testid="backup-preflight">
         <section className="authoring-panel"><h2>Some files are unavailable</h2>
           <p>These files would be missing from the download. Wait for synchronization or retry before relying on this copy.</p>
@@ -7886,7 +7942,14 @@ export function ProjectApp({
       </div>}
       {restoreUndo && <div className="durability-bar"><Notice severity="info" testId="restore-undo-notice"
         message="Version restored. The complete manuscript from just before restore is saved in History."
-        action={{ label: "Undo restore", testId: "undo-version-restore", onClick: () => onRestoreVersion(restoreUndo, { instructions: true, workbench: true }) }} />
+        action={{ label: "Undo restore", testId: "undo-version-restore", onClick: () => {
+          if (project.revision() !== restoreUndo.revision) {
+            setNotice(errorNotice("The project changed after restoration. Compare the saved checkpoint in History before restoring again."));
+            setRestoreUndo(null);
+            return;
+          }
+          void onRestoreVersion(restoreUndo.id, { instructions: true, workbench: true });
+        } }} />
         <button type="button" aria-label="Dismiss restore notification" onClick={() => setRestoreUndo(null)}>Dismiss</button>
       </div>}
       {roomAccessDenied && (
@@ -8015,8 +8078,8 @@ export function ProjectApp({
           This shell-root badge shows the count regardless of panel state; an
           editor clicks it to reveal the EXISTING Accept/Reject cards (reused
           verbatim), a viewer sees the count plus an "ask an editor" cue. Absent
-          when there is no connection or nothing pending (default-safe). */}
-      {(connection || connectorLinked) && (
+          when nothing is pending, including in an offline project. */}
+      {pendingRunCount > 0 && (
         <PendingReviewBadge
           count={pendingRunCount}
           canMutate={canMutate}
@@ -8027,10 +8090,13 @@ export function ProjectApp({
               legacy records form singleton runs). Each card carries Accept-all /
               Reject-all + an expandable per-record detail reusing the existing
               McpProposals / McpFileProposals diff bodies. */}
-          {runGroups.map((group) => (
+          <ReviewWindow label="runs" window={review.window} total={pendingRunCount} onPage={review.setPage} />
+          {review.groups.map((group) => (
             <RunReviewCard
               key={group.runId}
               group={group}
+              recordPage={review.pages.get(group.runId) ?? 0}
+              onRecordPage={page => review.setRecordPage(group.runId, page)}
               checkRevision={projectInput}
               onCheck={async () => {
                 const state = project.encodeState();
@@ -8101,9 +8167,10 @@ export function ProjectApp({
             <Notice
               severity="info"
               testId="transient-storage-banner"
-              message="This browser may not keep your work after you close it — in a private/incognito window it's cleared on close."
+              message={<>{ui("Private windows clear work on close.")} <button type="button" className="storage-details-link"
+                onClick={() => document.querySelector<HTMLButtonElement>(".status-chip")?.click()}>{ui("Storage details")}</button></>}
               action={{
-                label: "Back up a copy",
+                label: ui("Back up a copy"),
                 onClick: onExportBundle,
                 testId: "transient-storage-backup",
                 title:
@@ -8127,7 +8194,6 @@ export function ProjectApp({
         )}
       <div className="workspace-review-entry-host" ref={setReviewEntry} />
       <nav className="workspace-viewbar" aria-label="Workspace">
-        {narrow && <button type="button" className="pill-btn" onClick={() => setPracticeOpen(true)}>Practice</button>}
         <div role="group" aria-label="Writing navigation">
           <button type="button" className="pill-btn" aria-label="Back to previous writing location"
             disabled={!writingNavigation.canBack} onClick={() => moveWritingLocation("back")}>←</button>
@@ -8142,7 +8208,7 @@ export function ProjectApp({
         ) : (
           <button className="pill-btn contents-toggle" type="button" data-testid="contents-toggle"
             aria-expanded={contentsOpen} aria-controls="workspace-dock" onClick={toggleContents}>
-            Contents
+            {ui("Contents")}
           </button>
         )}
         <div role="group" aria-label="Writing view" className="workspace-view-switch" data-testid="workspace-view-switch">
@@ -8150,7 +8216,7 @@ export function ProjectApp({
             <button type="button" key={view} data-testid={`view-${view}`}
               aria-pressed={!agentMode && workspaceView === view}
               onClick={() => selectWorkspaceView(view)}>
-              {view === "write" ? "Write" : view === "split" ? "Split" : "Page"}
+              {ui(view === "write" ? "Write" : view === "split" ? "Split" : "Page")}
             </button>
           ))}
         </div>
@@ -8186,17 +8252,17 @@ export function ProjectApp({
               type="button"
               className="nudge-pill"
               data-testid="palette-nudge"
-              title="Open the command palette"
+              title={ui("Open the command palette")}
               onClick={() => setPaletteOpen(true)}
             >
-              Press <kbd>⌘K</kbd> — every action, one search away
+              {ui("Press")} <kbd>{formatKeys("Mod-k", detectMac())}</kbd> — {ui("every action, one search away")}
             </button>
           )
         )}
         <span className="workspace-compile-cue" data-testid="workspace-compile-cue" role="status">
           {renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable
-            ? (serverActive || packagesOnServer ? "Compiled on server" : "Compiled locally")
-            : status}
+            ? (serverActive || packagesOnServer ? ui("Compiled on server") : ui("Compiled locally"))
+            : displayStatus}
         </span>
       </nav>
       <div className="shell-main" role="main" aria-label="Editor and preview">
@@ -8222,7 +8288,7 @@ export function ProjectApp({
                   );
                 }}
               >
-                Contents
+                {ui("Contents")}
               </button>
               <TabBar tabs={tabs} active={activeTab} onSelect={(tab) => {
                 if (dock) closePanel(dock);
@@ -8265,6 +8331,7 @@ export function ProjectApp({
           ancestor would re-anchor their `position: fixed`). One at a time. */}
       {commentDraft && (
         <CommentCreateComposer
+          unavailable={!canMutate || project.getFile(commentDraft.fileId)?.deleted !== false}
           anchorText={commentDraft.selection.text}
           anchor={commentDraft.anchor}
           onSubmit={onCommentSubmit}
@@ -8283,6 +8350,12 @@ export function ProjectApp({
           onClose={() => setActiveThread(null)}
         />
       )}
+      {lesson && <AuthoringLesson initial={lesson.initial} onClose={() => setLesson(null)}
+        onInsert={snippet => {
+          const range = insertionRange(project, activeFileId, lesson.anchor);
+          return !!range && activeFile?.text === lesson.source &&
+            reviewedSource(placeSnippet(lesson.source, range, snippet));
+        }} />}
       {practiceOpen && <WritingPractice onClose={() => setPracticeOpen(false)} />}
       <CommandSheet
         shortcuts={shortcuts}
@@ -8290,6 +8363,7 @@ export function ProjectApp({
         onClose={() => setShowShortcuts(false)}
       />
       <CommandPalette
+        {...(narrow ? {onPractice: () => setPracticeOpen(true)} : {})}
         commands={paletteRegistry.listAll()}
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -8305,7 +8379,13 @@ export function ProjectApp({
           role="dialog"
           aria-modal="true"
           aria-label="Compare versions"
-          onClick={() => setCompareData(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeComparison();
+            }
+          }}
+          onClick={closeComparison}
         >
           <div
             ref={compareDialogRef}
@@ -8317,8 +8397,7 @@ export function ProjectApp({
               type="button"
               className="authoring-close"
               aria-label="Close"
-              autoFocus
-              onClick={() => setCompareData(null)}
+              onClick={closeComparison}
             >
               ✕
             </button>
@@ -8345,7 +8424,7 @@ export function ProjectApp({
                   type="button"
                   className="authoring-secondary"
                   data-testid="git-fetch-discard"
-                  onClick={() => setCompareData(null)}
+                  onClick={closeComparison}
                 >
                   Discard
                 </button>

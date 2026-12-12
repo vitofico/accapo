@@ -70,7 +70,7 @@ test("named history backup imports into a fresh browser and verification leaves 
     await saveVersion(page, `Named milestone ${number}`);
   }
   await chooseWorkspaceAction(page, "verify-recovery-backup");
-  await expect(page.getByText(/Recovery verified in isolation:/)).toBeVisible({
+  await expect(page.getByText(/Tested a temporary backup of this project. Nothing was downloaded/)).toBeVisible({
     timeout: 60_000,
   });
   await expect(

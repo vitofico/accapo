@@ -1,9 +1,10 @@
+import { orderRunRecords } from "@galley/collab";
 import type { ProposalRecord, FileProposalRecord } from "@galley/collab";
 
 /**
  * Accept-all ordering helper (ADR-0025 §5, Task 5).
  *
- * A run card's "Accept all" applies the run's pending records in publish `seq`
+ * A run card's "Accept all" applies the run's pending records in review
  * order, each through the EXISTING per-record accept path (the conflict-aware
  * gate in `ProjectApp`). On the FIRST failure/conflict it STOPS and leaves the
  * remainder pending — a partial apply is allowed and REPORTED, never a silent
@@ -34,18 +35,16 @@ export interface RunAcceptResult {
 }
 
 /**
- * Apply `records` in ascending `seq` order via `accept`, stopping on the first
+ * Apply `records` in review order via `accept`, stopping on the first
  * `false` (a conflict/failure). Returns the applied/remaining split + the record
- * it stopped at. The input is sorted defensively by `seq` (id tie-break) so the
+ * it stopped at. The input is merged in review order so the
  * caller need not pre-sort, matching the mailbox's deterministic ordering.
  */
 export async function applyRunAccepts(
   records: AcceptableRecord[],
   accept: (record: AcceptableRecord) => boolean | Promise<boolean>,
 ): Promise<RunAcceptResult> {
-  const ordered = [...records].sort(
-    (a, b) => a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+  const ordered = orderRunRecords(records);
   const applied: string[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const record = ordered[i]!;

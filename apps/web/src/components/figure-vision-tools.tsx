@@ -169,6 +169,7 @@ export interface FigureVisionToolsProps {
   currentSource: string;
   /** Routes accepted snippets through the host's conflict-aware insert (Accept). */
   onInsert: (snippet: string) => boolean;
+  onDescription?: (description:string)=>void;
   /** Gate: multimodal tools only render enabled when the transport carries images. */
   capabilities?: ProviderCapabilities;
   /** The live preview markup to rasterize for the #10 layout judge. */
@@ -182,7 +183,7 @@ export interface FigureVisionToolsProps {
 export function FigureVisionTools({
   model,
   currentSource,
-  onInsert,
+  onInsert, onDescription,
   capabilities,
   previewSvg,
   verifyCompilerFactory,
@@ -320,7 +321,7 @@ export function FigureVisionTools({
 
   const insertAlt = () => {
     if (!altText) return;
-    if (onInsert(altText)) setAltText(null);
+    if (onDescription) {onDescription(altText);setAltText(null);}
   };
 
   const copyAlt = () => {
@@ -414,10 +415,11 @@ export function FigureVisionTools({
                 <button
                   type="button"
                   className="authoring-secondary"
+                  disabled={!onDescription}
                   data-testid="figure-vision-alt-insert"
                   onClick={insertAlt}
                 >
-                  Insert
+                  Review image description
                 </button>
               </div>
             )}

@@ -17,12 +17,11 @@
  * a search that finds nothing degrades gracefully to "no results".) The seam
  * stays auditable and offline-testable with a fake fetch.
  */
+import { fetchSearchJson, searchEntries } from "./literature-json.js";
 import {
   type CitationEntry,
   type CrossrefMessage,
   crossrefToEntry,
-  dedupeEntries,
-  makeCiteKey,
 } from "./citation.js";
 
 const CROSSREF_WORKS_HOST = "https://api.crossref.org/works";
@@ -82,24 +81,9 @@ export async function searchLiteratureDetailed(
     return { ok: true, entries: [] };
   }
 
-  let res: Response;
-  try {
-    res = await opts.fetch(buildSearchUrl(query, opts.rows), {
-      headers: { accept: "application/json" },
-    });
-  } catch {
-    return { ok: false, reason: "network" };
-  }
-  if (!res.ok) return { ok: false, reason: "server" };
-
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    return { ok: false, reason: "malformed" };
-  }
-  if (typeof json !== "object" || json === null) return { ok: false, reason: "malformed" };
-
+  const response = await fetchSearchJson(opts.fetch, buildSearchUrl(query, opts.rows));
+  if (!response.ok) return response;
+  const { json } = response;
   const items = (json as CrossrefSearchEnvelope).message?.items;
   // An empty `items` array is a real "no matches"; a MISSING array is a body we
   // didn't understand (malformed) — the two must not collapse together.
@@ -115,15 +99,7 @@ export async function searchLiteratureDetailed(
     mapped.push(entry);
   }
 
-  const deduped = dedupeEntries(mapped);
-  const used = new Set<string>();
-  const out: CitationEntry[] = [];
-  for (const entry of deduped) {
-    const key = makeCiteKey(entry, used);
-    used.add(key);
-    out.push({ ...entry, key });
-  }
-  return { ok: true, entries: out };
+  return searchEntries(mapped);
 }
 
 /**

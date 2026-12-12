@@ -29,7 +29,7 @@ export function useDismissable(
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       e.preventDefault();
       onDismiss("escape");
     };

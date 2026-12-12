@@ -548,6 +548,39 @@ const MIN_ANCHOR_LEN = 6;
  */
 const MAX_CANDIDATES_PER_LEAF = 16;
 
+/** Match dense runs with a fixed comparison budget. Exact matches may lie
+ * anywhere in a long bucket of similar labels, even after generated text. */
+export function anchorCandidates(
+  rendered: string[],
+  matches: typeof textMatches = textMatches,
+) {
+  const buckets = new Map<string, number[]>();
+  const exact = new Map<string, number[]>();
+  function index(map: Map<string, number[]>, key: string, j: number) {
+    const list = map.get(key);
+    if (list) list.push(j);
+    else map.set(key, [j]);
+  }
+  rendered.forEach((text, j) => {
+    if (text.length < MIN_ANCHOR_LEN) return;
+    index(buckets, text.slice(0, MIN_ANCHOR_LEN), j);
+    index(exact, text, j);
+  });
+  return (leaf: string) => {
+    if (leaf.length < MIN_ANCHOR_LEN) return [];
+    const bucket = buckets.get(leaf.slice(0, MIN_ANCHOR_LEN));
+    if (!bucket) return [];
+    const limit = MAX_CANDIDATES_PER_LEAF * 4;
+    const found = new Set<number>(bucket.length > limit
+      ? exact.get(leaf)?.slice(0, MAX_CANDIDATES_PER_LEAF) : []);
+    for (let k = 0; k < Math.min(limit, bucket.length) && found.size < MAX_CANDIDATES_PER_LEAF; k++) {
+      const j = bucket[k]!;
+      if (matches(leaf, rendered[j]!)) found.add(j);
+    }
+    return [...found];
+  };
+}
+
 /**
  * Align an ordered list of AST text leaves with an ordered list of SVG text runs
  * into the forward index, shared by the single-file and multi-file builders.
@@ -606,30 +639,15 @@ function alignLeavesToRuns(
 
   // Bucket runs by their first MIN_ANCHOR_LEN chars: any prefix relation between a
   // leaf and a run (either direction) implies a shared leading slice of that length.
-  const runBucket = new Map<string, number[]>();
-  for (let j = 0; j < runs.length; j++) {
-    const t = rt[j]!;
-    if (t.length < MIN_ANCHOR_LEN) continue;
-    const key = t.slice(0, MIN_ANCHOR_LEN);
-    const arr = runBucket.get(key);
-    if (arr) arr.push(j);
-    else runBucket.set(key, [j]);
-  }
+  const candidates = anchorCandidates(rt);
 
   // Candidate anchor pairs (distinctive, prefix-compatible).
   const pairs: { i: number; j: number; w: number }[] = [];
   for (let i = 0; i < leaves.length; i++) {
     const a = lt[i]!;
     if (a.length < MIN_ANCHOR_LEN) continue;
-    const bucket = runBucket.get(a.slice(0, MIN_ANCHOR_LEN));
-    if (!bucket) continue;
-    let taken = 0;
-    for (const j of bucket) {
-      const b = rt[j]!;
-      if (textMatches(a, b)) {
-        pairs.push({ i, j, w: Math.min(a.length, b.length) });
-        if (++taken >= MAX_CANDIDATES_PER_LEAF) break;
-      }
+    for (const j of candidates(a)) {
+      pairs.push({ i, j, w: Math.min(a.length, rt[j]!.length) });
     }
   }
 

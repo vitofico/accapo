@@ -46,6 +46,12 @@ export function SessionBar(props: {
 
   // ── Switcher ────────────────────────────────────────────────────────────────
 
+  const trigger = useRef<HTMLButtonElement>(null);
+  const closeSwitcher = () => {
+    setSwitcherOpen(false);
+    setRenamingId(null);
+    trigger.current?.focus();
+  };
   const toggleSwitcher = () => {
     setSwitcherOpen((open) => !open);
     // Close overflow when opening switcher
@@ -54,8 +60,7 @@ export function SessionBar(props: {
 
   const handleSelect = (id: string) => {
     onSelect(id);
-    setSwitcherOpen(false);
-    setRenamingId(null);
+    closeSwitcher();
   };
 
   const startRename = (s: AgentSession, e: React.MouseEvent) => {
@@ -73,11 +78,15 @@ export function SessionBar(props: {
   };
 
   const handleRenameKey = (id: string, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
       commitRename(id);
+      requestAnimationFrame(() => trigger.current?.focus());
     } else if (e.key === "Escape") {
+      e.stopPropagation();
       setRenamingId(null);
+      requestAnimationFrame(() => trigger.current?.focus());
     }
   };
 
@@ -132,7 +141,8 @@ export function SessionBar(props: {
         type="button"
         className="agent-session-title"
         data-testid="agent-session-title"
-        aria-haspopup="menu"
+        onKeyDown={(e) => { if (switcherOpen && e.key === "Escape") closeSwitcher(); }}
+        ref={trigger}
         aria-expanded={switcherOpen}
         onClick={toggleSwitcher}
       >
@@ -143,14 +153,20 @@ export function SessionBar(props: {
         <ul
           className="agent-session-switcher"
           data-testid="agent-session-switcher"
-          role="menu"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+              e.stopPropagation();
+              closeSwitcher();
+            }
+          }}
           aria-label="Sessions"
         >
           {sessions.map((s) => (
-            <li key={s.id} role="none">
+            <li key={s.id}>
               {renamingId === s.id ? (
                 <input
                   ref={renameInputRef}
+                  aria-label={`Session name for ${s.title}`}
                   className="agent-session-rename-input"
                   data-testid="agent-session-rename-input"
                   value={renameValue}
@@ -163,7 +179,6 @@ export function SessionBar(props: {
                 <>
                   <button
                     type="button"
-                    role="menuitem"
                     className="agent-session-item"
                     data-testid="agent-session-item"
                     data-active={s.id === active.id}
@@ -174,20 +189,20 @@ export function SessionBar(props: {
                   </button>
                   <button
                     type="button"
-                    role="menuitem"
                     className="agent-session-rename"
                     data-testid="agent-session-rename"
                     title="Rename"
+                    aria-label={`Rename ${s.title}`}
                     onClick={(e) => startRename(s, e)}
                   >
                     ✎
                   </button>
                   <button
                     type="button"
-                    role="menuitem"
                     className="agent-session-delete"
                     data-testid="agent-session-delete"
                     title="Delete"
+                    aria-label={`Delete ${s.title}`}
                     onClick={(e) => handleDelete(s.id, e)}
                   >
                     ×
@@ -294,6 +309,8 @@ export function SessionBar(props: {
                               : "Couldn't list models — check your provider connection."}
                           </li>
                         )}
+                        {!modelLoading && modelList?.ok && "partial" in modelList && !!modelList.partial &&
+                          <li role="presentation">Some routes are unavailable. Reopen to retry.</li>}
                         {!modelLoading && modelList?.ok && modelList.models.length === 0 && (
                           <li className="agent-model-status" role="presentation">
                             No models returned.

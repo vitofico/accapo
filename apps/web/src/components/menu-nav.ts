@@ -22,6 +22,24 @@ export function lastEnabledIndex(items: readonly NavItem[]): number {
   return -1;
 }
 
+/** Tab dismisses without preventing the browser's normal focus move. */
+export function handleMenuKey(
+  event: { key: string; preventDefault(): void },
+  items: readonly NavItem[],
+  setActive: (move: (index: number) => number) => void,
+  close: (reason: "outside") => void,
+) {
+  const { key } = event;
+  if (key === "Tab") return close("outside");
+  if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+  event.preventDefault();
+  setActive(index => {
+    if (key === "Home") return firstEnabledIndex(items);
+    if (key === "End") return lastEnabledIndex(items);
+    return moveEnabledIndex(items, index, key === "ArrowDown" ? 1 : -1);
+  });
+}
+
 /**
  * Move from `index` by `delta` (±1) with wrap-around, skipping disabled items.
  * Returns -1 when no item is enabled; an out-of-range `index` is treated as
