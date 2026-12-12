@@ -3,16 +3,33 @@ import { gotoEditor, suppressCoachOverlay } from "./app-helpers.js";
 
 test.use({ colorScheme: "light" });
 
-test("fresh installs offer Golden Ochre, Studio and Press, with Golden Ochre active", async ({ page }) => {
+test("fresh installs offer Golden Ochre, Studio, Press and Aegean, with Golden Ochre active", async ({ page }) => {
   await page.goto("/library");
   await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(246, 241, 231)");
   await page.goto("/settings#appearance");
   const choices = page.getByRole("group", { name: "Colour palette" });
-  await expect(choices.getByRole("button")).toHaveCount(3);
+  await expect(choices.getByRole("button")).toHaveCount(4);
   await expect(page.getByTestId("settings-skin-golden-ochre")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 241, 231)");
+});
+
+test("Aegean keeps blue controls and terracotta labels across a mode change and reload", async ({ page }) => {
+  await page.goto("/settings#appearance");
+  const choice = page.getByTestId("settings-skin-aegean");
+  const heading = page.getByRole("heading", { name: "Colour palette" });
+  await choice.click();
+  await expect(heading).toHaveCSS("color", "rgb(164, 63, 51)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(250, 247, 239)");
+  await page.getByTestId("settings-theme-dark").click();
+  await page.reload();
+  await expect(choice).toHaveAttribute("aria-pressed", "true");
+  await expect(heading).toHaveCSS("color", "rgb(242, 163, 142)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(19, 45, 66)");
+  await expect.poll(() => page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+  )).toBe("#9ac7e8");
 });
 
 test("Studio and mode selections persist across the settings, library and editor", async ({ page }) => {

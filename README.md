@@ -62,7 +62,7 @@ changes**, **Reject**, or **Refine**.
   <a href="docs/assets/readme-editor-press-dark.png"><img src="docs/assets/readme-editor-press-dark.png" width="100%" alt="The same Annus Mirabilis manuscript on Accapo's dark Press desk; the typeset page retains its paper colours."></a>
 </p>
 
-In **Settings → Appearance**, choose **Golden Ochre**, **Studio**, or **Press**.
+In **Settings → Appearance**, choose **Golden Ochre**, **Studio**, **Press**, or **Aegean**.
 Pair any palette with **Paper Layers** or **Plain**, and choose
 **Light** or **Dark**. Accapo follows your device’s color scheme until you choose
 a mode. The proof and exported document retain their Typst styling, which you

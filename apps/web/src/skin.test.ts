@@ -22,7 +22,7 @@ describe("resolveInitialSkin", () => {
   it("defaults to Golden Ochre when nothing is stored", () => {
     expect(resolveInitialSkin({ stored: null })).toBe("golden-ochre");
   });
-  it.each(["golden-ochre", "studio", "press"])("honors saved %s", (stored) => {
+  it.each(["golden-ochre", "studio", "press", "aegean"])("honors saved %s", (stored) => {
     expect(resolveInitialSkin({ stored })).toBe(stored);
   });
   it("falls back to Golden Ochre on an invalid stored value", () => {
@@ -37,7 +37,7 @@ describe("applySkin", () => {
     applySkin("golden-ochre", root as unknown as HTMLElement);
     expect(root.get("data-skin")).toBeNull();
   });
-  it.each(["studio", "press"] as const)("%s sets data-skin", (skin) => {
+  it.each(["studio", "press", "aegean"] as const)("%s sets data-skin", (skin) => {
     const root = fakeRoot();
     applySkin(skin, root as unknown as HTMLElement);
     expect(root.get("data-skin")).toBe(skin);

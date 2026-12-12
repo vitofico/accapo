@@ -203,7 +203,7 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--ink-soft);
+  color: var(--secondary, var(--ink-soft));
 }
 .settings-subhead:first-of-type {
   margin-top: 0;

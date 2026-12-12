@@ -1,5 +1,13 @@
 # ADR-0028 — Workspace palettes and modes
 
+## 2026-12-12 amendment — Aegean
+
+Aegean uses the stored skin `aegean`. Actions, focus and selected controls
+use blue. Terracotta distinguishes section labels and tags, while slate
+carries supporting text. The dark editor uses deeper navy to preserve syntax
+contrast. Agent, status and document paper colours keep their own roles.
+Golden Ochre remains the default. Both backgrounds work in either mode.
+
 ## 2026-12-11 amendment — Press returns to Appearance
 
 Appearance offers Golden Ochre, Studio and Press. Press keeps its existing

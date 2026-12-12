@@ -296,7 +296,7 @@
 .library-menu-label {
   display: block;
   padding: 0 0.6rem 0.3rem;
-  color: var(--ink-soft);
+  color: var(--secondary, var(--ink-soft));
   font-size: 0.7rem;
 }
 .library-card-addtag {
@@ -342,8 +342,8 @@
   padding: 0.2rem 0.45rem;
   border: 1px solid color-mix(in srgb, var(--tag-color) 35%, var(--line));
   border-radius: 4px;
-  color: var(--ink-soft);
-  background: var(--paper);
+  color: var(--secondary, var(--ink-soft));
+  background: var(--secondary-soft, var(--paper));
   font-size: 0.65rem;
   overflow-wrap: anywhere;
 }

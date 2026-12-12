@@ -237,7 +237,7 @@ test("hosted snapshot consent, reload recovery, manual Accept in Auto mode and l
         return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
       };
       const rows = [];
-      for (const skin of ["golden-ochre", "studio", "press"])
+      for (const skin of ["golden-ochre", "studio", "press", "aegean"])
         for (const theme of ["light", "dark"]) {
           if (skin === "golden-ochre") root.removeAttribute("data-skin");
           else root.setAttribute("data-skin", skin);
