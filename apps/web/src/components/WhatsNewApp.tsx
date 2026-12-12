@@ -27,6 +27,13 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
     ],
   },
   {
+    id: "aegean-palette",
+    title: "Aegean comes to Appearance",
+    description:
+      "Choose Aegean for blue controls and terracotta labels on warm paper or deep navy. Your document keeps its own colours.",
+    action: { label: "Open Appearance", section: "appearance" },
+  },
+  {
     id: "press-palette-and-appearance-selection",
     title: "The Press palette returns",
     description:

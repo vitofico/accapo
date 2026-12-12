@@ -85,6 +85,7 @@ const PALETTE_OPTIONS = [
   { skin: "golden-ochre", name: "Golden Ochre", description: "Chalk, charcoal and warm gold" },
   { skin: "studio", name: "Studio", description: "White, graphite and a touch of tangerine" },
   { skin: "press", name: "Press", description: "Parchment, deep navy and press gold" },
+  { skin: "aegean", name: "Aegean", description: "Warm paper, sea blue and terracotta" },
 ] as const;
 
 /**
