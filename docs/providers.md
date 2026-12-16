@@ -80,7 +80,7 @@ In **Settings → AI provider**, Accapo connects to the configured model service
 and loads the caller's live catalog. Choose a **Text model** and click
 **Use this text model**. Accapo checks that the text model accepts a tool-enabled
 request before saving it. Choose a **Default image model** separately for
-**Insert → Image**. Settings shows only text and image generation routes.
+**Insert → Generate image**. Settings shows only text and image generation routes.
 **Refresh models** checks the live catalog again, and the agent's model menu
 lists text models for session changes.
 For a custom connection, use **Set up a custom provider**. Enter a proxy URL
@@ -102,7 +102,7 @@ the user runs the agent.
 
 ## Generate an image
 
-In a project, open **Insert → Image**, describe the image, and click
+In a project, open **Insert → Generate image**, describe the image, and click
 **Generate image**. On a managed Svincolo connection with multiple image
 models, the panel starts with your default and lets you switch for the current
 project session. When one model is available, the panel shows its name. A

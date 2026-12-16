@@ -68,7 +68,7 @@ test("picker upload adds a binary row; ⌘K inserts a figure that really compile
   await page.getByTestId("command-palette-input").fill("Insert image");
   const insertItem = page
     .getByTestId("command-palette-item")
-    .filter({ hasText: "Insert image" });
+    .filter({ hasText: "Upload image" });
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     insertItem.first().click(),

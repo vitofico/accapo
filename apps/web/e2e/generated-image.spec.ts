@@ -64,8 +64,7 @@ test("previews a generated image before adding it to the document", async ({
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await chooseWorkspaceAction(page, "generate-figure");
-  await page.getByRole("tab", { name: "Generate an image" }).click();
+  await chooseWorkspaceAction(page, "generate-image");
   const model = page.getByRole("combobox", {
     name: "Image model",
     exact: true,
@@ -87,6 +86,10 @@ test("previews a generated image before adding it to the document", async ({
     )
     .toBeGreaterThan(0);
   await expect(editor).not.toContainText("generated-image.png");
+  await page.getByRole("button", { name: "Enlarge preview" }).click();
+  await expect(page.getByRole("dialog", { name: "Draft preview" }).getByRole("img")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeVisible();
   await page.getByRole("button", { name: "Discard image" }).click();
   await expect(preview).toHaveCount(0);
   await model.selectOption("cover-art");
@@ -120,8 +123,7 @@ test("previews a generated image before adding it to the document", async ({
   // The saved route has gone away. Require a deliberate one-time choice.
   includeIllustration = false;
   await gotoEditor(page);
-  await chooseWorkspaceAction(page, "generate-figure");
-  await page.getByRole("tab", { name: "Generate an image" }).click();
+  await chooseWorkspaceAction(page, "generate-image");
   await expect(page.getByText(/saved image model .*unavailable/)).toBeVisible();
   await expect(page.getByLabel("Describe the image")).toHaveCount(0);
   expect(requests).toBe(2);
@@ -145,8 +147,7 @@ test("previews a generated image before adding it to the document", async ({
   await expect(saved).toHaveValue("illustration");
   await saved.selectOption("");
   await gotoEditor(page);
-  await chooseWorkspaceAction(page, "generate-figure");
-  await page.getByRole("tab", { name: "Generate an image" }).click();
+  await chooseWorkspaceAction(page, "generate-image");
   await expect(page.getByLabel("Describe the image")).toBeVisible();
   await expect(useOnce).toHaveCount(0);
 });
@@ -199,8 +200,7 @@ test("uses the configured direct image model and shared preview", async ({
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await chooseWorkspaceAction(page, "generate-figure");
-  await page.getByRole("tab", { name: "Generate an image" }).click();
+  await chooseWorkspaceAction(page, "generate-image");
   await expect(
     page.getByText("Using custom-image.", { exact: false }),
   ).toBeVisible();

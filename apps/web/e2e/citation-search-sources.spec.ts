@@ -42,7 +42,7 @@ test("search source selector routes to OpenAlex and inserts a result", async ({ 
   await gotoEditor(page);
   await waitReady(page);
 
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 
@@ -82,7 +82,7 @@ test("switching the search source clears the previous source's results", async (
 
   await gotoEditor(page);
   await waitReady(page);
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await page.getByTestId("citation-mode-search").click();
 
@@ -105,7 +105,7 @@ test("a failed search surfaces a source-aware error (OpenAlex rate limit)", asyn
 
   await gotoEditor(page);
   await waitReady(page);
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await page.getByTestId("citation-mode-search").click();
 
@@ -129,7 +129,7 @@ test("late DOI response cannot displace a reviewed search hit", async ({page}) =
   await page.route(/api\.openalex\.org/, route => route.fulfill({json: OPENALEX_ENVELOPE}));
   await gotoEditor(page);
   await waitReady(page);
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   const input = page.getByTestId("citation-input");
   await input.fill("10.5555/earlier");

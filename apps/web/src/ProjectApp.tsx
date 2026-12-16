@@ -322,7 +322,9 @@ import {
   blobHashIsReferenced,
 } from "@galley/agent-apply";
 import { TabBar, TAB_PANEL_ID } from "./components/TabBar.js";
-import { tablistKeyTarget } from "./components/tablist-nav.js";
+import { InsertCatalog, InsertTarget } from "./components/InsertCatalog.js";
+import { slashSource } from "./commands/authoring.js";
+import { useCommandHistory } from "./commands/use-command-history.js";
 import { useFocusTrap } from "./components/use-focus-trap.js";
 import { DockedPanel } from "./components/DockedPanel.js";
 import { ExportMenu, type ExportMenuItem } from "./components/ExportMenu.js";
@@ -369,7 +371,6 @@ import {
 } from "./transient-storage-warning.js";
 import {
   DOCK_TITLES,
-  INSERT_TABS,
   closeDock,
   closeDockIf,
   initialDockState,
@@ -546,9 +547,6 @@ const AUTO_ACCEPT_MAX_BYTES = 16 * 1024 * 1024;
  * reservation frees promptly. The kernel's own push timeout is well under this.
  */
 const EXPECT_BLOB_LEASE_MS = 60_000;
-
-/** #H7: the shared `role="tabpanel"` host the Insert tabs `aria-controls`. */
-const INSERT_PANEL_ID = "insert-panel";
 
 /** File-ops are this local user's actions; tag transactions as a human author. */
 const HUMAN: Author = { kind: "human", userId: "me" };
@@ -1160,10 +1158,6 @@ export function ProjectApp({
   const dock = dockState.open;
   const contentsOpen = dock === "files" || dock === "outline";
   const insertTab = dockState.insertTab;
-  // #H7: roving-focus refs for the Insert tablist (WAI-ARIA arrow-key nav).
-  const insertTabRefs = useRef<
-    Partial<Record<InsertTab, HTMLButtonElement | null>>
-  >({});
   /** Close `id` if (and only if) it is the docked panel — panels' onClose. */
   const closePanel = useCallback(
     (id: DockId) => setDockState((s) => closeDockIf(s, id, contentsPinned && !narrow ? "files" : null)),
@@ -1172,11 +1166,6 @@ export function ProjectApp({
   /** Dock a panel (palette commands / programmatic opens). */
   const openPanel = useCallback(
     (id: DockId) => setDockState((s) => openDock(s, id)),
-    [],
-  );
-  /** Dock the Insert panel at a tab (or switch tabs while docked). */
-  const openInsert = useCallback(
-    (tab: InsertTab) => setDockState((s) => openInsertTab(s, tab)),
     [],
   );
   /** Tier E #2: open the search dock and focus its input (palette / shortcut). */
@@ -1227,9 +1216,17 @@ export function ProjectApp({
     else if(agentMode||workspaceView==="preview")selectWorkspaceView("write");
     refreshNavigation(n => n + 1);
     if (fileId !== activeFileId) setActiveFileId(fileId);
-    // Source actions may switch from Page to Write even in the current
-    // file. Defer focus until React has made the editor visible.
-    if (from !== undefined) setPendingJumpOffset(from);
+    if (from === undefined) return;
+    const view = editorViewRef.current;
+    // Resume and same-file jumps must move the caret before the next input.
+    // Wait for React only when switching files or revealing a hidden pane.
+    if (fileId === activeFileId && view && view.dom.getClientRects().length &&
+        !view.dom.closest("[inert], [aria-hidden=true]")) {
+      setPendingJumpOffset(null);
+      jumpToOffset(view, from);
+    } else {
+      setPendingJumpOffset(from);
+    }
   };
   const moveWritingLocation = (direction: "back" | "forward") => {
     const next = writingNavigation.move(direction, currentWritingLocation(), location => {
@@ -1326,10 +1323,12 @@ export function ProjectApp({
     },
     [project, canMutate],
   );
+  const writingActions = useRef<Command[]>([]);
   const completionSources = useMemo(
     () => [
       labelCompletionSource(() => Array.from(labelsRef.current().keys()), () => labelsRef.current()),
       completeMath,
+      slashSource(() => writingActions.current),
       citeCompletionSource(() => citeKeysFromBibliography(bibTextRef.current)),
     ],
     [],
@@ -1594,7 +1593,7 @@ export function ProjectApp({
   // tabs of the ONE docked Insert panel (#19.2); git sync (#17.2) docks too. All
   // still route through the SAME conflict-aware Accept into the ACTIVE file —
   // never auto-apply. Derived flags keep the probe effects below readable.
-  const showFigure = dock === "insert" && insertTab === "figure";
+  const showFigure = dock === "insert" && (insertTab === "figure" || insertTab === "plot");
   // Multimodal gate (#8/#10): the transport's vision capability, probed lazily
   // on first Figure-panel open (never on mount — no unprompted network on load).
   // Demo model's probe is local/instant → supportsImageInput:false → calm hint.
@@ -1780,7 +1779,7 @@ export function ProjectApp({
   const verifyCompilerFactoryProp = useMemo(
     () =>
       serverCompileReachable()
-        ? { verifyCompilerFactory: createVerifyCompiler }
+        ? { verifyCompilerFactory: createVerifyCompiler, renderCompiler: createVerifyCompiler }
         : {},
     [],
   );
@@ -3900,7 +3899,13 @@ export function ProjectApp({
     details: ImageFigureDetails,
   ): Promise<boolean> => {
     const view = editorViewRef.current;
-    const anchor=captureTarget();
+    const anchor = appendAtEnd && activeFile && insertAnchor?.fileId === activeFileId
+      ? captureInsertion(project, activeFileId, { from: activeFile.text.length, to: activeFile.text.length })
+      : insertAnchor;
+    if (!insertionRange(project, activeFileId, anchor)) {
+      setNotice(errorNotice("Choose a new insertion point before inserting the image."));
+      return false;
+    }
     const uploaded = await uploadBinaryFiles([file]);
     if (!uploaded.length) return false;
     if (view && view === editorViewRef.current) {
@@ -4927,18 +4932,22 @@ export function ProjectApp({
   const [insertAnchor,setInsertAnchor]=useState<Insertion>(null);
   const [appendAtEnd,setAppendAtEnd]=useState(false);
   const captureTarget=()=>captureInsertion(project,activeFileIdRef.current,editorViewRef.current?.state.selection.main);
-  useEffect(()=>{
-    if(dock==="insert"){
-      setInsertAnchor(captureTarget());
-      // An unopened document has no intentional caret yet. Preserve Append
-      // until the author chooses a location or moves the editor selection.
-      setAppendAtEnd(!cursorPos&&editorViewRef.current?.state.selection.main.head===0);
-    }
-  },[dock]);
-  const insertRange=dock==="insert"?insertionRange(project,activeFileId,insertAnchor):null;
+  const openInsert = (tab: InsertTab) => {
+    const view = editorViewRef.current;
+    const selection = view?.state.selection.main;
+    // A citation annotates the selected passage. Keep the quoted text intact.
+    const anchor = tab === "citation" && selection && !selection.empty
+      ? captureInsertion(project, activeFileId, { from: selection.to, to: selection.to })
+      : captureTarget();
+    setInsertAnchor(anchor);
+    setAppendAtEnd(!cursorPos && selection?.empty === true && selection.head === 0 && !view?.hasFocus);
+    setDockState(state => openInsertTab(state, tab));
+  };
+  const insertRange = dock === "insert" ? insertionRange(project,activeFileId,insertAnchor) : null;
+  const atEnd = appendAtEnd && insertAnchor?.fileId === activeFileId;
   const previewInsert=(snippet:string,inline=false)=>{
-    if(!activeFile||(!appendAtEnd&&!insertRange))return null;
-    return placeSnippet(activeFile.text,appendAtEnd?null:insertRange,snippet,inline&&!appendAtEnd);
+    if(!activeFile||(!atEnd&&!insertRange))return null;
+    return placeSnippet(activeFile.text,atEnd?null:insertRange,snippet,inline&&!atEnd);
   };
   const reviewedSource=(finalSource:string|null,generated=false):boolean=>{
     if(!canMutateRef.current||!activeFile||!activeText||activeFileIdRef.current!==activeFile.fileId||finalSource===null||
@@ -5938,26 +5947,31 @@ export function ProjectApp({
       keywords: ["onboarding", "tutorial", "phone", "learn", "demo"], run: () => setPracticeOpen(true),
     },
     {
-      // #13 follow-up — an explicit cross-reference affordance beyond
-      // `@`-completion: opens a picker of the project-wide `<label>` union and
-      // inserts `@<label>` at the cursor (a direct edit, no Accept gate).
-      id:"equation-inline",title:"Wrap selection in inline math",group:"Edit",
-      keywords:["formula","equation","math"],available:()=>canMutate,
-      run:()=>{if(editorViewRef.current)wrapEquation(editorViewRef.current,false);},
+      id: "insert-tools", title: "Browse insert tools", group: "Insert",
+      keywords: ["insert", "catalog", "commands"], available: () => canMutate && !!activeFile,
+      run: () => openInsert("catalog"),
     },
     {
-      id:"equation-display",title:"Wrap selection in display math",group:"Edit",
-      keywords:["formula","equation","math"],available:()=>canMutate,
-      run:()=>{if(editorViewRef.current)wrapEquation(editorViewRef.current,true);},
+      id:"equation-inline", title: hasSelection() ? "Wrap selection in inline math" : "Inline equation", group:"Insert",
+      tool: {section:"Writing",icon:"𝑥",hint:"Math inside a sentence"},
+      keywords:["formula","equation","math"],available:()=>canMutate && !!activeFile,
+      run:()=>{closePanel("insert");if(editorViewRef.current)wrapEquation(editorViewRef.current,false);},
+    },
+    {
+      id:"equation-display", title:hasSelection() ? "Wrap selection in display math" : "Display equation", group:"Insert",
+      tool: {section:"Writing",icon:"∑",hint:"Math on its own line"},
+      keywords:["formula","equation","math"],available:()=>canMutate && !!activeFile,
+      run:()=>{closePanel("insert");if(editorViewRef.current)wrapEquation(editorViewRef.current,true);},
     },
     {
       id: "insert-reference",
       title: "Insert reference…",
-      keywords: ["ref", "label", "cross-reference", "@", "link", "cite"],
+      tool: {section:"Writing",icon:"§",hint:"Link to a label in this project"},
+      keywords: ["ref", "label", "cross-reference", "@", "link"],
       group: "Edit",
       // B19-sharing-roles: inserting `@label` writes the editor doc.
       available: () => canMutate,
-      run: () => setInsertRefOpen(true),
+      run: () => { closePanel("insert"); setInsertRefOpen(true); },
     },
     {
       // #13 — draft a CRediT-style author-contribution statement from the
@@ -5981,7 +5995,7 @@ export function ProjectApp({
       // 11.8b — revise the selected region with the agent (Accept-gated diff).
       // Only listed/runnable when a non-empty selection exists.
       id: "revise-selection",
-      title: "Revise selection…",
+      title: "Revise selection…", ai: true,
       keywords: [
         "edit",
         "rewrite",
@@ -6014,41 +6028,58 @@ export function ProjectApp({
       run: () => openPanel("git"),
     },
     {
-      id: "import-document",
-      title: "Import (Markdown / LaTeX → Typst)",
-      keywords: ["markdown", "latex", "convert"],
-      group: "Project",
-      // B19-sharing-roles: import writes converted files into the shared doc.
-      available: () => canMutate,
-      run: () => openInsert("import"),
+      id: "import-document", title: "Import Markdown or LaTeX", group: "Insert",
+      tool: { section:"Import", icon:"⤓", hint:"Convert pasted text to Typst", testId:"import-button" },
+      keywords: ["markdown", "latex", "convert", "Import (Markdown / LaTeX → Typst)"],
+      available: () => canMutate && !!activeFile, run: () => openInsert("import"),
     },
     {
-      id: "generate-figure",
-      title: "Generate a figure",
-      keywords: ["figure", "cetz", "diagram", "chart"],
-      group: "Project",
-      // B19-sharing-roles: inserting a figure is an Accept-gated doc write.
-      available: () => canMutate,
-      run: () => openInsert("figure"),
+      id: "generate-figure", title: "Create diagram", group: "Insert", ai: true,
+      tool: { section:"Visuals", icon:"◇", hint:"Editable Typst figure from a description", testId:"figure-button" },
+      keywords: ["figure", "generate a figure", "cetz", "diagram", "flowchart", "draw"],
+      available: () => canMutate && !!activeFile, run: () => openInsert("figure"),
     },
     {
-      id: "insert-image",
-      title: "Insert image…",
-      keywords: ["image", "figure", "picture", "photo", "upload", "png", "jpg"],
-      group: "Project",
-      // B19: an image insert is a direct doc write + a BlobStore put; needs both
-      // an editor role and a BlobStore (absent in SSR/tests).
-      available: () => canMutate && blobStore !== null,
-      run: () => openUploadPicker("insert"),
+      id: "generate-plot", title: "Create plot", group: "Insert", ai: true,
+      tool: { section:"Visuals", icon:"⌁", hint:"Graph a function or series with CeTZ" },
+      keywords: ["plot", "chart", "graph", "data"],
+      available: () => canMutate && !!activeFile, run: () => openInsert("plot"),
     },
     {
-      id: "add-citation",
-      title: "Add a citation",
-      keywords: ["cite", "doi", "bibtex", "bibliography"],
-      group: "Project",
-      // B19-sharing-roles: a citation writes the bibliography / editor doc.
-      available: () => canMutate,
-      run: () => openInsert("citation"),
+      id: "insert-image", title: "Upload image", group: "Insert",
+      tool: { section:"Visuals", icon:"▧", hint:"Choose an image from this device" },
+      keywords: ["insert image", "image", "picture", "photo", "upload", "png", "jpg"],
+      available: () => canMutate && !!activeFile && blobStore !== null,
+      run: () => { closePanel("insert"); openUploadPicker("insert"); },
+    },
+    {
+      id: "generate-image", title: "Generate image", group: "Insert", ai: true,
+      tool: { section:"Visuals", icon:"✧", hint:"Create an image from a prompt", testId:"generate-image-button" },
+      keywords: ["illustrate", "picture", "generate an image", "illustration"],
+      available: () => canMutate && !!activeFile && generatedImagesAvailable, run: () => openInsert("image"),
+    },
+    {
+      id: "add-citation", title: "Add a citation", group: "Insert",
+      tool: { section:"Writing", icon:"❝", hint:"Search sources or paste DOI / BibTeX", testId:"add-citation" },
+      keywords: ["cite", "doi", "bibtex", "bibliography", "source", "references"],
+      available: () => canMutate && !!activeFile, run: () => openInsert("citation"),
+    },
+    {
+      id: "insert-table", title: "Insert table", group: "Insert",
+      tool: { section:"Writing", icon:"▦", hint:"Start a table or use CSV data" },
+      keywords: ["table", "csv", "grid", "spreadsheet"],
+      available: () => canMutate && !!activeFile, run: () => openInsert("table"),
+    },
+    {
+      id: "ask-ai", title: "Ask the agent", group:"Insert", ai: true,
+      tool: { section:"Writing", icon:"✧", hint:"Describe a change to your document" },
+      keywords: ["ai", "assistant", "prompt", "write"],
+      available: () => canMutate && !!activeFile,
+      run: () => {
+        closePanel("insert");
+        revealAgentPanel();
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="agent-request"]')?.focus());
+      },
     },
     {
       id: "toggle-theme",
@@ -6159,6 +6190,23 @@ export function ProjectApp({
     },
     ...fileOpenCommands(liveFiles, (id) => navigateToWritingLocation(id)),
   ] satisfies Command[]);
+  const commandHistory = useCommandHistory(paletteRegistry.listAll(), !!selectedSourceText);
+  writingActions.current = commandHistory.actions;
+  const runWritingAction = (id: string) => commandHistory.actions.find(c => c.id === id)?.run();
+  const insertHost = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (dock !== "insert") return;
+    const frame = requestAnimationFrame(() => {
+      const host = insertHost.current;
+      if (narrow && insertTab === "catalog") {
+        host?.querySelector<HTMLElement>(".tool-action")?.focus({preventScroll:true});
+        return;
+      }
+      const field = host?.querySelector<HTMLElement>('input[type=search], textarea:not([disabled]), input[type=text], .table-start');
+      (field ?? host?.querySelector<HTMLElement>(".insert-back"))?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dock, insertTab, narrow]);
 
   // The panes, hoisted so the wide SplitPanes grid, the rail dock and the
   // narrow tabbed stack all render the SAME nodes (#11.9 / #19.2). The file
@@ -6646,6 +6694,7 @@ export function ProjectApp({
       }}
       onOpenThread={onOpenThread}
       onComment={onComment}
+      onWritingAction={runWritingAction}
       onCursorChange={pos => { setCursorPos(pos); setPreviewJump(undefined); }}
       onSelectionChange={setSelectedSourceText}
       onPasteImage={onPasteImage}
@@ -7177,56 +7226,12 @@ export function ProjectApp({
   // modal presentation elsewhere is untouched); they stay mounted with
   // `open=false` so in-progress drafts survive a dock switch, exactly as the
   // modal era kept them mounted behind a closed backdrop.
-  const visibleInsertTabs: readonly InsertTab[] = generatedImagesAvailable
-    ? INSERT_TABS
-    : INSERT_TABS.filter((tab) => tab !== "image");
-  const onInsertTabKey = (
-    e: ReactKeyboardEvent<HTMLButtonElement>,
-    focused: InsertTab,
-  ) => {
-    // `focused` is the tab receiving the keydown — move focus relative to IT,
-    // not the selected tab, so manual activation (focus ≠ selection) is correct.
-    const target = tablistKeyTarget(
-      e.key,
-      visibleInsertTabs.indexOf(focused),
-      visibleInsertTabs.length,
-    );
-    if (target === null) return;
-    e.preventDefault();
-    insertTabRefs.current[visibleInsertTabs[target]!]?.focus();
-  };
-  const insertTabButton = (
-    tab: InsertTab,
-    glyph: string,
-    text: string,
-    label: string,
-    title: string,
-    testId: string,
-  ) => (
-    <button
-      ref={(el) => {
-        insertTabRefs.current[tab] = el;
-      }}
-      type="button"
-      id={`insert-tab-${tab}`}
-      role="tab"
-      className="insert-tab"
-      data-testid={testId}
-      aria-selected={insertTab === tab}
-      aria-controls={INSERT_PANEL_ID}
-      // Roving tabIndex + arrow-key focus movement (#H7, WAI-ARIA tablist):
-      // only the active tab is in the tab order; Left/Right/Home/End walk the
-      // rest (manual activation — Enter/Space still open via onClick).
-      tabIndex={insertTab === tab ? 0 : -1}
-      aria-label={label}
-      title={title}
-      onClick={() => openInsert(tab)}
-      onKeyDown={(e) => onInsertTabKey(e, tab)}
-    >
-      <span className="insert-tab-glyph" aria-hidden="true">
-        {glyph}
-      </span>
-      {text}
+  const insertTrigger = canMutate && activeFile && (
+    <button type="button" className="pill-icon-btn insert-trigger" aria-label="Browse insert tools"
+      data-testid="browse-insert" title="Insert tools · Type / on an empty line"
+      aria-expanded={dock === "insert"} aria-controls="workspace-dock"
+      onClick={() => runWritingAction("insert-tools")}>
+      <span aria-hidden="true">＋</span>{!narrow && " Insert"}
     </button>
   );
   const dockNode = (
@@ -7360,67 +7365,31 @@ export function ProjectApp({
           (The rail's insert icon lives outside this file, so it can still open
           the dock — but the panels + their handlers are gated.) */}
       <div
+        ref={insertHost}
+        onKeyDown={event => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing && !event.defaultPrevented) {
+            event.stopPropagation();
+            closePanel("insert");
+            requestAnimationFrame(() => editorViewRef.current?.focus());
+          }
+        }}
         className="insert-dock"
         data-testid="insert-dock"
         hidden={dock !== "insert"}
       >
         {canMutate ? (
           <>
-            <div className="insert-tabs" role="tablist" aria-label="Insert">
-              {insertTabButton(
-                "figure",
-                "◇",
-                "Figure",
-                "Generate a figure",
-                "Figure → Typst (CeTZ)",
-                "figure-button",
-              )}
-              {generatedImagesAvailable && insertTabButton(
-                "image",
-                "▧",
-                "Image",
-                "Generate an image",
-                "Generate an image with Svincolo",
-                "generate-image-button",
-              )}
-              {insertTabButton(
-                "citation",
-                "❝",
-                "Citation",
-                "Add a citation",
-                "Add citation (DOI / BibTeX → @cite)",
-                "add-citation",
-              )}
-              {insertTabButton(
-                "import",
-                "⤓",
-                "Import",
-                "Import a Markdown or LaTeX document",
-                "Import (Markdown / LaTeX → Typst)",
-                "import-button",
-              )}
-            </div>
-            {/* The Insert tabs share one tabpanel host, with the label tracking the active tab. */}
-            <div
-              className="insert-panel-host"
-              id={INSERT_PANEL_ID}
-              role="tabpanel"
-              aria-labelledby={`insert-tab-${insertTab}`}
-            >
-              <div className="writing-target">
-                {canMutate && activeFile && <button type="button" onClick={openLesson}>Learn Typst offline</button>}
-                <label>Insert <select value={appendAtEnd?"end":"selection"} onChange={event=>setAppendAtEnd(event.target.value==="end")}>
-                  <option value="selection">{insertAnchor?.selected?"Replace selection":"At caret"}</option>
-                  <option value="end">At end</option>
-                </select></label>
-                <button type="button" onClick={()=>{setInsertAnchor(captureTarget());setAppendAtEnd(false);}}>Use current location</button>
-                {!insertRange&&!appendAtEnd&&<small role="alert">Select a location and refresh before inserting.</small>}
-              </div>
-              <FigurePanel
+            {insertTab === "catalog" && dock === "insert" &&
+              <InsertCatalog history={commandHistory} close={() => closePanel("insert")} />}
+            <div className="insert-panel-host" hidden={insertTab === "catalog"}>
+              {insertTab !== "catalog" && <button type="button" className="insert-back"
+                onClick={() => openInsert("catalog")}>‹ All insert tools</button>}
+              <FigurePanel key={insertTab === "plot" ? "plot" : "figure"}
                 previewInsert={previewInsert}
                 applySource={reviewedSource}
                 docked
-                open={dock === "insert" && insertTab === "figure"}
+                open={showFigure}
+                initialKind={insertTab === "plot" ? "plot" : "diagram"}
                 onClose={() => closePanel("insert")}
                 model={model}
                 currentSource={activeFile?.text ?? ""}
@@ -7445,7 +7414,9 @@ export function ProjectApp({
               />}
               {/* Paste-text → Typst stays here (document-scoped); the zip/project
                 import moved to the Projects page (a zip is usually a project). */}
-              {insertTab==="import"&&<TableInsert files={liveFiles} accept={s=>{const ok=onInsertSnippet(s,false);if(ok)closePanel("insert");return ok;}}/>}
+              {insertTab === "table" && dock === "insert" && <TableInsert files={liveFiles}
+                close={() => closePanel("insert")}
+                accept={s => { const ok = onInsertSnippet(s,false); if(ok) closePanel("insert"); return ok; }} />}
               <ImportPanel
                 previewInsert={previewInsert}
                 docked
@@ -7455,6 +7426,14 @@ export function ProjectApp({
                 onInsert={onInsertSnippet}
                 repair={{ model, compilerFactory: () => initCompiler() }}
               />
+              {dock === "insert" && insertTab !== "catalog" && <InsertTarget key={insertTab}
+                path={activeFile?.path} end={atEnd} selected={!!insertAnchor?.selected}
+                line={insertRange && activeFile ? activeFile.text.slice(0, insertRange.from).split("\n").length : null}
+                change={end => {
+                  if (end && insertAnchor?.fileId !== activeFileId) setInsertAnchor(captureTarget());
+                  setAppendAtEnd(end);
+                }}
+                refresh={() => {setInsertAnchor(captureTarget()); setAppendAtEnd(false);}} />}
             </div>
           </>
         ) : (
@@ -7931,6 +7910,7 @@ export function ProjectApp({
               }
             />
             <span className="pill-sep" aria-hidden="true" />
+            {narrow && insertTrigger}
             {/* CX-1: on narrow (touch) the "⌘K" keycap reads as keyboard jargon
                 a tap-only user won't recognize as "the menu" — and the palette is
                 their ONLY path to the rail commands. Narrow gets a universal ☰
@@ -8326,6 +8306,7 @@ export function ProjectApp({
             {ui("Contents")}
           </button>
         )}
+        {!narrow && insertTrigger}
         <div role="group" aria-label="Writing view" className="workspace-view-switch" data-testid="workspace-view-switch">
           {(["write", "split", "preview"] as const).map((view) => (
             <button type="button" key={view} data-testid={`view-${view}`}
@@ -8479,7 +8460,8 @@ export function ProjectApp({
       />
       <CommandPalette
         {...(narrow ? {onPractice: () => setPracticeOpen(true)} : {})}
-        commands={paletteRegistry.listAll()}
+        commands={commandHistory.actions}
+        history={commandHistory}
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
       />

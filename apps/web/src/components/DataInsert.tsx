@@ -166,10 +166,12 @@ function renderTable(
     : "#" + table;
 }
 export function TableInsert({
+  close,
   files,
   accept,
 }: {
   files: SourceFile[];
+  close: () => void;
   accept: (snippet: string) => boolean;
 }) {
   const options = files.filter((f) => /\.csv$/i.test(f.path));
@@ -190,7 +192,16 @@ export function TableInsert({
     [selection, header, align, caption],
   );
   return (
-    <details className="writing-detail">
+    <div className="authoring-panel authoring-panel--docked">
+      <header className="authoring-header">
+        <h2 className="authoring-title">Insert table</h2>
+        <button type="button" className="authoring-close" aria-label="Close" onClick={close}>×</button>
+      </header>
+      <div className="authoring-body">
+        <button className="authoring-primary table-start" type="button" onClick={() => accept(
+          "#table(\n  columns: 2,\n  table.header([Column 1], [Column 2]),\n  [A], [B],\n  [C], [D],\n)"
+        )}>Insert editable 2 × 2 table</button>
+      <details className="writing-detail" open={options.length > 0}>
       <summary>Insert a table from CSV</summary>
       {!options.length ? (
         <p>Import a CSV in Living numbers first.</p>
@@ -292,6 +303,8 @@ export function TableInsert({
           )}
         </>
       )}
-    </details>
+      </details>
+      </div>
+    </div>
   );
 }

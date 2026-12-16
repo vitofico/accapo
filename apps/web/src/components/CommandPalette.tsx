@@ -26,6 +26,7 @@ import "./command-palette.css";
  */
 export interface CommandPaletteProps {
   commands: readonly Command[];
+  history?: ReturnType<typeof import("../commands/use-command-history.js").useCommandHistory>;
   onPractice?: () => void;
   open: boolean;
   onClose: () => void;
@@ -77,7 +78,7 @@ export function executePaletteCommand(
   return true;
 }
 
-export function CommandPalette({ commands, open, onClose, onPractice }: CommandPaletteProps) {
+export function CommandPalette({ commands, open, onClose, onPractice, history }: CommandPaletteProps) {
   const [invited, setInvited] = useState(() => {
     try { return localStorage.getItem("galley.practice.dismissed") !== "1"; }
     catch { return true; }
@@ -108,8 +109,8 @@ export function CommandPalette({ commands, open, onClose, onPractice }: CommandP
   }, [open]);
 
   const groups = useMemo(
-    () => (open ? paletteResults(commands, query) : []),
-    [open, commands, query],
+    () => (open ? paletteResults(!query.trim() && history ? history.order([...commands]) : commands, query) : []),
+    [open, commands, query, history],
   );
   const flat = useMemo(() => flattenResults(groups), [groups]);
   const isMac = useMemo(detectMac, []);
@@ -120,6 +121,8 @@ export function CommandPalette({ commands, open, onClose, onPractice }: CommandP
   }, [open, selectedIndex, query]);
 
   if (!open) return null;
+  const current = flat[selectedIndex];
+  const pinned = current && history?.pinned.includes(current.id);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -215,7 +218,7 @@ export function CommandPalette({ commands, open, onClose, onPractice }: CommandP
                           onMouseEnter={() => setSelected(index)}
                           onClick={() => executePaletteCommand(command, onClose)}
                         >
-                          <span className="cmd-palette-item-title">{command.title}</span>
+                          <span className="cmd-palette-item-title">{command.title}{command.ai && <small className="tool-ai">AI</small>}</span>
                           {!isAvailable(command) && <span className="cmd-palette-unavailable">{command.unavailableReason}</span>}
                           {command.shortcut && (
                             <kbd className="cmd-palette-keys">{formatKeys(command.shortcut, isMac)}</kbd>
@@ -229,6 +232,15 @@ export function CommandPalette({ commands, open, onClose, onPractice }: CommandP
             ))
           )}
         </div>
+        {history && current && !current.id.startsWith("open-file:") && isAvailable(current) &&
+          <div className="command-pin-bar">
+            <span>{current.title}</span>
+            <button type="button" aria-pressed={!!pinned} onClick={() => {
+              history.togglePin(current.id);
+              setSelected(0);
+              inputRef.current?.focus();
+            }}>{pinned ? "★ Unpin" : "☆ Pin command"}</button>
+          </div>}
         {flat[selectedIndex] && !isAvailable(flat[selectedIndex]!) && flat[selectedIndex]!.setup && (
           <button type="button" className="cmd-palette-setup" onClick={() => {
             flat[selectedIndex]!.setup!.run(); onClose();

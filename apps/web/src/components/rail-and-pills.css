@@ -490,47 +490,7 @@ button.brand:hover {
   -webkit-backdrop-filter: blur(var(--blur-chrome));
   backdrop-filter: blur(var(--blur-chrome));
 }
-.insert-tabs {
-  display: flex;
-  gap: 0.25rem;
-  padding: 0.45rem 0.5rem;
-  border-bottom: 1px solid var(--line);
-  /* A faint ink wash, not an opaque slab — keeps the glass card one surface. */
-  background: color-mix(in srgb, var(--ink) 4%, transparent);
-  flex: none;
-}
-.insert-tab {
-  flex: 1 1 0;
-  appearance: none;
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 500;
-  padding: 0.34rem 0.55rem;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-soft);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.insert-tab:hover {
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink);
-}
-.insert-tab[aria-selected="true"] {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  color: var(--accent-deep);
-}
-.insert-tab-glyph {
-  margin-right: 0.3rem;
-  opacity: 0.75;
-}
-/* Inside the insert card the active panel is chromeless — the card owns it
-   (transparent, so the glass card stays ONE surface). */
-/* #H7: the tabpanel host transparently replaces the panel as the dock's
-   grow-child, so the active panel (flex:1, below) still fills the column. */
+.insert-panel-host[hidden] { display: none; }
 .insert-panel-host {
   display: flex;
   flex-direction: column;

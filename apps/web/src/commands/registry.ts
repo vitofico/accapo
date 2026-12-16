@@ -15,6 +15,8 @@
 
 /** A single palette-invokable action. */
 export interface Command {
+  tool?: import("./authoring.js").AuthoringTool;
+  ai?: boolean;
   /** Stable identifier (also the React key). */
   id: string;
   /** Human title shown in the palette, e.g. "Toggle dark mode". */
@@ -127,6 +129,16 @@ export function commandScore(query: string, command: Command): number | null {
     const s = fuzzyScore(query, k);
     if (s !== null && (best === null || s > best)) best = s;
   }
+  // Accept phrases spanning a title and its aliases, e.g. "add DOI".
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const fields = [command.title, ...(command.keywords ?? [])].map(s => s.toLowerCase());
+  const term = query.toLowerCase().trim();
+  const title = command.title.toLowerCase();
+  if (title === term) return (best ?? 0) + 120;
+  if (title.split(WORD_BREAK).includes(term)) return (best ?? 0) + 100;
+  if (fields.includes(term)) return (best ?? 0) + 80;
+  if (words.length > 1 && words.every(w => fields.some(f => f.includes(w))))
+    return (best ?? 0) + 30;
   return best;
 }
 

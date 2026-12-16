@@ -92,6 +92,13 @@ export function ReviseSelectionPrompt({
           {summary}
         </p>
 
+        <div className="tool-examples">
+          {["Rewrite for clarity", "Make shorter", "Translate to…"].map(label =>
+            <button key={label} type="button" onClick={() => {
+              setInstruction(label.replace("…", " "));
+              inputRef.current?.focus();
+            }}>{label}</button>)}
+        </div>
         <form
           className="revise-selection-form"
           onSubmit={(e) => {

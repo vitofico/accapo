@@ -29,8 +29,8 @@ test('#8 figure verify: generated CeTZ scaffold verifies ok=true on the server',
   await gotoEditor(page, { query: "serverCompile=1&compileUrl=http://localhost:3002/compile" });
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  // #19.2: the figure control is a tab of the rail's docked Insert panel.
-  await chooseWorkspaceAction(page, "generate-figure");
+
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 
@@ -50,4 +50,12 @@ test('#8 figure verify: generated CeTZ scaffold verifies ok=true on the server',
   const result = page.getByTestId("figure-verify-result");
   await expect(result).toBeVisible({ timeout: 60_000 });
   await expect(result).toHaveAttribute("data-ok", "true");
+  await page.getByText("Preview with server compiler").click();
+  const dialog = page.getByRole("dialog", { name: "Draft preview" });
+  await expect(dialog.getByRole("img")).toBeVisible({timeout: 30000});
+  await dialog.getByText("Typst code").click();
+  await expect(dialog.locator("pre")).toContainText("cetz");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("figure-panel")).toBeVisible();
 });

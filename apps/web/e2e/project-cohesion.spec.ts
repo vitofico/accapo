@@ -22,9 +22,10 @@ test("#15/#8 project shell: import inserts into the active file; figure panel re
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Import a Markdown snippet → reviewable diff → Accept into the active file.
-  // (#19.2: Import is a tab of the rail's docked Insert panel.)
-  await chooseWorkspaceAction(page, "generate-figure");
+
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("import-button").click();
+  await page.locator(".insert-target").getByRole("button", { name: "Change" }).click();
   await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await expect(page.getByTestId("import-panel")).toBeVisible();
   await page.getByTestId("import-input").fill("# Imported Heading\n\n- alpha\n- beta\n");
@@ -41,7 +42,7 @@ test("#15/#8 project shell: import inserts into the active file; figure panel re
 
   // The figure generator is also reachable in the project shell (Accept closed
   // the Insert dock, so reopen it at the Figure tab).
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 });
@@ -112,9 +113,10 @@ test("#12.6 project shell: comparing two saved versions shows a read-only diff",
   await closeHistory();
 
   // Change the active file via the import wedge so the next version differs
-  // (#19.2: Import is a tab of the rail's docked Insert panel).
-  await chooseWorkspaceAction(page, "generate-figure");
+
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("import-button").click();
+  await page.locator(".insert-target").getByRole("button", { name: "Change" }).click();
   await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await page.getByTestId("import-input").fill("# A New Section\n\nadded for compare\n");
   await page.getByTestId("import-convert").click();

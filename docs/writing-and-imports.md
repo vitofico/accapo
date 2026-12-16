@@ -1,11 +1,32 @@
 # Writing, linking and checking a paper
 
-Open Insert with the caret in your paper or select the passage to replace.
-Check the insertion control before accepting. A document opened without a
-chosen location starts at the end. Use **Use current location** to pick a new
-target. Shared edits move the saved position along with the text. If the
-selection changes, refresh the target. If an image upload outlives its
-original destination, the file remains available to place separately.
+## Find a command
+
+Use **＋ Insert** to browse the writing, visual and import tools. Filter the list,
+then use the arrows and Enter to run a tool. On a blank line in Typst, type
+`/cite`, `/table`, `/image`, `/plot`, `/math`, `/ref` or `/ai`. Choose a completion
+to remove the command text and start the tool. Escape closes suggestions and
+leaves what you typed in the document.
+
+**⌘K** on Mac or **Ctrl+K** elsewhere searches the full command palette. Search
+by task or keyword, such as “add DOI”. Star a tool in Insert or select **Pin
+command** in the palette. Pins and the four most recent command IDs are stored
+in this browser. Opening individual files is excluded from that history.
+
+Select a passage to comment, revise with AI or cite it. Citation starts after
+the selected passage. Equation commands wrap it. For generated changes, review
+the proposed source before accepting. A configured server compiler can render
+a larger diagram preview on request. **Upload image** uses your own file and
+**Generate image** uses an available image model.
+
+## Check the destination
+
+The tool shows the file and line, selection or end of file. A newly opened
+document without an intentional caret defaults to the end. Use **Change** to
+switch to the end, or move the caret and choose **Use current location**.
+Shared edits move the saved position along with the text. If the selected
+text changes or you switch files, choose a new destination. If an image upload
+outlives its original destination, the file remains available to place separately.
 
 ## Citations and figures
 

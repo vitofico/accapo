@@ -19,7 +19,7 @@ test("#15 import: Markdown → Typst → reviewable diff → insert", async ({ p
   await gotoEditor(page);
   await waitReady(page);
 
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("import-button").click();
   await expect(page.getByTestId("import-panel")).toBeVisible();
 
@@ -62,7 +62,7 @@ test("#8 figure: describe → generate a CeTZ draft → reviewable diff", async 
   await gotoEditor(page);
   await waitReady(page);
 
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 

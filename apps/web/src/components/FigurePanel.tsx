@@ -1,3 +1,4 @@
+import { AuthoringPreview } from "./AuthoringPreview.js";
 import {ImageDescription} from "./ImageDescription.js";
 import { useEffect, useRef, useState } from "react";
 import { figureToTypst, cetzScaffold } from "@galley/agent";
@@ -44,6 +45,8 @@ import "./authoring-panels.css";
  * OMITTED — today's shell call sites — the panel behaves byte-for-byte as before.
  */
 export interface FigurePanelProps {
+  initialKind?: "diagram" | "plot";
+  renderCompiler?: () => Promise<Compiler>;
   open: boolean;
   onClose: () => void;
   model: LanguageModelClient;
@@ -90,7 +93,7 @@ export function FigurePanel({
   model,
   currentSource,
   onInsert,
-  previewInsert,applySource,
+  previewInsert,applySource, initialKind = "diagram", renderCompiler,
   verifyCompilerFactory,
   capabilities,
   previewSvg,
@@ -99,7 +102,8 @@ export function FigurePanel({
   const [suggestion,setSuggestion]=useState("");
   const [description, setDescription] = useState("");
   const [kind, setKind] =
-    useState<NonNullable<FigureRequest["kind"]>>("diagram");
+    useState<NonNullable<FigureRequest["kind"]>>(initialKind);
+  const [previewing, setPreviewing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<FigureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +131,7 @@ export function FigurePanel({
   // Each opening owns its workers and asynchronous results. Cleanup invalidates
   // pending initialization too, so a late handle can never escape into a reopen.
   useEffect(() => {
+    if (!open) setPreviewing(false);
     setGenerating(false);
     setVerifying(false);
     return () => {
@@ -138,7 +143,7 @@ export function FigurePanel({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         onClose();
       }
@@ -160,6 +165,7 @@ export function FigurePanel({
     const lifetime = lifetimeRef.current;
     const current = () => openRef.current && lifetimeRef.current === lifetime;
     setGenerating(true);
+    setResult(null);
     setError(null);
     // A fresh generate invalidates any prior verify verdict.
     clearVerify();
@@ -194,6 +200,7 @@ export function FigurePanel({
   const reset = () => {
     setResult(null);
     setError(null);
+    setPreviewing(false);
     clearVerify();
   };
   // Display the model's snippet only when it actually looks like CeTZ; otherwise
@@ -245,7 +252,7 @@ export function FigurePanel({
       onClick={(e) => e.stopPropagation()}
     >
       <header className="authoring-header">
-        <h2 className="authoring-title">Figure → Typst</h2>
+        <h2 className="authoring-title">Create {kind === "generic" ? "figure" : kind}<small className="tool-ai">AI</small></h2>
         <button
           type="button"
           className="authoring-close"
@@ -257,7 +264,31 @@ export function FigurePanel({
       </header>
 
       <div className="authoring-body">
-        {applySource&&<ImageDescription key={suggestion} source={currentSource} suggestion={suggestion} apply={applySource}/>}
+        <label htmlFor="figure-description">Describe your {kind === "generic" ? "figure" : kind}</label>
+        <textarea
+          className="authoring-input"
+          id="figure-description"
+          disabled={generating || verifying}
+          data-testid="figure-description"
+          value={description}
+          placeholder={kind === "plot" ? "A line plot of y = x² from −3 to 3" : "A flowchart from Input to Model to Output"}
+          aria-label="Figure description"
+          rows={4}
+          onChange={(e) => {reset(); setDescription(e.target.value);}}
+        />
+
+        {!result && !generating && <div className="tool-examples">
+          {(kind === "plot" ? [
+            ["Line plot", "Plot y = x² from −3 to 3 with labelled axes"],
+            ["Bar chart", "Compare three categories A, B and C with values 3, 5 and 4"],
+          ] : [
+            ["Flowchart", "Draw a flowchart with arrows from Input to Model to Output"],
+            ["Architecture", "Show two clients connected to an API and a shared database"],
+            ["Timeline", "A horizontal timeline with milestones for design, testing and launch"],
+          ]).map(([label, text]) => <button key={label} type="button" onClick={() => setDescription(text!)}>{label}</button>)}
+        </div>}
+        <details className="writing-detail">
+          <summary>Figure type</summary>
         <div
           className="authoring-format"
           role="radiogroup"
@@ -270,38 +301,30 @@ export function FigurePanel({
                 name="figure-kind"
                 data-testid={`figure-kind-${k}`}
                 checked={kind === k}
-                onChange={() => setKind(k)}
+                disabled={generating || verifying} onChange={() => {reset(); setKind(k);}}
               />
               {k}
             </label>
           ))}
         </div>
 
-        <textarea
-          className="authoring-input"
-          data-testid="figure-description"
-          value={description}
-          placeholder="Describe the figure, e.g. “a labelled box-and-arrow flow: Input → Model → Output”"
-          aria-label="Figure description"
-          rows={4}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-
+        </details>
         <div className="authoring-actions">
           <button
             type="button"
             className="authoring-primary"
             data-testid="figure-generate"
-            disabled={description.trim().length === 0 || generating}
+            disabled={description.trim().length === 0 || generating || verifying}
             onClick={() => void generate()}
           >
-            {generating ? "Generating…" : "Generate"}
+            {generating ? "Generating…" : result ? "Regenerate" : "Generate " + (kind === "generic" ? "figure" : kind)}
           </button>
           {result && (
             <button
               type="button"
               className="authoring-secondary"
               data-testid="figure-reset"
+              disabled={verifying}
               onClick={reset}
             >
               Clear
@@ -373,6 +396,10 @@ export function FigurePanel({
               </div>
             )}
 
+            {renderCompiler && <button type="button" className="authoring-secondary"
+              onClick={() => setPreviewing(true)}>Preview with server compiler</button>}
+            {previewing && <AuthoringPreview source={snippet} createCompiler={renderCompiler}
+              close={() => setPreviewing(false)} />}
             <DiffReview
               base={currentSource}
               next={next}
@@ -385,7 +412,10 @@ export function FigurePanel({
           </>
         )}
 
+        {applySource&&<ImageDescription key={suggestion} source={currentSource} suggestion={suggestion} apply={applySource}/>}
         {capabilities !== undefined && (
+          <details className="writing-detail">
+          <summary>Sketch import and visual review · AI</summary>
           <FigureVisionTools
             model={model}
             currentSource={currentSource}
@@ -395,6 +425,7 @@ export function FigurePanel({
             {...(previewSvg !== undefined ? { previewSvg } : {})}
             {...(verifyCompilerFactory ? { verifyCompilerFactory } : {})}
           />
+          </details>
         )}
       </div>
     </div>

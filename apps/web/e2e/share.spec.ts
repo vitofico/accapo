@@ -257,7 +257,10 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
     const palette = v.getByTestId("command-palette");
     await expect(palette).not.toContainText("New from template");
     await expect(palette).not.toContainText("Add a citation");
-    await expect(palette).not.toContainText("Import (Markdown / LaTeX → Typst)");
+    await expect(palette).not.toContainText("Import Markdown or LaTeX");
+    await expect(palette).not.toContainText("Create diagram");
+    await expect(palette).not.toContainText("Insert table");
+    await expect(v.getByTestId("browse-insert")).toHaveCount(0);
     await expect(palette).not.toContainText("Project instructions");
     // A read-only action (toggling the theme) is STILL available — viewers can
     // still navigate and read.

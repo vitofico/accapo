@@ -238,3 +238,18 @@
 .citation-filter-tools input[type="checkbox"] {
   accent-color: var(--accent);
 }
+
+.authoring-preview {
+  width: min(52rem, 92vw);
+  max-height: 85dvh;
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-2);
+}
+.authoring-preview::backdrop { background: rgb(0 0 0 / 40%); }
+.authoring-preview img { display: block; width: 100%; max-height: 70dvh; object-fit: contain; }
+.authoring-preview pre, .authoring-preview p { margin: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.authoring-body > summary, .authoring-body summary { cursor: pointer; }
