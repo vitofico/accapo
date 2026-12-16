@@ -1,0 +1,58 @@
+name: Docker test shards
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
+      # Matrix labels only. The runner supplies a contiguous zero-based
+      # job-index and job-total, so the shard denominator cannot drift.
+      shards:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run Docker shard
+        env:
+          CI_CHECK_JUNIT: 1
+          SUITE: ${{ inputs.suite }}
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          scripts/check-ci "$SUITE" "$((INDEX + 1))/$TOTAL"
+
+      - name: Upload JUnit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.suite }}-junit-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: .ci-results/junit/*.xml
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Retain failing browser traces
+        if: failure() && inputs.suite != 'vitest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.suite }}-traces-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: .ci-results/test-results/
+          include-hidden-files: true
+          retention-days: 5
+          if-no-files-found: ignore

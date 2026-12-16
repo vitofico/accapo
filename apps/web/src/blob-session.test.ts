@@ -30,7 +30,7 @@ const RESPONSE_KEY = new Uint8Array(32).map((_, i) => (i * 11) & 0xff);
 function makePair(): {
   a: WebSocketLike;
   b: WebSocketLike;
-  flush: () => Promise<void>;
+  flush: (completion?: Promise<unknown>) => Promise<void>;
 } {
   const queue: Array<() => void> = [];
   function endpoint() {
@@ -65,21 +65,28 @@ function makePair(): {
   const b = endpoint();
   a._peer = b;
   b._peer = a;
-  async function flush(): Promise<void> {
-    // Drain queued deliveries, then keep yielding macrotasks until the queue has
-    // stayed empty across several CONSECUTIVE ticks — long enough for an in-flight
-    // async WebCrypto chain (terminal-auth HMAC sign/verify) to settle and enqueue
-    // its frame, even on a slow CI runner. A single trailing yield races that chain.
+  async function flush(completion?: Promise<unknown>): Promise<void> {
+    // An empty queue can mean WebCrypto is still verifying the last chunk.
+    // For completed transfers, pump until settlement and let the caller check
+    // the original promise. Partial/negative scenarios still need idle ticks.
+    let settled = false;
+    const finish = () => {
+      settled = true;
+    };
+    if (completion) void completion.then(finish, finish);
     let idle = 0;
     for (let i = 0; i < 5000; i++) {
       if (queue.length > 0) {
         idle = 0;
         const job = queue.shift()!;
         job();
-      } else if (++idle >= 10) {
-        break;
+      } else if (completion ? settled : ++idle >= 10) {
+        return;
       }
       await new Promise((r) => globalThis.setTimeout(r, 0));
+    }
+    if (completion && !settled) {
+      throw new Error("Blob transfer did not settle in 5000 ticks");
     }
   }
   return { a, b, flush };
@@ -326,7 +333,7 @@ describe("browser blob-session", () => {
     const hash = await sha256Hex(bytes);
     session.expect(hash, bytes.length); // §E13: the receiver must opt in
     const p = sender.send(bytes, hash, "image/png").done;
-    await flush();
+    await flush(p);
     await p;
 
     expect(await store.has(hash)).toBe(true);
@@ -359,7 +366,7 @@ describe("browser blob-session", () => {
     const hash = await sha256Hex(bytes);
     session.expect(hash, bytes.length);
     const p = sender.send(bytes, hash, "image/png").done;
-    await flush();
+    await flush(p);
     await p;
 
     // Bytes landed (renderable/exportable locally)...
@@ -396,7 +403,7 @@ describe("browser blob-session", () => {
     const hash = await sha256Hex(bytes);
     session.expect(hash, bytes.length);
     const p = sender.send(bytes, hash, "image/png").done;
-    await flush();
+    await flush(p);
     await p;
 
     expect(delivered).toEqual([{ hash, size: bytes.length }]);
@@ -461,7 +468,7 @@ describe("browser blob-session", () => {
     const hash = await sha256Hex(bytes);
     receiver.expect(hash, bytes.length);
     const handle = sender.send(bytes, hash, "application/octet-stream");
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
     expect(await recvBackend.has(hash)).toBe(true);
 
@@ -577,7 +584,7 @@ describe("browser blob-session", () => {
     const handle = browser.send(bytes, hash, "application/pdf", {
       transferId: "exp-2",
     });
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
     browser.destroy();
     receiver.destroy();

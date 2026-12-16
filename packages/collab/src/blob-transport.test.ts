@@ -31,7 +31,7 @@ const TERMINAL_KEY = new Uint8Array(32).map((_, i) => (i * 7) & 0xff);
 function makePair(): {
   a: WebSocketLike;
   b: WebSocketLike;
-  flush: () => Promise<void>;
+  flush: (completion?: Promise<unknown>) => Promise<void>;
 } {
   const queue: Array<() => void> = [];
   function endpoint() {
@@ -69,22 +69,28 @@ function makePair(): {
   const b = endpoint();
   a._peer = b;
   b._peer = a;
-  async function flush(): Promise<void> {
-    // Drain queued deliveries, then keep yielding macrotasks until the queue has
-    // stayed empty across several CONSECUTIVE ticks — long enough for an in-flight
-    // async WebCrypto chain (receiver verify sha256 → sign COMPLETE; sender verify
-    // MAC) to settle and enqueue its frame, even on a slow CI runner. A single
-    // trailing yield races that chain and can strand the COMPLETE (flaky).
+  async function flush(completion?: Promise<unknown>): Promise<void> {
+    // An empty queue can mean WebCrypto is still verifying the last chunk.
+    // For completed transfers, pump until settlement and let the caller check
+    // the original promise. Partial/negative scenarios still need idle ticks.
+    let settled = false;
+    const finish = () => {
+      settled = true;
+    };
+    if (completion) void completion.then(finish, finish);
     let idle = 0;
     for (let i = 0; i < 5000; i++) {
       if (queue.length > 0) {
         idle = 0;
         const job = queue.shift()!;
         job();
-      } else if (++idle >= 10) {
-        break;
+      } else if (completion ? settled : ++idle >= 10) {
+        return;
       }
       await new Promise((r) => globalThis.setTimeout(r, 0));
+    }
+    if (completion && !settled) {
+      throw new Error("Blob transfer did not settle in 5000 ticks");
     }
   }
   return { a, b, flush };
@@ -119,7 +125,7 @@ describe("BlobTransport — honest completion (§A)", () => {
     const hash = await sha256Hex(bytes);
     receiver.expect(hash, bytes.length);
     const handle = sender.send(bytes, hash, "application/octet-stream");
-    await flush();
+    await flush(handle.done);
 
     await expect(handle.done).resolves.toBeUndefined();
     expect(stored).toEqual([hash]); // store ran before COMPLETE → done
@@ -148,7 +154,7 @@ describe("BlobTransport — honest completion (§A)", () => {
     void handle.done.then(() => (resolvedEarly = true));
     await new Promise((r) => globalThis.setTimeout(r, 0));
     expect(resolvedEarly).toBe(false); // not before the receiver's COMPLETE
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
     expect(received).toHaveLength(1);
     expect(received[0]!.bytes.length).toBe(0);
@@ -275,7 +281,7 @@ describe("BlobTransport — acceptance gating (§E13/E15)", () => {
     const hash = await sha256Hex(bytes);
     expect(receiver.expect(hash, 4)).toBe(true);
     const first = sender.send(bytes, hash, "x").done;
-    await flush();
+    await flush(first);
     await first;
     expect(received).toHaveLength(1);
     expect(receiver.expectationCount).toBe(0);
@@ -473,7 +479,7 @@ describe("BlobTransport — lifecycle (§B5/B7)", () => {
     receiver.expect(hash, 4);
     const handle = sender.send(bytes, hash, "x"); // socket not connected yet
     sender.connect(); // open re-sends HEADER + re-pumps
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
     expect(received).toHaveLength(1);
   });
@@ -547,7 +553,7 @@ describe("BlobTransport — quota accounting (rework rd3 §2: release exactly on
     receiver.expect(hash, bytes.length);
     expect(receiver.outstandingBytes).toBe(bytes.length); // reserved by expect
     const p = sender.send(bytes, hash, "x").done;
-    await flush();
+    await flush(p);
     await p;
     expect(receiver.outstandingBytes).toBe(0); // released EXACTLY once on delivery
     expect(receiver.expectationCount).toBe(0);
@@ -692,7 +698,7 @@ describe("BlobTransport — terminal authentication (rework rd3 §1)", () => {
         reason: "forged",
       }),
     );
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
   });
 
@@ -739,7 +745,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
     // The sender pushes under the SAME caller-supplied transferId.
     const handle = sender.send(bytes, hash, "application/pdf", { transferId });
     expect(handle.transferId).toBe(transferId);
-    await flush();
+    await flush(handle.done);
 
     await expect(handle.done).resolves.toBeUndefined();
     expect(received).toHaveLength(1);
@@ -1026,7 +1032,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
     // auto-minted id and NO transferId on the blob.
     receiver.expect(hash, bytes.length);
     const handle = sender.send(bytes, hash, "x");
-    await flush();
+    await flush(handle.done);
     await expect(handle.done).resolves.toBeUndefined();
     expect(received[0]!.transferId).toBeUndefined();
     expect(receiver.expectationCount).toBe(0);

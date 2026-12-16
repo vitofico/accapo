@@ -1,9 +1,13 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type FileChooser } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 test("project import chooser works by keyboard and restores dialog focus", async ({
   page,
 }) => {
+  // Enable browser interception before the focus journey. Installing it at
+  // the same time as Enter can miss the native picker on a busy runner.
+  const picks: FileChooser[] = [];
+  page.on("filechooser", (picker) => picks.push(picker));
   await page.goto("/library");
   const trigger = page.getByTestId("library-import-project");
   await trigger.focus();
@@ -17,9 +21,10 @@ test("project import chooser works by keyboard and restores dialog focus", async
   await expect(close).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(chooser).toBeFocused();
-  const picking = page.waitForEvent("filechooser");
+  expect(picks).toHaveLength(0);
   await page.keyboard.press("Enter");
-  await (await picking).setFiles([]);
+  await expect.poll(() => picks.length).toBe(1);
+  await picks[0]!.setFiles([]);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("project-import-panel")).toHaveCount(0);
   await expect(trigger).toBeFocused();

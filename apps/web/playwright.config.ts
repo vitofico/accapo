@@ -5,6 +5,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
+// Only the sharded PR gate selects a stack. Local and release runs keep
+// the complete set of services and the normal Playwright discovery rules.
+const stack = process.env.GALLEY_E2E_STACK;
+const managedSpecs = [
+  "**/server-copy.spec.ts",
+  "**/managed-share-delete.spec.ts",
+  "**/share.spec.ts",
+];
+
 const previewPort = Number(process.env.GALLEY_E2E_PORT ?? 4173);
 if (!Number.isInteger(previewPort) || previewPort < 1 || previewPort > 65535) {
   throw new Error("GALLEY_E2E_PORT must be a valid TCP port");
@@ -99,7 +108,11 @@ export default defineConfig({
     : "list",
   use: {
     baseURL: previewOrigin,
-    trace: "retain-on-failure",
+    // Avoid serializing the entire rendered SVG tree for each action on CI.
+    // Keep visual timelines and actions on failure, full DOM traces locally.
+    trace: stack
+      ? { mode: "retain-on-failure", snapshots: false }
+      : "retain-on-failure",
   },
   webServer: [
     {
@@ -108,61 +121,65 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
     },
-    {
-      // The collaboration sync server for the two-browser collab e2e (Phase 2c-2).
-      // HTTP health endpoint on the same port makes readiness pollable.
-      command: "pnpm --filter @galley/sync start",
-      port: 1234,
-      env: { PORT: "1234" },
-      reuseExistingServer: false,
-      timeout: 60_000,
-    },
-    {
-      // The server-side compile service for the ?serverCompile=1 e2e (roadmap #3).
-      // Wait on /healthz (it loads WASM on boot); CORS-allow the preview origin.
-      command: "pnpm --filter @galley/compile start",
-      url: "http://localhost:3001/healthz",
-      env: { PORT: "3001", ALLOWED_ORIGINS: previewOrigin },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
-    {
-      // The test-only @preview registry fixture (node:http, no deps). Serves the
-      // crafted fixture packages so the package-aware compile service below can
-      // fetch+integrity-verify them OFFLINE (no real Universe / internet).
-      command: "node e2e/fixtures/registry/server.mjs",
-      url: "http://localhost:3101/healthz",
-      env: { REGISTRY_PORT: "3101" },
-      reuseExistingServer: false,
-      timeout: 60_000,
-    },
-    {
-      // A SECOND compile service (:3002) wired to the registry fixture above, so it
-      // CAN resolve `@preview/…` imports (REGISTRY_BASE_URL + REGISTRY_INTEGRITY_FILE,
-      // ADR-0016). Kept separate from the package-free :3001 instance so the existing
-      // server-compile spec is undisturbed. Proves the POSITIVE package + figure
-      // server-verify paths (package-routing / figure-server-compile specs).
-      // First (re)generate the integrity manifest IN THIS ENVIRONMENT — Node's gzip
-      // output is platform/version-specific, so the committed manifest can differ
-      // from what the in-container registry server serves. The fixture build is
-      // deterministic within one environment, so the registry server (same builder)
-      // and this freshly-built manifest agree byte-for-byte. THEN start the service.
-      command:
-        "node e2e/fixtures/registry/build-packages.mjs --manifest-only && pnpm --filter @galley/compile start",
-      url: "http://localhost:3002/healthz",
-      env: {
-        PORT: "3002",
-        ALLOWED_ORIGINS: previewOrigin,
-        REGISTRY_BASE_URL: "http://localhost:3101",
-        REGISTRY_INTEGRITY_FILE: REGISTRY_INTEGRITY,
-        // Registry mode requires inline isolation: since worker became the default
-        // (unset ⇒ worker), a registry-mode service must opt out explicitly or the
-        // compile server refuses to start (worker + REGISTRY_BASE_URL is unsupported).
-        GALLEY_COMPILE_ISOLATION: "inline",
-      },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
+    ...(stack === "firefox" || stack === "webkit"
+      ? []
+      : [
+          {
+            // The collaboration sync server for the two-browser collab e2e (Phase 2c-2).
+            // HTTP health endpoint on the same port makes readiness pollable.
+            command: "pnpm --filter @galley/sync start",
+            port: 1234,
+            env: { PORT: "1234" },
+            reuseExistingServer: false,
+            timeout: 60_000,
+          },
+          {
+            // The server-side compile service for the ?serverCompile=1 e2e (roadmap #3).
+            // Wait on /healthz (it loads WASM on boot); CORS-allow the preview origin.
+            command: "pnpm --filter @galley/compile start",
+            url: "http://localhost:3001/healthz",
+            env: { PORT: "3001", ALLOWED_ORIGINS: previewOrigin },
+            reuseExistingServer: false,
+            timeout: 120_000,
+          },
+          {
+            // The test-only @preview registry fixture (node:http, no deps). Serves the
+            // crafted fixture packages so the package-aware compile service below can
+            // fetch+integrity-verify them OFFLINE (no real Universe / internet).
+            command: "node e2e/fixtures/registry/server.mjs",
+            url: "http://localhost:3101/healthz",
+            env: { REGISTRY_PORT: "3101" },
+            reuseExistingServer: false,
+            timeout: 60_000,
+          },
+          {
+            // A SECOND compile service (:3002) wired to the registry fixture above, so it
+            // CAN resolve `@preview/…` imports (REGISTRY_BASE_URL + REGISTRY_INTEGRITY_FILE,
+            // ADR-0016). Kept separate from the package-free :3001 instance so the existing
+            // server-compile spec is undisturbed. Proves the POSITIVE package + figure
+            // server-verify paths (package-routing / figure-server-compile specs).
+            // First (re)generate the integrity manifest IN THIS ENVIRONMENT — Node's gzip
+            // output is platform/version-specific, so the committed manifest can differ
+            // from what the in-container registry server serves. The fixture build is
+            // deterministic within one environment, so the registry server (same builder)
+            // and this freshly-built manifest agree byte-for-byte. THEN start the service.
+            command:
+              "node e2e/fixtures/registry/build-packages.mjs --manifest-only && pnpm --filter @galley/compile start",
+            url: "http://localhost:3002/healthz",
+            env: {
+              PORT: "3002",
+              ALLOWED_ORIGINS: previewOrigin,
+              REGISTRY_BASE_URL: "http://localhost:3101",
+              REGISTRY_INTEGRITY_FILE: REGISTRY_INTEGRITY,
+              // Registry mode requires inline isolation: since worker became the default
+              // (unset ⇒ worker), a registry-mode service must opt out explicitly or the
+              // compile server refuses to start (worker + REGISTRY_BASE_URL is unsupported).
+              GALLEY_COMPILE_ISOLATION: "inline",
+            },
+            reuseExistingServer: false,
+            timeout: 120_000,
+          },
+        ]),
     {
       // The REAL runtime web-server (@galley/web-server) serving the same built
       // bundle (WEB_ROOT=dist) under its production DEFAULT_CSP. `vite preview`
@@ -174,52 +191,56 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
     },
-    {
-      // Test-only OpenID provider for the signed-in stack below.
-      command: "node e2e/fixtures/oidc/server.mjs",
-      url: "http://localhost:4180/healthz",
-      env: { OIDC_PORT: "4180", POLICY_KEY },
-      reuseExistingServer: false,
-      timeout: 60_000,
-    },
-    {
-      // The relay as a signed-in deployment runs it: upgrades need a session,
-      // and only registered project replicas are kept on disk.
-      command: "pnpm --filter @galley/sync start",
-      port: 1235,
-      env: {
-        ...COPY_ENV,
-        PORT: "1235",
-        GALLEY_STORAGE_POLICY_URL: "http://localhost:4180/storage-policy",
-        GALLEY_STORAGE_POLICY_KEY_FILE: POLICY_KEY,
-        GALLEY_SYNC_AUTH: "required",
-        GALLEY_SYNC_ALLOWED_ORIGINS: COPY_WEB,
-        GALLEY_SYNC_PERSIST_ROOMS: "connector",
-      },
-      reuseExistingServer: false,
-      timeout: 60_000,
-    },
-    {
-      // The web server with real OIDC sign-in and server copies at their
-      // default: on, because sign-in, the data volume and the relay's persist
-      // volume are all configured. No GALLEY_SERVER_COPY is set.
-      command: "pnpm --filter @galley/web-server start",
-      url: `${COPY_WEB}/healthz`,
-      env: {
-        ...COPY_ENV,
-        PORT: "4179",
-        WEB_ROOT: WEB_DIST,
-        GALLEY_AUTH_MODE: "oidc",
-        GALLEY_SYNC_AUTH: "required",
-        GALLEY_OIDC_ISSUER: "http://localhost:4180",
-        GALLEY_OIDC_CLIENT_ID: "galley-e2e",
-        GALLEY_OIDC_ALLOW_HTTP: "1",
-        GALLEY_PUBLIC_BASE_URL: COPY_WEB,
-        GALLEY_SYNC_URL: "ws://localhost:1235",
-      },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
+    ...(stack === "chromium"
+      ? []
+      : [
+          {
+            // Test-only OpenID provider for the signed-in stack below.
+            command: "node e2e/fixtures/oidc/server.mjs",
+            url: "http://localhost:4180/healthz",
+            env: { OIDC_PORT: "4180", POLICY_KEY },
+            reuseExistingServer: false,
+            timeout: 60_000,
+          },
+          {
+            // The relay as a signed-in deployment runs it: upgrades need a session,
+            // and only registered project replicas are kept on disk.
+            command: "pnpm --filter @galley/sync start",
+            port: 1235,
+            env: {
+              ...COPY_ENV,
+              PORT: "1235",
+              GALLEY_STORAGE_POLICY_URL: "http://localhost:4180/storage-policy",
+              GALLEY_STORAGE_POLICY_KEY_FILE: POLICY_KEY,
+              GALLEY_SYNC_AUTH: "required",
+              GALLEY_SYNC_ALLOWED_ORIGINS: COPY_WEB,
+              GALLEY_SYNC_PERSIST_ROOMS: "connector",
+            },
+            reuseExistingServer: false,
+            timeout: 60_000,
+          },
+          {
+            // The web server with real OIDC sign-in and server copies at their
+            // default: on, because sign-in, the data volume and the relay's persist
+            // volume are all configured. No GALLEY_SERVER_COPY is set.
+            command: "pnpm --filter @galley/web-server start",
+            url: `${COPY_WEB}/healthz`,
+            env: {
+              ...COPY_ENV,
+              PORT: "4179",
+              WEB_ROOT: WEB_DIST,
+              GALLEY_AUTH_MODE: "oidc",
+              GALLEY_SYNC_AUTH: "required",
+              GALLEY_OIDC_ISSUER: "http://localhost:4180",
+              GALLEY_OIDC_CLIENT_ID: "galley-e2e",
+              GALLEY_OIDC_ALLOW_HTTP: "1",
+              GALLEY_PUBLIC_BASE_URL: COPY_WEB,
+              GALLEY_SYNC_URL: "ws://localhost:1235",
+            },
+            reuseExistingServer: false,
+            timeout: 120_000,
+          },
+        ]),
   ],
   projects: [
     // The canonical gate. The `e2e` script pins `--project=chromium`, so the
@@ -228,7 +249,14 @@ export default defineConfig({
     // because they are selected only by the explicit `--project` flags in the
     // `e2e:cross` script (Playwright runs all `projects` only when none is named;
     // the gate always names chromium).
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      ...(stack === "managed" && { testMatch: managedSpecs }),
+      ...(stack === "chromium" && {
+        testIgnore: ["**/ui-capture.spec.ts", ...managedSpecs],
+      }),
+    },
     // Cross-browser smoke (23.3) — run ONLY via `pnpm e2e:cross`. `testMatch`
     // restricts each to the SMOKE subset above, so even when selected they run
     // just those high-value specs, never the full 110.

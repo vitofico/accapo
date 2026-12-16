@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -246,7 +246,11 @@ it("keeps reads available during policy failure and recovers existing local stat
     await vi.waitFor(() => expect(refused).toBe(true));
     await vi.waitFor(() => expect(connection.synced).toBe(true));
     expect(await store.loadUpdates("room")).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 5050));
+    // Advance only the wall clock past the failed-policy TTL. The read probe,
+    // reauthorization and durable write still use the real socket and store.
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + 5_050);
+    onTestFinished(() => clock.mockRestore());
     const encoding = await import("lib0/encoding"),
       sync = await import("y-protocols/sync");
     const probe = encoding.createEncoder();

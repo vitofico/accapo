@@ -56,7 +56,7 @@ test("package routing: auto + @preview import with no server fails closed (NO eg
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.type('#import "@preview/cetz:0.2.2"\n= Needs a package');
+  await page.keyboard.insertText('#import "@preview/cetz:0.2.2"\n= Needs a package');
 
   // The package-routing notice lives in the status-chip popover — reopen it to read.
   await page.getByTestId("status-chip").click();
@@ -111,7 +111,7 @@ test("package routing: auto + @preview import WITH a trusted server resolves on 
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.type(
+  await page.keyboard.insertText(
     '#import "@preview/galleytest:0.1.0": greet, answer\n= Galley\n#greet("world") — #answer',
   );
 

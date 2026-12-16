@@ -19,7 +19,7 @@ test("project: Insert reference… picks a label and inserts @label at the curso
   const editor = page.locator('[data-testid="editor"] .cm-content');
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.type("= Heading <introlabel>\n\nBody text.\n");
+  await page.keyboard.insertText("= Heading <introlabel>\n\nBody text.\n");
 
   // Open the palette and run "Insert reference…".
   await page.keyboard.press("ControlOrMeta+k");
