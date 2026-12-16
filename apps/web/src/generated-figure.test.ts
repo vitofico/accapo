@@ -3,6 +3,7 @@ import type { LanguageModelClient } from "@galley/agent";
 import {
   draftFigureText,
   figureRange,
+  figureFilename,
   illustrationPrompt,
 } from "./generated-figure.js";
 import { placeSnippet } from "./writing-insert.js";
@@ -75,5 +76,38 @@ describe("Illustrating a selected passage", () => {
     request.abort();
     await expect(run()).rejects.toThrow();
     expect(step).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("generated figure filenames", () => {
+  it("uses the first useful source and preserves non-English words", () => {
+    expect(
+      figureFilename("image/png", [
+        "The image",
+        "A diagram of the solar system",
+        "Other",
+      ]),
+    ).toBe("solar-system.png");
+    expect(
+      figureFilename("image/jpeg", ["Crea un’immagine della città di Napoli"]),
+    ).toBe("città-napoli.jpg");
+    expect(figureFilename("image/webp", ["星空 海辺"])).toBe("星空-海辺.webp");
+  });
+  it("keeps the detected format and prevents paths or markup in custom names", () => {
+    expect(figureFilename("image/png", ["Blue"], '../"Red" / tile.jpg')).toBe(
+      "red-tile.png",
+    );
+    expect(figureFilename("image/jpeg", ["Blue"], "....")).toBe("blue.jpg");
+    expect(figureFilename("image/png", ["🎨"])).toBe("figure.png");
+    expect(figureFilename("image/png", [], "NUL")).toBe("figure-nul.png");
+    expect(() => figureFilename("text/html", ["Test"])).toThrow();
+  });
+  it("stays short even for long captions and unbroken names", () => {
+    expect(
+      figureFilename("image/png", ["red red blue green black yellow"]),
+    ).toBe("red-blue-green-black.png");
+    expect(figureFilename("image/png", ["x".repeat(200)])).toBe(
+      "x".repeat(40) + ".png",
+    );
   });
 });

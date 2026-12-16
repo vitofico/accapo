@@ -51,7 +51,7 @@ describe("direct image generation", () => {
       "One square",
       new AbortController().signal,
     );
-    expect(file.name).toBe("generated-image.png");
+    expect(file).toBeInstanceOf(Blob);
     expect(file.type).toBe("image/png");
     expect(Buffer.from(await file.arrayBuffer()).toString("base64")).toBe(png);
     expect(fetch).toHaveBeenCalledTimes(1);

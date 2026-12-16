@@ -1,5 +1,6 @@
 import {
   draftFigureText,
+  figureFilename,
   figureRange,
   illustrationPrompt,
   type FigureTarget,
@@ -33,7 +34,10 @@ type Catalog =
     };
 
 interface ImagePreview extends ImageFigureDetails {
-  file: File;
+  file: Blob;
+  description: string;
+  excerpt: string;
+  customName: string;
   url: string;
   sent: string;
 }
@@ -213,6 +217,18 @@ export function GeneratedImagePanel({
   const range = figureRange(target, placement);
   const line = target.source.slice(0, range.from).split("\n").length;
   const reviewing = !!preview && !editing;
+  const filename = preview
+    ? figureFilename(
+        preview.file.type,
+        [
+          preview.caption,
+          preview.altText,
+          preview.description,
+          preview.excerpt,
+        ],
+        preview.customName,
+      )
+    : "";
   const cancel = () => {
     generation.current?.abort();
     generation.current = null;
@@ -276,7 +292,16 @@ export function GeneratedImagePanel({
             "The generated image could not be displayed. Try again.",
           );
         }
-        next = { file, sent, url, altText: "", caption: "" };
+        next = {
+          file,
+          sent,
+          url,
+          description: prompt,
+          excerpt,
+          customName: "",
+          altText: "",
+          caption: "",
+        };
         setPreview(next);
         setEditing(false);
       }
@@ -331,7 +356,8 @@ export function GeneratedImagePanel({
     setError(undefined);
     try {
       const { file, altText, caption } = preview;
-      if (await onInsert(file, { altText, caption }, placement)) close(false);
+      const asset = new File([file], filename, { type: file.type });
+      if (await onInsert(asset, { altText, caption }, placement)) close(false);
       else
         setError(
           "Could not insert here. Check your access and the insertion point.",
@@ -670,6 +696,29 @@ export function GeneratedImagePanel({
                     {textControls}
                   </div>
                 </div>
+                <details className="figure-filename">
+                  <summary>File · {filename}</summary>
+                  <label>
+                    Image filename
+                    <input
+                      type="text"
+                      value={preview.customName}
+                      placeholder={filename}
+                      maxLength={60}
+                      disabled={inserting}
+                      onChange={(event) =>
+                        setPreview({
+                          ...preview,
+                          customName: event.target.value,
+                        })
+                      }
+                    />
+                  </label>
+                  <small>
+                    Leave blank for an automatic name. Accapo adds a number if
+                    the name is taken.
+                  </small>
+                </details>
                 <details>
                   <summary>Image prompt</summary>
                   <p className="sent-prompt">{preview.sent}</p>

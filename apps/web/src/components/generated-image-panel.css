@@ -50,6 +50,11 @@
   display: block;
   font-weight: 600;
 }
+.figure-filename summary {
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.figure-filename input,
 .figure-studio textarea,
 .figure-studio select {
   display: block;
