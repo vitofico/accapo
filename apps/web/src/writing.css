@@ -56,3 +56,23 @@
 .rendered-text-reader > [data-reader-page]:last-child {
   min-block-size: 100dvh;
 }
+
+.csv-preview {
+  max-width: 100%;
+  overflow: auto;
+  max-height: 12rem;
+}
+.csv-preview table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.csv-preview :is(th, td) {
+  text-align: start;
+  border: 1px solid var(--line);
+  padding: .3rem .5rem;
+  min-width: 4rem;
+  white-space: pre-wrap;
+}
+.csv-preview th {
+  background: var(--paper-raised);
+}

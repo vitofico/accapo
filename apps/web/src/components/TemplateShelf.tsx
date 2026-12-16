@@ -3,6 +3,8 @@ import type { ProjectInput } from "@galley/shared";
 import { initCompiler } from "../compiler-assets.js";
 import { createProjectWithBinaries } from "../import-create.js";
 import { shelf, shelfPath, templateCopy } from "../template-shelf.js";
+import { projectSearchKey } from "../ui-locale.js";
+import "./template-shelf.css";
 import { Preview } from "./Preview.js";
 
 export function SaveTemplate({ source }: { source: ProjectInput }) {
@@ -27,6 +29,7 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
   const paths = [...source.files, ...(source.binaryFiles ?? [])]
     .map((f) => f.path)
     .filter(shelfPath);
+  const included = paths.filter((path) => picked.has(path));
   const original = source.files.find((f) => f.path === source.main)?.text ?? "";
   async function compile() {
     const id = ++run.current;
@@ -83,6 +86,38 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
               maxLength={100}
             />
           </label>
+          {name && !name.trim() && (
+            <small role="status">Enter a name with more than spaces.</small>
+          )}
+          <div className="template-shelf-controls">
+            <small role="status">
+              {included.length} of {paths.length} files included
+            </small>
+            {paths.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={included.length === paths.length}
+                  onClick={() => {
+                    invalidate();
+                    setPicked(new Set(paths));
+                  }}
+                >
+                  Include all files
+                </button>
+                <button
+                  type="button"
+                  disabled={included.length === 1 && picked.has(source.main)}
+                  onClick={() => {
+                    invalidate();
+                    setPicked(new Set([source.main]));
+                  }}
+                >
+                  Main file only
+                </button>
+              </>
+            )}
+          </div>
           {paths.map((path) => (
             <label key={path}>
               <input
@@ -97,7 +132,8 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
                   invalidate();
                 }}
               />
-              {path}
+              <bdi>{path}</bdi>
+              {path === source.main && " (required)"}
             </label>
           ))}
           <label>
@@ -120,6 +156,10 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
           </button>
           {shown && (
             <>
+              <p className="template-shelf-files">
+                Checked locally with {included.join(", ")}. All included files
+                are saved, even those unused in the proof.
+              </p>
               <Preview
                 temporary
                 svg={shown.svg}
@@ -154,6 +194,8 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
   );
 }
 export function TemplateShelf() {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
   const [names, list] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -163,11 +205,40 @@ export function TemplateShelf() {
       .catch(() => {});
   }, []);
   if (!names.length) return null;
+  const matches = names.filter((name) =>
+    projectSearchKey(name).includes(projectSearchKey(query.trim())),
+  );
   return (
     <details>
       <summary>Private templates ({names.length})</summary>
+      {(names.length > 1 || query) && (
+        <div className="template-shelf-controls">
+          <input
+            ref={searchRef}
+            type="search"
+            aria-label="Find a private template"
+            placeholder="Find a private template"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              Show all templates
+            </button>
+          )}
+          {!matches.length && (
+            <small role="status">No private templates match.</small>
+          )}
+        </div>
+      )}
       <ul>
-        {names.map((name) => (
+        {matches.map((name) => (
           <li key={name}>
             <button
               type="button"

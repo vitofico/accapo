@@ -1,4 +1,5 @@
 import { useId, useRef, useState, useEffect } from "react";
+import "./composer-tools.css";
 import { completionKey } from "./completion-key.js";
 import type { ProviderConfig } from "@galley/shared";
 import {
@@ -45,6 +46,7 @@ export function AgentComposer(props: {
     showCost,
     tokenBudget,
   } = props;
+  const [expanded, setExpanded] = useState(false);
   const destinationId = useId();
   const suggestionsId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -132,6 +134,13 @@ export function AgentComposer(props: {
           // composition is active so confirming a candidate never fires a send.
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (suggestionCount && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &&
+              (e.key === "PageUp" || e.key === "PageDown")) {
+              e.preventDefault();
+              e.stopPropagation();
+              setActiveSuggestion(e.key === "PageUp" ? 0 : suggestionCount - 1);
+              return;
+            }
             const completion = completionKey(e.key, suggestionCount, selectedSuggestion, false, e.shiftKey);
             if (completion) {
               e.preventDefault(); e.stopPropagation();
@@ -157,7 +166,7 @@ export function AgentComposer(props: {
           placeholder="Ask the agent to edit the document…"
           aria-describedby={destinationDescription}
           data-testid="agent-request"
-          rows={2}
+          rows={expanded ? 7 : 2}
         />
         <span className="sr-only" role="status">{suggestionCount ? `${suggestionCount} suggestions. Use arrows to choose, Enter to insert, Escape to dismiss.` : ""}</span>
         {mentionOptions.length > 0 && (
@@ -221,6 +230,26 @@ export function AgentComposer(props: {
               </li>
             ))}
           </ul>
+        )}
+        {(request || expanded) && (
+          <div className="composer-tools">
+            <span>{request.length.toLocaleString()} {request.length === 1 ? "char" : "chars"}</span>
+            <button type="button" aria-pressed={expanded} onClick={() => {
+              setExpanded(!expanded);
+              textareaRef.current?.focus();
+            }}>{expanded ? "Compact" : "Expand"}</button>
+            <button type="button" disabled={!request} onClick={() => {
+              textareaRef.current?.focus();
+              textareaRef.current?.select();
+            }}>Select request</button>
+            {suggestionCount > 0 && <button type="button" onClick={() => {
+              setDismissedRequest(request);
+              textareaRef.current?.focus();
+            }}>Hide suggestions</button>}
+            {request && !request.trim() ? <span role="status">Type more than spaces to send.</span>
+              : suggestionCount ? <span>{selectedSuggestion + 1}/{suggestionCount} · PgUp/PgDn first/last · Esc dismiss</span>
+              : <span>Shift+Enter for a new line</span>}
+          </div>
         )}
         {provider !== undefined && (
           <div id={destinationId}>

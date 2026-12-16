@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useFocusTrap } from "./use-focus-trap.js";
-import type { EditorPrefs as EditorPrefsValue } from "../editor-prefs.js";
+import { DEFAULT_PREFS, type EditorPrefs as EditorPrefsValue } from "../editor-prefs.js";
 import "./editor-prefs-panel.css";
 
 /**
@@ -110,6 +110,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
                 type="button"
                 className="editor-prefs-step"
                 aria-label="Decrease font size"
+                disabled={prefs.fontSize <= FONT_SIZE_MIN}
                 onClick={() => setFontSize(prefs.fontSize - FONT_SIZE_STEP)}
               >
                 −
@@ -119,6 +120,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
                 data-testid="editor-prefs-font-size"
                 className="editor-prefs-font-size"
                 type="number"
+                aria-describedby="editor-font-limits"
                 min={FONT_SIZE_MIN}
                 max={FONT_SIZE_MAX}
                 step={FONT_SIZE_STEP}
@@ -129,6 +131,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
                 type="button"
                 className="editor-prefs-step"
                 aria-label="Increase font size"
+                disabled={prefs.fontSize >= FONT_SIZE_MAX}
                 onClick={() => setFontSize(prefs.fontSize + FONT_SIZE_STEP)}
               >
                 +
@@ -137,6 +140,13 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
             </div>
           </div>
 
+          <div className="editor-prefs-row editor-size-help">
+            <span id="editor-font-limits">{FONT_SIZE_MIN}–{FONT_SIZE_MAX} px · {FONT_SIZE_STEP} px steps</span>
+            <button type="button" disabled={prefs.fontSize === DEFAULT_PREFS.fontSize}
+              onClick={() => setFontSize(DEFAULT_PREFS.fontSize)}>
+              Reset to {DEFAULT_PREFS.fontSize} px
+            </button>
+          </div>
           <div className="editor-prefs-row">
             <label className="editor-prefs-label" htmlFor="editor-prefs-wrap">
               Wrap long lines

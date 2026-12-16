@@ -109,6 +109,10 @@ export function ReadingTrail({
     window.addEventListener("accapo-copy-verified", refresh);
     return () => window.removeEventListener("accapo-copy-verified", refresh);
   }, [id]);
+  const [query, setQuery] = useState("");
+  const filterInput = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState(false);
   const [back, setBack] = useState<Stop | null>(null);
@@ -117,10 +121,27 @@ export function ReadingTrail({
     matches: boolean;
   }>();
   const trail = Array.isArray(saved.trail) ? saved.trail : [];
+  const visible = trail
+    .map((stop, index) => ({ stop, index }))
+    .filter(
+      ({ stop }) =>
+        typeof stop?.name === "string" &&
+        stop.name.toLowerCase().includes(query.trim().toLowerCase()),
+    );
+  function addStop() {
+    if (!name.trim() || trail.length >= 100) return;
+    const stop = bookmark(current(), name.trim());
+    setUnavailable(!stop);
+    if (stop && change({ trail: [...trail, stop] })) {
+      setName("");
+      setQuery("");
+    }
+  }
   function change(patch: Partial<Reading>) {
     const ok = remember(id, patch);
     setError(!ok);
     if (ok) setSaved(reading(id));
+    return ok;
   }
   function link(stop: Stop) {
     const offset = locateStop(project, stop);
@@ -135,7 +156,7 @@ export function ReadingTrail({
         }}
       >
         {stop.name}
-        {offset === null && " · unresolved"}
+        {offset === null && " · file or position unavailable"}
       </button>
     );
   }
@@ -175,9 +196,45 @@ export function ReadingTrail({
           />
           Show open comment count in Library
         </label>
+        {saved.tasks && (
+          <p role="status">
+            {open} open {open === 1 ? "comment" : "comments"} in this project
+          </p>
+        )}
+        {(trail.length > 0 || query) && (
+          <div className="history-tools">
+            <input
+              type="search"
+              ref={filterInput}
+              aria-label="Filter reading stops"
+              placeholder="Find a stop"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  filterInput.current?.focus();
+                }}
+              >
+                Clear filter
+              </button>
+            )}
+          </div>
+        )}
+        <small role="status">
+          {query &&
+            (visible.length
+              ? `${visible.length} matching · `
+              : "No matches · ")}
+          {trail.length}/100 stops
+          {trail.length === 100 && " · Remove a stop to add another"}
+        </small>
         <ol>
-          {trail.map((stop, i) => (
-            <li key={i}>
+          {visible.map(({ stop, index: i }) => (
+            <li key={i} value={i + 1}>
               {link(stop)}{" "}
               <button
                 type="button"
@@ -192,22 +249,38 @@ export function ReadingTrail({
           ))}
         </ol>
         <input
+          ref={nameInput}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              addStop();
+            }
+          }}
           aria-label="Reading stop name"
           placeholder="Stop name"
           value={name}
           maxLength={70}
           onChange={(event) => setName(event.target.value)}
         />
+        {name && (
+          <button
+            type="button"
+            onClick={() => {
+              setName("");
+              setUnavailable(false);
+              nameInput.current?.focus();
+            }}
+          >
+            Clear name
+          </button>
+        )}
+        {unavailable && (
+          <p role="alert">Place your cursor in a text file and try again.</p>
+        )}
         <button
           type="button"
           disabled={!name.trim() || trail.length >= 100}
-          onClick={() => {
-            const stop = bookmark(current(), name.trim());
-            if (stop) {
-              change({ trail: [...trail, stop] });
-              setName("");
-            }
-          }}
+          onClick={addStop}
         >
           Add current position
         </button>

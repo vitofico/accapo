@@ -81,16 +81,17 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   const settingsUrl = "/settings?from=%2Fp%2Fexample";
   await page.goto(settingsUrl);
   await page.evaluate(() =>
-    localStorage.setItem("galley.whatsNew.seenUpdate", "aegean-palette"),
+    localStorage.setItem("galley.whatsNew.seenUpdate", "manuscript-review-and-recovery"),
   );
   await page.reload();
   const unread = page.getByRole("link", { name: "What’s new, unread updates" });
   await expect(unread).toBeVisible();
   await unread.press("Enter");
   const latest = page.getByRole("region", { name: "Latest" });
-  await expect(latest.getByRole("heading", { name: "From first draft to submission" })).toBeVisible();
+  await expect(latest.getByRole("heading", { name: "Find and review changes across a project" })).toBeVisible();
   await expect(latest.getByRole("listitem")).toHaveCount(4);
-  await expect(latest).toContainText("Test a downloaded backup");
+  await expect(latest).toContainText("Preview CSV cells");
+  await expect(page.getByRole("region", {name: "Earlier"})).toContainText("Test a downloaded backup");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeFocused();
   await expect(
     page.getByRole("heading", { name: "Aegean comes to Appearance" }),

@@ -38,7 +38,16 @@ test("project: Insert reference… picks a label and inserts @label at the curso
     .getByTestId("insert-reference-option")
     .filter({ hasText: "@introlabel" });
   await expect(option).toBeVisible();
-  await option.click();
+  const filter = picker.getByRole("textbox", { name: "Find a label" });
+  await filter.fill("unmatched-term");
+  await expect(option).toHaveCount(0);
+  await filter.press("Enter");
+  await expect(picker).toBeVisible();
+  await picker.getByRole("button", { name: "Clear" }).click();
+  await expect(filter).toBeFocused();
+  await filter.fill("@INTRO");
+  await expect(option).toBeVisible();
+  await filter.press("Enter");
 
   // The picker closes and `@introlabel` was inserted into the document.
   await expect(picker).toHaveCount(0);

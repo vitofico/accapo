@@ -15,6 +15,18 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
+    id: "search-and-review-tools",
+    title: "Find and review changes across a project",
+    description:
+      "Search across files, leave a whole file out of a replacement, or narrow a comparison to the files that changed.",
+    highlights: [
+      "Filter saved versions by name or message and compare two revisions in chronological order.",
+      "Find a phrase in the text reader and jump between matches with Enter and Shift+Enter.",
+      "Preview CSV cells before inserting a table and filter citations without another online search.",
+      "Choose an exact zoom level and check the page range and filename before exporting PNGs.",
+    ],
+  },
+  {
     id: "manuscript-review-and-recovery",
     title: "From first draft to submission",
     description:

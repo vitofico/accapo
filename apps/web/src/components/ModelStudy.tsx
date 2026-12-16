@@ -43,7 +43,7 @@ export function ModelStudy({
       )}
       {results.length > 0 && (
         <>
-          <p>Recent comparisons in this tab</p>
+          <p>Recent comparisons in this tab ({results.length}/12)</p>
           <ul>
             {results.map((r, i) => (
               <li key={i}>
@@ -89,6 +89,11 @@ function ModelCheck({
   const plan = { chars, turns, output };
   const current = estimateRun(plan, usage, inRate, outRate, date);
   const comparison = saved ? estimateRun(saved, usage, inRate, outRate, date) : current;
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const missing = [!inRate && "input rate", !outRate && "output rate", !date && "rate date"].filter(Boolean);
+  const inputHigh = estimateRun(plan, usage, inRate, "0", date).high;
+  const outputHigh = estimateRun(plan, usage, "0", outRate, date).high;
   return (
     <>
       <p role="status">Tool use · {check}</p>
@@ -118,7 +123,7 @@ function ModelCheck({
           }
         }}
       >
-        Test tool use
+        {pending && !controller.current ? "Testing tool use…" : "Test tool use"}
       </button>
       <details>
         <summary>Compare on a reference task</summary>
@@ -163,7 +168,7 @@ function ModelCheck({
             }
           }}
         >
-          Run one sample
+          {pending && controller.current ? "Running sample…" : "Run one sample"}
         </button>
         {pending && controller.current && (
           <button type="button" onClick={() => controller.current?.abort()}>
@@ -182,12 +187,14 @@ function ModelCheck({
             onChange={(e) => setDate(e.target.value)}
           />
         </label>
+        <button type="button" onClick={() => setDate(today)}>Use today’s date</button>
         <label>
           Input rate
           <input
             type="number"
             min="0"
             step="any"
+            aria-invalid={Number(inRate) < 0}
             value={inRate}
             onChange={(e) => setIn(e.target.value)}
           />
@@ -198,6 +205,7 @@ function ModelCheck({
             type="number"
             min="0"
             step="any"
+            aria-invalid={Number(outRate) < 0}
             value={outRate}
             onChange={(e) => setOut(e.target.value)}
           />
@@ -221,10 +229,25 @@ function ModelCheck({
             onChange={(e) => setOutput(Math.max(0, Math.floor(Number(e.target.value))))}
           />
         </label>
+        <button type="button" onClick={() => {
+          setIn(""); setOut(""); setDate(""); setTurns(1); setOutput(1000);
+        }}>Reset estimate inputs</button>
+        {date > today && <p role="status">This rate date is in the future. Verify the rates before relying on the estimate.</p>}
+        {Number(inRate) < 0 || Number(outRate) < 0
+          ? <p role="alert">Rates must be zero or higher.</p>
+          : missing.length > 0 && <p>Enter {missing.join(", ")} for an estimate. Use 0 for a free rate.</p>}
         <p role="status">
           Planned run · {turns} {turns === 1 ? "turn" : "turns"} ·{" "}
           {chars} context characters · {dollars(current.low)} to {dollars(current.high)}
         </p>
+        {current.high !== null && <p>
+          Upper estimate · {dollars(inputHigh)} input including resent replies · {dollars(outputHigh)} output
+        </p>}
+        {saved && current.high !== null && comparison.high !== null && (
+          <p>Upper estimate vs kept plan · {current.high === comparison.high
+            ? "unchanged"
+            : dollars(Math.abs(current.high - comparison.high)) + (current.high > comparison.high ? " more" : " less")}</p>
+        )}
         <p>
           Assumes the same context each turn at 3–5 characters per token.
           Output ranges from zero to the plan, with prior replies resent.

@@ -1,5 +1,6 @@
 import { readerLanguage } from "../ui-locale.js";
-import { useMemo, useState } from "react";
+import { readerMatches } from "./proof-tools.js";
+import { useMemo, useState, useRef, useEffect } from "react";
 import { parseSvgTextRuns, lookupSourceAtPoint } from "@galley/compiler";
 import type { PreviewSourceMap, SourceLineCol } from "@galley/shared";
 import {
@@ -53,12 +54,65 @@ export function RenderedTextReader({
     }
     return Array.from({length:physicalPages},(_,i)=>groups.get(i)??[]);
   },[runs,pageCount]);
+  const [query, setQuery] = useState("");
+  const [sensitive, setSensitive] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const mark = useRef<HTMLElement>(null);
+  const article = useRef<HTMLElement>(null);
+  const hits = useMemo(() => readerMatches(byPage, query, sensitive), [byPage, query, sensitive]);
+  const count = Math.min(1000, hits.length);
+  const index = cursor < count ? cursor : 0;
+  const hit = hits[index];
+  useEffect(() => {
+    if (hit) mark.current?.scrollIntoView({ block: "center" });
+  }, [hit]);
+  function advance(step: number) {
+    if (count) setCursor((index + step + count) % count);
+  }
+  function clearSearch() {
+    setQuery("");
+    setSensitive(false);
+    setCursor(0);
+    search.current?.focus({ preventScroll: true });
+  }
   return (
-    <article
+    <article ref={article}
       className="rendered-text-reader"
       aria-label="Selectable rendered text"
     >
       <h2>Text reader</h2>
+      {runs.length > 0 && (
+        <div className="proof-find" role="search" aria-label="Rendered text">
+          <input ref={search} type="search" maxLength={512} value={query} placeholder="Find in proof"
+            aria-label="Find in proof" onChange={event => {
+              setQuery(event.target.value);
+              setCursor(0);
+            }} onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" || event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === "Escape") clearSearch();
+                else advance(event.shiftKey ? -1 : 1);
+              }
+            }} />
+          {query && <>
+            <button type="button" aria-label="Match case" title="Match case" aria-pressed={sensitive}
+              onClick={() => { setSensitive(value => !value); setCursor(0); }}>Aa</button>
+            <button type="button" aria-label="Previous proof match" title="Previous (Shift + Enter)"
+              disabled={!count} onClick={() => advance(-1)}>↑</button>
+            <button type="button" aria-label="Next proof match" title="Next (Enter)"
+              disabled={!count} onClick={() => advance(1)}>↓</button>
+            <button type="button" onClick={clearSearch}>Clear</button>
+          </>}
+          <button type="button" aria-label="Back to reader start" title="Back to reader start"
+            onClick={() => article.current?.scrollIntoView({ block: "start" })}>Top</button>
+          <span role="status">{query.trim() && (hit
+            ? `${index + 1} of ${count}${hits.length > count ? "+" : ""} · Page ${hit.page + 1}`
+            : "No match. Try a single word within one line.")}</span>
+        </div>
+      )}
       <div className="reader-actions">
         {onLeave && <button type="button" onClick={onLeave}>Exit text reader</button>}
         {onSourceClick && <button type="button" aria-pressed={showSources}
@@ -175,6 +229,9 @@ export function RenderedTextReader({
         <h3>Page {ordinal+1}</h3>
         {!page.length&&<p>No selectable text on this page. Use Visual proof to inspect it.</p>}
         {page.map((run,index)=>{
+        const content = hit?.page === ordinal && hit.run === index ? (
+          <>{run.text.slice(0, hit.start)}<mark ref={mark}>{run.text.slice(hit.start, hit.end)}</mark>{run.text.slice(hit.end)}</>
+        ) : run.text;
         const heading = headings.find(
           (heading) =>
             heading.page === run.page &&
@@ -192,10 +249,10 @@ export function RenderedTextReader({
           <section key={index}>
             {heading ? (
               <div dir="auto" lang={language} role="heading" aria-level={Math.min(6, heading.level + 1)}>
-                {run.text}
+                {content}
               </div>
             ) : (
-              <p dir="auto" lang={language}>{run.text}</p>
+              <p dir="auto" lang={language}>{content}</p>
             )}
             {showSources && position && onSourceClick && (
               <button

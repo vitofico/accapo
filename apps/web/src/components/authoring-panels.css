@@ -220,3 +220,21 @@
 .diag-quickfix:hover {
   border-color: var(--accent);
 }
+
+.citation-filter-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: .85rem;
+  gap: .45rem .8rem;
+  overflow-wrap: anywhere;
+}
+.citation-filter-tools label {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 2rem;
+}
+.citation-filter-tools input[type="checkbox"] {
+  accent-color: var(--accent);
+}
