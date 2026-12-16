@@ -85,6 +85,7 @@ export function slashSource(read: () => Command[]): CompletionSource {
       from,
       filter: false,
       options: matches.map((command) => ({
+        type: "authoring",
         label: command.title,
         detail: command.ai ? "AI" : command.tool!.section,
         apply(view, _completion, start, end) {

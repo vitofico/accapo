@@ -7218,6 +7218,14 @@ export function ProjectApp({
   // modal presentation elsewhere is untouched); they stay mounted with
   // `open=false` so in-progress drafts survive a dock switch, exactly as the
   // modal era kept them mounted behind a closed backdrop.
+  const insertTrigger = canMutate && activeFile && (
+    <button type="button" className="pill-icon-btn insert-trigger" aria-label="Browse insert tools"
+      data-testid="browse-insert" title="Insert tools · Type / on an empty line"
+      aria-expanded={dock === "insert"} aria-controls="workspace-dock"
+      onClick={() => runWritingAction("insert-tools")}>
+      <span aria-hidden="true">＋</span>{!narrow && " Insert"}
+    </button>
+  );
   const dockNode = (
     <aside
       id="workspace-dock"
@@ -7894,13 +7902,7 @@ export function ProjectApp({
               }
             />
             <span className="pill-sep" aria-hidden="true" />
-            {canMutate && activeFile && (
-              <button type="button" className="pill-icon-btn insert-trigger" aria-label="Browse insert tools"
-                data-testid="browse-insert" title="Insert tools · Type / on an empty line"
-                aria-expanded={dock === "insert"} onClick={() => runWritingAction("insert-tools")}>
-                <span aria-hidden="true">＋</span>{!narrow && " Insert"}
-              </button>
-            )}
+            {narrow && insertTrigger}
             {/* CX-1: on narrow (touch) the "⌘K" keycap reads as keyboard jargon
                 a tap-only user won't recognize as "the menu" — and the palette is
                 their ONLY path to the rail commands. Narrow gets a universal ☰
@@ -8296,6 +8298,7 @@ export function ProjectApp({
             {ui("Contents")}
           </button>
         )}
+        {!narrow && insertTrigger}
         <div role="group" aria-label="Writing view" className="workspace-view-switch" data-testid="workspace-view-switch">
           {(["write", "split", "preview"] as const).map((view) => (
             <button type="button" key={view} data-testid={`view-${view}`}

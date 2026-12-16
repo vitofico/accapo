@@ -163,3 +163,51 @@
     min-height: 2.75rem;
   }
 }
+
+.workspace-viewbar .insert-trigger {
+  flex: none;
+  border-color: var(--line-strong);
+  color: var(--ink);
+  padding: 0.45rem 0.65rem;
+}
+.insert-trigger[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+@media (min-width: 820px) and (max-width: 1099px) {
+  .shell-workspace .workspace-viewbar {
+    gap: 0.55rem;
+  }
+}
+
+/* CodeMirror owns selection, scrolling and placement for slash completions. */
+.cm-editor .cm-tooltip-autocomplete:has(.cm-completionIcon-authoring) {
+  background: var(--paper-raised);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 0.6rem;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.cm-editor .cm-tooltip-autocomplete:has(.cm-completionIcon-authoring) > ul {
+  padding: 0.25rem;
+  font: 0.84rem var(--font-ui);
+  max-height: min(16rem, 35vh);
+}
+.cm-editor .cm-tooltip-autocomplete:has(.cm-completionIcon-authoring) > ul > li {
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+}
+.cm-editor .cm-tooltip-autocomplete:has(.cm-completionIcon-authoring) > ul > li[aria-selected] {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.cm-editor .cm-completionIcon-authoring {
+  display: none;
+}
+.cm-completionIcon-authoring ~ .cm-completionDetail {
+  font: 0.72rem var(--font-ui);
+  color: var(--ink-soft);
+  margin-left: 1rem;
+  float: right;
+}
