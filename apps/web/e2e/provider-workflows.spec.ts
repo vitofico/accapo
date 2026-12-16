@@ -17,8 +17,8 @@ test("provider draft can be checked, filtered, reset and discarded locally", asy
   await field("load-models").click();
   await page.getByLabel("Filter available models").fill("LAR");
   await expect(page.getByText("1 of 2 models")).toBeVisible();
-  await page.getByLabel("Choose a loaded model").selectOption("large");
-  await expect(field("model")).toHaveValue("large");
+  await page.getByRole("combobox", { name: "Text model", exact: true }).selectOption("large");
+  await expect(field("text-model")).toHaveValue("large");
   await page.getByLabel("Stream idle timeout").fill("999");
   await expect(field("save")).toBeDisabled();
   await expect(field("test")).toBeDisabled();
@@ -26,7 +26,7 @@ test("provider draft can be checked, filtered, reset and discarded locally", asy
   await expect(field("save")).toBeEnabled();
   await page.getByRole("button", { name: "Discard connection edits" }).click();
   await expect(field("baseurl")).toHaveValue("https://api.openai.com/v1");
-  await expect(field("model")).not.toHaveValue("large");
+  await expect(field("text-model")).toHaveCount(0);
 });
 
 test("composer shortcuts navigate without sending and cost plans compare locally", async ({

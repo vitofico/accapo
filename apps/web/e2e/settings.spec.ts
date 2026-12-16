@@ -16,6 +16,7 @@ test("provider settings show privacy copy and probe failures", async ({ page }) 
 
   // Point at an unreachable endpoint and test the connection.
   await page.getByTestId("provider-baseurl").fill("http://localhost:9/v1");
+  await page.getByRole("button", { name: "Enter text model ID manually" }).click();
   await page.getByTestId("provider-model").fill("nope");
   await page.getByTestId("provider-test").click();
   await expect(page.getByTestId("provider-probe-result")).toContainText("✗", { timeout: 30_000 });
@@ -81,17 +82,18 @@ test("What’s new is discoverable, remembers reads, and links to Appearance", a
   const settingsUrl = "/settings?from=%2Fp%2Fexample";
   await page.goto(settingsUrl);
   await page.evaluate(() =>
-    localStorage.setItem("galley.whatsNew.seenUpdate", "manuscript-review-and-recovery"),
+    localStorage.setItem("galley.whatsNew.seenUpdate", "search-and-review-tools"),
   );
   await page.reload();
   const unread = page.getByRole("link", { name: "What’s new, unread updates" });
   await expect(unread).toBeVisible();
   await unread.press("Enter");
   const latest = page.getByRole("region", { name: "Latest" });
-  await expect(latest.getByRole("heading", { name: "Find and review changes across a project" })).toBeVisible();
-  await expect(latest.getByRole("listitem")).toHaveCount(4);
-  await expect(latest).toContainText("Preview CSV cells");
+  await expect(latest.getByRole("heading", { name: "Choose models for writing and images" })).toBeVisible();
+  await expect(latest.getByRole("listitem")).toHaveCount(3);
+  await expect(latest).toContainText("Search by meaning");
   await expect(page.getByRole("region", {name: "Earlier"})).toContainText("Test a downloaded backup");
+  await expect(page.getByRole("region", {name: "Earlier"})).toContainText("Preview CSV cells");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeFocused();
   await expect(
     page.getByRole("heading", { name: "Aegean comes to Appearance" }),
@@ -224,6 +226,7 @@ test("a provider saved on /settings reaches the editor's agent panel (the headli
   await expect(page.getByTestId("provider-privacy")).toContainText(/document/i);
 
   await page.getByTestId("provider-baseurl").fill("http://localhost:9/v1");
+  await page.getByRole("button", { name: "Enter text model ID manually" }).click();
   await page.getByTestId("provider-model").fill("test-model");
   await page.getByTestId("provider-save").click();
   await expect(page.getByTestId("settings-provider-saved")).toBeVisible();
@@ -252,14 +255,17 @@ test("AI provider: an OpenAI-compatible provider can opt into the Responses API"
   await page.goto("/settings");
   await expect(page.getByTestId("provider-settings")).toBeVisible({ timeout: 30_000 });
 
-  // Off by default, and offered only where it applies.
+  // API and transport are available under the advanced disclosure.
+  const advanced = page.getByText("Advanced connection settings", { exact: true });
+  await expect(page.getByTestId("provider-mode")).toBeHidden();
+  await advanced.click();
   const responses = page.getByTestId("provider-responses-api");
   await expect(responses).not.toBeChecked();
   await page.getByTestId("provider-kind").selectOption("anthropic");
   await expect(responses).toHaveCount(0);
   await page.getByTestId("provider-kind").selectOption("openai-compatible");
 
-  await page.getByTestId("provider-mode").selectOption("proxy");
+  await page.getByTestId("provider-mode").check();
   await page.getByTestId("provider-upstream").fill("router");
   await page.getByTestId("provider-model").fill("high");
   await responses.check();
@@ -287,18 +293,18 @@ test("AI provider: Ollama offers BOTH direct (local) and proxy (server/cluster) 
   // Choose the Ollama provider.
   await page.getByTestId("provider-kind").selectOption("ollama");
 
-  // It gets the SAME transport selector as every provider, defaulting to direct
-  // (the zero-config local first hop) with an endpoint disclosure.
+  // Ollama calls its endpoint directly by default. Proxy setup is advanced.
   const mode = page.getByTestId("provider-mode");
-  await expect(mode).toBeVisible();
-  await expect(mode).toHaveValue("direct");
+  await expect(mode).toBeHidden();
+  await page.getByText("Advanced connection settings", { exact: true }).click();
+  await expect(mode).not.toBeChecked();
   await expect(page.getByTestId("provider-mode-hint")).toContainText(/OLLAMA_ORIGINS/);
   await expect(page.getByTestId("provider-privacy")).toContainText(/device-local endpoint localhost:11434/i);
   await expect(page.getByTestId("provider-proxyurl")).toHaveCount(0);
 
   // Switch to proxy → the proxy URL + upstream fields appear, and the privacy
   // copy identifies the proxy without claiming who owns it.
-  await mode.selectOption("proxy");
+  await mode.check();
   await page.getByTestId("provider-proxyurl").fill("https://galley.example/llm-token");
   await page.getByTestId("provider-upstream").fill("ollama");
   await expect(page.getByTestId("provider-privacy")).not.toContainText(/device-local endpoint localhost:11434/i);
@@ -423,8 +429,9 @@ test("provider presets remember custom fields and keep credentials with their pr
   await expect(page.getByTestId("provider-baseurl")).toHaveValue(
     "https://api.openai.com/v1",
   );
-  await expect(page.getByTestId("provider-model")).toHaveValue("gpt-6.1-terra");
+  await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
   await page.getByTestId("provider-baseurl").fill("https://custom.example/v1");
+  await page.getByRole("button", { name: "Enter text model ID manually" }).click();
   await page.getByTestId("provider-model").fill("custom-model");
   await page.getByTestId("provider-apikey").fill("test-openai-key");
 
@@ -432,15 +439,9 @@ test("provider presets remember custom fields and keep credentials with their pr
   await expect(page.getByTestId("provider-baseurl")).toHaveValue(
     "https://api.anthropic.com/v1",
   );
-  await expect(page.getByTestId("provider-model")).toHaveValue(
-    "claude-haiku-5-5",
-  );
   await expect(page.getByTestId("provider-apikey")).toHaveValue("");
-  await expect(
-    page
-      .getByTestId("provider-model-options")
-      .locator('option[value="claude-sonnet-5-5"]'),
-  ).toHaveCount(1);
+  await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
+  await page.getByRole("button", { name: "Enter text model ID manually" }).click();
   await page.getByTestId("provider-model").fill("custom-claude");
 
   await page.getByTestId("provider-kind").selectOption("openai-compatible");
@@ -479,12 +480,13 @@ test("switching a saved cluster provider keeps the proxy and selects the new ups
   );
   await page.goto("/settings");
   await page.getByTestId("provider-kind").selectOption("anthropic");
-  await expect(page.getByTestId("provider-mode")).toHaveValue("proxy");
+  await expect(page.getByTestId("provider-mode")).toBeChecked();
   await expect(page.getByTestId("provider-proxyurl")).toHaveValue(
     "https://galley.example/llm-token",
   );
   await expect(page.getByTestId("provider-upstream")).toHaveValue("anthropic");
   await expect(page.getByTestId("provider-load-models")).toHaveCount(0);
+  await page.getByTestId("provider-model").fill("my-anthropic-text-model");
   await page.getByTestId("provider-save").click();
   expect(
     await page.evaluate(() =>
@@ -494,7 +496,7 @@ test("switching a saved cluster provider keeps the proxy and selects the new ups
     kind: "anthropic",
     label: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
-    model: "claude-haiku-5-5",
+    model: "my-anthropic-text-model",
     modelIdleTimeoutMs: 60_000,
     modelTimeoutMs: 300_000,
     isLocal: false,
@@ -514,21 +516,12 @@ test("available models come from the chosen endpoint and discovery failures allo
   );
   await page.goto("/settings");
   await page.getByTestId("provider-baseurl").fill("https://models.example/v1");
+  await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
   await page.getByTestId("provider-load-models").click();
   await expect(page.getByTestId("provider-model-status")).toContainText(
-    "Available models loaded",
+    "Connected",
   );
-  await expect(
-    page
-      .getByTestId("provider-model-options")
-      .locator('option[value="private-model"]'),
-  ).toHaveCount(1);
-  await page.getByTestId("provider-model").fill("private-model");
-  await expect(
-    page
-      .getByTestId("provider-model-options")
-      .locator('option[value="private-model"]'),
-  ).toHaveCount(1);
+  await expect(page.getByTestId("provider-text-model")).toHaveValue("private-model");
   await page.route("https://models.example/v1/models", (route) =>
     route.fulfill({ status: 401, body: "" }),
   );
@@ -539,11 +532,7 @@ test("available models come from the chosen endpoint and discovery failures allo
   await expect(page.getByTestId("provider-model")).toHaveValue("private-model");
   await page.getByTestId("provider-kind").selectOption("anthropic");
   await expect(page.getByTestId("provider-model-status")).toHaveCount(0);
-  await expect(
-    page
-      .getByTestId("provider-model-options")
-      .locator('option[value="private-model"]'),
-  ).toHaveCount(0);
+  await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
 });
 
 test("a model-list response from a previous provider is discarded", async ({ page }) => {
@@ -563,9 +552,8 @@ test("a model-list response from a previous provider is discarded", async ({ pag
   const response = page.waitForResponse("https://slow.example/v1/models");
   release();
   await response;
-  await expect(page.getByTestId("provider-model")).toHaveValue("claude-haiku-5-5");
+  await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
   await expect(page.getByTestId("provider-model-status")).toHaveCount(0);
-  await expect(page.getByTestId("provider-model-options").locator('option[value="stale-model"]')).toHaveCount(0);
 });
 
 
@@ -590,7 +578,8 @@ test("provider disclosure follows the transport and hides URL secrets", async ({
   await page.getByTestId("provider-baseurl").fill("https://user:password@models.example/private-path?token=secret#fragment");
   await expect(disclosure).toContainText("remote endpoint models.example");
   await expect(disclosure).not.toContainText(/user|password|private-path|secret|fragment/);
-  await page.getByTestId("provider-mode").selectOption("proxy");
+  await page.getByText("Advanced connection settings", { exact: true }).click();
+  await page.getByTestId("provider-mode").check();
   await page.getByTestId("provider-proxyurl").fill("https://user:password@proxy.example/private-path?token=secret");
   await expect(disclosure).toContainText("proxy proxy.example");
   await expect(disclosure).not.toContainText(/models.example|password|private-path|secret|infrastructure you control/);
@@ -601,6 +590,7 @@ test("provider disclosure follows the transport and hides URL secrets", async ({
 test("a temporary AI connection stays off disk and expires on reload",async({page})=>{
   await page.goto("/settings");
   await page.getByTestId("provider-remember").uncheck();
+  await page.getByRole("button", { name: "Enter text model ID manually" }).click();
   await page.getByTestId("provider-model").fill("temporary-example");
   await page.getByTestId("provider-save").click();
   await expect(page.getByTestId("settings-provider-saved")).toContainText("until reload");

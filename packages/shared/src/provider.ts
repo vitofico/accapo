@@ -52,6 +52,8 @@ export interface ProviderConfig {
   baseUrl: string;
   /** Model identifier as the endpoint expects it, e.g. "gpt-4o". */
   model: string;
+  /** Image generation model discovered on this direct OpenAI-compatible connection. */
+  imageModel?: string;
   /** Legacy model-locality hint. Privacy UI must classify the actual transport URL;
    * this flag does not prove where the endpoint or model runs. */
   isLocal: boolean;
@@ -66,6 +68,20 @@ export interface ProviderConfig {
   /** Optional per-call deadlines; milliseconds, with generous local-model defaults. */
   modelTimeoutMs?: number;
   modelIdleTimeoutMs?: number;
+}
+
+/** Browser-visible entry from a signed-in deployment's live model catalog. */
+export interface ManagedModel {
+  id: string;
+  upstreamModel: string;
+  /** Absent when the route has no API Accapo can use for its document agent. */
+  api?: "chat/completions" | "responses" | "messages";
+  imageGeneration?: true;
+}
+
+export interface ManagedModelCatalog {
+  models: ManagedModel[];
+  partial: boolean;
 }
 
 /**

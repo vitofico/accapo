@@ -12,6 +12,7 @@ import { WritingNavigation, type WritingLocation } from "./writing-navigation.js
 import { AuthoringLesson } from "./components/AuthoringLesson.js";
 import { mappedLesson, type Lesson } from "./authoring-lesson.js";
 import { WritingPractice } from "./components/WritingPractice.js";
+import { readProjectPassage } from "./project-passage-link.js";
 /**
  * `ProjectApp` — the minimal multi-file project shell (roadmap #2, slice 6),
  * rendered INSTEAD of `App` when `?project=1` is set (see `main.tsx`). The
@@ -38,8 +39,8 @@ import {
 import type { EditorView } from "@codemirror/view";
 import {
   createModelClient,
-  listModels,
-
+  listProviderModels,
+  type ListProviderModelsResult,
   citeKeysFromBibliography,
   crossFileRefDiagnostics,
   allProjectLabelNames,
@@ -233,6 +234,8 @@ import { queueLibraryThumbnail } from "./library-thumbnail.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { FigurePanel } from "./components/FigurePanel.js";
+import { GeneratedImagePanel } from "./components/GeneratedImagePanel.js";
+import { directImageProvider } from "./direct-image.js";
 import {ProjectCitations} from "./components/ProjectCitations.js";
 import {captureInsertion,insertionRange,placeSnippet,type Insertion} from "./writing-insert.js";
 import "./writing.css";
@@ -411,6 +414,7 @@ import {
   inlineImageSnippet,
   pastedImageName,
   isDisplayableRasterMime,
+  type ImageFigureDetails,
 } from "./binary-upload.js";
 import {
   BinaryPreview,
@@ -512,6 +516,13 @@ import {
 import { useShortcuts, type Shortcut } from "./use-shortcuts.js";
 import { navigate, currentRoute, routeHref } from "./router.js";
 import { settingsHref, type SettingsSectionId } from "./settings-sections.js";
+import {
+  isManagedProvider,
+  loadManagedCatalog,
+  managedProviderConfig,
+} from "./managed-provider.js";
+import type { ProviderConfig } from "@galley/shared";
+import type { AgentModelPicker } from "./components/SessionBar.js";
 import { loadStoredProvider } from "./provider-storage.js";
 import { readAppliedTheme, toggleTheme } from "./theme.js";
 
@@ -1693,42 +1704,73 @@ export function ProjectApp({
   // provider configured in either place reaches this shell's agent.
   const provider = useMemo(() => loadStoredProvider(), []);
   const demoModel = useMemo(() => createDemoModel(), []);
-  // #15 model picker: the model id chosen for THIS session (null = the provider's
-  // configured default). Lets the agent run against a different model of the same
-  // provider without re-saving settings.
+  // The model menu sets a session override without re-saving the default.
+  const [selectedProvider, setSelectedProvider] = useState<ProviderConfig | null>(null);
+  const activeProvider = selectedProvider ?? provider;
+  const activeImageProvider = useMemo(
+    () => directImageProvider(provider),
+    [provider],
+  );
   const agentSwitchGuard=useRef(false);
   const [agentScope,setAgentScope]=useState<"active"|"files"|"selection">("active");
-  const [previousModel,setPreviousModel]=useState<string>();
-  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [previousProvider, setPreviousProvider] = useState<ProviderConfig>();
   const model = useMemo(
-    () =>
-      provider
-        ? createModelClient(
-            selectedModel ? { ...provider, model: selectedModel } : provider,
-          )
-        : demoModel,
-    [provider, demoModel, selectedModel],
+    () => activeProvider ? createModelClient(activeProvider) : demoModel,
+    [activeProvider, demoModel],
   );
-  // The picker seam handed to the agent pane: the current model, a lazy lister
-  // (the provider's models via its API — direct/Ollama only), and the setter.
-  // Built ONLY for a real configured provider; the Demo model has no picker.
-  const modelPicker = useMemo(
-    () =>
-      provider
-        ? {
-            current: selectedModel ?? provider.model,
-            // Bind the global fetch — passing the bare reference would call it as
-            // a method inside listModels and throw "Illegal invocation".
-            list: () => listModels(provider, globalThis.fetch.bind(globalThis)),
-            previous: previousModel,
-            onSelect: (id: string) => {
-              setPreviousModel(selectedModel ?? provider.model);
-              setSelectedModel(id);
-            },
+  const modelPicker = useMemo<AgentModelPicker | undefined>(() => {
+    if (!activeProvider) return;
+    const select = (choice: ProviderConfig) => {
+      setPreviousProvider(activeProvider);
+      setSelectedProvider(choice);
+    };
+    if (isManagedProvider(activeProvider)) {
+      const available = new Map<string, ProviderConfig>();
+      return {
+        current: activeProvider.model, previous:previousProvider?.model,
+        displayName: (id) => available.get(id)?.label ?? (id === activeProvider.model ? activeProvider.label : modelDisplayName(id)),
+        async list() {
+          const catalog = await loadManagedCatalog();
+          available.clear();
+          for (const entry of catalog.models) {
+            const choice = managedProviderConfig(entry);
+            if (choice) available.set(entry.id, choice);
           }
-        : undefined,
-    [provider, selectedModel, previousModel],
-  );
+          return { ok: true, models: [...available.keys()], partial: catalog.partial };
+        },
+        onSelect(id) {
+          if(previousProvider?.model===id){select(previousProvider);return;}
+          const choice = available.get(id);
+          if (choice) select({
+            ...choice,
+            ...(activeProvider.modelTimeoutMs !== undefined ? { modelTimeoutMs: activeProvider.modelTimeoutMs } : {}),
+            ...(activeProvider.modelIdleTimeoutMs !== undefined ? { modelIdleTimeoutMs: activeProvider.modelIdleTimeoutMs } : {}),
+          });
+        },
+      };
+    }
+    let textApis: Extract<ListProviderModelsResult, { ok: true }>["textApis"] = {};
+    return {
+      current: activeProvider.model, previous:previousProvider?.model,
+      async list() {
+        const result = await listProviderModels(activeProvider);
+        textApis = result.ok ? result.textApis : {};
+        return result.ok ? { ok: true, models: result.textModels } : result;
+      },
+      onSelect(id) {
+          if(previousProvider?.model===id){select(previousProvider);return;}
+        const next = { ...activeProvider, model: id };
+        if (next.kind === "openai-compatible") {
+          const api = Object.hasOwn(textApis, id) ? textApis[id] : undefined;
+          const responsesApi =
+            api === "responses" ? true : api === "chat/completions" ? false : provider?.responsesApi;
+          if (responsesApi === undefined) delete next.responsesApi;
+          else next.responsesApi = responsesApi;
+        }
+        select(next);
+      },
+    };
+  }, [activeProvider, provider, previousProvider]);
 
   // FigurePanel verify (#8): the CeTZ verify step needs a server compiler to
   // resolve `@preview/cetz`. Offer it ONLY when a trusted compile URL is
@@ -1924,6 +1966,24 @@ export function ProjectApp({
       return live[0]?.fileId ?? null;
     });
   }, [snapshot]);
+
+  // A library passage link opens a saved file and cursor position without
+  // making edits. Missing or renamed files fall through to the normal editor.
+  useEffect(() => {
+    if (config.syncUrl) return;
+    const passage = readProjectPassage(window.location.hash);
+    if (!passage) return;
+    let mounted = true;
+    void session.whenReady.then(() => {
+      if (!mounted) return;
+      const file = project.snapshot().files.find((entry) => !entry.deleted && entry.path === passage.path);
+      if (!file) return;
+      setActiveTab("editor");
+      setActiveFileId(file.fileId);
+      setPendingJumpOffset(passage.offset);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [config.syncUrl, project, session]);
 
   // Tier E #2: flush a pending cross-file search jump once the editor for the
   // newly-active file has mounted (it remounts on the file switch and re-sets
@@ -3817,12 +3877,13 @@ export function ProjectApp({
   const insertImageFiguresAtCursor = (
     anchor:Insertion,
     uploaded: { path: string; mime: string }[],
+    details?: ImageFigureDetails,
   ) => {
     if (!canMutate || uploaded.length === 0) return;
     const insertable = (m: string) =>
       isDisplayableRasterMime(m) || m === "image/svg+xml";
     const figures = uploaded.filter((u) => insertable(u.mime));
-    if(figures.length)placeUploadedImage(anchor,figures.map(u=>imageSnippet(u.path)).join("\n\n"));
+    if(figures.length)placeUploadedImage(anchor,figures.map(u=>imageSnippet(u.path,details)).join("\n\n"));
     const skipped = uploaded.filter((u) => !insertable(u.mime));
     if (skipped.length > 0) {
       const names = skipped
@@ -3830,6 +3891,24 @@ export function ProjectApp({
         .join(", ");
       setNotice(infoNotice(`Uploaded ${names} — not insertable as an image.`));
     }
+  };
+
+  const generatedImagesAvailable =
+    !!blobStore && (!!activeImageProvider || !!window.__GALLEY_CONFIG__?.managedProvider);
+  const insertGeneratedImage = async (
+    file: File,
+    details: ImageFigureDetails,
+  ): Promise<boolean> => {
+    const view = editorViewRef.current;
+    const anchor=captureTarget();
+    const uploaded = await uploadBinaryFiles([file]);
+    if (!uploaded.length) return false;
+    if (view && view === editorViewRef.current) {
+      insertImageFiguresAtCursor(anchor,uploaded, details);
+    } else {
+      setNotice(infoNotice("Generated image added to Files."));
+    }
+    return true;
   };
 
   // The hidden picker: "files" just uploads; "insert" uploads then inserts a
@@ -6878,7 +6957,7 @@ export function ProjectApp({
     >
       <div className="model-bar">
         <span data-testid="model-indicator">
-          Model: <strong>{provider ? modelDisplayName(selectedModel ?? provider.model) : "Demo (offline)"}</strong>
+          Model: <strong>{activeProvider ? (modelPicker?.displayName?.(activeProvider.model) ?? modelDisplayName(activeProvider.model)) : "Demo (offline)"}</strong>
         </span>
         <button
           className="pane-collapse"
@@ -7012,7 +7091,7 @@ export function ProjectApp({
           switchGuard={agentSwitchGuard} scope={agentScope} onScope={setAgentScope}
           key={activeFileId}
           model={model}
-          provider={provider}
+          provider={activeProvider}
           source={activeFile?.text ?? ""}
           publishProjectProposal={async (request, ops, runId) => {
             if (!canMutateRef.current || activeFileIdRef.current !== activeFileId) return false;
@@ -7098,6 +7177,9 @@ export function ProjectApp({
   // modal presentation elsewhere is untouched); they stay mounted with
   // `open=false` so in-progress drafts survive a dock switch, exactly as the
   // modal era kept them mounted behind a closed backdrop.
+  const visibleInsertTabs: readonly InsertTab[] = generatedImagesAvailable
+    ? INSERT_TABS
+    : INSERT_TABS.filter((tab) => tab !== "image");
   const onInsertTabKey = (
     e: ReactKeyboardEvent<HTMLButtonElement>,
     focused: InsertTab,
@@ -7106,12 +7188,12 @@ export function ProjectApp({
     // not the selected tab, so manual activation (focus ≠ selection) is correct.
     const target = tablistKeyTarget(
       e.key,
-      INSERT_TABS.indexOf(focused),
-      INSERT_TABS.length,
+      visibleInsertTabs.indexOf(focused),
+      visibleInsertTabs.length,
     );
     if (target === null) return;
     e.preventDefault();
-    insertTabRefs.current[INSERT_TABS[target]!]?.focus();
+    insertTabRefs.current[visibleInsertTabs[target]!]?.focus();
   };
   const insertTabButton = (
     tab: InsertTab,
@@ -7293,6 +7375,14 @@ export function ProjectApp({
                 "Figure → Typst (CeTZ)",
                 "figure-button",
               )}
+              {generatedImagesAvailable && insertTabButton(
+                "image",
+                "▧",
+                "Image",
+                "Generate an image",
+                "Generate an image with Svincolo",
+                "generate-image-button",
+              )}
               {insertTabButton(
                 "citation",
                 "❝",
@@ -7310,8 +7400,7 @@ export function ProjectApp({
                 "import-button",
               )}
             </div>
-            {/* #H7: the three tabs share one tabpanel host — only the open
-                panel renders content, so the label tracks the active tab. */}
+            {/* The Insert tabs share one tabpanel host, with the label tracking the active tab. */}
             <div
               className="insert-panel-host"
               id={INSERT_PANEL_ID}
@@ -7340,6 +7429,15 @@ export function ProjectApp({
                 {...(capabilities !== undefined ? { capabilities } : {})}
                 {...verifyCompilerFactoryProp}
               />
+              {generatedImagesAvailable && (
+                <GeneratedImagePanel
+                  key={projectId}
+                  open={dock === "insert" && insertTab === "image"}
+                  directProvider={activeImageProvider}
+                  onClose={() => closePanel("insert")}
+                  onInsert={insertGeneratedImage}
+                />
+              )}
               {insertTab==="citation"&&<ProjectCitations open={dock === "insert"}
                 project={project} files={liveFiles} active={activeFile} main={snapshot.mainFileId} sessions={editorSessions}
                 author={HUMAN} canEdit={()=>canMutateRef.current} preview={s=>previewInsert(s,true)}
@@ -7649,7 +7747,7 @@ export function ProjectApp({
               <details><summary>Where this work runs</summary>
                 <p>Save · Browser ({saveState}){connection ? " and shared relay" : serverCopy ? " · server copy " + serverCopy : ""}</p>
                 <p>Preview · {serverActive || packagesOnServer ? "Server" : "This device"}</p>
-                <p>Model · {provider ? modelDisplayName(selectedModel ?? provider.model) + ". " + privacyStatement(provider) : "Demo on this device"}</p>
+                <p>Model · {provider ? modelDisplayName(activeProvider?.model ?? provider.model) + ". " + privacyStatement(activeProvider ?? provider) : "Demo on this device"}</p>
                 <p>Online services · {hostedRunsConfig() ? "Hosted agent available" : "Hosted agent off"} · {serverCopyEnabled() ? "Server copies enabled" : "Server copies off"}</p>
                 <button type="button" onClick={()=>gotoSettings("ai")}>Model settings</button>
                 <button type="button" onClick={()=>gotoSettings()}>Workspace settings</button>

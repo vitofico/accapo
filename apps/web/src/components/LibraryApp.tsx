@@ -29,6 +29,12 @@ import type { AuthUser } from "../auth-gate.js";
 import { connectedElsewhere } from "../hosted-connector.js";
 import { libraryOwnerScope, localEditTime } from "../library-activity.js";
 import { loadLibraryThumbnail } from "../library-thumbnail.js";
+import {
+  isSearchDeviceOnly,
+  listAccountLocalOnlyForSearch,
+  rememberSearchDeviceOnly,
+} from "../server-copy.js";
+import { SemanticSearchPanel } from "./SemanticSearchPanel.js";
 import "./library.css";
 
 /**
@@ -404,7 +410,10 @@ export function LibraryApp({
         if (alive) setProjects(withLocalEdits(list, scope));
       })
       .catch(() => {
-        if (alive) setNotice("Could not open the project library. Close other Accapo tabs and reload. Your existing projects have not been deleted.");
+        if (alive)
+          setNotice(
+            "Could not open the project library. Close other Accapo tabs and reload. Your existing projects have not been deleted.",
+          );
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -491,6 +500,7 @@ export function LibraryApp({
             recordDeletion(id,{...intent,phase:"registry"});
           }
           await store.deleteProject(id);
+          rememberSearchDeviceOnly(id, false);
           finishDeletion(id);
           setNotice(
             remote
@@ -639,21 +649,26 @@ export function LibraryApp({
     });
   }, [confirmingDeleteId]);
 
-  const saveMetadata = useCallback(async (id: ProjectId, patch: Parameters<typeof store.updateProject>[1]) => {
-    try {
-      await store.updateProject(id, patch);
-    } catch (error) {
-      setNotice(error instanceof Error && error.message.includes("newer")
-        ? "This project needs a newer version of Accapo. Its record was left unchanged."
-        : "Could not update this project. Check local storage and try again.");
-      return;
-    }
-    try {
-      await reload();
-    } catch {
-      setNotice("The update was saved. Reload to refresh this project list.");
-    }
-  }, [store, reload]);
+  const saveMetadata = useCallback(
+    async (id: ProjectId, patch: Parameters<typeof store.updateProject>[1]) => {
+      try {
+        await store.updateProject(id, patch);
+      } catch (error) {
+        setNotice(
+          error instanceof Error && error.message.includes("newer")
+            ? "This project needs a newer version of Accapo. Its record was left unchanged."
+            : "Could not update this project. Check local storage and try again.",
+        );
+        return;
+      }
+      try {
+        await reload();
+      } catch {
+        setNotice("The update was saved. Reload to refresh this project list.");
+      }
+    },
+    [store, reload],
+  );
 
   const handleSetArchived = useCallback(
     async (id: ProjectId, archived: boolean) => {
@@ -739,6 +754,11 @@ export function LibraryApp({
   const toRestore = checked.filter(p => p.archived);
   const hiddenCount = selection.size - checked.length;
   const filtering = query.trim().length > 0 || activeTag !== null;
+  const searchView = useMemo(() => user ? visible.filter(project =>
+    project.ownerId === userId && !project.ownerGroupId &&
+    localEditTime(project.id, "account:" + user.userId) > 0 &&
+    !isSearchDeviceOnly(project.id)
+  ) : [], [visible, user?.userId, userId]);
 
   return (
     <section
@@ -1020,6 +1040,39 @@ export function LibraryApp({
             </button>
           ))}
         </div>
+      )}
+      {user && window.__GALLEY_CONFIG__?.managedProvider && (
+        <SemanticSearchPanel
+          key={user.userId}
+          accountId={user.userId}
+          view={searchView}
+          getProjects={async (signal) => {
+            const owned = (await store.listProjectsForUser(userId)).filter(
+              (project) =>
+                project.ownerId === userId &&
+                !project.ownerGroupId &&
+                localEditTime(project.id, "account:" + user.userId) > 0 &&
+                !isSearchDeviceOnly(project.id),
+            );
+            signal.throwIfAborted();
+            const accountLocalOnly = serverCopies
+              ? await listAccountLocalOnlyForSearch(user.userId, signal)
+              : undefined;
+            const eligible = owned.filter(
+              (project) =>
+                !accountLocalOnly?.has(project.id) &&
+                !isSearchDeviceOnly(project.id),
+            );
+            return sortProjects(
+              filterProjects(eligible, {
+                query: "",
+                tag: activeTag,
+                showArchived,
+              }),
+              order,
+            );
+          }}
+        />
       )}
       {loading ? (
         <div className="library-loading" data-testid="library-loading">

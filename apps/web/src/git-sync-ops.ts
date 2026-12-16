@@ -20,7 +20,8 @@ import {
 } from "@galley/persistence/browser";
 import { CollabProject, materializeProject } from "@galley/collab";
 import type { VersionedFile } from "@galley/shared";
-import * as Y from "yjs";
+import { readSavedProjectSnapshot } from "./saved-project-text.js";
+import type { ProjectSnapshot } from "@galley/collab";
 import type { GitSyncPushOutcome, GitSyncFetchOutcome } from "./git-sync-types.js";
 import { loadGithubConnection, type GithubConnection } from "./github-connect.js";
 import type { GithubRepoSelection } from "./github-repo-target.js";
@@ -33,7 +34,10 @@ export type Materialize = () =>
 
 /** The UI and saved-project push callbacks share one exact portable-content policy. */
 export function materializeProjectForPush(project: CollabProject): ReturnType<Materialize> {
-  const snapshot = project.snapshot();
+  return materializeSnapshotForPush(project.snapshot());
+}
+
+function materializeSnapshotForPush(snapshot: ProjectSnapshot): ReturnType<Materialize> {
   if (snapshot.binaryFiles?.some(file => !file.deleted)) {
     return {ok:false, reason:"Git snapshots support text only. Export a project archive to include images and fonts"};
   }
@@ -286,67 +290,10 @@ export async function fetchGithubSnapshot(
 
 export { projectIdbName };
 
-/** Promise wrapper over an IDB request. */
-function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
-  });
-}
-
-/**
- * Materialize the SAME git-shaped tree the existing git projection pushes —
- * read directly from the project's persisted y-indexeddb CRDT updates.
- *
- * Why from storage and not the live doc: the live `ProjectSession` is private
- * to the shell (`ProjectApp`), while this panel only knows the `projectId`.
- * y-indexeddb commits every doc update durably as it happens, so replaying the
- * stored updates into a fresh read-only `Y.Doc` reconstructs the same state
- * (CRDT updates are order-insensitive). STRICTLY read-only: we never attach a
- * persistence provider (which could compact/write), we only `getAll` the
- * `updates` store — so the live session's provider is undisturbed.
- */
+/** Read saved CRDT state through the shared read-only loader, retaining Git's binary refusal. */
 export async function materializeProjectTreeFromIdb(
   projectId: string,
 ): Promise<{ ok: true; files: VersionedFile[] } | { ok: false; reason: string }> {
-  const idb = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
-  if (!idb || typeof idb.databases !== "function") {
-    return { ok: false, reason: "local project storage is unavailable in this browser" };
-  }
-  const dbName = projectIdbName(projectId);
-  try {
-    // Only open a db that already exists — a bare `open()` would CREATE an
-    // empty one and shadow y-indexeddb's own store-creating upgrade.
-    const names = (await idb.databases()).map((d) => d.name);
-    if (!names.includes(dbName)) {
-      return { ok: false, reason: "this project has no locally saved copy yet" };
-    }
-    const db = await idbRequest<IDBDatabase>(idb.open(dbName));
-    let updates: unknown[];
-    try {
-      if (!db.objectStoreNames.contains("updates")) {
-        return { ok: false, reason: "this project has no locally saved copy yet" };
-      }
-      updates = await idbRequest(
-        db.transaction("updates", "readonly").objectStore("updates").getAll(),
-      );
-    } finally {
-      db.close();
-    }
-    const doc = new Y.Doc();
-    try {
-      for (const u of updates) {
-        if (u instanceof Uint8Array) Y.applyUpdate(doc, u);
-        else if (u instanceof ArrayBuffer) Y.applyUpdate(doc, new Uint8Array(u));
-      }
-      return materializeProjectForPush(new CollabProject(doc));
-    } finally {
-      doc.destroy();
-    }
-  } catch (err) {
-    return {
-      ok: false,
-      reason: `could not read the saved project (${err instanceof Error ? err.message : String(err)})`,
-    };
-  }
+  const saved = await readSavedProjectSnapshot(projectId);
+  return saved.ok ? materializeSnapshotForPush(saved.snapshot) : saved;
 }

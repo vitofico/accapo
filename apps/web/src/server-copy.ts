@@ -88,6 +88,7 @@ function parseCopy(value: unknown): ServerCopy | null {
 /** The signed-in person's server copies. Malformed rows are dropped. */
 export async function listServerCopies(
   fetchImpl: CapabilityFetch = defaultFetch(),
+  requireLocalOnly = false,
 ): Promise<ConnectorResult<{ copies: ServerCopy[]; localOnly: string[] }>> {
   const res = await call("/auth/project-replicas", undefined, fetchImpl);
   if (!res.ok) return res;
@@ -96,13 +97,47 @@ export async function listServerCopies(
     | undefined;
   const rows = payload?.replicas;
   if (!Array.isArray(rows)) return { ok: false, error: ERROR_GENERIC };
+  const localOnly = Array.isArray(payload?.localOnly)
+    ? payload.localOnly.filter(
+        (value): value is string => typeof value === "string",
+      )
+    : [];
+  if (
+    requireLocalOnly &&
+    (!Array.isArray(payload?.localOnly) ||
+      localOnly.length !== payload.localOnly.length)
+  ) {
+    return { ok: false, error: ERROR_GENERIC };
+  }
   return {
     ok: true,
-    localOnly: Array.isArray(payload?.localOnly)
-      ? payload.localOnly.filter((v): v is string => typeof v === "string")
-      : [],
+    localOnly,
     copies: rows.flatMap((row) => parseCopy(row) ?? []),
   };
+}
+
+/** Fetch authoritative exclusions for an explicit search that sends project text. */
+export async function listAccountLocalOnlyForSearch(
+  accountId: string,
+  signal: AbortSignal,
+): Promise<Set<string>> {
+  const listed = await listServerCopies(
+    (path, init) =>
+      fetch(path, {
+        ...init,
+        headers: { "x-galley-expected-account": accountId },
+        cache: "no-store",
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      }),
+    true,
+  );
+  if (!listed.ok) {
+    throw new Error(
+      "Could not check which projects are device-only. Try searching again.",
+    );
+  }
+  for (const id of listed.localOnly) rememberSearchDeviceOnly(id);
+  return new Set(listed.localOnly);
 }
 
 /** A project name as the registry accepts it: one line, at most 120 characters. */
@@ -192,6 +227,30 @@ async function relabelServerCopy(
 export const LOCAL_ONLY_KEY = "galley.serverCopy.localOnly.v1";
 
 const RECOVERY_LOCAL_KEY = "galley.serverCopy.recoveredLocal.v1";
+const SEARCH_DEVICE_ONLY_PREFIX = "galley.semanticSearch.deviceOnly.v1.";
+
+/** Retain known privacy choices for uploads when this browser switches accounts. */
+export function rememberSearchDeviceOnly(
+  projectId: string,
+  deviceOnly = true,
+): void {
+  try {
+    const key = SEARCH_DEVICE_ONLY_PREFIX + projectId;
+    if (deviceOnly) localStorage.setItem(key, "on");
+    else localStorage.removeItem(key);
+  } catch {
+    // A browser refusing metadata writes still has its current account preferences.
+  }
+}
+
+export function isSearchDeviceOnly(projectId: string): boolean {
+  if (isLocalOnly(projectId)) return true;
+  try {
+    return localStorage.getItem(SEARCH_DEVICE_ONLY_PREFIX + projectId) === "on";
+  } catch {
+    return false;
+  }
+}
 
 function localOnlyIds(key = LOCAL_ONLY_KEY): string[] {
   try {

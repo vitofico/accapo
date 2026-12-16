@@ -228,3 +228,9 @@ export function resolveInternalMembershipConfig(
     dataDir,
   };
 }
+
+
+/** Svincolo image calls allow 305s plus catalog discovery; leave room for their drain. */
+export function webDrainTimeoutMs(managedProvider: boolean): number {
+  return managedProvider ? 320_000 : 65_000;
+}

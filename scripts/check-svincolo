@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Test a built Accapo runtime with the real router and disposable configuration.
+# Does not publish ports, contact a model or use a real identity provider.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image="${1:?Usage: scripts/check-svincolo ACCAPO_RUNTIME_IMAGE}"
+docker image inspect "$image" >/dev/null
+dir=$(mktemp -d)
+export ACCAPO_CALLER_FILE="$dir/token"
+export GALLEY_PUBLIC_BASE_URL=http://localhost:8080
+export GALLEY_OIDC_ISSUER=http://localhost:4180
+export GALLEY_OIDC_CLIENT_ID=compose-test
+unset GALLEY_OIDC_CLIENT_SECRET GALLEY_COMPILE_URL
+export ACCAPO_TEST_IMAGE="$image"
+printf 'local-fixture-only\n' > "$ACCAPO_CALLER_FILE"
+chmod 0444 "$ACCAPO_CALLER_FILE"
+cat > "$dir/check.yml" <<'YAML'
+services:
+  web:
+    image: ${ACCAPO_TEST_IMAGE}
+    environment:
+      GALLEY_OIDC_ALLOW_HTTP: "1"
+      GALLEY_INSECURE_COOKIES: "1"
+YAML
+compose=(docker compose --env-file /dev/null -p "accapo-svincolo-check-$$" -f docker-compose.yml -f docker-compose.svincolo.yml -f "$dir/check.yml")
+cleanup() {
+  "${compose[@]}" down -v --remove-orphans
+  rm -f "$dir/token" "$dir/check.yml"
+  rmdir "$dir"
+}
+trap cleanup EXIT
+"${compose[@]}" up --wait --wait-timeout 120 -d svincolo
+"${compose[@]}" run --rm --no-deps -T web sh -ec '
+  node apps/web/e2e/fixtures/oidc/server.mjs &
+  node --input-type=module <<"JS"
+import assert from "node:assert/strict";
+import { readFileSync, accessSync, constants } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+for (const path of [process.env.GALLEY_SESSION_DIR, process.env.GALLEY_DATA_DIR])
+  accessSync(path, constants.W_OK);
+const token = readFileSync(process.env.GALLEY_SVINCOLO_TOKEN_FILE, "utf8").trim();
+assert.equal(token, "local-fixture-only");
+for (const path of ["/v1/models", "/anthropic/v1/models"]) {
+  const response = await fetch(process.env.GALLEY_SVINCOLO_URL + path, {
+    headers: { authorization: "Bearer " + token },
+  });
+  assert.equal(response.status, 200);
+  const catalog = await response.json();
+  assert.equal(catalog.svincolo.api_version, 1);
+  if (path === "/v1/models") {
+    assert(catalog.data.some(m => m.id === "writer" && m.surfaces.chat === "raw"));
+    assert(catalog.data.some(m => m.id === "search" && m.surfaces.embeddings === "raw" && m.locality === "local"));
+  } else assert.equal(typeof catalog.has_more, "boolean");
+}
+for (let i=0; i<60; i++) {
+  if (await fetch(process.env.GALLEY_OIDC_ISSUER + "/.well-known/openid-configuration").then(r=>r.ok,()=>false)) break;
+  await sleep(500);
+}
+JS
+  apps/web-server/node_modules/.bin/tsx apps/web-server/src/server.ts &
+  node --input-type=module <<"JS"
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+const origin = process.env.GALLEY_PUBLIC_BASE_URL;
+for (let i=0; i<120; i++) {
+  if (await fetch(origin + "/readyz").then(r=>r.ok,()=>false)) break;
+  await sleep(500);
+}
+const config = await (await fetch(origin + "/config.js")).text();
+assert.match(config, /managedProvider/);
+assert(!config.includes("local-fixture-only"));
+assert.equal((await fetch(origin + "/auth/managed-models")).status, 401);
+JS
+'
+echo "Svincolo catalog, Accapo sign-in boundary and writable volumes passed."

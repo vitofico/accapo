@@ -669,7 +669,14 @@ describe("server copies (ADR-0035)", () => {
     });
     expect(renamed.status).toBe(200);
 
-    const listed = await list(app, cookie);
+    const changedAccount = await app.request("/project-replicas", {
+      headers: { cookie, "x-galley-expected-account": "another-user" },
+    });
+    expect(changedAccount.status).toBe(409);
+    expect(await changedAccount.json()).toEqual({ ok: false, code: "account_changed" });
+    const listed = await app.request("/project-replicas", {
+      headers: { cookie, "x-galley-expected-account": "alice" },
+    });
     expect(listed.headers.get("cache-control")).toBe("no-store");
     expect(await listed.json()).toEqual({
       ok: true,

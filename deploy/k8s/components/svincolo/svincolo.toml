@@ -1,0 +1,33 @@
+version = 1
+
+[server]
+listen = "0.0.0.0:8080"
+local_only = true
+max_in_flight = 8
+drain_delay_s = 5
+grace_s = 300
+
+[[upstream]]
+name = "local"
+kind = "ollama"
+base_url = "http://ollama:11434/v1"
+
+[[route]]
+name = "writer"
+upstream = "local"
+upstream_model = "qwen3:8b"
+locality = "local"
+surfaces = { chat = "raw" }
+
+[[route]]
+name = "search"
+upstream = "local"
+upstream_model = "nomic-embed-text"
+locality = "local"
+surfaces = { embeddings = "raw" }
+
+[[caller]]
+name = "accapo"
+key_file = "/run/secrets/accapo-token"
+routes = ["writer", "search"]
+max_concurrent = 4

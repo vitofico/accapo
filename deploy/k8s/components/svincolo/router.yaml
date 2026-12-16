@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: Service
+metadata: { name: svincolo, namespace: galley }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: svincolo }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: svincolo, namespace: galley }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: svincolo }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: svincolo }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 315
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: svincolo
+          image: ghcr.io/vitofico/svincolo:2026.12.2@sha256:8ca07f05c244cde4fc961fca8614b230d39e07c5e270913fb649250fccda934d
+          args: ["serve", "--config", "/config/svincolo.toml"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 192Mi }
+          volumeMounts:
+            - { name: routes, mountPath: /config, readOnly: true }
+            - { name: caller, mountPath: /run/secrets, readOnly: true }
+      volumes:
+        - name: routes
+          configMap: { name: svincolo-routes }
+        - name: caller
+          secret:
+            secretName: svincolo-caller
+            defaultMode: 0440
+            items:
+              - { key: token, path: accapo-token }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: web-to-svincolo, namespace: galley }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: web }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: svincolo }
+      ports: [{ protocol: TCP, port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: svincolo-router, namespace: galley }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: svincolo }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: web }
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: ollama }
+      ports: [{ protocol: TCP, port: 11434 }]

@@ -15,6 +15,17 @@ type Update = {
 
 const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   {
+    id: "self-hosted-models",
+    title: "Choose models for writing and images",
+    description:
+      "Connect a provider in AI settings to see which models support writing or image generation. Self-hosters can also offer a shared catalog through Svincolo.",
+    highlights: [
+      "Choose a text model and a separate image model when your provider offers both.",
+      "Preview a generated image, add a description and decide whether to insert it.",
+      "On servers with local embeddings, use Search by meaning in Projects. Review the selected projects before sending saved passages to the server.",
+    ],
+  },
+  {
     id: "search-and-review-tools",
     title: "Find and review changes across a project",
     description:

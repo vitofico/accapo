@@ -1,0 +1,40 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - router.yaml
+configMapGenerator:
+  - name: svincolo-routes
+    namespace: galley
+    files:
+      - svincolo.toml
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: galley-web
+        namespace: galley
+      spec:
+        template:
+          spec:
+            terminationGracePeriodSeconds: 330
+            securityContext:
+              fsGroup: 1000
+            containers:
+              - name: web
+                env:
+                  - name: GALLEY_SVINCOLO_URL
+                    value: http://svincolo:8080
+                  - name: GALLEY_SVINCOLO_TOKEN_FILE
+                    value: /run/secrets/accapo-token
+                volumeMounts:
+                  - name: svincolo-caller
+                    mountPath: /run/secrets
+                    readOnly: true
+            volumes:
+              - name: svincolo-caller
+                secret:
+                  secretName: svincolo-caller
+                  defaultMode: 0440
+                  items:
+                    - { key: token, path: accapo-token }

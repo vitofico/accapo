@@ -203,19 +203,40 @@ export function pastedImageName(mime: string): string {
   return `pasted-image${PASTE_EXT[mime] ?? ".bin"}`;
 }
 
-/** Escape a path for embedding inside a Typst string literal (defensive; paths are already clean). */
-function escapeTypstPath(path: string): string {
-  return path.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+const TYPST_STRING_ESCAPES: Record<string, string> = {
+  '"': '\\"',
+  "\\": "\\\\",
+  "\r": "\\r",
+  "\n": "\\n",
+  "\t": "\\t",
+};
+
+/** Escape plain text for a Typst double-quoted string. */
+function escapeTypstString(value: string): string {
+  return value.replace(/["\\\u0000-\u001f\u007f]/g, (char) =>
+    TYPST_STRING_ESCAPES[char] ?? `\\u{${char.charCodeAt(0).toString(16)}}`,
+  );
 }
 
-/** A reviewable `#figure` wrapping the image at `path` (the ⌘K / picker insert). */
-export function imageSnippet(path: string): string {
-  return `#figure(\n  image("${escapeTypstPath(path)}"),\n  caption: [],\n)`;
+export interface ImageFigureDetails {
+  altText: string;
+  caption: string;
+}
+
+/** A reviewable `#figure` wrapping the image at `path`. */
+export function imageSnippet(path: string, details?: ImageFigureDetails): string {
+  const altText = details?.altText.trim();
+  const caption = details?.caption.trim();
+  const altArg = altText ? `, alt: "${escapeTypstString(altText)}"` : "";
+  let captionArg = "";
+  if (caption) captionArg = `  caption: text("${escapeTypstString(caption)}"),\n`;
+  else if (!details) captionArg = "  caption: [],\n";
+  return `#figure(\n  image("${escapeTypstString(path)}"${altArg}),\n${captionArg})`;
 }
 
 /** A bare inline `#image(...)` for the image at `path` (the paste insert). */
 export function inlineImageSnippet(path: string): string {
-  return `#image("${escapeTypstPath(path)}")`;
+  return `#image("${escapeTypstString(path)}")`;
 }
 
 /**

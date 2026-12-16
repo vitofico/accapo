@@ -2,11 +2,32 @@ import { describe, it, expect } from "vitest";
 import type { ProviderConfig } from "@galley/shared";
 import {
   PROVIDER_KEY,
+  saveStoredImageModel,
+  loadStoredImageModel,
   loadStoredProvider,
   saveStoredProvider,
   clearStoredProvider,
   type ProviderStorage,
 } from "./provider-storage.js";
+
+it("keeps image preference independent of temporary text and preserves it when storage denies a change", () => {
+  const store = fakeStorage();
+  saveStoredProvider(CONFIG, store);
+  expect(saveStoredImageModel("one", store).ok).toBe(true);
+  saveStoredProvider({ ...CONFIG, model: "temporary" }, store, false);
+  expect(saveStoredImageModel("two", store).ok).toBe(true);
+  expect(loadStoredProvider(store)?.model).toBe("temporary");
+  expect(JSON.parse(store.map.get(PROVIDER_KEY)!)).toEqual(CONFIG);
+  const denied = () => { throw new Error("storage denied"); };
+  const blocked = { ...store, setItem: denied, removeItem: denied };
+  expect(saveStoredImageModel("three", blocked).ok).toBe(false);
+  expect(saveStoredImageModel(null, blocked).ok).toBe(false);
+  expect(loadStoredImageModel(store)).toBe("two");
+  clearStoredProvider(store);
+  expect(loadStoredImageModel(store)).toBe("two");
+  expect(saveStoredImageModel(null, store).ok).toBe(true);
+  expect(loadStoredImageModel(store)).toBeNull();
+});
 
 /** Map-backed fake of the storage slice (the Node gate has no localStorage). */
 function fakeStorage(

@@ -1,0 +1,52 @@
+# Opt in with -f docker-compose.yml -f docker-compose.svincolo.yml.
+# See docs/svincolo.md for OIDC, model setup and existing routers.
+services:
+  svincolo:
+    image: ghcr.io/vitofico/svincolo:2026.12.2@sha256:8ca07f05c244cde4fc961fca8614b230d39e07c5e270913fb649250fccda934d
+    command: ["serve", "--config", "/config/svincolo.toml"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 315s
+    extra_hosts:
+      - "ollama:host-gateway"
+    volumes:
+      - ./deploy/k8s/components/svincolo/svincolo.toml:/config/svincolo.toml:ro
+    secrets: [accapo-token]
+    healthcheck:
+      test: ["CMD", "/svincolo", "health", "--url", "http://127.0.0.1:8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  web:
+    stop_grace_period: 330s
+    environment:
+      GALLEY_AUTH_MODE: oidc
+      GALLEY_OIDC_ISSUER: ${GALLEY_OIDC_ISSUER:?Set the OIDC issuer}
+      GALLEY_OIDC_CLIENT_ID: ${GALLEY_OIDC_CLIENT_ID:?Set the OIDC client ID}
+      GALLEY_OIDC_CLIENT_SECRET: ${GALLEY_OIDC_CLIENT_SECRET:-}
+      GALLEY_PUBLIC_BASE_URL: ${GALLEY_PUBLIC_BASE_URL:?Set the public HTTPS origin}
+      GALLEY_SESSION_DIR: /var/lib/galley/sessions
+      GALLEY_DATA_DIR: /var/lib/galley/projects
+      GALLEY_SYNC_AUTH: required
+      GALLEY_SVINCOLO_URL: http://svincolo:8080
+      GALLEY_SVINCOLO_TOKEN_FILE: /run/secrets/accapo-token
+    secrets: [accapo-token]
+    volumes: &shared
+      - galley-sessions:/var/lib/galley/sessions
+      - galley-projects:/var/lib/galley/projects
+  sync:
+    environment:
+      GALLEY_SYNC_AUTH: required
+      GALLEY_SESSION_DIR: /var/lib/galley/sessions
+      GALLEY_DATA_DIR: /var/lib/galley/projects
+      GALLEY_SYNC_ALLOWED_ORIGINS: ${GALLEY_PUBLIC_BASE_URL:?Set the public HTTPS origin}
+    volumes: *shared
+
+secrets:
+  accapo-token:
+    file: ${ACCAPO_CALLER_FILE:?Set ACCAPO_CALLER_FILE to an absolute path outside the build context}
+volumes:
+  galley-sessions:
+  galley-projects:

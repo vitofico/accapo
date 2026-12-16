@@ -54,6 +54,8 @@ import { PROVIDER_KEY } from "../provider-storage.js";
 import { GITHUB_CONNECT_KEY } from "../github-connect.js";
 import { GIT_REMOTE_KEY_PREFIX } from "../git-remote-config.js";
 import { ProviderSettings } from "./ProviderSettings.js";
+import { isManagedProvider } from "../managed-provider.js";
+import { ManagedProviderSettings } from "./ManagedProviderSettings.js";
 import { AgentAccessSettings } from "./AgentAccessSettings.js";
 import { HostedConnectorSettings } from "./HostedConnectorSettings.js";
 import { hostedConnectorEnabled } from "../hosted-connector.js";
@@ -264,6 +266,35 @@ export function SettingsApp() {
   );
   const [connectionEpoch, resetConnections] = useState(0);
   const [providerNote, setProviderNote] = useState<string | null>(null);
+  const managedProvider = window.__GALLEY_CONFIG__?.managedProvider;
+  const providerActions = {
+    config: provider,
+    onSave(config: ProviderConfig, remember: boolean) {
+      const result = saveStoredProvider(config, undefined, remember);
+      if (!result.ok) {
+        setProviderNote("Could not confirm saving this provider. Check storage or use a temporary connection.");
+        return;
+      }
+      setProvider(config);
+      const label =
+        isManagedProvider(config) ? config.label : modelDisplayName(config.model);
+      setProviderNote(result.scope === "memory"
+        ? "Active only in this tab until reload. Any remembered provider remains on this device."
+        : `Saved — the agent panel now uses ${label}.`);
+    },
+    onUseDemo() {
+      if (!clearStoredProvider().ok) {
+        setProvider(loadStoredProvider());
+        setProviderNote("Could not confirm removal of the remembered provider. Check browser storage and retry.");
+        return;
+      }
+      resetConnections(n => n + 1);
+      setProvider(null);
+      setProviderNote(
+        "Using the built-in demo model — offline, canned answers, nothing leaves this browser.",
+      );
+    },
+  };
 
   // --- Identity: LocalProfile.displayName (feeds presence + attribution).
   // When login is on, the boot AuthGate publishes the signed-in user before any
@@ -413,41 +444,19 @@ export function SettingsApp() {
             >
               <h2 className="settings-card-title">AI provider</h2>
               <p className="settings-card-lead">
-                The model behind the agent panel — it drafts, edits, and
-                explains right in your document. Right now it uses{" "}
+                Current text model{" "}
                 <strong data-testid="settings-provider-current">
-                  {provider ? modelDisplayName(provider.model) : "Demo (offline)"}
+                  {provider
+                    ? isManagedProvider(provider) ? provider.label : modelDisplayName(provider.model)
+                    : "Demo (offline)"}
                 </strong>
-                . A direct-mode API key is stored in this browser only.
+
               </p>
-              <ProviderSettings
-                key={connectionEpoch}
-                config={provider}
-                onSave={(config, remember) => {
-                  const result = saveStoredProvider(config, undefined, remember);
-                  if(!result.ok) {
-                    setProviderNote("Could not confirm saving this provider. Check storage or use a temporary connection.");
-                    return;
-                  }
-                  setProvider(config);
-                  setProviderNote(
-                    result.scope === "memory" ? "Active only in this tab until reload. Any remembered provider remains on this device." :
-                    `Saved — the agent panel now uses ${modelDisplayName(config.model)}.`,
-                  );
-                }}
-                onUseDemo={() => {
-                  if(!clearStoredProvider().ok){
-                    setProvider(loadStoredProvider());
-                    setProviderNote("Could not confirm removal of the remembered provider. Check browser storage and retry.");
-                    return;
-                  }
-                  resetConnections(n=>n+1);
-                  setProvider(null);
-                  setProviderNote(
-                    "Using the built-in demo model — offline, canned answers, nothing leaves this browser.",
-                  );
-                }}
-              />
+              {managedProvider ? (
+                <ManagedProviderSettings key={connectionEpoch} label={managedProvider.label} {...providerActions} />
+              ) : (
+                <ProviderSettings key={connectionEpoch} {...providerActions} />
+              )}
               <details>
                 <summary>Forget AI and Git connections</summary>
                 <p>This removes the provider, GitHub login and all projects’ Git remote settings in this browser. Projects and history stay here. Reload any other open tabs.</p>

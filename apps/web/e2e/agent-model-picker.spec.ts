@@ -86,5 +86,67 @@ test("model picker under a proxy says listing isn't available (no models endpoin
   await expect(page.getByTestId("agent-overflow-menu")).toBeVisible();
 
   await page.getByTestId("agent-model-button").click();
-  await expect(page.getByTestId("agent-model-error")).toContainText(/proxy/i);
+  await expect(page.getByTestId("agent-model-error")).toContainText("Set the model in Settings");
+});
+
+test("switches text API to the selected model's advertised surface", async ({
+  page,
+}) => {
+  await page.addInitScript((config) => {
+    localStorage.setItem(
+      "galley.provider",
+      JSON.stringify({
+        ...config,
+        baseUrl: `${location.origin}/custom-provider/v1`,
+      }),
+    );
+  }, DIRECT_PROVIDER);
+  await page.route("**/custom-provider/v1/models", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          { id: "responses-text", supported_endpoints: ["/v1/responses"] },
+          { id: "chat-text", supported_endpoints: ["/v1/chat/completions"] },
+          { id: "legacy-text" },
+          {
+            id: "custom-image",
+            supported_endpoints: ["/v1/images/generations"],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(
+    /\/custom-provider\/v1\/(responses|chat\/completions)$/,
+    (route) =>
+      route.fulfill({
+        status: 400,
+        json: { error: { message: "Test response" } },
+      }),
+  );
+
+  await gotoEditor(page);
+  await openAgentPanel(page);
+  await waitReady(page);
+  await page.getByTestId("agent-overflow-button").click();
+  for (const [model, api] of [
+    ["responses-text", "responses"],
+    ["legacy-text", "chat/completions"],
+    ["responses-text", "responses"],
+    ["chat-text", "chat/completions"],
+  ]) {
+    await page.getByTestId("agent-model-button").click();
+    await expect(
+      page.getByTestId("agent-model-option-responses-text"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("agent-model-option-custom-image"),
+    ).toHaveCount(0);
+    await page.getByTestId(`agent-model-option-${model}`).click();
+    await page.getByTestId("agent-request").fill("Describe this document");
+    const request = page.waitForRequest(`**/custom-provider/v1/${api}`);
+    await page.getByTestId("agent-send").click();
+    expect((await request).postDataJSON().model).toBe(model);
+    await expect(page.getByTestId("agent-send")).toHaveText("Send");
+  }
 });

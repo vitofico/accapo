@@ -5,7 +5,6 @@ import type {
   LanguageModelClient,
   ProjectToolsSeam,
   RetrievalContextOptions,
-  ListModelsResult,
 } from "@galley/agent";
 import type { ProviderConfig } from "@galley/shared";
 import { ModelStudy } from "./ModelStudy.js";
@@ -27,7 +26,7 @@ import { MAX_SESSIONS } from "./agent-sessions.js";
 import { conversationContext, scopedAgentTools, refineRange } from "../agent-context.js";
 import { historyInventory } from "./agent-sessions.js";
 import { makeMessage } from "./agent-sessions.js";
-import { SessionBar } from "./SessionBar.js";
+import { SessionBar, type AgentModelPicker } from "./SessionBar.js";
 import { AgentTranscript } from "./AgentTranscript.js";
 import { AgentComposer } from "./AgentComposer.js";
 import { composeAgentRequest, type MentionableFile } from "./agent-mentions.js";
@@ -342,17 +341,12 @@ export function AgentPanel({
   threadId?: string;
   /**
    * Optional #15 model picker: the current model id, a lazy lister (the provider's
-   * available models via its API — direct/Ollama only), and a setter. When
+   * available models), and a setter. When
    * provided, a compact "Model: …" control lets the author switch the model the
    * run uses. Absent (Demo model / single-file shell) → no control, byte-for-byte
    * unchanged.
    */
-  modelPicker?: {
-    current: string;
-    previous?: string | undefined;
-    list: () => Promise<ListModelsResult>;
-    onSelect: (modelId: string) => void;
-  };
+  modelPicker?: AgentModelPicker;
   /**
    * Optional in-app Auto seam (ADR-0025 §4). When present and the project is in
    * Auto mode (with a mutating role), a finished run auto-applies through the

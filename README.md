@@ -301,6 +301,11 @@ uses proxy/collaboration only when configured; server compile stays off.
 For a web-only process, run `docker compose up --build web`. The web app compiles
 Typst in the browser by default, so it is complete on its own. See the
 [self-host guide](docs/self-host.md) and [Kubernetes README](deploy/k8s/README.md).
+For [optional managed AI with Svincolo](docs/svincolo.md), use the Compose override or
+the `auth-svincolo` Kubernetes overlay. Signed-in writers can discover models,
+preview generated images and search selected projects by meaning when the
+corresponding routes are available. The default installation stays local-first.
+
 
 **Enabling server-side compile (opt-in).** The heavier compile service isn't run
 by default, so `Settings → Compile → Server` reports "Not configured." To wire it

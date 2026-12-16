@@ -492,3 +492,43 @@
 .library-bulk p {
   overflow-wrap: anywhere;
 }
+.library-semantic {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 46rem;
+}
+.library-semantic-hint {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+.library-semantic-hint,
+.library-semantic-results h2,
+.library-semantic-results li p {
+  margin: 0;
+}
+.library-semantic-form,
+.library-semantic-results-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.library-semantic-form .library-search-wrap {
+  flex: 1 1 14rem;
+}
+.library-semantic-results-bar {
+  justify-content: space-between;
+}
+.library-semantic-results h2 {
+  font-size: 1rem;
+}
+.library-semantic-results ul {
+  display: grid;
+  gap: 0.75rem;
+  padding-inline-start: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.library-semantic-results li p {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}

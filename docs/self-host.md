@@ -1,5 +1,10 @@
 # Self-hosting Galley
 
+For [optional managed AI with Svincolo](svincolo.md), use the Compose override or
+the `auth-svincolo` Kubernetes overlay. Signed-in writers can discover models,
+preview generated images and search selected projects by meaning when the
+corresponding routes are available. The default installation stays local-first.
+
 `docker compose up` **runs** Galley — it doesn't just build it. Architecture and
 the design rationale are in
 [ADR-0017](decisions/ADR-0017-self-host-packaging.md).
