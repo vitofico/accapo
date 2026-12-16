@@ -211,7 +211,7 @@ export function classifyProbeError(err: unknown): ProviderCapabilities {
   let hint = message;
   if (lower.includes("cors") || lower.includes("failed to fetch")) {
     hint =
-      "Network/CORS error — the endpoint may not allow browser calls. Try proxy mode.";
+      "Your browser could not reach the model endpoint. Check the URL or ask your administrator for connection details.";
   } else if (
     lower.includes("401") ||
     lower.includes("unauthorized") ||

@@ -56,6 +56,9 @@ const COPY_ENV = {
 };
 
 const SMOKE = [
+  "**/generated-image.spec.ts",
+  "**/managed-provider.spec.ts",
+  "**/semantic-project-search.spec.ts",
   // Editor → live-preview loop: app boot, WASM compiler ready, SVG render, and a
   // located diagnostic. The core happy path in a real browser.
   "**/preview.spec.ts",

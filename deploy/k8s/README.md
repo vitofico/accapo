@@ -1,5 +1,10 @@
 # Galley on Kubernetes (roadmap #5, ADR-0017)
 
+For [optional managed AI with Svincolo](../../docs/svincolo.md), use the Compose override or
+the `auth-svincolo` Kubernetes overlay. Signed-in writers can discover models,
+preview generated images and search selected projects by meaning when the
+corresponding routes are available. The default installation stays local-first.
+
 Self-host manifests for web, proxy and sync, managed with **Kustomize**. Only
 the **web** SPA is publicly exposed by the base; **proxy** and **sync** are
 ClusterIP-only behind a default-deny NetworkPolicy. Authentication is off in the

@@ -100,8 +100,8 @@ export type { PrivacyPosture, ResolvedTransport } from "./provider-transport.js"
 
 // The default AI-SDK-backed LanguageModelClient (the adapter; ADR-0002).
 export { createModelClient, classifyProbeError } from "./model-client.js";
-export { listModels } from "./list-models.js";
-export type { ListModelsResult } from "./list-models.js";
+export { listModels, listProviderModels } from "./list-models.js";
+export type { ListModelsResult, ListProviderModelsResult } from "./list-models.js";
 
 // Context economics (roadmap #9): the Typst document chunker + retrieval.
 export { chunkDocument } from "./chunk.js";

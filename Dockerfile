@@ -150,6 +150,8 @@ RUN rm -rf /root/.cache/node/corepack /root/.npm \
 EXPOSE 8080 8787 1234 3001
 # Drop privileges — the slim node image ships a non-root `node` user (uid 1000).
 # Everything under /app is world-readable, so reading dist/ + running tsx is fine.
+# Fresh Compose named volumes inherit the owner of their mount point.
+RUN install -d -o node -g node -m 0700 /var/lib/galley/sessions /var/lib/galley/projects
 USER node
 # Default service: serve the built web bundle. Compose overrides this per service
 # (proxy/sync/compile each invoke their own package's tsx the same way). We exec

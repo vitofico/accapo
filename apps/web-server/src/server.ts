@@ -111,13 +111,15 @@ import {
   type StaticFiles,
   type WebServerAppOptions,
 } from "./index.js";
-import { createAuthRouter } from "./auth-router.js";
+import { createAuthRouter, createOriginBoundAuthRouter } from "./auth-router.js";
+import { readManagedProviderConfig } from "./managed-provider.js";
 import {
   FsAccountLifecycle,
   createAccountLifecycleRouter,
   readLifecycleKey,
 } from "./account-lifecycle.js";
 import {
+  webDrainTimeoutMs,
   isHostedConnectorEnabled,
   isServerCopyEnabled,
   isOidcEnabled,
@@ -174,6 +176,10 @@ const compileUrl = process.env.GALLEY_COMPILE_URL ?? null;
 // ingress path) point the SPA there without baking a deployment-specific
 // `VITE_GALLEY_SYNC_URL` into the shared image. Same passthrough as compileUrl.
 const syncUrl = process.env.GALLEY_SYNC_URL ?? null;
+const managedProvider = readManagedProviderConfig(process.env);
+if (managedProvider && !isOidcEnabled(process.env)) {
+  throw new Error("Managed AI requires OIDC sign-in");
+}
 const hostedRunsApiPath = process.env.GALLEY_HOSTED_RUNS_API_PATH ?? null;
 const hostedAccountPath = process.env.GALLEY_HOSTED_ACCOUNT_PATH ?? null;
 // Hosted connector (ADR-0033, default off). Fails closed here, at startup, on a
@@ -192,6 +198,22 @@ if (managedSharing && (!isOidcEnabled(process.env) || !process.env.GALLEY_DATA_D
  * but no shared `GALLEY_SESSION_DIR` is configured (in-memory can't cross to the
  * sync container — see server-config.ts).
  */
+function resolvePublicAlias(): { primary: URL; alternate: URL } | undefined {
+  const alternateValue = process.env.GALLEY_ALTERNATE_PUBLIC_BASE_URL?.trim();
+  if (!alternateValue || !isOidcEnabled(process.env)) return;
+  const primary = new URL(required("GALLEY_PUBLIC_BASE_URL"));
+  const alternate = new URL(alternateValue);
+  for (const url of [primary, alternate]) {
+    if (url.protocol !== "https:" || url.href !== url.origin + "/") {
+      throw new Error("Dual-host OIDC requires exact HTTPS origins");
+    }
+  }
+  if (primary.host === alternate.host) throw new Error("Duplicate OIDC host");
+  return { primary, alternate };
+}
+
+const publicAlias = resolvePublicAlias();
+
 async function buildAuthRouter(): Promise<Hono | null> {
   if (!isOidcEnabled(process.env)) return null;
   // Fail closed FIRST: refuse to start an OIDC web-server that can't share
@@ -250,10 +272,11 @@ async function buildAuthRouter(): Promise<Hono | null> {
     : undefined;
   if (policy && !dataDir)
     throw new Error("Resource policy requires GALLEY_DATA_DIR");
-  return createAuthRouter({
+  const deps: Parameters<typeof createAuthRouter>[0] = {
     config,
     sessionStore,
     loginStateStore,
+    ...(managedProvider ? { managedProvider } : {}),
     jwks: remoteJwks(config.jwksUri),
     cookie: { secure: process.env.GALLEY_INSECURE_COOKIES !== "1" },
     ...(dataDir
@@ -291,7 +314,8 @@ async function buildAuthRouter(): Promise<Hono | null> {
           },
         }
       : {}),
-  });
+  };
+  return createOriginBoundAuthRouter(deps, publicAlias);
 }
 
 function required(name: string): string {
@@ -422,12 +446,14 @@ Promise.all(
           features: { auth: Boolean(authRouter), hostedConnector, serverCopy, managedSharing } }),
       },
       hostedRunsApiPath,
+      ...(managedProvider ? { managedProvider: { label: "Svincolo" } } : {}),
       hostedAccountPath,
       hostedStorage: process.env.GALLEY_SYNC_HOSTED_BLOBS === "1",
       hostedConnector,
       serverCopy,
       managedSharing,
       ...(authRouter ? { authRouter } : {}),
+      ...(publicAlias ? { publicAlias } : {}),
       ...(internalMembership ? { internalMembership } : {}),
       ...(accountLifecycleRouter ? { accountLifecycleRouter } : {}),
     });
@@ -439,8 +465,7 @@ Promise.all(
     // underlying Node `http.Server`; set the timeouts on it. GENEROUS ceilings — a
     // normal asset/SPA request completes in milliseconds, so only a slow-trickle
     // connection is dropped. `headersTimeout` < `requestTimeout` (header phase
-    // bounded first). The server only reads (GET/HEAD; mutating methods → 405), so
-    // there is no large-body path to cap here; the proxy carries the body cap.
+    // bounded first). Routes that accept JSON enforce their own body caps.
     const HEADERS_TIMEOUT_MS = 30_000; // slow-loris: full request headers within 30s
     const REQUEST_TIMEOUT_MS = 60_000; // whole request must arrive within 60s
     // `serve()` returns a plain HTTP `http.Server` here; the instanceof narrows
@@ -462,7 +487,7 @@ Promise.all(
     drainOnSignal((done) => {
       draining = true;
       server.close(done);
-    }, 65_000);
+    }, webDrainTimeoutMs(Boolean(managedProvider)));
   })
   .catch((err: unknown) => {
     // eslint-disable-next-line no-console

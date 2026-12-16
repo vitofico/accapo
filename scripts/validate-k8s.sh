@@ -27,6 +27,7 @@ TARGETS=(
   "$K8S_DIR/overlays/compile"
   "$K8S_DIR/overlays/compile-registry"
   "$K8S_DIR/overlays/auth"
+  "$K8S_DIR/overlays/auth-svincolo"
   "$K8S_DIR/overlays/auth-compile"
   "$K8S_DIR/overlays/auth-compile-registry"
   "$K8S_DIR/overlays/auth-compile-connector"
@@ -92,8 +93,20 @@ for t in "${TARGETS[@]}"; do
   fi
 
   pin="registry.example.org/accapo@sha256:$(printf '%064d' 42)"
+  router=""
+  if [[ "$t" == */auth-svincolo ]]; then
+    router=$(awk '$1=="image:" && $2 ~ /^ghcr.io\/vitofico\/svincolo:/ {print $2}' docker-compose.svincolo.yml)
+    if [[ ! "$router" =~ @sha256:[a-f0-9]{64}$ ]] || grep -q '^kind: Secret$' <<< "$rendered"; then
+      RESULTS+=("FAIL  $t  (expected pinned router and external Secrets)")
+      fail=1
+      continue
+    fi
+  fi
   if ! pinned=$(scripts/render-deployment "$t" "$pin") ||
-    ! awk -v expected="$pin" '$1=="image:" {n++; if($2!=expected) bad=1} END{exit(n<3 || bad)}' <<< "$pinned"; then
+    ! awk -v expected="$pin" -v router="$router" '
+      $1=="image:" && router!="" && $2==router {routers++; next}
+      $1=="image:" {n++; if($2!=expected) bad=1}
+      END{exit(n<3 || bad || routers+0 != (router!="" ? 1 : 0))}' <<< "$pinned"; then
     RESULTS+=("FAIL  $t  (inconsistent image pin)")
     fail=1
     continue

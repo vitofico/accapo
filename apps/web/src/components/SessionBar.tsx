@@ -2,6 +2,14 @@ import { useRef, useState } from "react";
 import type { AgentSession } from "./agent-sessions.js";
 import type { ListModelsResult } from "@galley/agent";
 
+export interface AgentModelPicker {
+  current: string;
+  previous?:string | undefined;
+  displayName?: (id: string) => string;
+  list(): Promise<ListModelsResult>;
+  onSelect(id: string): void;
+}
+
 export function SessionBar(props: {
   sessions: AgentSession[];
   active: AgentSession;
@@ -9,11 +17,7 @@ export function SessionBar(props: {
   onNew(): void;
   onRename(id: string, title: string): void;
   onDelete(id: string): void;
-  modelPicker?: {
-    current: string;
-    list(): Promise<ListModelsResult>;
-    onSelect(id: string): void;
-  };
+  modelPicker?: AgentModelPicker;
   onEditInstructions?: () => void;
   instructionsActive?: boolean;
 }): JSX.Element {
@@ -285,7 +289,7 @@ export function SessionBar(props: {
                       onClick={toggleModelMenu}
                       title="Choose the model this agent run uses"
                     >
-                      Model: <span className="agent-model-current">{modelPicker.current}</span> ▾
+                      Model: <span className="agent-model-current">{modelPicker.displayName?.(modelPicker.current) ?? modelPicker.current}</span> ▾
                     </button>
                     {modelMenuOpen && (
                       <ul
@@ -305,7 +309,7 @@ export function SessionBar(props: {
                             role="presentation"
                           >
                             {modelList.reason === "unsupported"
-                              ? "Model listing isn't available through a proxy — set the model in Settings."
+                              ? "This connection doesn’t supply a model list. Set the model in Settings."
                               : "Couldn't list models — check your provider connection."}
                           </li>
                         )}
@@ -328,7 +332,7 @@ export function SessionBar(props: {
                                 aria-selected={m === modelPicker.current}
                                 onClick={() => chooseModel(m)}
                               >
-                                {m}
+                                {modelPicker.displayName?.(m) ?? m}
                                 {m === modelPicker.current ? " ✓" : ""}
                               </button>
                             </li>

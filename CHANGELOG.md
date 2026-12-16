@@ -7,6 +7,8 @@ describes current review and Auto controls.
 
 ## What’s new in Accapo
 
+- **Choose writing and image models.** Discover provider capabilities, preview generated images and search selected saved projects with a local embedding model. Self-hosters can enable [Svincolo in Compose or Kubernetes](docs/svincolo.md).
+
 - **Find and review changes.** Exclude files from replacements, filter versions and comparisons, and search rendered text. Check the selected range and filename before exporting PNGs.
 - **Check source material.** Preview CSV cells before inserting a table, filter literature results locally and keep a pasted citation draft while reviewing a search result.
 - **Organize projects.** Reapply a saved library view, invert a selection and check exactly which projects will move to trash.

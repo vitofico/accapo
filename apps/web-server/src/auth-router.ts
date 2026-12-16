@@ -52,9 +52,15 @@ import {
   type RandomSource,
 } from "@galley/auth";
 
+import {
+  createManagedProviderRouter,
+  type ManagedProviderConfig,
+} from "./managed-provider.js";
+
 export interface AuthRouterDeps {
   config: OidcProviderConfig;
   sessionStore: SessionStore;
+  managedProvider?: ManagedProviderConfig;
   loginStateStore: OidcLoginStateStore;
   /** Trusted JWKS resolver — `remoteJwks(config.jwksUri)` in prod, a local set in tests. */
   jwks: JwksGetter;
@@ -212,8 +218,21 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   // One pending login per browser: a newer login supersedes an earlier one.
   // The __Host- session prefix also protects this binding from sibling domains.
   const loginCookieCfg = { ...cookieCfg, name: `${cookieCfg.name}.login` };
+  const sessionFromCookie = async (cookie: string | undefined) => {
+    const id = readCookie(cookie, cookieCfg.name);
+    return id ? sessionStore.getValid(id, now()) : null;
+  };
 
   const app = new Hono();
+  if (deps.managedProvider) {
+    app.route("/managed-models", createManagedProviderRouter(
+      deps.managedProvider,
+      new URL(config.redirectUri).origin,
+      async (cookie) => (await sessionFromCookie(cookie))?.userId ?? null,
+      fetchImpl,
+    ));
+  }
+
 
   // Start login: mint PKCE + state + nonce, stash the transaction, redirect to the IdP.
   app.get("/login", async (c) => {
@@ -324,8 +343,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   app.get("/me", async (c) => {
     c.header("cache-control", "no-store");
     c.header("vary", "Cookie");
-    const id = readCookie(c.req.header("cookie"), cookieCfg.name);
-    const session = id ? await sessionStore.getValid(id, now()) : null;
+    const session = await sessionFromCookie(c.req.header("cookie"));
     if (!session) return c.json({ authenticated: false }, 401);
     return c.json({
       authenticated: true,
@@ -516,6 +534,10 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         c.header("cache-control", "no-store");
         const session = await sessionOf(c);
         if (!session) return c.json({ ok: false, code: "unauthenticated" }, 401);
+        const expectedAccount = c.req.header("x-galley-expected-account");
+        if (expectedAccount !== undefined && expectedAccount !== session.userId) {
+          return c.json({ ok: false, code: "account_changed" }, 409);
+        }
         return c.json({
           ok: true,
           localOnly: (await store.list())
@@ -678,4 +700,24 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   }
 
   return app;
+}
+
+
+/** Dispatch only the two operator-configured public authorities, preserving per-origin contracts. */
+export function createOriginBoundAuthRouter(
+  deps: AuthRouterDeps,
+  alias?: { primary: URL; alternate: URL },
+): Hono {
+  if (!alias) return createAuthRouter(deps);
+  const primary = new Hono().route("/auth", createAuthRouter(deps));
+  const alternate = new Hono().route("/auth", createAuthRouter({
+    ...deps,
+    config: { ...deps.config, redirectUri: alias.alternate.origin + "/auth/callback" },
+  }));
+  return new Hono().all("*", (c) => {
+    const host = new URL(c.req.url).host;
+    if (host === alias.primary.host) return primary.fetch(c.req.raw);
+    if (host === alias.alternate.host) return alternate.fetch(c.req.raw);
+    return c.text("Unknown auth host", 404);
+  });
 }

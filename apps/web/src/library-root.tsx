@@ -28,6 +28,7 @@ import {
   eraseServerCopy,
   saveCopyPreference,
   migrateCopyPreference,
+  rememberSearchDeviceOnly,
   keepRecoveredProjectLocal,
   keepVerifiedLocalCopy,
   isLocalOnly,
@@ -156,6 +157,7 @@ function useServerCopies(
           if (cancelled) return;
         }
       }
+      for (const id of accountPrefs) rememberSearchDeviceOnly(id);
       setAccountLocalOnly(accountPrefs);
       const copyOf = (id: string) => onServer.find((c) => c.projectId === id);
       // A project kept in this browser only is skipped, unless it is connected
@@ -254,6 +256,7 @@ function useServerCopies(
           : await saveCopyPreference(project.id,true);
       } else saved = await saveCopyPreference(project.id,false);
       if (!saved.ok) return saved.error;
+      rememberSearchDeviceOnly(project.id, localOnly);
       setAccountLocalOnly((prev) =>
         localOnly
           ? [...prev, project.id]

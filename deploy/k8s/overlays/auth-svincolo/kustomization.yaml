@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: galley
+resources:
+  - ../../base
+components:
+  - ../../components/auth
+  - ../../components/svincolo
+# Supply the real OIDC and router Secrets out of band.
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: galley-oidc
+        namespace: galley
+      $patch: delete
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: galley-sync
+        namespace: galley
+      spec:
+        template:
+          spec:
+            securityContext:
+              fsGroup: 1000

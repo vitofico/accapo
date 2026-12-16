@@ -201,6 +201,24 @@ describe("snippet builders", () => {
     );
   });
 
+  it("inserts alt text and multiline captions as literal Typst strings", () => {
+    expect(imageSnippet("/generated.png", {
+      altText: 'A "blue" square\nWith a \\ edge',
+      caption: 'An example with #text("code")\nA second line',
+    })).toBe([
+      "#figure(",
+      String.raw`  image("/generated.png", alt: "A \"blue\" square\nWith a \\ edge"),`,
+      String.raw`  caption: text("An example with #text(\"code\")\nA second line"),`,
+      ")",
+    ].join("\n"));
+  });
+
+  it("omits blank generated image details", () => {
+    expect(imageSnippet("/generated.png", { altText: "  ", caption: "\n" })).toBe(
+      '#figure(\n  image("/generated.png"),\n)',
+    );
+  });
+
   it("inlineImageSnippet is a bare #image(...)", () => {
     expect(inlineImageSnippet("/logo.png")).toBe('#image("/logo.png")');
   });

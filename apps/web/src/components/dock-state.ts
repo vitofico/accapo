@@ -2,8 +2,8 @@
 export const DOCK_IDS = ["files", "search", "history", "git", "insert", "outline", "tools"] as const;
 export type DockId = (typeof DOCK_IDS)[number];
 
-/** Tabs of the single docked Insert panel (spec §1: one panel, three tabs). */
-export const INSERT_TABS = ["figure", "citation", "import"] as const;
+/** Tabs of the single docked Insert panel. */
+export const INSERT_TABS = ["figure", "image", "citation", "import"] as const;
 export type InsertTab = (typeof INSERT_TABS)[number];
 
 export interface DockState {

@@ -29,6 +29,7 @@ import type { ProviderConfig } from "@galley/shared";
 /** The localStorage key — UNCHANGED from the legacy shell (`App.tsx`), so a
  * provider configured in either era keeps working everywhere. */
 export const PROVIDER_KEY = "galley.provider";
+const IMAGE_MODEL_KEY = "galley.image-model";
 
 /** The slice of `Storage` we use — injectable so tests pass a fake. */
 export interface ProviderStorage {
@@ -90,4 +91,17 @@ export function saveStoredProvider(
 
 export function clearStoredProvider(store?: ProviderStorage): ConnectionResult {
   return writeConnection(PROVIDER_KEY, null, store ?? defaultStorage());
+}
+
+/** The preferred Svincolo image route, independent of the text provider. */
+export function loadStoredImageModel(store?: ProviderStorage): string | null {
+  try {
+    return (store ?? defaultStorage())?.getItem(IMAGE_MODEL_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredImageModel(model: string | null, store?: ProviderStorage): ConnectionResult {
+  return writeConnection(IMAGE_MODEL_KEY, model || null, store ?? defaultStorage());
 }

@@ -43,18 +43,20 @@ loopback endpoint; privacy disclosures independently classify the actual URL.
 
 ## Settings defaults and model selection
 
-Selecting a provider fills its base URL, suggested model (OpenAI: `gpt-4o`,
-Anthropic: `claude-haiku-5-5`), and proxy upstream ID (`openai`, `anthropic`, or
-`ollama`). Ollama starts with an empty model: load the installed models or enter
-one that supports tool calls. Every field remains editable.
+In **Set up a custom provider**, pick a provider and enter its base URL and API
+key when required. **Connect and load models** asks the configured endpoint
+for its catalog. Once connected, choose a **Text model** for the document agent.
+**Test text model** checks whether the selected model accepts the agent's
+tool-enabled request. **Enter text model ID manually** also works for servers
+with an incomplete catalog or a known model ID.
 
-An OpenAI-compatible provider speaks Chat Completions, except OpenAI's own GPT-6
-models, which use the Responses API automatically. For a compatible server or
-proxy upstream that expects Responses (a model router, for example), tick
-**Responses API**: it sets `responsesApi: true` on the `ProviderConfig`, in
-direct and proxy mode alike. No upstream name is special-cased.
+An OpenAI-compatible connection uses the API advertised for the text model when
+the catalog specifies one. OpenAI's own GPT-6 models use the Responses API
+automatically. For a server or proxy that requires Responses and provides no
+capability metadata, select **Use the Responses API** under **Advanced
+connection settings**.
 
-While the form is open, each provider remembers its own custom URL, model,
+While the form is open, each provider remembers its own custom URL, models,
 upstream ID, label and direct API key. Switching providers preserves the chosen
 transport and shared proxy URL, but never copies a key to a different provider.
 Only **Use this provider** persists the selected configuration; other drafts
@@ -67,13 +69,71 @@ model rather than the provider label; standard Claude IDs have readable names
 (for example, `claude-haiku-5-5` → “Claude Haiku 5.5”). Session model changes also
 update the indicator.
 
-The Model field offers suggestions and accepts arbitrary model IDs. In direct
-mode, **Load available models** asks only the configured endpoint for its model
-list (no document content or generation request), with a ten-second timeout.
-Discovery failures leave manual entry available. Proxy mode uses editable
-suggestions because the current proxy does not expose model discovery. Changing
-connection settings clears old discovery and connection-test results; late
-responses cannot overwrite the current provider's results.
+Direct discovery sends only a catalog request, with a ten-second timeout. The
+proxy uses a manually entered text model ID because it has no catalog endpoint.
+Changing connection settings clears old discovery and test results. Discovery
+and model tests from previous settings cannot overwrite the current results.
+
+## Managed models on a signed-in deployment
+
+In **Settings → AI provider**, Accapo connects to the configured model service
+and loads the caller's live catalog. Choose a **Text model** and click
+**Use this text model**. Accapo checks that the text model accepts a tool-enabled
+request before saving it. Choose a **Default image model** separately for
+**Insert → Image**. Settings shows only text and image generation routes.
+**Refresh models** checks the live catalog again, and the agent's model menu
+lists text models for session changes.
+For a custom connection, use **Set up a custom provider**. Enter a proxy URL
+under **Advanced connection settings** if an administrator supplied one.
+
+Configure the existing Svincolo service on the OIDC-enabled Accapo web server.
+Use its base URL and provide the caller token through the deployment's secret
+store. Set `GALLEY_SVINCOLO_URL` to an HTTP(S) origin without a path and
+`GALLEY_SVINCOLO_TOKEN` to an application token restricted to the intended routes.
+See [self-hosted AI](svincolo.md) for Compose and Kubernetes examples.
+Allow traffic from the Accapo web pods to the Svincolo service on its HTTP port.
+
+Accapo's web server reads both the OpenAI and Anthropic catalogs directly from
+Svincolo. Both discovery and inference require an Accapo session. Inference also
+requires the same origin and a matching model and API from discovery. Svincolo
+can reject a stale route revision before model invocation. The Svincolo URL and
+caller token stay server-side. Document context travels through Svincolo when
+the user runs the agent.
+
+## Generate an image
+
+In a project, open **Insert → Image**, describe the image, and click
+**Generate image**. On a managed Svincolo connection with multiple image
+models, the panel starts with your default and lets you switch for the current
+project session. When one model is available, the panel shows its name. A
+custom direct connection uses the image model saved in AI provider settings.
+
+Review the preview and enter alt text for readers who cannot see the image.
+Add a caption if you want text displayed with the figure. **Insert image**
+adds the image to the project's Files and places it in the document.
+
+Image generation is available through managed Svincolo and through a custom
+direct OpenAI-compatible connection that lists image generation models and
+returns embedded PNG, JPEG, or WebP data. The custom provider settings show the
+only available image model or let you choose one when there are several. The
+image panel shows where the prompt will be sent. Image generation uses its own
+model, separate from the document agent’s text model.
+
+## Search project text by meaning
+
+On the **Projects** page, enable **Search by meaning** and describe the passage
+you want to find. Accapo starts with this feature off. Enabling it alone sends
+no project text. An explicit search sends the query and eligible locally saved
+text to the server running Svincolo's local embedding model, then ranks passages
+in the browser. Results open the matching project and file.
+
+Search covers saved Typst, Markdown, and plain text in projects you created or
+edited on this browser under the current account. It respects the Projects
+page's tag and archive filters. Device-only projects stay private, and projects
+without a browser copy are skipped. Title and tag search remains available.
+The opt-in is remembered for your account in this browser. Accapo keeps the
+query, passages, and vectors in memory and clears the search cache when you
+turn the feature off.
 
 ## Destination disclosure
 
@@ -299,3 +359,11 @@ Settings offers a separate action to forget the provider, GitHub connection
 and all saved Git remotes. Other open tabs must be reloaded. Project data,
 versions, sign-in and collaboration access are separate. A failed storage
 write or removal leaves persistence unconfirmed.
+
+Passage search reads the saved CRDT through a read-only document-text projection.
+An image, font or PDF pointer does not exclude its manuscript from search. Binary
+pointers/bytes, tombstoned text, hidden/internal files and synthesized Git metadata
+are never sent as passages. Git push retains its independent text-only restriction
+and still refuses projects with live binary assets; search does not relax export
+or fetch asset bytes. Missing or corrupt local saved data is reported as an
+incomplete search, without creating an empty draft database.

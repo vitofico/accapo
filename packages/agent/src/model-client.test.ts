@@ -348,7 +348,7 @@ describe("AiSdkClient.probe", () => {
 describe("classifyProbeError", () => {
   it("maps common failures to actionable hints", () => {
     expect(classifyProbeError(new Error("401 Unauthorized")).error).toMatch(/api key/i);
-    expect(classifyProbeError(new Error("Failed to fetch")).error).toMatch(/cors|proxy/i);
+    expect(classifyProbeError(new Error("Failed to fetch")).error).toContain("Check the URL");
     expect(classifyProbeError(new Error("404 Not Found")).error).toMatch(/base url|model/i);
   });
 

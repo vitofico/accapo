@@ -59,6 +59,7 @@ it("round-trips every deployment key and omits malformed feature flags", () => {
     compileUrl: URL_OK,
     syncUrl: "wss://sync.example.com",
     auth: true,
+    managedProvider: { label: "Managed" },
     hostedRuns: { apiPath: "/runs", accountPath: "/account" },
     hostedStorage: true,
     hostedConnector: true,

@@ -1,9 +1,6 @@
 /**
- * List the models a configured provider actually offers, so the agent pane can
- * present a real picker instead of a free-text field. PURE core + a single
- * INJECTED `fetch` IO seam, mirroring literature-search.ts's posture (fixed to
- * the user's CONFIGURED endpoint, no new SSRF surface beyond what the chat client
- * already calls, fail-closed, bounded parse).
+ * Discover text and image model choices from the configured provider's catalog.
+ * The request uses the same endpoint and credentials as the model client.
  *
  * Per provider:
  *   - ollama            → `GET {host}/api/tags`  → `{ models: [{ name }] }`
@@ -32,48 +29,154 @@ const MAX_MODEL_ID_LEN = 200;
 /** A models list is tiny; reject an oversized body up front (Content-Length). */
 const MAX_RESPONSE_BYTES = 2_000_000;
 
-export type ListModelsResult =
-  | { ok: true; models: string[] }
-  | { ok: false; reason: "unsupported" | "network" | "server" | "malformed" };
+type ListingFailure = {
+  ok: false;
+  reason: "unsupported" | "network" | "server" | "malformed";
+};
+type TextApi = "chat/completions" | "responses" | "messages";
+export type ListModelsResult = { ok: true; models: string[] } | ListingFailure;
+export type ListProviderModelsResult =
+  | {
+      ok: true;
+      textModels: string[];
+      imageModels: string[];
+      /** An unambiguous text API, when the catalog explicitly advertises one. */
+      textApis: Partial<Record<string, TextApi>>;
+    }
+  | ListingFailure;
+
+// Dedicated IDs supported by OpenAI's Images API, including legacy compatible endpoints.
+const OPENAI_IMAGE_MODELS = new Set([
+  "gpt-image-1",
+  "gpt-image-1-mini",
+  "gpt-image-1.5",
+  "gpt-image-2",
+  "gpt-image-2-2026-04-21",
+  "gpt-image-2.5-flare",
+  "gpt-image-2.5-flare-2026-09-08",
+  "gpt-image-2.5-sunburst",
+  "gpt-image-2.5-sunburst-2026-09-08",
+  "gpt-image-2.6-flare",
+  "gpt-image-2.6-sunburst",
+  "chatgpt-image-latest",
+  "dall-e-2",
+  "dall-e-3",
+]);
+
+const NON_TEXT_IDS = [
+  /^(?:text-embedding|text-similarity|text-search|code-search|text-moderation|omni-moderation)-/,
+  /^(?:tts-1|whisper-1|gpt-(?:4o-)?realtime)(?:-|$)/,
+  /^gpt-4o(?:-mini)?-(?:transcribe|tts|realtime)(?:-|$)/,
+  /^(?:sora(?:-2)?|davinci-002|babbage-002|gpt-3\.5-turbo-instruct)(?:-|$)/,
+  /^(?:embeddinggemma(?:-2)?|nomic-embed-text(?:-v2-moe)?|mxbai-embed-large|snowflake-arctic-embed2?|all-minilm|bge-m3|qwen3-embedding)(?::|$)/,
+];
 
 /** Strip a trailing `/v1` (and any trailing slash) to reach an Ollama host root. */
 function ollamaHost(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 }
 
-/**
- * Walk a response array ONCE, pulling each item's id via `extract`, keeping only
- * well-formed/deduped/bounded strings and STOPPING at MAX_MODELS — so a hostile
- * 10⁶-element array never gets fully materialized. First-seen order. Pure.
- */
-function collectIds(arr: unknown[], extract: (item: unknown) => unknown): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of arr) {
-    if (out.length >= MAX_MODELS) break;
-    const v = extract(item);
-    if (typeof v !== "string") continue;
-    const id = v.trim();
-    if (id.length === 0 || id.length > MAX_MODEL_ID_LEN || seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
-/** An item's `.name` (Ollama) or `.id` (OpenAI/Anthropic), when it's an object. */
-const pick = (field: "name" | "id") => (item: unknown): unknown =>
-  typeof item === "object" && item !== null ? (item as Record<string, unknown>)[field] : undefined;
+function advertisedEndpoints(
+  model: Record<string, unknown>,
+  isSvincolo: boolean,
+): string[] | undefined {
+  const surfaces = asRecord(model.surfaces);
+  if (isSvincolo || surfaces) {
+    // Managed chat only accepts one non-streaming response without tools.
+    return [
+      ...(surfaces?.chat === "raw" ? ["chat/completions"] : []),
+      ...(surfaces?.responses === "raw" ? ["responses"] : []),
+      ...(surfaces?.messages === "raw" ? ["messages"] : []),
+      ...(surfaces?.images === "raw" ? ["images/generations"] : []),
+    ];
+  }
+  if (Array.isArray(model.supported_endpoints)) {
+    return model.supported_endpoints
+      .filter((endpoint): endpoint is string => typeof endpoint === "string")
+      .map((endpoint) => endpoint.replace(/^\/?(?:v1\/)?/, ""));
+  }
+  return undefined;
+}
+
+function modelChoices(
+  entries: unknown[],
+  kind: ProviderConfig["kind"],
+  isSvincolo: boolean,
+): Extract<ListProviderModelsResult, { ok: true }> {
+  const textModels = new Map<string, TextApi | "multiple" | undefined>();
+  const imageModels = new Set<string>();
+  const idField = kind === "ollama" ? "name" : "id";
+  for (const entry of entries) {
+    const model = asRecord(entry);
+    if (!model || typeof model[idField] !== "string") continue;
+    const id = model[idField].trim();
+    if (!id || id.length > MAX_MODEL_ID_LEN) continue;
+
+    const endpoints = advertisedEndpoints(model, isSvincolo);
+    let text = false;
+    let image = false;
+    let api: TextApi | undefined;
+    if (endpoints) {
+      if (kind === "anthropic") {
+        text = endpoints.includes("messages");
+        if (text) api = "messages";
+      } else {
+        const chat = endpoints.includes("chat/completions");
+        const responses = kind === "openai-compatible" && endpoints.includes("responses");
+        text = chat || responses;
+        if (chat !== responses) api = responses ? "responses" : "chat/completions";
+        image = kind === "openai-compatible" && endpoints.includes("images/generations");
+      }
+    } else {
+      // Plain catalogs (including OpenAI's own) often return only model IDs.
+      // Keep unknown IDs available for text, with narrow exceptions for known
+      // dedicated models and explicit embedding-only capability flags.
+      const dedicatedImage = OPENAI_IMAGE_MODELS.has(id);
+      image = kind === "openai-compatible" && dedicatedImage;
+      const embeddingOnly =
+        Array.isArray(model.capabilities) &&
+        model.capabilities.includes("embedding") &&
+        !model.capabilities.includes("completion");
+      text = !dedicatedImage && !embeddingOnly && !NON_TEXT_IDS.some((pattern) => pattern.test(id));
+    }
+    if (text && (textModels.has(id) || textModels.size < MAX_MODELS)) {
+      const previous = textModels.get(id);
+      const advertised = endpoints ? (api ?? "multiple") : undefined;
+      textModels.set(
+        id,
+        previous && advertised && previous !== advertised
+          ? "multiple"
+          : (advertised ?? previous),
+      );
+    }
+    if (image && imageModels.size < MAX_MODELS) imageModels.add(id);
+  }
+  const textApis: Partial<Record<string, TextApi>> = Object.create(null);
+  for (const [id, api] of textModels) {
+    if (api && api !== "multiple") textApis[id] = api;
+  }
+  return {
+    ok: true,
+    textModels: [...textModels.keys()],
+    imageModels: [...imageModels],
+    textApis,
+  };
+}
 
 /**
  * List the configured provider's available models. Never throws; fails closed to
  * a typed reason. Uses ONLY the injected `fetch` (auditable + offline-testable).
  */
-export async function listModels(
-  rawConfig: ProviderConfig,
-  fetchImpl: typeof fetch,
-): Promise<ListModelsResult> {
-  const config = rawConfig;
+export async function listProviderModels(
+  config: ProviderConfig,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ListProviderModelsResult> {
   // Model listing is direct-mode only; the proxy's /forward relay exposes no
   // discoverable models GET, so proxy configs fall back to the typed model id.
   if (config.transport.mode === "proxy") return { ok: false, reason: "unsupported" };
@@ -102,8 +205,7 @@ export async function listModels(
   }
   if (!res.ok) return { ok: false, reason: "server" };
 
-  // Reject an oversized body up front (a models list is tiny). Defense-in-depth:
-  // a lying/absent Content-Length still hits the bounded single-pass collect below.
+  // Reject a declared oversized body before parsing.
   const declared = Number(res.headers?.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
     return { ok: false, reason: "malformed" };
@@ -115,16 +217,17 @@ export async function listModels(
   } catch {
     return { ok: false, reason: "malformed" };
   }
-  if (typeof json !== "object" || json === null) return { ok: false, reason: "malformed" };
+  const catalog = asRecord(json);
+  const entries = isOllama ? catalog?.models : catalog?.data;
+  if (!Array.isArray(entries)) return { ok: false, reason: "malformed" };
+  return modelChoices(entries, config.kind, asRecord(catalog?.svincolo)?.api_version === 1);
+}
 
-  if (isOllama) {
-    const models = (json as { models?: unknown }).models;
-    if (!Array.isArray(models)) return { ok: false, reason: "malformed" };
-    return { ok: true, models: collectIds(models, pick("name")) };
-  }
-
-  // openai-compatible + anthropic both expose `{ data: [{ id }] }`.
-  const data = (json as { data?: unknown }).data;
-  if (!Array.isArray(data)) return { ok: false, reason: "malformed" };
-  return { ok: true, models: collectIds(data, pick("id")) };
+/** List the models usable by the document agent. */
+export async function listModels(
+  config: ProviderConfig,
+  fetchImpl: typeof fetch,
+): Promise<ListModelsResult> {
+  const result = await listProviderModels(config, fetchImpl);
+  return result.ok ? { ok: true, models: result.textModels } : result;
 }

@@ -6,6 +6,7 @@ export interface RuntimeConfigValues {
   syncUrl?: string;
   /** OIDC auth is active — mirrors the auth-router mount exactly (14-E). */
   auth?: true;
+  managedProvider?: { label: string };
   hostedRuns?: { apiPath: string; accountPath?: string };
   hostedStorage?: true;
   /** People may connect a project to the hosted connector (ADR-0033). */

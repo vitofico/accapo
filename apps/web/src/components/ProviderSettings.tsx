@@ -3,7 +3,7 @@ import { PROVIDER_KEY } from "../provider-storage.js";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   createModelClient,
-  listModels,
+  listProviderModels,
   privacyStatement,
   endpointDestination,
 } from "@galley/agent";
@@ -18,38 +18,34 @@ import type {
  * connection (`probe()`), and see the honest privacy posture. The direct-mode
  * key lives in this browser only (localStorage, handled by the caller).
  */
-// Suggestions remain editable: compatible servers and installed Ollama models vary.
 const PRESETS = {
   "openai-compatible": {
     baseUrl: "https://api.openai.com/v1",
-    model: "gpt-6.1-terra",
     upstreamId: "openai",
-    models: ["gpt-6.1-terra", "gpt-4o", "gpt-4o-mini"],
   },
   anthropic: {
     baseUrl: "https://api.anthropic.com/v1",
-    model: "claude-haiku-5-5",
     upstreamId: "anthropic",
-    models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
   },
   ollama: {
     baseUrl: "http://localhost:11434/v1",
-    model: "",
     upstreamId: "ollama",
-    models: [],
   },
-} satisfies Record<
-  ProviderKind,
-  { baseUrl: string; model: string; upstreamId: string; models: string[] }
->;
+} satisfies Record<ProviderKind, { baseUrl: string; upstreamId: string }>;
 
 type ProviderDraft = {
   label: string;
   baseUrl: string;
   model: string;
+  imageModel: string;
   apiKey: string;
   upstreamId: string;
 };
+
+type AvailableModels = Extract<
+  Awaited<ReturnType<typeof listProviderModels>>,
+  { ok: true }
+>;
 
 type SettingsProps = {
   config: ProviderConfig | null;
@@ -70,7 +66,9 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   const preset = PRESETS[kind];
   const [label, setLabel] = useState(config?.label ?? "");
   const [baseUrl, setBaseUrl] = useState(config?.baseUrl ?? preset.baseUrl);
-  const [model, setModel] = useState(config?.model ?? preset.model);
+  const [model, setModel] = useState(config?.model ?? "");
+  const [imageModel, setImageModel] = useState(config?.imageModel ?? "");
+  const [manual, setManual] = useState(!!config?.model);
   const [mode, setMode] = useState<"direct" | "proxy">(
     config?.transport.mode ?? "direct",
   );
@@ -94,13 +92,12 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   const [probing, setProbing] = useState(false);
 
   const drafts = useRef<Partial<Record<ProviderKind, ProviderDraft>>>({});
-  const modelListId = useId();
-  const [models, setModels] = useState<string[]>([]);
+  const fieldId = useId();
+  const [catalog, setCatalog] = useState<AvailableModels>();
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelStatus, setModelStatus] = useState("");
   const [filter, setFilter] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
-  const matches = models.filter(id => id.toLowerCase().includes(filter.trim().toLowerCase()));
   const [total, setTotal] = useState(String((config?.modelTimeoutMs ?? 300000) / 1000));
   const [idle, setIdle] = useState(String((config?.modelIdleTimeoutMs ?? 60000) / 1000));
   const totalTimeout = Math.round(Number(total) * 1000);
@@ -109,6 +106,19 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   const modelsRequest = useRef(0);
   const isOllama = kind === "ollama";
   const effectiveBaseUrl = baseUrl.trim() || preset.baseUrl;
+  const manualTextModel = manual || mode === "proxy";
+  const textModels = catalog?.textModels ?? [];
+  const matches = textModels.filter(id => id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const selectedTextModel =
+    manualTextModel || textModels.includes(model) ? model.trim() : "";
+  const directImages = mode === "direct" && kind === "openai-compatible";
+  const imageModels = directImages ? (catalog?.imageModels ?? []) : [];
+  const savedImageModel = directImages && (!catalog || imageModels.includes(imageModel))
+    ? imageModel : "";
+  const selectedImageModel = imageModels.length === 1 ? imageModels[0]! : savedImageModel;
+  const advertisedApi = catalog?.textApis[selectedTextModel];
+  const useResponses = advertisedApi === "responses" ||
+    (advertisedApi !== "chat/completions" && responsesApi);
 
   // A result belongs to the exact settings tested, never a later selection.
   useEffect(() => {
@@ -118,31 +128,39 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     return () => {
       probeRequest.current++;
     };
-  }, [kind, baseUrl, model, mode, apiKey, proxyUrl, upstreamId, responsesApi, total, idle]);
-  useEffect(() => {
+  }, [kind, effectiveBaseUrl, selectedTextModel, mode, apiKey, proxyUrl, upstreamId, useResponses, total, idle]);
+  useEffect(() => () => {
     modelsRequest.current++;
-    setModels([]);
+  }, []);
+
+  function resetDiscovery(imageModelId = "") {
+    modelsRequest.current++;
+    setCatalog(undefined);
     setFilter("");
     setLoadFailed(false);
     setModelStatus("");
     setLoadingModels(false);
-    return () => {
-      modelsRequest.current++;
-    };
-  }, [kind, baseUrl, mode, apiKey, proxyUrl, upstreamId]);
+    setImageModel(imageModelId);
+  }
 
   const selectKind = (next: ProviderKind) => {
     if (next === kind) return;
-    drafts.current[kind] = { label, baseUrl, model, apiKey, upstreamId };
+    drafts.current[kind] = {
+      label, baseUrl, model, imageModel: selectedImageModel, apiKey, upstreamId,
+    };
     const draft = drafts.current[next] ?? {
       ...PRESETS[next],
       label: "",
+      model: "",
+      imageModel: "",
       apiKey: "",
     };
+    resetDiscovery(draft.imageModel);
     setKind(next);
     setLabel(draft.label);
     setBaseUrl(draft.baseUrl);
     setModel(draft.model);
+    setManual(!!draft.model);
     setApiKey(draft.apiKey);
     setUpstreamId(draft.upstreamId);
     // Keep the chosen transport and proxy URL: the same cluster proxy can
@@ -153,9 +171,10 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     kind,
     label: label || kind,
     baseUrl: effectiveBaseUrl,
-    model: model.trim(),
+    model: selectedTextModel,
     modelTimeoutMs: totalTimeout,
     modelIdleTimeoutMs: idleTimeout,
+    ...(selectedImageModel ? { imageModel: selectedImageModel } : {}),
     isLocal:
       mode === "direct" &&
       endpointDestination(effectiveBaseUrl).scope === "loopback",
@@ -163,7 +182,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       mode === "direct"
         ? { mode: "direct", ...(apiKey ? { apiKey } : {}) }
         : { mode: "proxy", proxyUrl, upstreamId },
-    ...(kind === "openai-compatible" && responsesApi
+    ...(kind === "openai-compatible" && useResponses
       ? { responsesApi: true }
       : {}),
   });
@@ -173,7 +192,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     return value < 1 || value > 900 || Math.round(value * 1000) / 1000 !== value;
   };
   const missing = [
-    !model.trim() && "model ID",
+    !selectedTextModel && "a text model",
     mode === "proxy" && !proxyUrl.trim() && "proxy URL",
     mode === "proxy" && !upstreamId.trim() && "upstream ID",
   ].filter(Boolean);
@@ -182,12 +201,13 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   const previous = PRESETS[config?.kind ?? "openai-compatible"];
   const dirty = kind !== (config?.kind ?? "openai-compatible") ||
     baseUrl !== (config?.baseUrl ?? previous.baseUrl) ||
-    model !== (config?.model ?? previous.model) ||
+    selectedTextModel !== (config?.model ?? "") ||
+    selectedImageModel !== (config?.imageModel ?? "") ||
     mode !== (original?.mode ?? "direct") ||
     (mode === "direct"
       ? apiKey !== (original?.mode === "direct" ? original.apiKey ?? "" : "")
       : original?.mode !== "proxy" || proxyUrl !== original.proxyUrl || upstreamId !== original.upstreamId) ||
-    responsesApi !== (config?.responsesApi ?? false) ||
+    (kind === "openai-compatible" && useResponses) !== (config?.responsesApi ?? false) ||
     totalTimeout !== (config?.modelTimeoutMs ?? 300000) ||
     idleTimeout !== (config?.modelIdleTimeoutMs ?? 60000) ||
     remember === isTemporaryConnection(PROVIDER_KEY);
@@ -222,24 +242,31 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     setLoadingModels(true);
     setLoadFailed(false);
     setModelStatus("");
-    const result = await listModels(build(), (url, init) =>
+    const result = await listProviderModels(build(), (url, init) =>
       fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
     );
     if (request !== modelsRequest.current) return;
     setLoadingModels(false);
     setFilter("");
     if (result.ok) {
-      setModels(result.models);
+      setCatalog(result);
+      if (result.textModels.length > 0) {
+        setManual(false);
+        if (result.textModels.length === 1) setModel(result.textModels[0]!);
+      } else {
+        setManual(true);
+      }
       setModelStatus(
-        result.models.length
-          ? "Available models loaded. Choose a model or enter its ID."
-          : "No models returned. Enter a model ID manually.",
+        result.textModels.length
+          ? "Connected"
+          : "Connected. This provider did not list any text models.",
       );
     } else {
-      setModels([]);
+      setCatalog(undefined);
       setLoadFailed(true);
+      setManual(true);
       setModelStatus(
-        "Could not load models. Check the endpoint and credentials, or enter a model ID manually.",
+        "Could not load models. Check the endpoint and credentials, or enter the text model ID.",
       );
     }
   };
@@ -247,11 +274,11 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   return (
     <section className="settings" data-testid="provider-settings">
       <div className="settings-row">
-        <label htmlFor={`${modelListId}-kind`}>Provider</label>
+        <label htmlFor={`${fieldId}-kind`}>Provider</label>
         <select
+          id={`${fieldId}-kind`}
           value={kind}
           onChange={(e) => selectKind(e.target.value as ProviderKind)}
-          id={`${modelListId}-kind`}
           data-testid="provider-kind"
         >
           <option value="openai-compatible">OpenAI-compatible</option>
@@ -259,153 +286,184 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
           <option value="ollama">Ollama</option>
         </select>
       </div>
-      <div className="settings-row">
-        <label htmlFor={`${modelListId}-baseurl`}>Base URL</label>
-        <input
-          value={baseUrl}
-          onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={preset.baseUrl}
-          id={`${modelListId}-baseurl`}
-          data-testid="provider-baseurl"
-        />
-      </div>
-      {!baseUrl.trim() && <small>Blank uses {preset.baseUrl}.</small>}
-      {mode === "direct" && apiKey && changedHost && (
-        <p role="alert">The destination changed. Loading models and running tests will send your key to {destination.host ?? "the configured endpoint"}. Verify the address first.</p>
-      )}
-      {kind === "openai-compatible" && (
-        <div className="settings-row">
-          <label>
+      {mode === "direct" && (
+        <>
+          <label className="settings-row">
+            Base URL
             <input
-              type="checkbox"
-              checked={responsesApi}
-              onChange={(e) => setResponsesApi(e.currentTarget.checked)}
-              data-testid="provider-responses-api"
-            />{" "}
-            Use the Responses API
+              value={baseUrl}
+              onChange={(event) => {
+                setBaseUrl(event.currentTarget.value);
+                resetDiscovery();
+              }}
+              placeholder={preset.baseUrl}
+              data-testid="provider-baseurl"
+            />
           </label>
-          <p>
-            OpenAI’s GPT-6 models use it automatically. Tick this for a
-            compatible server or proxy upstream that expects Responses.
-          </p>
-        </div>
-      )}
-      <div className="settings-row">
-        <label htmlFor={`${modelListId}-input`}>Model</label>
-        <input
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          id={`${modelListId}-input`}
-          list={modelListId}
-          placeholder={isOllama ? "Enter an installed model ID" : preset.model}
-          data-testid="provider-model"
-        />
-        <datalist id={modelListId} data-testid="provider-model-options">
-          {[
-            ...new Set([
-              ...(model ? [model] : []),
-              ...models,
-              ...preset.models,
-            ]),
-          ].map((id) => (
-            <option key={id} value={id} />
-          ))}
-        </datalist>
-        {mode === "direct" ? (
+          {!baseUrl.trim() && <small>Blank uses {preset.baseUrl}.</small>}
+          {apiKey && changedHost && (
+            <p role="alert">The destination changed. Loading models and running tests will send your key to {destination.host ?? "the configured endpoint"}. Verify the address first.</p>
+          )}
+          {!isOllama && (
+            <label className="settings-row">
+              API key
+              <input
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                onChange={(event) => {
+                  setApiKey(event.currentTarget.value);
+                  resetDiscovery();
+                }}
+                placeholder="Stored in this browser"
+                data-testid="provider-apikey"
+              />
+            </label>
+          )}
           <div className="settings-actions">
+            {apiKey && <button type="button" onClick={() => {setApiKey(""); resetDiscovery();}}>Clear draft key</button>}
             <button
+              type="button"
               onClick={() => void loadModels()}
               disabled={loadingModels}
               data-testid="provider-load-models"
             >
-              {loadingModels ? "Loading…" : loadFailed ? "Retry loading models" : "Load available models"}
+              {loadingModels
+                ? "Connecting…"
+                : loadFailed ? "Retry loading models" : catalog ? "Refresh models" : "Connect and load models"}
             </button>
-          </div>
-        ) : (
-          <p>
-            Model suggestions are editable. Your proxy’s upstream determines
-            which models are available.
-          </p>
-        )}
-        {models.length > 0 && (
-          <>
-            <input type="search" aria-label="Filter available models" placeholder="Filter loaded models"
-              value={filter} onChange={e => setFilter(e.target.value)} />
-            <div className="settings-actions">
-              <span role="status">{matches.length} of {models.length} models</span>
-              {filter && <button type="button" onClick={() => setFilter("")}>Clear filter</button>}
-            </div>
-            {matches.length > 0 && (
-              <select aria-label="Choose a loaded model" value={matches.includes(model) ? model : ""}
-                style={{minWidth: 0, maxWidth: "100%"}}
-                onChange={event => setModel(event.target.value)}>
-                <option disabled value="">Choose a loaded model</option>
-                {matches.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
-            )}
-          </>
-        )}
-        {modelStatus && (
-          <p role="status" data-testid="provider-model-status">
-            {modelStatus}
-          </p>
-        )}
-      </div>
-      <div className="settings-row">
-        <label htmlFor={`${modelListId}-mode`}>Transport</label>
-        <select
-          value={mode}
-          onChange={(e) => setMode(e.target.value as "direct" | "proxy")}
-          id={`${modelListId}-mode`}
-          data-testid="provider-mode"
-        >
-          <option value="direct">Direct</option>
-          <option value="proxy">Proxy</option>
-        </select>
-      </div>
-      <p className="settings-privacy" data-testid="provider-mode-hint">
-        {isOllama
-          ? "Direct: your browser calls the configured Ollama endpoint (set OLLAMA_ORIGINS). Proxy: the proxy selects the upstream endpoint."
-          : "Direct: your browser calls the endpoint (key stored here). Proxy: route through @galley/proxy so the key stays server-side and CORS is handled."}
-      </p>
-      {mode === "direct" ? (
-        <div className="settings-row">
-          <label htmlFor={`${modelListId}-apikey`}>API key</label>
-          <input
-            type="password"
-            autoComplete="off"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="Stored here; sent to the endpoint"
-            id={`${modelListId}-apikey`}
-            data-testid="provider-apikey"
-          />
-          {apiKey && <div className="settings-actions">
-            <button type="button" onClick={() => setApiKey("")}>Clear draft key</button>
-          </div>}
-        </div>
-      ) : (
-        <>
-          <div className="settings-row">
-            <label htmlFor={`${modelListId}-proxyurl`}>Proxy URL</label>
-            <input
-              value={proxyUrl}
-              onChange={(e) => setProxyUrl(e.target.value)}
-              id={`${modelListId}-proxyurl`}
-              data-testid="provider-proxyurl"
-            />
-          </div>
-          <div className="settings-row">
-            <label htmlFor={`${modelListId}-upstream`}>Upstream id</label>
-            <input
-              value={upstreamId}
-              onChange={(e) => setUpstreamId(e.target.value)}
-              id={`${modelListId}-upstream`}
-              data-testid="provider-upstream"
-            />
           </div>
         </>
       )}
+      {modelStatus && (
+        <p role="status" data-testid="provider-model-status">
+          {modelStatus}
+        </p>
+      )}
+      {!manualTextModel && textModels.length > 1 && (
+        <div className="settings-row">
+          <input type="search" aria-label="Filter available models" placeholder="Filter loaded models"
+            value={filter} onChange={e => setFilter(e.target.value)} />
+          <div className="settings-actions">
+            <span role="status">{matches.length} of {textModels.length} models</span>
+            {filter && <button type="button" onClick={() => setFilter("")}>Clear filter</button>}
+          </div>
+        </div>
+      )}
+      {manualTextModel ? (
+        <label className="settings-row">
+          Text model ID
+          <input
+            value={model}
+            onChange={(event) => setModel(event.currentTarget.value)}
+            placeholder={isOllama ? "Enter an installed model ID" : "Enter the provider’s model ID"}
+            data-testid="provider-model"
+          />
+        </label>
+      ) : textModels.length > 0 && (
+        <label className="settings-row">
+          Text model
+          <select
+            value={selectedTextModel}
+            onChange={(event) => setModel(event.currentTarget.value)}
+            disabled={loadingModels}
+            data-testid="provider-text-model"
+          >
+            <option value="">Choose a text model</option>
+            {selectedTextModel && !matches.includes(selectedTextModel) && (
+              <option value={selectedTextModel}>{selectedTextModel} (current)</option>
+            )}
+            {matches.map((id) => (
+              <option key={id} value={id}>{id}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {mode === "direct" && (!manual || textModels.length > 0) && (
+        <div className="settings-actions">
+          <button type="button" onClick={() => setManual(!manual)}>
+            {manual ? "Choose a discovered text model" : "Enter text model ID manually"}
+          </button>
+        </div>
+      )}
+      {imageModels.length > 1 ? (
+        <label className="settings-row">
+          Image model
+          <select
+            value={selectedImageModel}
+            onChange={(event) => setImageModel(event.currentTarget.value)}
+            disabled={loadingModels}
+          >
+            <option value="">Choose an image model (optional)</option>
+            {imageModels.map((id) => (
+              <option key={id} value={id}>{id}</option>
+            ))}
+          </select>
+        </label>
+      ) : selectedImageModel && (
+        <p className="settings-row">
+          Image model <strong>{selectedImageModel}</strong>
+        </p>
+      )}
+      <details open={config?.transport.mode === "proxy"}>
+        <summary>Advanced connection settings</summary>
+        <div className="settings-row">
+          <label>
+            <input
+              type="checkbox"
+              checked={mode === "proxy"}
+              onChange={(event) => {
+                setMode(event.currentTarget.checked ? "proxy" : "direct");
+                resetDiscovery();
+              }}
+              data-testid="provider-mode"
+            />{" "}
+            Use a proxy server
+          </label>
+          <p data-testid="provider-mode-hint">
+            {isOllama
+              ? "Enable this if an administrator gave you a proxy URL. To connect straight to Ollama, configure OLLAMA_ORIGINS on the Ollama server."
+              : "Enable this if an administrator gave you a proxy URL. The server supplies the API key."}
+          </p>
+        </div>
+        {mode === "proxy" && (
+          <>
+            <label className="settings-row">
+              Proxy URL
+              <input
+                value={proxyUrl}
+                onChange={(e) => setProxyUrl(e.target.value)}
+                data-testid="provider-proxyurl"
+              />
+            </label>
+            <label className="settings-row">
+              Upstream ID
+              <input
+                value={upstreamId}
+                onChange={(e) => setUpstreamId(e.target.value)}
+                data-testid="provider-upstream"
+              />
+            </label>
+          </>
+        )}
+        {kind === "openai-compatible" && (
+          <div className="settings-row">
+            <label>
+              <input
+                type="checkbox"
+                checked={useResponses}
+                disabled={!!advertisedApi}
+                onChange={(e) => setResponsesApi(e.currentTarget.checked)}
+                data-testid="provider-responses-api"
+              />{" "}
+              Use the Responses API
+            </label>
+            <p>{advertisedApi
+              ? "Accapo uses the API advertised for this text model."
+              : "Enable this if your provider requires the Responses API."}</p>
+          </div>
+        )}
+      </details>
 
       <p className="settings-privacy" data-testid="provider-privacy">
         {privacyStatement(build())}
@@ -437,18 +495,18 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       <div className="settings-actions">
         <button
           onClick={() => void testConnection()}
-          disabled={probing || invalid}
+          disabled={probing || loadingModels || invalid}
           data-testid="provider-test"
         >
-          {probing ? "Testing…" : "Test connection"}
+          {probing ? "Testing…" : "Test text model"}
         </button>
         {(["streaming", "tools", "vision"] as const).map(capability => (
-          <button key={capability} disabled={probing || invalid} onClick={() => void testConnection(capability)}>Test {capability}</button>
+          <button key={capability} disabled={probing || loadingModels || invalid} onClick={() => void testConnection(capability)}>Test {capability}</button>
         ))}
         <p>Tests send tiny sample requests to this endpoint and may incur provider charges. Vision stays unknown until tested.</p>
         <button
           onClick={() => onSave(build(),remember)}
-          disabled={invalid}
+          disabled={loadingModels || invalid}
           data-testid="provider-save"
         >
           Use this provider
