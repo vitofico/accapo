@@ -25,21 +25,21 @@ const PNG_HEADER = [137, 80, 78, 71, 13, 10, 26, 10];
 
 function rasterType(
   bytes: Uint8Array,
-): { type: string; extension: string } | null {
+): string | null {
   if (PNG_HEADER.every((byte, index) => bytes[index] === byte))
-    return { type: "image/png", extension: "png" };
+    return "image/png";
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)
-    return { type: "image/jpeg", extension: "jpg" };
+    return "image/jpeg";
   if (
     String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" &&
     String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP"
   )
-    return { type: "image/webp", extension: "webp" };
+    return "image/webp";
   return null;
 }
 
 /** Limit the response stream before buffering JSON, including chunked replies. */
-async function readDirectImage(response: Response): Promise<File> {
+async function readDirectImage(response: Response): Promise<Blob> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing image response");
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -78,16 +78,14 @@ async function readDirectImage(response: Response): Promise<File> {
   }
   const raster = rasterType(image);
   if (!raster) throw new Error("Unsupported generated image format");
-  return new File([image], `generated-image.${raster.extension}`, {
-    type: raster.type,
-  });
+  return new Blob([image], {type:raster});
 }
 
 export async function generateDirectImage(
   provider: DirectImageProvider,
   prompt: string,
   signal: AbortSignal,
-): Promise<File> {
+): Promise<Blob> {
   let endpoint: URL;
   try {
     endpoint = new URL(provider.baseUrl);

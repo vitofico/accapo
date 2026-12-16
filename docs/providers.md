@@ -121,8 +121,10 @@ model, separate from the document agent’s text model.
 
 ## Search project text by meaning
 
-On the **Projects** page, enable **Search by meaning** and describe the passage
-you want to find. Accapo starts with this feature off. Enabling it alone sends
+On the **Projects** page, choose **Passages** beside **Search projects**.
+In **Search by meaning**, select **Enable passage search** the first time.
+Describe the passage and use **Choose projects** to review the scope before
+selecting **Search**. Accapo starts with this feature off. Enabling it alone sends
 no project text. An explicit search sends the query and eligible locally saved
 text to the server running Svincolo's local embedding model, then ranks passages
 in the browser. Results open the matching project and file.

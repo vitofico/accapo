@@ -26,6 +26,8 @@ const italian: Readonly<Record<string, string>> = {
   Templates: "Modelli",
   "Import project": "Importa progetto",
   "Search projects": "Cerca progetti",
+  Passages: "Passaggi",
+  "Search by meaning": "Ricerca semantica",
   "Sort by": "Ordina per",
   "Recently edited": "Modifica recente",
   "Name (A–Z)": "Nome (A–Z)",

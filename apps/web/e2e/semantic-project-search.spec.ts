@@ -148,9 +148,11 @@ test("searches saved passages only after opt-in and submit, and opens the matchi
   await expect
     .poll(() => preferenceLookups)
     .toBeGreaterThan(lookupsBeforeLibrary);
-  const consent = page.getByRole("checkbox", { name: "Search by meaning" });
+  const passages = page.getByRole("button", { name: "Passages", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Search by meaning" });
+  const consent = dialog.getByRole("button", { name: "Enable passage search" });
   const query = page.getByRole("searchbox", { name: "Describe a passage" });
-  await expect(consent).not.toBeChecked();
+  await expect(dialog).toBeHidden();
   await expect(query).toHaveCount(0);
   await page
     .getByTestId("library-search")
@@ -159,11 +161,21 @@ test("searches saved passages only after opt-in and submit, and opens the matchi
   await page.getByTestId("library-search").fill("");
 
   const lookupsBeforeOptIn = preferenceLookups;
-  await consent.check();
+  await passages.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Device-only projects are excluded");
+  await expect(query).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(passages).toBeFocused();
+  await passages.click();
+  await consent.click();
+  await expect(query).toBeFocused();
   const scope = page.locator(".library-semantic summary");
   await expect(scope).toContainText("About 4 passages");
   await scope.click();
-  await page.getByRole("button", { name: "Clear selection", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Clear selection", exact: true })
+    .click();
   await page.locator('input[data-project-id="' + oceanId + '"]').check();
   await page.locator('input[data-project-id="' + accountId + '"]').check();
   await expect(scope).toContainText("About 3 passages");
@@ -217,16 +229,37 @@ test("searches saved passages only after opt-in and submit, and opens the matchi
   ).toContainText("The whale breaches near the coast.");
 
   await page.getByTestId("open-library").click();
-  await expect(consent).toBeChecked();
+  await expect(dialog).toBeHidden();
+  await passages.click();
+  await expect(query).toBeFocused();
   const otherTab = await page.context().newPage();
   await otherTab.goto("/favicon.svg");
   await otherTab.evaluate(
     (id) => localStorage.removeItem("galley.semanticSearch.v1." + id),
     testAccount,
   );
-  await expect(consent).not.toBeChecked();
+  await expect(consent).toBeVisible();
   await otherTab.close();
   await page.reload();
-  await expect(consent).not.toBeChecked();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(passages).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.body.scrollWidth <= window.innerWidth),
+  ).toBe(true);
+  await passages.click();
+  await expect(consent).toBeVisible();
   await expect(query).toHaveCount(0);
+  await consent.click();
+  await expect(query).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: "Search passages" }),
+  ).toBeInViewport();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByRole("button", { name: "Turn off passage search" }).click();
+  await expect(consent).toBeVisible();
+  await dialog.getByRole("button", { name: "Close passage search" }).click();
+  await expect(passages).toBeFocused();
+  expect(searchPreferenceLookups).toBe(2);
 });

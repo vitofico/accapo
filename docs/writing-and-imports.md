@@ -39,6 +39,12 @@ the generated image and its prompt to the indicated text model. The option
 is remembered for that provider pair during this project session.
 If drafting fails, retry just the text or enter both fields yourself.
 
+In **Review figure**, expand **File** to change the suggested filename.
+Accapo picks up to four words locally from the caption, alt text, image
+description or selected excerpt, in that order. The extension follows the
+image format. If the name is taken, Accapo adds a number, such as
+`solar-system-1.png`, and uses the same path in Typst.
+
 Check the preview and placement before choosing **Insert figure**. By default
 the figure follows the selected paragraph. Replacing the selection requires
 an explicit choice. Typst handles numbering. Undo removes the figure from

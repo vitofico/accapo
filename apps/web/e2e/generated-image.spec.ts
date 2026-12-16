@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openFilesDock } from "./files-dock.js";
 import { gotoEditor } from "./app-helpers.js";
 import { chooseWorkspaceAction } from "./workspace-actions.js";
 
@@ -85,7 +86,8 @@ test("previews a generated image before adding it to the document", async ({
       preview.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBeGreaterThan(0);
-  await expect(editor).not.toContainText("generated-image.png");
+  await expect(editor).not.toContainText("one-blue-square.png");
+  await expect(page.getByText("File · one-blue-square.png")).toBeVisible();
   await page.getByRole("button", { name: "Enlarge preview" }).click();
   await expect(
     page.getByRole("dialog", { name: "Draft preview" }).getByRole("img"),
@@ -111,7 +113,9 @@ test("previews a generated image before adding it to the document", async ({
   await page
     .getByRole("button", { name: "Insert figure", exact: true })
     .click();
-  await expect(editor).toContainText("generated-image.png");
+  await expect(editor).toContainText(
+    'image("/plain-example-caption-second.png"',
+  );
   await expect(editor).toContainText(
     String.raw`alt: "A \"blue\" square\nWith a \\ edge"`,
   );
@@ -230,17 +234,38 @@ test("uses the configured direct image model and shared preview", async ({
   await expect(
     page.getByRole("img", { name: "Generated image preview" }),
   ).toBeVisible();
-  await expect(editor).not.toContainText("generated-image.png");
+  await expect(editor).not.toContainText("one-red-square.png");
+  await page.getByText("File · one-red-square.png").click();
+  await page.getByLabel("Image filename").fill("Red tile.jpg");
   await page.getByLabel("Alt text", { exact: true }).fill("A red square");
   await page.getByLabel("Caption (optional)").fill("Sample caption");
   await page
     .getByRole("button", { name: "Insert figure", exact: true })
     .click();
   await expect(editor).toContainText(
-    'image("/generated-image.png", alt: "A red square")',
+    'image("/red-tile.png", alt: "A red square")',
   );
   await expect(editor).toContainText('caption: text("Sample caption")');
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/);
+  // An equal name must never replace a previously inserted asset.
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await chooseWorkspaceAction(page, "generate-image");
+  await page.getByLabel("Describe the image").fill("One red square");
+  await page
+    .getByRole("button", { name: "Generate image", exact: true })
+    .click();
+  await page.getByLabel("Caption (optional)").fill("Red tile");
+  await page
+    .getByRole("button", { name: "Insert figure", exact: true })
+    .click();
+  await expect(editor).toContainText('image("/red-tile-1.png")');
+  await openFilesDock(page);
+  for (const name of ["red-tile.png", "red-tile-1.png"]) {
+    await expect(
+      page.locator(`[data-testid="project-binary-file"][data-path="/${name}"]`),
+    ).toBeVisible();
+  }
   expect(managedRequests).toBe(0);
 });
 
@@ -323,6 +348,7 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
     .getByRole("button", { name: "Generate image", exact: true })
     .click();
   await expect(panel.getByRole("alert")).toContainText("Could not draft");
+  await expect(panel.getByText("File · velocity.png")).toBeVisible();
   await panel
     .getByRole("button", { name: "Draft caption and alt text" })
     .click();
@@ -337,6 +363,9 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
   expect([...images, ...text].join("")).not.toContain("Private note");
   await panel.getByRole("button", { name: "Insert figure" }).click();
   await expect(editor).toContainText("Velocity changes. More context.");
+  await expect(editor).toContainText(
+    'image("/velocity-motion.png", alt: "Two arrows")',
+  );
   await expect(editor).toContainText('caption: text("Velocity in motion")');
   const content = await editor.innerText();
   expect(content.indexOf("#figure")).toBeGreaterThan(

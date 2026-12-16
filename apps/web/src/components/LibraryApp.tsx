@@ -904,36 +904,71 @@ export function LibraryApp({
           </svg>{" "}
           {ui("Import project")}
         </button>
-        <label className="library-search-wrap">
-          <svg
-            viewBox="0 0 20 20"
-            width="17"
-            height="17"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <circle cx="8.5" cy="8.5" r="5.5" />
-            <path d="m13 13 4 4" />
-          </svg>
-          <input
-            ref={searchRef}
-            onKeyDown={event => {
-              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                setQuery("");
-              }
-            }}
-            className="library-search"
-            data-testid="library-search"
-            type="search"
-            value={query}
-            placeholder={ui("Search projects")}
-            aria-label={ui("Search projects")}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
+        <div className="library-find">
+          <label className="library-search-wrap">
+            <svg
+              viewBox="0 0 20 20"
+              width="17"
+              height="17"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              aria-hidden="true"
+            >
+              <circle cx="8.5" cy="8.5" r="5.5" />
+              <path d="m13 13 4 4" />
+            </svg>
+            <input
+              ref={searchRef}
+              onKeyDown={event => {
+                if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
+              className="library-search"
+              data-testid="library-search"
+              type="search"
+              value={query}
+              placeholder={ui("Search projects")}
+              aria-label={ui("Search projects")}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          {user && window.__GALLEY_CONFIG__?.managedProvider && (
+            <SemanticSearchPanel
+              key={user.userId}
+              accountId={user.userId}
+              view={searchView}
+              getProjects={async (signal) => {
+                const owned = (await store.listProjectsForUser(userId)).filter(
+                  (project) =>
+                    project.ownerId === userId &&
+                    !project.ownerGroupId &&
+                    localEditTime(project.id, "account:" + user.userId) > 0 &&
+                    !isSearchDeviceOnly(project.id),
+                );
+                signal.throwIfAborted();
+                const accountLocalOnly = serverCopies
+                  ? await listAccountLocalOnlyForSearch(user.userId, signal)
+                  : undefined;
+                const eligible = owned.filter(
+                  (project) =>
+                    !accountLocalOnly?.has(project.id) &&
+                    !isSearchDeviceOnly(project.id),
+                );
+                return sortProjects(
+                  filterProjects(eligible, {
+                    query: "",
+                    tag: activeTag,
+                    showArchived,
+                  }),
+                  order,
+                );
+              }}
+            />
+          )}
+        </div>
       </div>
       <div className="library-secondary-controls">
         <label className="library-order">
@@ -1040,39 +1075,6 @@ export function LibraryApp({
             </button>
           ))}
         </div>
-      )}
-      {user && window.__GALLEY_CONFIG__?.managedProvider && (
-        <SemanticSearchPanel
-          key={user.userId}
-          accountId={user.userId}
-          view={searchView}
-          getProjects={async (signal) => {
-            const owned = (await store.listProjectsForUser(userId)).filter(
-              (project) =>
-                project.ownerId === userId &&
-                !project.ownerGroupId &&
-                localEditTime(project.id, "account:" + user.userId) > 0 &&
-                !isSearchDeviceOnly(project.id),
-            );
-            signal.throwIfAborted();
-            const accountLocalOnly = serverCopies
-              ? await listAccountLocalOnlyForSearch(user.userId, signal)
-              : undefined;
-            const eligible = owned.filter(
-              (project) =>
-                !accountLocalOnly?.has(project.id) &&
-                !isSearchDeviceOnly(project.id),
-            );
-            return sortProjects(
-              filterProjects(eligible, {
-                query: "",
-                tag: activeTag,
-                showArchived,
-              }),
-              order,
-            );
-          }}
-        />
       )}
       {loading ? (
         <div className="library-loading" data-testid="library-loading">

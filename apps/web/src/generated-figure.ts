@@ -37,9 +37,61 @@ export function illustrationPrompt(
     .join("\n\n");
 }
 
+/** Pick a short local filename without sending the manuscript to another service. */
+const filler = new Set(
+  (
+    "a an the of for with and in on to from this that is are as by at " +
+    "please create draw make generate generated show showing illustrate " +
+    "image picture illustration figure diagram depicting " +
+    "il la le gli lo i un una uno di del della dei delle da per con e " +
+    "crea disegna genera immagine figura illustrazione diagramma"
+  ).split(" "),
+);
+
+function imageStem(text: string, automatic: boolean) {
+  const words =
+    text
+      .normalize("NFC")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? [];
+  const parts: string[] = [];
+  for (const word of words) {
+    if (automatic && (filler.has(word) || parts.includes(word))) continue;
+    if (parts.length && [...parts, word].join("-").length > 40) break;
+    parts.push(Array.from(word).slice(0, 40).join(""));
+    if (automatic && parts.length === 4) break;
+  }
+  const stem = parts.join("-");
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/.test(stem) ? "figure-" + stem : stem;
+}
+
+export function imageExtension(type: string) {
+  switch (type) {
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    default:
+      throw new Error("Unsupported image format");
+  }
+}
+
+export function figureFilename(type: string, sources: string[], override = "") {
+  const custom = imageStem(override.replace(/\.(png|jpe?g|webp)$/i, ""), false);
+  const extension = imageExtension(type);
+  if (custom) return custom + "." + extension;
+  for (const source of sources) {
+    const stem = imageStem(source, true);
+    if (stem) return stem + "." + extension;
+  }
+  return "figure." + extension;
+}
+
 export async function draftFigureText(
   model: LanguageModelClient,
-  file: File,
+  file: Blob,
   prompt: string,
   signal: AbortSignal,
 ): Promise<ImageFigureDetails> {

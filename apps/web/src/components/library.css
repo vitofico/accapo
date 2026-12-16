@@ -28,6 +28,7 @@
   background: var(--brand);
 }
 .library-topbar-actions {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -100,6 +101,18 @@
   background: transparent;
   color: var(--ink-soft);
 }
+.library-find {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.library-find > .library-search-wrap {
+  flex: 1;
+}
+.library-passages {
+  color: var(--accent-deep);
+  padding-inline: 0.75rem;
+}
 .library-search-wrap {
   display: flex;
   align-items: center;
@@ -129,7 +142,7 @@
   font: inherit;
   font-size: 0.85rem;
 }
-.library-search:focus {
+.library input.library-search:focus {
   outline: 0;
 }
 .library-secondary-controls {
@@ -285,10 +298,14 @@
 .library-tag-editor > button:hover {
   background: var(--paper-sunk);
 }
-.library-tag-editor summary { cursor:pointer; padding:.45rem .6rem; font-size:.82rem; }
+.library-tag-editor summary {
+  cursor: pointer;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+}
 .library-card-menu > .library-card-delete {
   border-top: 1px solid var(--line);
-  margin-top:.4rem;
+  margin-top: 0.4rem;
   color: var(--err);
 }
 .library-tag-editor {
@@ -433,16 +450,18 @@
   outline: 2px solid var(--accent-deep);
   outline-offset: 2px;
 }
-@media (max-width: 640px) {
-  .library {
-    gap: 1rem;
-  }
+@media (max-width: 860px) {
   .library-controls {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.6rem;
   }
-  .library-search-wrap {
+  .library-find {
     grid-column: 1/-1;
+  }
+}
+@media (max-width: 640px) {
+  .library {
+    gap: 1rem;
   }
   .library-action {
     min-height: 44px;
@@ -463,6 +482,19 @@
   }
   .library-topbar {
     min-height: 3.75rem;
+  }
+}
+@media (max-width: 400px) {
+  .library-topbar .account-chip-name {
+    display: none;
+  }
+  .library-topbar-actions {
+    gap: 0.25rem;
+  }
+  .library-topbar .account-chip {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    justify-content: center;
   }
 }
 
@@ -496,42 +528,168 @@
   overflow-wrap: anywhere;
 }
 .library-semantic {
+  width: min(38rem, 94vw);
+  max-width: 100vw;
+  max-height: min(88dvh, var(--visible-height, 88dvh));
+  box-sizing: border-box;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border-radius: 1rem;
+  background: var(--paper-raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-2);
+  font: 0.95rem/1.5 var(--font-ui);
+  overscroll-behavior: contain;
+}
+.library-semantic[open] {
   display: grid;
-  gap: 0.6rem;
-  max-width: 46rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
 }
-.library-semantic-hint {
-  color: var(--ink-soft);
-  font-size: 0.85rem;
+.library-semantic::backdrop {
+  background: rgb(10 20 34 / 0.38);
 }
-.library-semantic-hint,
-.library-semantic-results h2,
-.library-semantic-results li p {
+.library-semantic :is(p, h2) {
   margin: 0;
 }
+.library-semantic h2 {
+  font-size: 1.15rem;
+}
+.library-semantic-hint,
+.passage-consent small,
+.passage-scope summary {
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
 .library-semantic-form,
-.library-semantic-results-bar {
+.library-semantic-results-bar,
+.passage-scope summary,
+.passage-actions,
+.passage-consent {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 .library-semantic-form .library-search-wrap {
-  flex: 1 1 14rem;
+  flex: 1 1 9rem;
+  background: var(--paper);
 }
-.library-semantic-results-bar {
-  justify-content: space-between;
+.library-semantic-form input {
+  font-size: 1rem;
+}
+.library-semantic-form button:disabled {
+  color: var(--ink-soft);
+  background: var(--paper-sunk);
+  border-color: var(--line);
+  cursor: not-allowed;
+}
+.library-semantic button:not(.library-action) {
+  background: transparent;
+  border: 0;
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  color: var(--accent-deep);
+  font: 500 0.83rem/1.4 var(--font-ui);
+}
+.library-semantic button.passage-close {
+  font-size: 1.3rem;
+  line-height: 1;
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--ink-soft);
+}
+.library-semantic button:not(.library-action):hover,
+.passage-projects label:hover {
+  background: var(--accent-soft);
+}
+.passage-scope summary {
+  padding: 0.4rem 0;
+  border-radius: 0.35rem;
+  list-style: none;
+}
+.passage-scope summary::-webkit-details-marker {
+  display: none;
+}
+.passage-scope strong {
+  color: var(--accent-deep);
+  font-weight: 500;
+}
+.passage-scope strong::after {
+  content: "";
+  display: inline-block;
+  margin: 0 0.35rem 0.2rem 0.6rem;
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.passage-scope[open] strong::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+.passage-actions {
+  justify-content: flex-start;
+  margin: 0.45rem 0;
+}
+.passage-projects {
+  max-height: min(14rem, 28dvh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+.passage-projects label {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.6rem;
+  align-items: center;
+  font-size: 0.9rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.passage-projects input {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.passage-consent {
+  border-top: 1px solid var(--line);
+  padding-top: 0.9rem;
+}
+.passage-consent small {
+  flex: 1 1 13rem;
+  font-size: 0.8rem;
 }
 .library-semantic-results h2 {
   font-size: 1rem;
 }
 .library-semantic-results ul {
-  display: grid;
-  gap: 0.75rem;
-  padding-inline-start: 1.15rem;
+  list-style: none;
+  padding: 0;
   overflow-wrap: anywhere;
 }
+.library-semantic-results li {
+  border-top: 1px solid var(--line);
+  padding: 0.75rem 0;
+}
+.library-semantic-results a {
+  color: var(--accent-deep);
+  font-weight: 500;
+  text-underline-offset: 0.15rem;
+}
 .library-semantic-results li p {
+  margin-top: 0.25rem;
   color: var(--ink-soft);
   font-size: 0.9rem;
+}
+@media (max-width: 640px) {
+  .library-action.library-passages,
+  .library-semantic .library-action {
+    padding-inline: 0.65rem;
+  }
+  .library-find .library-search-wrap {
+    padding-inline: 0.5rem;
+    gap: 0.35rem;
+  }
 }

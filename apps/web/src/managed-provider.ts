@@ -1,3 +1,4 @@
+import { imageExtension } from "./generated-figure.js";
 import type {
   ManagedModel,
   ManagedModelCatalog,
@@ -65,7 +66,7 @@ export async function generateManagedImage(
   model: string,
   prompt: string,
   signal: AbortSignal,
-): Promise<File> {
+): Promise<Blob> {
   const response = await fetch(`${CATALOG_PATH}/images`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -83,14 +84,7 @@ export async function generateManagedImage(
     );
   }
   const image = await response.blob();
-  const extension = {
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/webp": "webp",
-  }[image.type];
-  if (!extension || image.size === 0)
-    throw new Error("Svincolo did not return a usable image.");
-  return new File([image], `generated-image.${extension}`, {
-    type: image.type,
-  });
+  if (!image.size) throw new Error("Svincolo did not return a usable image.");
+  imageExtension(image.type);
+  return image;
 }
