@@ -22,7 +22,7 @@ export function useDismissable(
 ): void {
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
+    const onPointerDown = (e: Event) => {
       const root = rootRef.current;
       if (root && e.target instanceof Node && !root.contains(e.target)) {
         onDismiss("outside");
@@ -33,9 +33,11 @@ export function useDismissable(
       e.preventDefault();
       onDismiss("escape");
     };
+    document.addEventListener("focusin", onPointerDown);
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      document.removeEventListener("focusin", onPointerDown);
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };

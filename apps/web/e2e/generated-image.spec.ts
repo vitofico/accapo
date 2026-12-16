@@ -87,7 +87,9 @@ test("previews a generated image before adding it to the document", async ({
     .toBeGreaterThan(0);
   await expect(editor).not.toContainText("generated-image.png");
   await page.getByRole("button", { name: "Enlarge preview" }).click();
-  await expect(page.getByRole("dialog", { name: "Draft preview" }).getByRole("img")).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Draft preview" }).getByRole("img"),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toBeVisible();
   await page.getByRole("button", { name: "Discard image" }).click();
@@ -106,7 +108,9 @@ test("previews a generated image before adding it to the document", async ({
   await expect(
     page.getByRole("img", { name: /A "blue" square/ }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Insert image", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Insert figure", exact: true })
+    .click();
   await expect(editor).toContainText("generated-image.png");
   await expect(editor).toContainText(
     String.raw`alt: "A \"blue\" square\nWith a \\ edge"`,
@@ -127,7 +131,9 @@ test("previews a generated image before adding it to the document", async ({
   await expect(page.getByText(/saved image model .*unavailable/)).toBeVisible();
   await expect(page.getByLabel("Describe the image")).toHaveCount(0);
   expect(requests).toBe(2);
-  const useOnce = page.getByRole("button", { name: "Use cover-art · gpt-image once" });
+  const useOnce = page.getByRole("button", {
+    name: "Use cover-art · gpt-image once",
+  });
   await useOnce.click();
   await expect(
     page.getByText("Using cover-art · gpt-image.", { exact: false }),
@@ -141,9 +147,13 @@ test("previews a generated image before adding it to the document", async ({
   await expect(page.getByLabel("Alt text", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Caption (optional)")).toHaveValue("");
   expect(requests).toBe(3);
+  await page.getByRole("button", { name: "Edit prompt" }).click();
   await expect(useOnce).toBeVisible();
   await page.goto("/settings#ai");
-  const saved = page.getByRole("combobox", { name: "Default image model", exact: true });
+  const saved = page.getByRole("combobox", {
+    name: "Default image model",
+    exact: true,
+  });
   await expect(saved).toHaveValue("illustration");
   await saved.selectOption("");
   await gotoEditor(page);
@@ -223,11 +233,120 @@ test("uses the configured direct image model and shared preview", async ({
   await expect(editor).not.toContainText("generated-image.png");
   await page.getByLabel("Alt text", { exact: true }).fill("A red square");
   await page.getByLabel("Caption (optional)").fill("Sample caption");
-  await page.getByRole("button", { name: "Insert image", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Insert figure", exact: true })
+    .click();
   await expect(editor).toContainText(
     'image("/generated-image.png", alt: "A red square")',
   );
   await expect(editor).toContainText('caption: text("Sample caption")');
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/);
   expect(managedRequests).toBe(0);
+});
+
+test("Illustrate preserves prose, retries captions independently and inserts in one undo", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "galley.provider",
+      JSON.stringify({
+        kind: "openai-compatible",
+        label: "Fixture",
+        baseUrl: location.origin + "/illustrate/v1",
+        model: "vision",
+        imageModel: "art",
+        isLocal: false,
+        transport: { mode: "direct", apiKey: "fixture" },
+      }),
+    ),
+  );
+  const images: string[] = [],
+    text: string[] = [];
+  await page.route("**/illustrate/v1/images/generations", (route) => {
+    images.push(route.request().postDataJSON().prompt);
+    return route.fulfill({
+      json: { data: [{ b64_json: imageFixture.toString("base64") }] },
+    });
+  });
+  await page.route("**/illustrate/v1/chat/completions", (route) => {
+    text.push(route.request().postData()!);
+    const content =
+      text.length === 1
+        ? "white"
+        : text.length === 2
+          ? "invalid"
+          : JSON.stringify({
+              caption: "Velocity in motion",
+              altText: "Two arrows",
+            });
+    return route.fulfill({
+      json: {
+        id: "test",
+        model: "vision",
+        created: 1,
+        object: "chat.completion",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content },
+            finish_reason: "stop",
+          },
+        ],
+      },
+    });
+  });
+  await gotoEditor(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    "Velocity changes. More context.\n\nPrivate note.",
+  );
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.locator(".cm-comment-bubble").getByText("Illustrate").click();
+  const panel = page.getByTestId("generated-image-panel");
+  await expect(panel.getByLabel(/Based on your selection/)).toHaveValue(
+    "Velocity",
+  );
+  await panel
+    .getByRole("button", { name: "Check vision for captions" })
+    .click();
+  const optIn = panel.getByRole("checkbox", {
+    name: "Draft caption and alt text",
+  });
+  await expect(optIn).not.toBeChecked();
+  await optIn.check();
+  await panel
+    .getByRole("button", { name: "Generate image", exact: true })
+    .click();
+  await expect(panel.getByRole("alert")).toContainText("Could not draft");
+  await panel
+    .getByRole("button", { name: "Draft caption and alt text" })
+    .click();
+  await expect(panel.getByLabel("Caption (optional)")).toHaveValue(
+    "Velocity in motion",
+  );
+  await expect(panel.getByLabel("Alt text")).toHaveValue("Two arrows");
+  expect(images).toHaveLength(1);
+  expect(images[0]).toContain("Velocity");
+  expect(text).toHaveLength(3);
+  expect(text[2]).toContain("Velocity");
+  expect([...images, ...text].join("")).not.toContain("Private note");
+  await panel.getByRole("button", { name: "Insert figure" }).click();
+  await expect(editor).toContainText("Velocity changes. More context.");
+  await expect(editor).toContainText('caption: text("Velocity in motion")');
+  const content = await editor.innerText();
+  expect(content.indexOf("#figure")).toBeGreaterThan(
+    content.indexOf("More context."),
+  );
+  expect(content.indexOf("#figure")).toBeLessThan(
+    content.indexOf("Private note."),
+  );
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(editor).not.toContainText("#figure");
+  await expect(editor).toContainText("Velocity changes. More context.");
 });

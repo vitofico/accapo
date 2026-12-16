@@ -178,6 +178,7 @@ test("clearing a saved filter still works when its last tag is removed", async (
   await page.goto("/library");
   const card = page.getByTestId("project-card").first();
   await card.getByTestId("project-menu").click();
+  await card.getByTestId("edit-tags").click();
   await card.getByTestId("add-tag-input").fill("draft");
   await card.getByTestId("add-tag-input").press("Enter");
   await page.getByTestId("tag-filter-chip").filter({hasText:"draft"}).click();
@@ -185,6 +186,7 @@ test("clearing a saved filter still works when its last tag is removed", async (
   await page.getByLabel("New view name").fill("Drafts");
   await page.getByRole("button", {name:"Save view", exact:true}).click();
   await card.getByTestId("project-menu").click();
+  await card.getByTestId("edit-tags").click();
   await card.getByTestId("remove-tag").click();
   await expect(page.getByTestId("project-card")).toHaveCount(0);
   const clear = page.getByRole("button", {name:"Clear filters"});

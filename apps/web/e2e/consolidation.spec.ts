@@ -56,14 +56,14 @@ test("one Export menu: keyboard navigable; items keep their testids; palette cov
 
   // ↓ walks the items (wrapping is unit-tested in menu-nav.test.ts).
   for (const id of [
+    "export-png",
+    "export-png-range",
     "export-bundle",
+    "export-git-repo",
     "export-history-backup",
     "export-latest-backup",
     "verify-recovery-backup",
     "verify-saved-archive",
-    "export-git-repo",
-    "export-png",
-    "export-png-range",
   ]) {
     await page.keyboard.press("ArrowDown");
     await expect(page.getByTestId(id)).toBeFocused();

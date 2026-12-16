@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gotoEditor, skipDemoSeed, suppressCoachOverlay } from "./app-helpers.js";
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { openFilesDock } from "./files-dock.js";
 
 const managedWeb = "http://localhost:4179";
@@ -139,6 +140,8 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     await a.keyboard.press("ControlOrMeta+End");
     await expect(editorA).toContainText(markerB, { timeout: 30_000 });
 
+    await expect(b.locator(".cm-attribution")).toHaveCount(0);
+    await chooseWorkspaceAction(b, "show-authorship");
     // Cross-peer attribution renders in the project editor: B paints ≥2 distinct
     // author ids (A's spans + B's spans, each carrying its originating clientID).
     await expect(b.locator(".cm-attribution").first()).toBeVisible({ timeout: 30_000 });

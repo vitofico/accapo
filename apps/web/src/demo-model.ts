@@ -65,6 +65,15 @@ function decideStep(input: ModelTurnInput): ModelStep {
   // multimodal-capable) content union before stripping line numbers.
   const doc = stripLineNumbers(typeof lastRead.content === "string" ? lastRead.content : "");
 
+  if (input.messages.some(message => message.role === "user" &&
+      typeof message.content === "string" && message.content.startsWith("Review the selected passage."))) {
+    const words = doc.trim().split(/\s+/).length;
+    return {
+      text: `Offline demo · The selection contains about ${words} words. Check whether each sentence supports the main point. Connect a model for tailored feedback.`,
+      toolCalls: [],
+    };
+  }
+
   // 2) Append a section, but with a deliberate compile error.
   if (proposals === 0) {
     return {

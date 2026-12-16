@@ -720,21 +720,27 @@ export function CitationPanel({
             type="button"
             role="tab"
             className="citation-tab"
-            data-testid="citation-mode-library"
-            aria-selected={mode === "library"}
-            onClick={() => switchMode("library")}
-          >
-            Import library
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
             data-testid="citation-mode-search"
             aria-selected={mode === "search"}
             onClick={() => switchMode("search")}
           >
             Search
+          </button>
+          <button type="button" role="tab" className="citation-tab" data-testid="manage-sources"
+            aria-selected={mode === "library" || mode === "dedup"} onClick={()=>switchMode("library")}>
+            Manage sources
+          </button>
+        </div>
+        {(mode === "library" || mode === "dedup") && <div className="citation-tabs" role="tablist" aria-label="Manage sources">
+          <button
+            type="button"
+            role="tab"
+            className="citation-tab"
+            data-testid="citation-mode-library"
+            aria-selected={mode === "library"}
+            onClick={() => switchMode("library")}
+          >
+            Import library
           </button>
           {dedupAvailable && (
             <button
@@ -748,7 +754,7 @@ export function CitationPanel({
               Deduplicate
             </button>
           )}
-        </div>
+        </div>}
 
         {mode === "paste" && (
         <div className="authoring-body">

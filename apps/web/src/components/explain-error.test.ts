@@ -178,6 +178,7 @@ describe("adviceOnlyModel (no-edit guard)", () => {
       text: "Looking…",
       toolCalls: [
         { id: "1", name: "read_document", args: {} },
+        { id: "4", name: "propose_files", args: { files: [] } },
         { id: "2", name: "propose_edit", args: { edits: [{ search: "a", replace: "b" }] } },
         { id: "3", name: "compile", args: {} },
       ],
@@ -192,7 +193,7 @@ describe("adviceOnlyModel (no-edit guard)", () => {
     const inner = fakeModel(
       {
         text: "Explained.",
-        toolCalls: [{ id: "1", name: "propose_edit", args: { edits: [] } }],
+        toolCalls: [{ id: "1", name: "propose_edit", args: { edits: [] } }, {id:"2",name:"propose_files",args:{files:[]}}],
       },
       { streaming: true },
     );

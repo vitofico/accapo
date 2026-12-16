@@ -176,6 +176,8 @@ export function TableInsert({
 }) {
   const options = files.filter((f) => /\.csv$/i.test(f.path));
   const [id, setId] = useState("");
+  const [columns, setColumns] = useState(2);
+  const [rows, setRows] = useState(2);
   const [range, setRange] = useState("1.1:2.2");
   const [align, setAlign] = useState("left");
   const [header, setHeader] = useState(true);
@@ -198,9 +200,20 @@ export function TableInsert({
         <button type="button" className="authoring-close" aria-label="Close" onClick={close}>×</button>
       </header>
       <div className="authoring-body">
-        <button className="authoring-primary table-start" type="button" onClick={() => accept(
-          "#table(\n  columns: 2,\n  table.header([Column 1], [Column 2]),\n  [A], [B],\n  [C], [D],\n)"
-        )}>Insert editable 2 × 2 table</button>
+        <div className="authoring-actions">
+          <label>Columns <select value={columns} onChange={event => setColumns(Number(event.target.value))}>
+            {Array.from({length:10}, (_,i) => <option key={i}>{i+1}</option>)}
+          </select></label>
+          <label>Rows <select value={rows} onChange={event => setRows(Number(event.target.value))}>
+            {Array.from({length:20}, (_,i) => <option key={i}>{i+1}</option>)}
+          </select></label>
+        </div>
+        <button className="authoring-primary table-start" type="button" onClick={() => {
+          const header = Array.from({length:columns}, (_,i) => "[Column " + (i+1) + "]").join(", ");
+          const body = Array.from({length:rows}, (_,r) => "  " + Array.from({length:columns},
+            (_,c) => "[" + (r*columns+c < 26 ? String.fromCharCode(65+r*columns+c) : "") + "]").join(", ") + ",");
+          accept(["#table(", "  columns: " + columns + ",", "  table.header(" + header + "),", ...body, ")"].join("\n"));
+        }}>Insert editable {columns} × {rows} table</button>
       <details className="writing-detail" open={options.length > 0}>
       <summary>Insert a table from CSV</summary>
       {!options.length ? (

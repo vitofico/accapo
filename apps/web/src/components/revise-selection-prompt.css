@@ -22,6 +22,11 @@
   flex-direction: column;
   gap: 0.6rem;
   width: min(34rem, 100%);
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  max-height: calc(100dvh - 3rem);
+  overflow-wrap: anywhere;
   padding: 1.3rem 1.4rem 1.2rem;
   background: var(--chrome);
   border: 1px solid var(--chrome-border);
@@ -138,4 +143,12 @@
 .revise-selection-submit:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .revise-selection-backdrop { padding: .65rem; }
+  .revise-selection-prompt { padding: 1rem; }
+  .revise-selection-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .revise-selection-hint { flex-basis: 100%; }
+  .revise-selection-input { font-size: 1rem; }
 }

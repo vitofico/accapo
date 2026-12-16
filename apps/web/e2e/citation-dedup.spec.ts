@@ -45,6 +45,7 @@ async function seedAndDedup(page: import("@playwright/test").Page) {
   await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
+  await page.getByTestId("manage-sources").click();
   await page.getByTestId("citation-mode-dedup").click();
 
   // Scan finds exactly one duplicate cluster.

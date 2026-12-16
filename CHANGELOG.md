@@ -7,6 +7,8 @@ describes current review and Auto controls.
 
 ## What’s new in Accapo
 
+- **Write from a selection.** Review, revise, illustrate, cite or comment in place. Preview figures with optional captions and alt text. Authorship colors are opt-in. The phone menu includes the same export and recovery actions as desktop.
+
 - **Choose writing and image models.** Discover provider capabilities, preview generated images and search selected saved projects with a local embedding model. Self-hosters can enable [Svincolo in Compose or Kubernetes](docs/svincolo.md).
 
 - **Find and review changes.** Exclude files from replacements, filter versions and comparisons, and search rendered text. Check the selected range and filename before exporting PNGs.

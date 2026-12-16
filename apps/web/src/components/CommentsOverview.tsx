@@ -114,6 +114,7 @@ export function CommentsOverview({
         close("action");
       }}
     >
+      <strong>{t.orphaned ? "Read thread" : "Show in source"}</strong>
       <span className="comment-overview-quote">“{t.anchorText}”</span>
       <span className="comment-overview-meta">
         <span className="comment-overview-file">{t.filePath}</span>

@@ -55,6 +55,7 @@ test("#17.1/#17.4 citation: library-import and literature-search modes are reach
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 
   // The new mode tabs are present alongside the original paste mode.
+  await page.getByTestId("manage-sources").click();
   await expect(page.getByTestId("citation-mode-library")).toBeVisible();
   await expect(page.getByTestId("citation-mode-search")).toBeVisible();
 

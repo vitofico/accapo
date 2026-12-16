@@ -28,6 +28,7 @@ test("tags, search, and archive organize the library (#12.4)", async ({
     { hasText: "Relativity" },
   );
   await relCard.getByTestId("project-menu").click();
+  await relCard.getByTestId("edit-tags").click();
   await relCard.getByTestId("add-tag-input").fill("physics");
   await relCard.getByTestId("add-tag-input").press("Enter");
   await expect(relCard.getByTestId("project-tag")).toHaveText(/physics/);

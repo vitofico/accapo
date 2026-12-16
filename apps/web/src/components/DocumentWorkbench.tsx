@@ -419,7 +419,7 @@ export function DocumentWorkbench({
               </Suspense>
             )}
           </details>
-          <fieldset disabled={!canMutate}>
+          <fieldset id="writing-data" disabled={!canMutate}>
             <legend>Living numbers</legend>
             <p>
               Import CSV or JSON below, or convert an uploaded data asset. Link one scalar to
@@ -590,7 +590,7 @@ export function DocumentWorkbench({
               </article>
             ))}
           </fieldset>
-          <fieldset disabled={!canMutate}>
+          <fieldset id="writing-evidence" disabled={!canMutate}>
             <legend>Evidence lens</legend>
             <form
               aria-label="Attach evidence to a claim"
@@ -822,7 +822,7 @@ export function DocumentWorkbench({
               </article>
             ))}
           </fieldset>
-          <fieldset disabled={!canMutate}>
+          <fieldset id="writing-responses" disabled={!canMutate}>
             <legend>Reviewer response desk</legend>
             <form
               aria-label="Add a reviewer comment"

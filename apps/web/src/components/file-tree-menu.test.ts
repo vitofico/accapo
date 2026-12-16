@@ -101,3 +101,10 @@ describe("menuAnchor (pointer point vs keyboard row anchor)", () => {
     expect(menuAnchor(0, 5, { left: 10, bottom: 30 })).toEqual({ x: 0, y: 5 });
   });
 });
+
+it("offers only readable binary operations to viewers", () => {
+  expect(treeMenuItems({kind:"folder", path:"/folder"},true)).toEqual([]);
+  expect(treeMenuItems({kind:"file", path:"/main.typ", fileId:"1", isMain:true},true)).toEqual([]);
+  expect(treeMenuItems({kind:"binary", path:"/plot.png", fileId:"2"},true).map(item=>item.id))
+    .toEqual(["preview-binary","download-binary"]);
+});

@@ -23,6 +23,7 @@ async function openSearch(page: import("@playwright/test").Page) {
   await page.locator('[data-testid="editor"] .cm-content').click();
   await page.keyboard.press("ControlOrMeta+Shift+f");
   await expect(page.getByTestId("search-panel")).toBeVisible();
+  await page.getByTestId("search-replace-toggle").click();
 }
 
 test("replace-all spans two files in one action; undo restores exactly", async ({ page }) => {

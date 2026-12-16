@@ -20,6 +20,7 @@ test("search selections survive folding, and scope and selection reset independe
   await expect(hits.first()).toBeFocused();
   await hits.first().press("ArrowUp");
   await expect(hits.last()).toBeFocused();
+  await panel.getByTestId("search-replace-toggle").click();
   await panel.getByText("Exclude file").first().click();
   await expect(panel.getByTestId("search-replace-all")).toContainText("(1)");
   await panel.getByText("Collapse all").click();

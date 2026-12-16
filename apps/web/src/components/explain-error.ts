@@ -108,9 +108,17 @@ export function explainForDiagnostic(
   };
 }
 
-/** Drop every `propose_edit` call from a step; reading/compiling stays allowed. */
+function readOnlyTurn(input: ModelTurnInput): ModelTurnInput {
+  return {
+    ...input,
+    system: input.system + "\nThis request is feedback only. Give a plain text answer. Do not propose edits or files.",
+    tools: input.tools.filter(tool => tool.name !== "propose_edit" && tool.name !== "propose_files"),
+  };
+}
+
+/** Enforce the same policy on returned calls from providers. */
 function stripEdits(step: ModelStep): ModelStep {
-  const toolCalls = step.toolCalls.filter((call) => call.name !== "propose_edit");
+  const toolCalls = step.toolCalls.filter((call) => call.name !== "propose_edit" && call.name !== "propose_files");
   return toolCalls.length === step.toolCalls.length ? step : { ...step, toolCalls };
 }
 
@@ -131,14 +139,14 @@ export function adviceOnlyModel(model: LanguageModelClient): LanguageModelClient
     config: inner.config,
     probe: () => inner.probe(),
     async step(input: ModelTurnInput): Promise<ModelStep> {
-      return stripEdits(await inner.step(input));
+      return stripEdits(await inner.step(readOnlyTurn(input)));
     },
   };
   if (inner.stepStream) {
     guarded.stepStream = async function* (
       input: ModelTurnInput,
     ): AsyncGenerator<ModelTextDelta, ModelStep, void> {
-      const stream = inner.stepStream!(input);
+      const stream = inner.stepStream!(readOnlyTurn(input));
       let next = await stream.next();
       while (!next.done) {
         yield next.value;

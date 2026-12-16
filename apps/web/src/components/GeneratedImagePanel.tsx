@@ -1,6 +1,13 @@
+import {
+  draftFigureText,
+  figureRange,
+  illustrationPrompt,
+  type FigureTarget,
+  type Placement,
+} from "../generated-figure.js";
 import { AuthoringPreview } from "./AuthoringPreview.js";
 import { useEffect, useRef, useState } from "react";
-import { endpointDestination } from "@galley/agent";
+import { endpointDestination, type LanguageModelClient } from "@galley/agent";
 import type { ImageFigureDetails } from "../binary-upload.js";
 import {
   generateDirectImage,
@@ -19,29 +26,64 @@ import "./generated-image-panel.css";
 type Catalog =
   | { state: "loading" }
   | { state: "error"; message: string }
-  | { state: "ready"; partial?: boolean; models: Array<{ id: string; label: string }> };
+  | {
+      state: "ready";
+      partial?: boolean;
+      models: Array<{ id: string; label: string }>;
+    };
 
 interface ImagePreview extends ImageFigureDetails {
   file: File;
   url: string;
+  sent: string;
 }
 
 export function GeneratedImagePanel({
   open,
+  target,
+  retarget,
+  stale,
+  vision,
+  destination,
+  approved,
+  setApproved,
   directProvider,
   onClose,
   onInsert,
 }: {
   open: boolean;
+  target: FigureTarget;
+  stale: boolean;
+  retarget: () => void;
+  vision: LanguageModelClient | null;
+  destination: string;
+  approved: string;
+  setApproved: (pair: string) => void;
   directProvider: DirectImageProvider | null;
-  onClose: () => void;
-  onInsert: (image: File, details: ImageFigureDetails) => Promise<boolean>;
+  onClose: (keep?: boolean) => void;
+  onInsert: (
+    image: File,
+    details: ImageFigureDetails,
+    placement: Placement,
+  ) => Promise<boolean>;
 }) {
   const [managedCatalog, setManagedCatalog] = useState<Catalog>({
     state: "loading",
   });
   const [reload, setReload] = useState(0);
   const [prompt, setPrompt] = useState("");
+  const [excerpt, setExcerpt] = useState(() =>
+    target.source.slice(target.from, target.to),
+  );
+  const [style, setStyle] = useState("");
+  const [placement, setPlacement] = useState<Placement>("paragraph");
+  const [editing, setEditing] = useState(true);
+  const [probing, setProbing] = useState(false);
+  const [verified, setVerified] = useState<LanguageModelClient | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [savedId, setSavedId] = useState(loadStoredImageModel);
   const [choice, setChoice] = useState<string>();
   const [preview, setPreview] = useState<ImagePreview>();
@@ -86,7 +128,9 @@ export function GeneratedImagePanel({
   }, [directProvider, open, reload]);
   useEffect(() => () => generation.current?.abort(), []);
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => { if (!open) setExpanded(false); }, [open]);
+  useEffect(() => {
+    if (!open) setExpanded(false);
+  }, [open]);
   const previewUrl = preview?.url;
   useEffect(
     () => () => {
@@ -95,6 +139,36 @@ export function GeneratedImagePanel({
     [previewUrl],
   );
 
+  useEffect(() => {
+    const node = dialog.current;
+    if (!open || !node) return;
+    node.showModal();
+    const viewport = window.visualViewport;
+    const adjust = () => {
+      node.style.setProperty(
+        "--visible-height",
+        (viewport?.height ?? window.innerHeight) + "px",
+      );
+      node.style.setProperty(
+        "--visible-top",
+        (viewport?.offsetTop ?? 0) + "px",
+      );
+    };
+    adjust();
+    viewport?.addEventListener("resize", adjust);
+    viewport?.addEventListener("scroll", adjust);
+    return () => {
+      viewport?.removeEventListener("resize", adjust);
+      viewport?.removeEventListener("scroll", adjust);
+      node.close();
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!generating) return;
+    setElapsed(0);
+    const timer = window.setInterval(() => setElapsed((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [generating]);
   if (!open) return null;
   const catalog: Catalog = directProvider
     ? {
@@ -112,257 +186,611 @@ export function GeneratedImagePanel({
     : null;
   const models = catalog.state === "ready" ? catalog.models : [];
   const modelId = choice ?? savedId;
-  const missingPreference = !directProvider && savedId !== null &&
+  const missingPreference =
+    !directProvider &&
+    savedId !== null &&
     !models.some((entry) => entry.id === savedId);
   const model =
     directProvider || modelId === null
       ? models[0]
       : models.find((entry) => entry.id === modelId);
 
-  const generate = async () => {
-    if (!model || !prompt.trim() || generating || inserting) return;
+  const sent = illustrationPrompt(excerpt, prompt, style);
+  const ready =
+    !!vision &&
+    (verified === vision ||
+      vision.cachedCapabilities?.()?.supportsImageInput === true);
+  const pair = JSON.stringify([
+    directProvider?.baseUrl ?? "Svincolo",
+    model?.id,
+    destination,
+    vision?.config.baseUrl,
+    vision?.config.model,
+  ]);
+  const autoText = !!ready && pair === approved;
+  const busy = generating || inserting || probing;
+  const selected = target.from !== target.to;
+  const range = figureRange(target, placement);
+  const line = target.source.slice(0, range.from).split("\n").length;
+  const reviewing = !!preview && !editing;
+  const cancel = () => {
+    generation.current?.abort();
+    generation.current = null;
+    setGenerating(false);
+    setDrafting(false);
+  };
+  const close = (keep: boolean) => {
+    cancel();
+    setConfirmClose(false);
+    onClose(keep);
+  };
+  const requestClose = () => {
+    if (inserting) return;
+    if (preview || generating || prompt || style || excerpt)
+      setConfirmClose(true);
+    else close(false);
+  };
+  const checkVision = async () => {
+    if (!vision || busy) return;
+    setError(undefined);
+    setProbing(true);
+    try {
+      const caps = await vision.probe({ capability: "vision", refresh: true });
+      if (!caps.supportsImageInput) throw new Error();
+      setVerified(vision);
+    } catch {
+      setError(
+        "Vision could not be verified. You can still add a caption and alt text manually.",
+      );
+    } finally {
+      setProbing(false);
+    }
+  };
+  const generate = async (textOnly = false) => {
+    if (
+      busy ||
+      (textOnly ? !preview || !ready : !model || !sent || sent.length > 4000)
+    )
+      return;
     const request = new AbortController();
     generation.current = request;
     setGenerating(true);
     setError(undefined);
+    let writing = textOnly;
     try {
-      const file = directProvider
-        ? await generateDirectImage(
-            directProvider,
-            prompt.trim(),
-            request.signal,
-          )
-        : await generateManagedImage(model.id, prompt.trim(), request.signal);
-      if (!request.signal.aborted)
-        setPreview({
-          file,
-          url: URL.createObjectURL(file),
-          altText: "",
-          caption: "",
-        });
+      let next = preview;
+      if (!textOnly && model) {
+        const file = directProvider
+          ? await generateDirectImage(directProvider, sent, request.signal)
+          : await generateManagedImage(model.id, sent, request.signal);
+        request.signal.throwIfAborted();
+        const url = URL.createObjectURL(file);
+        try {
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          request.signal.throwIfAborted();
+        } catch {
+          URL.revokeObjectURL(url);
+          throw new Error(
+            "The generated image could not be displayed. Try again.",
+          );
+        }
+        next = { file, sent, url, altText: "", caption: "" };
+        setPreview(next);
+        setEditing(false);
+      }
+      if (next && vision && (autoText || textOnly)) {
+        writing = true;
+        setDrafting(true);
+        const initial = next;
+        const text = await draftFigureText(
+          vision,
+          initial.file,
+          initial.sent,
+          request.signal,
+        );
+        if (!request.signal.aborted)
+          setPreview((current) =>
+            current?.file === initial.file
+              ? {
+                  ...current,
+                  caption:
+                    current.caption === initial.caption
+                      ? text.caption
+                      : current.caption,
+                  altText:
+                    current.altText === initial.altText
+                      ? text.altText
+                      : current.altText,
+                }
+              : current,
+          );
+      }
     } catch (failure) {
       if (!request.signal.aborted)
         setError(
-          failure instanceof Error
-            ? failure.message
-            : "Could not generate an image.",
+          writing
+            ? "The figure is ready. Could not draft the text. Retry or write it yourself."
+            : failure instanceof Error
+              ? failure.message
+              : "Could not generate an image.",
         );
     } finally {
-      if (missingPreference) setChoice(undefined);
-      if (!request.signal.aborted) setGenerating(false);
-      if (generation.current === request) generation.current = null;
+      if (!textOnly && missingPreference) setChoice(undefined);
+      if (generation.current === request) {
+        generation.current = null;
+        setGenerating(false);
+        setDrafting(false);
+      }
     }
   };
-
   const insert = async () => {
-    if (!preview || inserting || generating) return;
+    if (!preview || busy || stale) return;
     setInserting(true);
     setError(undefined);
     try {
       const { file, altText, caption } = preview;
-      if (!(await onInsert(file, { altText, caption }))) {
-        setError("Could not add the image to this project. Try again.");
-        return;
-      }
-      setPreview(undefined);
-      onClose();
+      if (await onInsert(file, { altText, caption }, placement)) close(false);
+      else
+        setError(
+          "Could not insert here. Check your access and the insertion point.",
+        );
     } catch {
       setError("Could not add the image to this project. Try again.");
     } finally {
       setInserting(false);
     }
   };
-
+  const textControls = vision ? (
+    <div className="figure-text-options">
+      {ready ? (
+        reviewing ? (
+          <button
+            type="button"
+            className="authoring-secondary"
+            disabled={busy}
+            onClick={() => void generate(true)}
+          >
+            {preview?.caption || preview?.altText
+              ? "Redraft text"
+              : "Draft caption and alt text"}
+          </button>
+        ) : (
+          <label>
+            <input
+              type="checkbox"
+              checked={autoText}
+              disabled={busy}
+              onChange={(event) =>
+                setApproved(event.target.checked ? pair : "")
+              }
+            />{" "}
+            Draft caption and alt text
+          </label>
+        )
+      ) : (
+        <button
+          type="button"
+          className="authoring-secondary"
+          disabled={busy}
+          onClick={() => void checkVision()}
+        >
+          {probing ? "Checking…" : "Check vision for captions"}
+        </button>
+      )}
+      <small>
+        {!ready && "Checking sends a test image. "}Drafting sends the image and
+        its prompt to {destination}. Each request may cost extra.
+      </small>
+    </div>
+  ) : (
+    <small>
+      Add a caption and alt text after generation. Connect a vision model to
+      draft them automatically.
+    </small>
+  );
   return (
-    <div
-      className="authoring-panel authoring-panel--docked"
+    <dialog
+      ref={dialog}
+      className="figure-studio"
       data-testid="generated-image-panel"
+      aria-labelledby="illustration-heading"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        if (confirmClose) setConfirmClose(false);
+        else requestClose();
+      }}
     >
       <header className="authoring-header">
-        <h2 className="authoring-title">Generate an image</h2>
+        <h2 className="authoring-title" id="illustration-heading">
+          {confirmClose
+            ? "Close illustration?"
+            : reviewing
+              ? "Review figure"
+              : "Create an illustration"}
+        </h2>
         <button
           type="button"
           className="authoring-close"
           aria-label="Close image generator"
-          onClick={onClose}
+          disabled={inserting}
+          onClick={requestClose}
         >
           ×
         </button>
       </header>
-      <div className="authoring-body">
-        {catalog.state === "loading" && (
-          <p role="status">Loading image models…</p>
-        )}
-        {catalog.state === "error" && (
-          <>
-            <p role="alert">{catalog.message}</p>
+      {confirmClose ? (
+        <div className="authoring-body">
+          <p>
+            {generating && "Closing cancels the current request. "}Keep this
+            draft in this project until you leave the page?
+          </p>
+          <div className="authoring-actions">
             <button
               type="button"
               className="authoring-secondary"
-              onClick={() => {
-                setManagedCatalog({ state: "loading" });
-                setReload((count) => count + 1);
-              }}
+              onClick={() => setConfirmClose(false)}
             >
-              Retry
+              Continue editing
             </button>
-          </>
-        )}
-        {catalog.state === "ready" && models.length === 0 && (
-          <p role="status">
-            Svincolo has no image models available for this connection.
-          </p>
-        )}
-        {catalog.state === "ready" && catalog.partial && (
-          <p role="status">
-            Only part of the catalog is available.{" "}
-            <button type="button" disabled={generating || inserting}
-              onClick={() => setReload(count => count + 1)}>Refresh models</button>
-          </p>
-        )}
-        {models.length > 1 && (
-          <label>
-            Image model
-            <select
-              value={model?.id ?? ""}
-              disabled={generating || inserting}
-              onChange={(event) => setChoice(event.currentTarget.value)}
+            <button
+              type="button"
+              className="authoring-secondary"
+              onClick={() => close(false)}
             >
-              {!model && (
-                <option value="" disabled>
-                  Choose an image model
-                </option>
-              )}
-              {models.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {catalog.state === "ready" && missingPreference && !model && (
-          <p role="status">
-            Your saved image model ({savedId}) is unavailable. Change the
-            default in AI settings.{" "}
-            {models.length === 1 && (
-              <button type="button" className="authoring-secondary"
-                disabled={generating || inserting}
-                onClick={() => setChoice(models[0]!.id)}>
-                Use {models[0]!.label} once
-              </button>
+              Discard draft
+            </button>
+            <button
+              type="button"
+              className="authoring-primary"
+              onClick={() => close(true)}
+            >
+              Keep draft
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className="authoring-body"
+            key={reviewing ? "review" : "compose"}
+          >
+            {!reviewing && (
+              <>
+                {catalog.state === "loading" && (
+                  <p role="status">Loading image models…</p>
+                )}
+                {catalog.state === "error" && (
+                  <>
+                    <p role="alert">{catalog.message}</p>
+                    <button
+                      type="button"
+                      className="authoring-secondary"
+                      onClick={() => {
+                        setManagedCatalog({ state: "loading" });
+                        setReload((count) => count + 1);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </>
+                )}
+                {catalog.state === "ready" && models.length === 0 && (
+                  <p role="status">
+                    Svincolo has no image models available for this connection.
+                  </p>
+                )}
+                {catalog.state === "ready" && catalog.partial && (
+                  <p role="status">
+                    Only part of the catalog is available.{" "}
+                    <button
+                      type="button"
+                      disabled={generating || inserting}
+                      onClick={() => setReload((count) => count + 1)}
+                    >
+                      Refresh models
+                    </button>
+                  </p>
+                )}
+                {models.length > 1 && (
+                  <label>
+                    Image model
+                    <select
+                      value={model?.id ?? ""}
+                      disabled={generating || inserting}
+                      onChange={(event) => setChoice(event.currentTarget.value)}
+                    >
+                      {!model && (
+                        <option value="" disabled>
+                          Choose an image model
+                        </option>
+                      )}
+                      {models.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {catalog.state === "ready" && missingPreference && !model && (
+                  <p role="status">
+                    Your saved image model ({savedId}) is unavailable. Change
+                    the default in AI settings.{" "}
+                    {models.length === 1 && (
+                      <button
+                        type="button"
+                        className="authoring-secondary"
+                        disabled={generating || inserting}
+                        onClick={() => setChoice(models[0]!.id)}
+                      >
+                        Use {models[0]!.label} once
+                      </button>
+                    )}
+                    {models.length > 1 &&
+                      "Or choose another model for one request."}
+                  </p>
+                )}
+                {model && (
+                  <>
+                    {(selected || excerpt) && (
+                      <label>
+                        Based on your selection
+                        <textarea
+                          rows={3}
+                          value={excerpt}
+                          disabled={busy}
+                          onChange={(event) => setExcerpt(event.target.value)}
+                        />
+                        <small>
+                          Edit this excerpt without changing the manuscript.
+                        </small>
+                      </label>
+                    )}
+                    <label>
+                      Describe the image
+                      <textarea
+                        rows={4}
+                        value={prompt}
+                        autoFocus
+                        disabled={busy}
+                        placeholder={
+                          excerpt.trim()
+                            ? "Illustrate this passage. Add any details you want to emphasize."
+                            : "Describe the subject, setting and composition…"
+                        }
+                        onChange={(event) => setPrompt(event.target.value)}
+                      />
+                    </label>
+                    <div
+                      className="figure-style"
+                      role="group"
+                      aria-label="Style"
+                    >
+                      {[
+                        "",
+                        "Diagram",
+                        "Scientific",
+                        "Artistic",
+                        "Photographic",
+                      ].map((value) => (
+                        <button
+                          type="button"
+                          className="authoring-secondary"
+                          key={value}
+                          aria-pressed={style === value}
+                          disabled={busy}
+                          onClick={() => setStyle(value)}
+                        >
+                          {value || "Custom"}
+                        </button>
+                      ))}
+                    </div>
+                    <small>
+                      {models.length === 1 && <>Using {model.label}. </>}
+                      {directProvider
+                        ? directHost
+                          ? `Accapo sends your prompt directly to ${directHost}.`
+                          : "Check the provider’s base URL in AI settings."
+                        : "Accapo sends your prompt to Svincolo."}{" "}
+                      {sent.length.toLocaleString()} / 4,000 characters
+                    </small>
+                    {sent.length > 4000 && (
+                      <p role="alert">
+                        Shorten the excerpt or description to fit the image
+                        model.
+                      </p>
+                    )}
+                    {textControls}
+                  </>
+                )}
+              </>
             )}
-            {models.length > 1 && "Or choose another model for one request."}
-          </p>
-        )}
-        {model && (
-          <>
-            <label className="generated-image-prompt">
-              Describe the image
-              <textarea
-                rows={4}
-                maxLength={4000}
-                value={prompt}
-                onChange={(event) => setPrompt(event.currentTarget.value)}
-                disabled={generating || inserting}
-              />
-            </label>
-            <p className="authoring-status">
-              {models.length === 1 && <>Using {model.label}. </>}
-              {directProvider
-                ? directHost
-                  ? `Accapo sends your prompt directly to ${directHost}.`
-                  : "Check the provider’s base URL in AI settings."
-                : "Accapo sends your prompt to Svincolo."}
-            </p>
-            <div className="authoring-actions">
-              <button
-                type="button"
-                className="authoring-primary"
-                disabled={!prompt.trim() || generating || inserting}
-                onClick={() => void generate()}
-              >
-                {generating
-                  ? "Generating…"
-                  : preview
-                    ? "Generate again"
-                    : "Generate image"}
-              </button>
-              {generating && (
+            {reviewing && preview && (
+              <>
+                <div className="figure-review">
+                  <button
+                    type="button"
+                    aria-label="Enlarge preview"
+                    onClick={() => setExpanded(true)}
+                  >
+                    <img
+                      className="generated-image-preview"
+                      src={preview.url}
+                      alt={preview.altText.trim() || "Generated image preview"}
+                      onError={() => {
+                        cancel();
+                        setPreview(undefined);
+                        setError(
+                          "The generated image could not be displayed. Try again.",
+                        );
+                      }}
+                    />
+                    <small>Enlarge preview</small>
+                  </button>
+                  {expanded && (
+                    <AuthoringPreview
+                      image={preview.url}
+                      close={() => setExpanded(false)}
+                    />
+                  )}
+                  <div>
+                    <label>
+                      Caption (optional)
+                      <textarea
+                        rows={3}
+                        value={preview.caption}
+                        disabled={inserting}
+                        placeholder="What should readers take away?"
+                        onChange={(event) =>
+                          setPreview({
+                            ...preview,
+                            caption: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Alt text
+                      <textarea
+                        rows={3}
+                        value={preview.altText}
+                        disabled={inserting}
+                        placeholder="Describe the visual for someone who cannot see it"
+                        onChange={(event) =>
+                          setPreview({
+                            ...preview,
+                            altText: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    {textControls}
+                  </div>
+                </div>
+                <details>
+                  <summary>Image prompt</summary>
+                  <p className="sent-prompt">{preview.sent}</p>
+                </details>
+                <label>
+                  Position in {target.path} · Line {line}
+                  <select
+                    value={placement}
+                    disabled={busy || stale}
+                    onChange={(event) =>
+                      setPlacement(event.target.value as Placement)
+                    }
+                  >
+                    <option value="paragraph">
+                      {selected
+                        ? "After the selected paragraph"
+                        : "At the captured caret"}
+                    </option>
+                    <option value="end">End of document</option>
+                    {selected && (
+                      <option value="replace">Replace selection</option>
+                    )}
+                  </select>
+                </label>
+                <div className="figure-style">
+                  <button
+                    type="button"
+                    className="authoring-secondary"
+                    disabled={busy}
+                    onClick={() => setEditing(true)}
+                  >
+                    Edit prompt
+                  </button>
+                  <button
+                    type="button"
+                    className="authoring-secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      setPreview(undefined);
+                      setError(undefined);
+                      setEditing(true);
+                    }}
+                  >
+                    Discard image
+                  </button>
+                </div>
+              </>
+            )}
+            {stale && (
+              <div role="alert">
+                The source or location changed. Your draft is safe.
                 <button
                   type="button"
                   className="authoring-secondary"
+                  disabled={busy}
                   onClick={() => {
-                    generation.current?.abort();
-                    setGenerating(false);
+                    retarget();
+                    setPlacement("paragraph");
                   }}
+                >
+                  Use current location
+                </button>
+              </div>
+            )}
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <footer className="authoring-actions">
+            {generating ? (
+              <>
+                <span role="status">
+                  {drafting ? "Drafting text…" : "Generating…"} {elapsed}s
+                </span>
+                <button
+                  type="button"
+                  className="authoring-secondary"
+                  onClick={cancel}
                 >
                   Cancel
                 </button>
-              )}
-            </div>
-          </>
-        )}
-        {error && <p role="alert">{error}</p>}
-        {preview && (
-          <>
-            <img
-              className="generated-image-preview"
-              src={preview.url}
-              alt={preview.altText.trim() || "Generated image preview"}
-              onError={() => {
-                setPreview(undefined);
-                setError(
-                  "The generated image could not be displayed. Try again.",
-                );
-              }}
-            />
-            <button type="button" className="authoring-secondary" onClick={() => setExpanded(true)}>Enlarge preview</button>
-            {expanded && <AuthoringPreview image={preview.url} close={() => setExpanded(false)} />}
-            <label className="generated-image-prompt">
-              Alt text
-              <textarea
-                rows={2}
-                placeholder="Describe the image for someone who cannot see it"
-                value={preview.altText}
-                onChange={(event) =>
-                  setPreview({ ...preview, altText: event.currentTarget.value })
-                }
-                disabled={generating || inserting}
-              />
-            </label>
-            <label className="generated-image-prompt">
-              Caption (optional)
-              <textarea
-                rows={2}
-                value={preview.caption}
-                onChange={(event) =>
-                  setPreview({ ...preview, caption: event.currentTarget.value })
-                }
-                disabled={generating || inserting}
-              />
-            </label>
-            <div className="authoring-actions">
-              <button
-                type="button"
-                className="authoring-primary"
-                disabled={generating || inserting}
-                onClick={() => void insert()}
-              >
-                {inserting ? "Inserting…" : "Insert image"}
-              </button>
-              <button
-                type="button"
-                className="authoring-secondary"
-                disabled={generating || inserting}
-                onClick={() => setPreview(undefined)}
-              >
-                Discard image
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+              </>
+            ) : (
+              <>
+                {!reviewing && preview && (
+                  <button
+                    type="button"
+                    className="authoring-secondary"
+                    onClick={() => setEditing(false)}
+                  >
+                    Return to figure
+                  </button>
+                )}
+                {reviewing ? (
+                  <button
+                    type="button"
+                    className="authoring-primary"
+                    disabled={busy || stale}
+                    onClick={() => void insert()}
+                  >
+                    {inserting
+                      ? "Inserting…"
+                      : placement === "replace"
+                        ? "Replace selection with figure"
+                        : "Insert figure"}
+                  </button>
+                ) : (
+                  model && (
+                    <button
+                      type="button"
+                      className="authoring-primary"
+                      disabled={busy || !sent || sent.length > 4000}
+                      onClick={() => void generate()}
+                    >
+                      {preview ? "Regenerate image" : "Generate image"}
+                    </button>
+                  )
+                )}
+              </>
+            )}
+          </footer>
+        </>
+      )}
+    </dialog>
   );
 }

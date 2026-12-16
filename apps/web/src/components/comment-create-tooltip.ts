@@ -55,7 +55,8 @@ const focusEffect = StateEffect.define<boolean>();
  */
 export function commentCreateTooltip({
   ytext,
-  onComment, onAction,
+  onComment,
+  onAction,
 }: {
   onAction?: (id: string) => void;
   /** The shared `Y.Text` the selection lives in — anchors are encoded off it. */
@@ -66,22 +67,29 @@ export function commentCreateTooltip({
   // selection/doc change, so the bubble would linger after focus left the editor.
   // We track focus in the field (seeded false; flipped by `focusEffect`) and clear
   // the bubble whenever the editor isn't focused.
-  const tooltipField = StateField.define<{ focused: boolean; tooltip: Tooltip | null }>({
+  const tooltipField = StateField.define<{
+    focused: boolean;
+    tooltip: Tooltip | null;
+  }>({
     create: () => ({ focused: false, tooltip: null }),
     update(value, tr) {
       let focused = value.focused;
       for (const e of tr.effects) if (e.is(focusEffect)) focused = e.value;
       // Recompute only when something that affects the bubble changed.
-      if (focused === value.focused && !tr.selection && !tr.docChanged) return value;
+      if (focused === value.focused && !tr.selection && !tr.docChanged)
+        return value;
       return {
         focused,
-        tooltip: focused ? buildTooltip(tr.state.selection.main, ytext, onComment, onAction) : null,
+        tooltip: focused
+          ? buildTooltip(tr.state.selection.main, ytext, onComment, onAction)
+          : null,
       };
     },
     provide: (f) => showTooltip.from(f, (v) => v.tooltip),
   });
   const focusWatcher = EditorView.updateListener.of((u) => {
-    if (u.focusChanged) u.view.dispatch({ effects: focusEffect.of(u.view.hasFocus) });
+    if (u.focusChanged)
+      u.view.dispatch({ effects: focusEffect.of(u.view.hasFocus) });
   });
   return [tooltipField, focusWatcher, bubbleTheme];
 }
@@ -99,21 +107,36 @@ const bubbleTheme = EditorView.baseTheme({
     boxShadow: "none",
   },
   ".cm-comment-bubble": {
-    display: "inline-flex", width: "max-content", gap: "3px", padding: "3px", flexWrap: "wrap",
-    maxWidth: "min(90vw, 21rem)", background: "var(--paper-raised)",
-    border: "1px solid var(--line)", borderRadius: "10px", boxShadow: "var(--shadow-2)",
+    display: "inline-flex",
+    width: "max-content",
+    gap: "3px",
+    padding: "3px",
+    flexWrap: "wrap",
+    maxWidth: "min(90vw, 30rem)",
+    background: "var(--paper-raised)",
+    border: "1px solid var(--line)",
+    borderRadius: "10px",
+    boxShadow: "var(--shadow-2)",
   },
   ".cm-comment-bubble-btn": {
     font: "inherit",
     fontSize: "0.78rem",
     fontWeight: "600",
     lineHeight: "1",
-    padding: "0.4rem 0.45rem",
-    border: "1px solid color-mix(in srgb, var(--accent, #f0510e) 40%, transparent)",
+    padding: "0.55rem 0.48rem",
+    border: "1px solid transparent",
     borderRadius: "7px",
     background: "var(--paper-raised)",
     color: "var(--ink)",
     cursor: "pointer",
+  },
+  "@media (max-width: 430px)": {
+    ".cm-comment-bubble": {
+      display: "grid",
+      gridTemplateColumns: "repeat(3, 1fr)",
+      gap: "2px",
+    },
+    ".cm-comment-bubble-btn": { minHeight: "2.5rem" },
   },
   ".cm-comment-bubble-btn:hover": {
     background: "var(--accent-soft)",
@@ -126,7 +149,10 @@ const bubbleTheme = EditorView.baseTheme({
  * where the cursor rests. Exposed for unit testing the appear/clear decision
  * without a CodeMirror view.
  */
-export function selectionTooltipPos(range: { from: number; to: number }): number | null {
+export function selectionTooltipPos(range: {
+  from: number;
+  to: number;
+}): number | null {
   return range.to <= range.from ? null : range.to;
 }
 
@@ -150,54 +176,49 @@ function buildTooltip(
 }
 
 /** The bubble DOM: contextual actions on the live selection. */
-function renderBubble(view: EditorView, ytext: Y.Text, onComment: CommentSelectionHandler, onAction?: (id: string) => void) {
+function renderBubble(
+  view: EditorView,
+  ytext: Y.Text,
+  onComment: CommentSelectionHandler,
+  onAction?: (id: string) => void,
+) {
   const dom = document.createElement("div");
   dom.className = "cm-comment-bubble";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "cm-comment-bubble-btn";
-  button.setAttribute("data-testid", "comment-add");
-  button.textContent = "Comment";
-  // `mousedown` (not `click`) so the press doesn't first blur+collapse the
-  // selection the bubble is anchored to; preventDefault keeps focus in-editor.
-  button.addEventListener("mousedown", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
+  dom.setAttribute("role", "group");
+  dom.setAttribute("aria-label", "Selected passage");
+  const add = (label: string, run: () => void) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-comment-bubble-btn";
+    button.textContent = label;
+    // Keep the editor selection alive through the click, including touch taps.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (selectionFromEditor(view.state)) run();
+    });
+    dom.appendChild(button);
+    return button;
+  };
+  if (onAction && !view.state.readOnly) {
+    add("Review", () => onAction("review-selection"));
+    add("Revise", () => onAction("revise-selection"));
+    add("Illustrate", () => onAction("generate-image"));
+    add("Cite", () => onAction("add-citation"));
+  }
+  add("Comment", () => {
     const sel = selectionFromEditor(view.state);
     if (!sel) return;
-    // Encode the anchors NOW, off the live `ytext`, so a remote edit during the
-    // compose window can't shift the offsets the thread ends up anchored to.
     onComment({
-      from: sel.from,
-      to: sel.to,
-      text: sel.text,
+      ...sel,
       anchorStart: encodeAnchor(ytext, sel.from),
       anchorEnd: encodeAnchor(ytext, sel.to),
     });
-  });
-  dom.appendChild(button);
-  if (onAction && !view.state.readOnly) {
-    const text = selectionFromEditor(view.state)?.text ?? "";
-    const context = text.includes("#image(") || text.includes("#figure(")
-      ? ["Diagram", "generate-figure"] as const
-      : text.includes("@") ? ["Sources", "add-citation"] as const
-      : text.includes("$") ? ["Ask AI", "ask-ai"] as const
-      : ["Math", "equation-inline"] as const;
-    for (const [label, id] of [
-      ["Revise · AI", "revise-selection"], context,
-      ...(context[1] === "add-citation" ? [] : [["Cite", "add-citation"] as const]),
-    ] as const) {
-      const action = document.createElement("button");
-      action.type = "button";
-      action.className = button.className;
-      action.textContent = label;
-      action.addEventListener("mousedown", event => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (selectionFromEditor(view.state)) onAction(id);
-      });
-      dom.appendChild(action);
-    }
-  }
+  }).setAttribute("data-testid", "comment-add");
+  if (onAction)
+    add("•••", () => onAction("more")).setAttribute(
+      "aria-label",
+      "More commands",
+    );
   return { dom };
 }

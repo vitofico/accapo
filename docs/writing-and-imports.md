@@ -13,11 +13,37 @@ by task or keyword, such as “add DOI”. Star a tool in Insert or select **Pin
 command** in the palette. Pins and the four most recent command IDs are stored
 in this browser. Opening individual files is excluded from that history.
 
-Select a passage to comment, revise with AI or cite it. Citation starts after
-the selected passage. Equation commands wrap it. For generated changes, review
+Select a passage and choose **Review** for feedback, **Revise** for a
+proposed change that requires acceptance, or **Illustrate** for an image.
+Review and Revise use the captured passage without recent conversation.
+Project instructions still apply and compilation may return dependency
+diagnostics. Use **Comment** to start a discussion or **Cite** to add a
+citation after the selection. **More** opens the command palette.
+
+Choose **Show authorship** in View to see the author legend and highlight
+contributions in files with multiple identities. The editor preference
+starts off. Hiding the colors preserves authorship records.
+
+Equation commands wrap selected text. For generated changes, review
 the proposed source before accepting. A configured server compiler can render
 a larger diagram preview on request. **Upload image** uses your own file and
 **Generate image** uses an available image model.
+
+## Illustrate a passage
+
+Edit the excerpt and prompt in the illustration dialog. The selection stays
+in the document. Choose a style and check the image provider before sending.
+To draft a caption and accessible alt text, verify the vision model with a
+test image and opt in. Each check or draft can incur a charge. A draft sends
+the generated image and its prompt to the indicated text model. The option
+is remembered for that provider pair during this project session.
+If drafting fails, retry just the text or enter both fields yourself.
+
+Check the preview and placement before choosing **Insert figure**. By default
+the figure follows the selected paragraph. Replacing the selection requires
+an explicit choice. Typst handles numbering. Undo removes the figure from
+the source, leaving the image in Files. Keep draft retains an unfinished
+illustration until you leave the project. Reopen Generate image to resume.
 
 ## Check the destination
 

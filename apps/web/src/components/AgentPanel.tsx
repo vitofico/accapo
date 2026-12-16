@@ -298,7 +298,7 @@ export function AgentPanel({
    * change) and the completed run shows NO diff/Accept gate — the streamed
    * text IS the result. Absent/false keeps the quick-fix path byte-for-byte.
    */
-  pendingRun?: { request: string; nonce: number; adviceOnly?: boolean;valid?:()=>boolean };
+  pendingRun?: { request: string; nonce: number; adviceOnly?: boolean; selection?: {from:number; to:number; text:string}; valid?:()=>boolean };
   onConsumed?:()=>void;
   /**
    * Optional `.galley/instructions` steering + deterministic constraints
@@ -419,6 +419,7 @@ export function AgentPanel({
   // True while the CURRENT/last run is advice-only (#18.4): suppresses the
   // DiffReview gate. Reset by any normal run (Send or a quick-fix pendingRun).
   const [adviceRun, setAdviceRun] = useState(false);
+  const manualSelectionReview = useRef(false);
 
   // THE CONCURRENT-LATER SEAM: the session a run is bookkept against. Set to the
   // active session at EVERY run start (Send, pendingRun, refine). Run-end effects
@@ -590,6 +591,7 @@ export function AgentPanel({
     passage.current = selection ? { from: selection.from, to: selection.to } : null;
     privateRun.current = !!sx.active.ephemeral;
     startProtection();
+    manualSelectionReview.current = false;
     setAdviceRun(false);
     autoApplyGeneration.current += 1;
     setAutoApplyPending(false);
@@ -626,24 +628,30 @@ export function AgentPanel({
     lastNonce.current = pendingRun.nonce;
     onConsumed?.();
     if(pendingRun.valid&&!pendingRun.valid()){
-      pushToast("error","This diagnostic changed. Refresh the preview before retrying.");return;
+      pushToast("error",pendingRun.selection ? "The passage changed. Select it again." : "This diagnostic changed. Refresh the preview before retrying.");return;
     }
     // Diagnostic prompts can themselves quote text outside the selection.
     // Never queue that content for a later Send under a narrower scope.
-    if (contextScope === "selection") {
+    const selection = pendingRun.selection;
+    if (selection && (contextScope !== "selection" || !selection.text || source.slice(selection.from, selection.to) !== selection.text)) {
+      pushToast("error", "The passage changed. Select it again.");
+      return;
+    }
+    if (!selection && contextScope === "selection") {
       pushToast("error", "This shortcut needs file context. Send a request about the selection, or choose file context and try again.");
       return;
     }
-    if (draft || agent.running || projectPublishPending) {
-      pushToast("error", "Finish the current task or open a new chat before starting a diagnostic.");
+    if (draft || agent.running || projectPublishPending || undoing) {
+      pushToast("error", "Finish the current task or open a new chat before starting another request.");
       return;
     }
-    passage.current = null;
+    passage.current = selection ? {from:selection.from, to:selection.to} : null;
     privateRun.current = !!sx.active.ephemeral;
     startProtection();
     runProjectRevision.current = reviewWorkspace.projectRevision;
     setRequest(pendingRun.request);
     const advice = pendingRun.adviceOnly === true;
+    manualSelectionReview.current = !!selection;
     setAdviceRun(advice);
     autoApplyGeneration.current += 1;
     setAutoApplyPending(false);
@@ -662,8 +670,9 @@ export function AgentPanel({
       buildCheckInput,
       context,
       instructions,
-      scopedTools(),
-      driverOptions(),
+      scopedTools(selection?.text),
+      selection ? { ...driverOptions(), history: [], projectEditing: false,
+        selection: { from: selection.from, to: selection.to } } : driverOptions(),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRun?.nonce]);
@@ -749,7 +758,7 @@ export function AgentPanel({
       // Advice-only runs change nothing, so they never auto-apply. Guarded against
       // double-fire per result.
       if (
-        autoAccept && changed && !protectedChanges.length &&
+        autoAccept && !manualSelectionReview.current && changed && !protectedChanges.length &&
         agent.result.outcome === "compiled_clean" &&
         !adviceRun &&
         agent.result !== autoHandledResult.current &&
@@ -879,6 +888,7 @@ export function AgentPanel({
         chainBaseRef.current = draft.run.baseSource;
         passage.current = proposedRange ? { from: proposedRange.from, to: proposedRange.to } : null;
         privateRun.current = !!sx.active.ephemeral;
+        manualSelectionReview.current = !!draft.selection;
         startProtection(draft.locks);
         setAdviceRun(false);
         autoApplyGeneration.current += 1;
@@ -992,7 +1002,7 @@ export function AgentPanel({
       {sx.clearState === "failed" && <p role="alert">Cleared in memory only. This device may still hold conversation text. Retry in Context, budget and privacy before closing.</p>}
       {agent.running && runProjectRevision.current !== null && reviewWorkspace.projectRevision !== runProjectRevision.current && <p role="status">The live project changed during this run. The model uses its captured scratch; acceptance will recheck conflicts.</p>}
       <details className="agent-context-controls" onToggle={e=>setContextOpen(e.currentTarget.open)}>
-        <summary>Context, budget and privacy</summary>
+        <summary><span>Context, budget and privacy</span> · {contextScope === "selection" ? "Selected passage only" : contextScope === "files" ? "Chosen files" : "Active file"}</summary>
         {contextOpen && <>
         {publishProjectProposal && <label><input type="checkbox" checked={projectEditing} disabled={contextScope === "selection"} onChange={event => setProjectEditing(event.target.checked)} />Allow project edit/create proposals (manual atomic review)</label>}
         <label>Document context <select aria-label="Document context" value={contextScope} onChange={event => setContextScope(event.target.value as typeof contextScope)}>
