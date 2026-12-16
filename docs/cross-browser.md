@@ -23,10 +23,33 @@ guide and the configured paths diverge.
 | export-png.spec.ts | Decoded page images and archive order |
 | inverse-sync-export.spec.ts | Source navigation and archive downloads |
 
-The [PR workflow](../.github/workflows/ci.yml) runs both jobs for changes
-outside the documented file-only exclusions. A failing cross-browser job fails
-that workflow. Repository rules determine merge requirements. JUnit reports
-identify the failing engine and failed traces are retained briefly.
+## Reproducing a PR shard
+
+The [PR workflow](../.github/workflows/ci.yml) runs the Docker checks in
+parallel for changes outside the documented file-only exclusions. Each
+[shard](../.github/workflows/test-shards.yml) builds from the same merge
+commit with its own PostgreSQL database and browser services. The job log
+shows the shard number and total. To reproduce a single job, run for example
+
+```sh
+scripts/check-ci checks
+scripts/check-ci vitest 1/2
+scripts/check-ci chromium 1/10
+scripts/check-ci firefox 1/4
+scripts/check-ci webkit 1/4
+```
+
+Chromium keeps files together and runs two workers per container. Firefox
+and WebKit distribute individual tests across containers to split the long
+server-copy spec. Each smoke container runs one test at a time because
+some assertions inspect all rooms on disk. Keep tests independent of prior
+tests and their data.
+
+Every shard uploads its own JUnit report. Failed browser jobs also retain
+traces. The two original check names aggregate the results. Release evidence
+requires all Docker checks, Vitest and Chromium shards to pass, and reuse
+requires a successful workflow including both smoke suites. Local full and
+release fallback runs remain unsharded.
 
 The separate [current Chromium diagnostic](../.github/workflows/browser-current.yml)
 runs on a schedule or manual dispatch. It is advisory and does not change the

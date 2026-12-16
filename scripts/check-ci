@@ -5,9 +5,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 MODE="${1:-all}"
 case "$MODE" in
-  all|unit|full|cross|audit) ;;
+  all|unit|full|cross|audit|checks) ;;
+  vitest|chromium|firefox|webkit)
+    if [[ ! ${2:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+       (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+      echo "Expected shard i/n with 1 <= i <= n" >&2
+      exit 2
+    fi
+    ;;
   --help|-h)
     echo 'Usage: scripts/check-ci [all|unit|full|cross|audit]'
+    echo '       scripts/check-ci checks | {vitest|chromium|firefox|webkit} i/n'
     echo 'Requires Docker. Default: structural lint, full PostgreSQL/unit/Chromium gate and dependency audit.'
     echo 'cross runs Firefox/WebKit smoke; runtime-image/security scanners and k8s validation are separate.'
     exit 0 ;;
@@ -24,10 +32,10 @@ if [[ "${CI_CHECK_JUNIT:-}" == 1 ]]; then
 fi
 cleanup() {
   status=$?
-  if [[ "$MODE" == full || "$MODE" == all || "$MODE" == cross ]]; then
+  if [[ "$MODE" != unit && "$MODE" != audit && "$MODE" != checks ]]; then
     docker cp "$PROJECT-run:/app/apps/web/test-results" "$ARTIFACTS/" >/dev/null 2>&1 || true
   fi
-  if [[ "${CI_CHECK_JUNIT:-}" == 1 && ( "$MODE" == all || "$MODE" == full || "$MODE" == cross ) ]]; then
+  if [[ "${CI_CHECK_JUNIT:-}" == 1 ]]; then
     mkdir -p "$ARTIFACTS/junit"
     docker cp "$PROJECT-run:/app/.ci-junit/." "$ARTIFACTS/junit/" >/dev/null 2>&1 || true
   fi
@@ -45,6 +53,18 @@ case "$MODE" in
     'bash scripts/security-scan.sh && pnpm ci:full' ;;
   unit) "${compose[@]}" run --build --rm unit ;;
   full) "${test_run[@]}" test ;;
+  checks) "${test_run[@]}" test pnpm ci:checks ;;
+  vitest) "${test_run[@]}" test pnpm test --shard="$2" ;;
+  chromium|firefox|webkit)
+    # Keep Chromium files intact. Split the heavier smoke files across
+    # isolated stacks, with only one active test per smoke stack.
+    options=(--fully-parallel --workers=1)
+    if [[ "$MODE" == chromium ]]; then options=(--workers=2); fi
+    "${test_run[@]}" --entrypoint sh test -ec '
+      pnpm --filter @galley/web build
+      exec pnpm --filter @galley/web exec playwright test "$@"
+    ' sh --project="$MODE" --shard="$2" "${options[@]}"
+    ;;
   cross) "${test_run[@]}" --entrypoint sh test -lc \
     'pnpm --filter @galley/web build && pnpm --filter @galley/web e2e:cross' ;;
   audit) "${compose[@]}" run --build --name "$PROJECT-run" --entrypoint bash unit scripts/security-scan.sh ;;

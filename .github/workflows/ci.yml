@@ -46,8 +46,51 @@ jobs:
       - name: Typecheck
         run: pnpm -r typecheck
 
-  unit:
+  chromium:
     needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      suite: chromium
+      shards: '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]'
+
+  webkit:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      suite: webkit
+      shards: '[1, 2, 3, 4]'
+
+  firefox:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      suite: firefox
+      shards: '[1, 2, 3, 4]'
+
+  vitest:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      suite: vitest
+      shards: '[1, 2]'
+
+  checks:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    name: Docker lint, Node tests and typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: scripts/check-ci checks
+
+  unit:
+    needs: [changes, checks, vitest, chromium]
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     # Preserve the status-check name used by existing branch protection.
     name: Typecheck + unit (Docker)
@@ -68,20 +111,14 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           printf '%s\n' "$PR_NUMBER" "$commit" "$tree" > "$RUNNER_TEMP/full-green-gate-tree"
 
-      # Exercise the release gate before merge, including PostgreSQL and Chromium.
+      # Release reuse requires this step and the exact merge-tree proof.
+      # Fail closed on failed, skipped or cancelled dependencies.
       - name: Run the full green-gate
         env:
-          CI_CHECK_JUNIT: 1
-        run: scripts/check-ci full
-
-      - name: Upload Vitest and Chromium JUnit
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: full-green-gate-junit-${{ github.run_attempt }}
-          path: .ci-results/junit/*.xml
-          include-hidden-files: true
-          if-no-files-found: error
+          CHECKS: ${{ needs.checks.result }}
+          VITEST: ${{ needs.vitest.result }}
+          CHROMIUM: ${{ needs.chromium.result }}
+        run: '[[ "$CHECKS" == success && "$VITEST" == success && "$CHROMIUM" == success ]]'
 
       - name: Upload tested merge tree
         uses: actions/upload-artifact@v7
@@ -91,53 +128,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload browser failure traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: chromium-test-results
-          path: .ci-results/
-          if-no-files-found: ignore
-
   cross-browser-smoke:
-    needs: changes
+    needs: [changes, firefox, webkit]
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     name: Cross-browser smoke (Firefox + WebKit)
     runs-on: ubuntu-latest
-    # Cover browser-specific WASM, Web Worker, IndexedDB, and rendering
-    # regressions alongside the Chromium green-gate.
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      # Reuse the canonical Playwright test image (chromium + firefox + webkit are
-      # all pre-installed in mcr.microsoft.com/playwright:v1.60.0-jammy, the `test`
-      # stage). Build the web bundle, then run the firefox+webkit smoke subset.
-      # `--entrypoint sh` overrides the image's default green-gate CMD so ONLY the
-      # cross-browser script runs here.
-      - name: Build bundle + run Firefox/WebKit smoke
+      - name: Require both browser suites
         env:
-          CI_CHECK_JUNIT: 1
-        run: scripts/check-ci cross
-
-      - name: Upload Firefox and WebKit JUnit
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cross-browser-junit-${{ github.run_attempt }}
-          path: .ci-results/junit/playwright.xml
-          include-hidden-files: true
-          if-no-files-found: error
-
-      - name: Retain failing cross-browser traces
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cross-browser-traces-${{ github.run_attempt }}
-          path: .ci-results/test-results/**/trace.zip
-          include-hidden-files: true
-          retention-days: 5
-          if-no-files-found: ignore
+          FIREFOX: ${{ needs.firefox.result }}
+          WEBKIT: ${{ needs.webkit.result }}
+        run: '[[ "$FIREFOX" == success && "$WEBKIT" == success ]]'
 
   k8s-manifests:
     needs: changes
