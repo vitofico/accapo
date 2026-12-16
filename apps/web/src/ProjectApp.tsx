@@ -1216,9 +1216,17 @@ export function ProjectApp({
     else if(agentMode||workspaceView==="preview")selectWorkspaceView("write");
     refreshNavigation(n => n + 1);
     if (fileId !== activeFileId) setActiveFileId(fileId);
-    // Source actions may switch from Page to Write even in the current
-    // file. Defer focus until React has made the editor visible.
-    if (from !== undefined) setPendingJumpOffset(from);
+    if (from === undefined) return;
+    const view = editorViewRef.current;
+    // Resume and same-file jumps must move the caret before the next input.
+    // Wait for React only when switching files or revealing a hidden pane.
+    if (fileId === activeFileId && view && view.dom.getClientRects().length &&
+        !view.dom.closest("[inert], [aria-hidden=true]")) {
+      setPendingJumpOffset(null);
+      jumpToOffset(view, from);
+    } else {
+      setPendingJumpOffset(from);
+    }
   };
   const moveWritingLocation = (direction: "back" | "forward") => {
     const next = writingNavigation.move(direction, currentWritingLocation(), location => {
