@@ -34,9 +34,9 @@ shows the shard number and total. To reproduce a single job, run for example
 ```sh
 scripts/check-ci checks
 scripts/check-ci vitest 1/2
-scripts/check-ci chromium 1/10
-scripts/check-ci firefox 1/4
-scripts/check-ci webkit 1/4
+scripts/check-ci chromium 1/7
+scripts/check-ci firefox 1/2
+scripts/check-ci webkit 1/3
 ```
 
 Chromium keeps files together and runs two workers per container. Firefox

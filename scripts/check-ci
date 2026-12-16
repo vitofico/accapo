@@ -54,7 +54,7 @@ case "$MODE" in
   unit) "${compose[@]}" run --build --rm unit ;;
   full) "${test_run[@]}" test ;;
   checks) "${test_run[@]}" test pnpm ci:checks ;;
-  vitest) "${test_run[@]}" test pnpm test --shard="$2" ;;
+  vitest) "${test_run[@]}" test pnpm run test --shard="$2" ;;
   chromium|firefox|webkit)
     # Keep Chromium files intact. Split the heavier smoke files across
     # isolated stacks, with only one active test per smoke stack.
