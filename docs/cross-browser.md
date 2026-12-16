@@ -28,22 +28,28 @@ guide and the configured paths diverge.
 The [PR workflow](../.github/workflows/ci.yml) runs the Docker checks in
 parallel for changes outside the documented file-only exclusions. Each
 [shard](../.github/workflows/test-shards.yml) builds from the same merge
-commit with its own PostgreSQL database and browser services. The job log
+commit. Vitest shards use separate PostgreSQL databases. Browser shards
+start their own web services without PostgreSQL. The job log
 shows the shard number and total. To reproduce a single job, run for example
 
 ```sh
 scripts/check-ci checks
 scripts/check-ci vitest 1/2
-scripts/check-ci chromium 1/7
-scripts/check-ci firefox 1/2
-scripts/check-ci webkit 1/3
+scripts/check-ci chromium 1/5
+scripts/check-ci managed 1/1
+scripts/check-ci firefox 1/1
+scripts/check-ci webkit 1/1
 ```
 
-Chromium keeps files together and runs two workers per container. Firefox
-and WebKit distribute individual tests across containers to split the long
-server-copy spec. Each smoke container runs one test at a time because
-some assertions inspect all rooms on disk. Keep tests independent of prior
-tests and their data.
+Files stay intact. Chromium runs three workers per shard, except for the
+managed sharing and server-copy specs. Those run serially in a separate
+Chromium job because they inspect the same room registry. Keep new specs
+using the signed-in stack on port 4179 in the `managedSpecs` list.
+Firefox and WebKit each use two workers for the smoke files.
+
+PR shards record actions and screenshots on failure without taking DOM
+snapshots of every rendered SVG. To collect full traces, use the unsharded
+`scripts/check-ci full` or `scripts/check-ci cross`.
 
 Every shard uploads its own JUnit report. Failed browser jobs also retain
 traces. The two original check names aggregate the results. Release evidence

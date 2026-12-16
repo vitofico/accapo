@@ -18,7 +18,7 @@
  * previous behavior (the existing sync-server suites are the real default-OFF
  * guard; test 1 here pins the accounting stays inert).
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,13 @@ import {
 
 const HUMAN: Author = { kind: "human", userId: "u1" };
 const settle = { timeout: 4000, interval: 20 };
+
+// Expiry uses Date.now(). Keep actual timers, WebSocket I/O and polling live.
+function expireQuotaFailure() {
+  const now = Date.now;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + 5_050);
+  onTestFinished(() => clock.mockRestore());
+}
 
 /** A CollabConnection wired to the server over a real ws socket. */
 function client(handle: SyncServerHandle, room: string, doc: CollabDocument) {
@@ -504,12 +511,13 @@ describe("sync server — storage caps (B2)", () => {
       // Recovery: the provider heals; once the failure cache lapses, a subsequent
       // frame re-resolves getCaps (success) and writes are admitted again.
       fail = false;
+      expireQuotaFailure();
       await vi.waitFor(
         async () => {
           w.send(syncUpdateFrame(freshUpdate(50, "z")));
           expect(store.appends.length).toBeGreaterThan(0);
         },
-        { timeout: 15_000, interval: 200 },
+        { timeout: 15_000, interval: 20 },
       );
       expect(calls).toBeGreaterThan(callsAfterFirst); // getCaps was retried on recovery
       w.close();
@@ -909,6 +917,7 @@ describe("sync server — storage caps (B2) security round", () => {
 
       // Provider heals with a low cap the seeded room already exceeds.
       fail = false;
+      expireQuotaFailure();
       // Phase 2 — once the failure cache lapses + caps re-resolve, the SAME socket
       // hits the genuine content cap → a SECOND frame (reason 1). The old Set latch
       // would have suppressed this transition; the {reason,cap} latch must emit it.
@@ -917,7 +926,7 @@ describe("sync server — storage caps (B2) security round", () => {
           w.send(syncUpdateFrame(freshUpdate(50, "y")));
           expect(w.storageFull.length).toBe(2);
         },
-        { timeout: 15_000, interval: 200 },
+        { timeout: 15_000, interval: 20 },
       );
       expect(w.storageFull[1]!.reason).toBe(StorageFullReason.ContentCap);
       expect(w.storageFull[1]!.cap).toBe(3000);

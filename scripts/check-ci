@@ -6,7 +6,7 @@ cd "$ROOT"
 MODE="${1:-all}"
 case "$MODE" in
   all|unit|full|cross|audit|checks) ;;
-  vitest|chromium|firefox|webkit)
+  vitest|chromium|managed|firefox|webkit)
     if [[ ! ${2:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
        (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
       echo "Expected shard i/n with 1 <= i <= n" >&2
@@ -15,7 +15,7 @@ case "$MODE" in
     ;;
   --help|-h)
     echo 'Usage: scripts/check-ci [all|unit|full|cross|audit]'
-    echo '       scripts/check-ci checks | {vitest|chromium|firefox|webkit} i/n'
+    echo '       scripts/check-ci checks | {vitest|chromium|managed|firefox|webkit} i/n'
     echo 'Requires Docker. Default: structural lint, full PostgreSQL/unit/Chromium gate and dependency audit.'
     echo 'cross runs Firefox/WebKit smoke; runtime-image/security scanners and k8s validation are separate.'
     exit 0 ;;
@@ -55,15 +55,19 @@ case "$MODE" in
   full) "${test_run[@]}" test ;;
   checks) "${test_run[@]}" test pnpm ci:checks ;;
   vitest) "${test_run[@]}" test pnpm run test --shard="$2" ;;
-  chromium|firefox|webkit)
-    # Keep Chromium files intact. Split the heavier smoke files across
-    # isolated stacks, with only one active test per smoke stack.
-    options=(--fully-parallel --workers=1)
-    if [[ "$MODE" == chromium ]]; then options=(--workers=2); fi
-    "${test_run[@]}" --entrypoint sh test -ec '
+  chromium|managed|firefox|webkit)
+    # Keep each file on one worker. Only the managed Chromium suite shares
+    # a room registry across multiple files, so run those files serially.
+    workers=2
+    project="$MODE"
+    case "$MODE" in
+      chromium) workers=3 ;;
+      managed) workers=1; project=chromium ;;
+    esac
+    "${test_run[@]}" --no-deps -e GALLEY_E2E_STACK="$MODE" --entrypoint sh test -ec '
       pnpm --filter @galley/web build
       exec pnpm --filter @galley/web exec playwright test "$@"
-    ' sh --project="$MODE" --shard="$2" "${options[@]}"
+    ' sh --project="$project" --shard="$2" --workers="$workers"
     ;;
   cross) "${test_run[@]}" --entrypoint sh test -lc \
     'pnpm --filter @galley/web build && pnpm --filter @galley/web e2e:cross' ;;

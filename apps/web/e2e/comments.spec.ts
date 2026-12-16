@@ -114,7 +114,7 @@ test("cross-file: a comment in a non-open file appears in the overview and focus
   await editor.click();
   // Lead with blank lines so the prose sits below line 1 — the create bubble floats
   // above the selection, and a line-1 anchor would collide with the topbar header.
-  await page.keyboard.type("= Notes\n\nA sibling paragraph worth annotating.");
+  await page.keyboard.insertText("= Notes\n\nA sibling paragraph worth annotating.");
 
   await selectWord(page, "sibling");
   await createThread(page, "Define this term?");

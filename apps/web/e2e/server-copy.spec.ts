@@ -129,7 +129,9 @@ async function openAndType(page: Page, projectId: string, text: string) {
   await expect(editor).toBeVisible();
   await editor.click();
   await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.type(`\n${text}`);
+  // Keep the real line break and insert the marker in one editor update.
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText(text);
   await expect(editor).toContainText(text);
   // Navigating away can abort queued IndexedDB writes. Establish that the
   // browser actually holds the whole source before testing copy or recovery.

@@ -52,7 +52,15 @@ jobs:
     uses: ./.github/workflows/test-shards.yml
     with:
       suite: chromium
-      shards: '[1, 2, 3, 4, 5, 6, 7]'
+      shards: '[1, 2, 3, 4, 5]'
+
+  managed:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      suite: managed
+      shards: '[1]'
 
   webkit:
     needs: changes
@@ -60,7 +68,7 @@ jobs:
     uses: ./.github/workflows/test-shards.yml
     with:
       suite: webkit
-      shards: '[1, 2, 3]'
+      shards: '[1]'
 
   firefox:
     needs: changes
@@ -68,7 +76,7 @@ jobs:
     uses: ./.github/workflows/test-shards.yml
     with:
       suite: firefox
-      shards: '[1, 2]'
+      shards: '[1]'
 
   vitest:
     needs: changes
@@ -90,7 +98,7 @@ jobs:
       - run: scripts/check-ci checks
 
   unit:
-    needs: [changes, checks, vitest, chromium]
+    needs: [changes, checks, vitest, chromium, managed]
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     # Preserve the status-check name used by existing branch protection.
     name: Typecheck + unit (Docker)
@@ -117,8 +125,9 @@ jobs:
         env:
           CHECKS: ${{ needs.checks.result }}
           VITEST: ${{ needs.vitest.result }}
+          MANAGED: ${{ needs.managed.result }}
           CHROMIUM: ${{ needs.chromium.result }}
-        run: '[[ "$CHECKS" == success && "$VITEST" == success && "$CHROMIUM" == success ]]'
+        run: '[[ "$CHECKS" == success && "$VITEST" == success && "$CHROMIUM" == success && "$MANAGED" == success ]]'
 
       - name: Upload tested merge tree
         uses: actions/upload-artifact@v7
