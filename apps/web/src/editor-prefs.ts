@@ -1,7 +1,7 @@
 /**
  * Persisted editor preferences (roadmap #11.5).
  *
- * Two user-facing knobs — font size and line wrapping — persisted in
+ * Font size, line wrapping and authorship visibility are persisted in
  * `localStorage` and projected into CodeMirror as an extension array.
  *
  * BYTE-FOR-BYTE DEFAULT INVARIANT: the DEFAULTS below reproduce the editor's
@@ -22,6 +22,7 @@ export interface EditorPrefs {
   fontSize: number;
   /** Soft-wrap long lines instead of horizontal scroll. */
   lineWrap: boolean;
+  showAuthorship?: boolean;
 }
 
 /**
@@ -64,7 +65,7 @@ function normalize(raw: unknown): EditorPrefs {
   const lineWrap =
     typeof obj.lineWrap === "boolean" ? obj.lineWrap : DEFAULT_PREFS.lineWrap;
 
-  return { fontSize, lineWrap };
+  return { fontSize, lineWrap, ...(obj.showAuthorship === true ? { showAuthorship: true } : {}) };
 }
 
 /**

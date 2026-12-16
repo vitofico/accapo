@@ -182,6 +182,14 @@ export function CommandPalette({ commands, open, onClose, onPractice, history }:
           }}
           onKeyDown={onKeyDown}
         />
+        {!query && <nav className="command-groups" aria-label="Browse commands">
+          {groups.map(({group,items}) => <button type="button" key={group} onClick={() => {
+            const index = flat.indexOf(items[0]!);
+            setSelected(index);
+            inputRef.current?.focus({preventScroll:true});
+            dialogRef.current?.querySelector(`#cmd-palette-opt-${index}`)?.scrollIntoView({block:"center"});
+          }}>{group}</button>)}
+        </nav>}
         {onPractice && invited && !query && <div className="practice-invite">
           <button type="button" onClick={() => { dismissInvitation(); onClose(); onPractice(); }}>
             {ui("Practice")} · {ui("Write and review offline")}

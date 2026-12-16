@@ -111,7 +111,7 @@ export function BeforeSend({
     }
   };
   return (
-    <details data-testid="before-send">
+    <details id="writing-preflight" data-testid="before-send">
       <summary>Before you send</summary>
       <p>
         Save submission requirements with this project. Preview checks are

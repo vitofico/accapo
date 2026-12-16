@@ -31,18 +31,19 @@ import "./rail-and-pills.css";
 import "./file-tree-menu.css";
 
 export function FileTreeMenu({
-  target,
+  target, readOnly = false,
   anchor,
   onAction,
   onClose,
 }: {
   target: TreeMenuTarget;
+  readOnly?: boolean;
   anchor: MenuPoint;
   /** Maps an item id onto the host's EXISTING file-op handler. */
   onAction: (id: TreeMenuItemId, target: TreeMenuTarget) => void;
   onClose: () => void;
 }) {
-  const items = treeMenuItems(target);
+  const items = treeMenuItems(target, readOnly);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The element focused when the menu opened (the row) — restored on Escape /

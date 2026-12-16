@@ -30,7 +30,7 @@ export function prioritize(
   promote(prefs.pinned, "Pinned");
   if (selection)
     promote(
-      ["revise-selection", "add-citation", "equation-inline"],
+      ["review-selection", "revise-selection", "generate-image", "add-citation", "equation-inline"],
       "For selection",
     );
   promote(prefs.recent, "Recent");

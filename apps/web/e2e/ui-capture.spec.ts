@@ -453,7 +453,7 @@ for (const theme of ["light", "dark"] as const) {
     await chooseWorkspaceAction(page, "insert-tools");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
-    await page.getByTestId("citation-mode-library").click();
+    await page.getByTestId("manage-sources").click();
     await page.getByTestId("citation-library-source-zotero").click();
     await expect(page.getByTestId("citation-zotero-body")).toBeVisible();
     await page.getByTestId("citation-zotero-id").fill("475425");
@@ -475,7 +475,7 @@ for (const theme of ["light", "dark"] as const) {
     await chooseWorkspaceAction(page, "insert-tools");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
-    await page.getByTestId("citation-mode-library").click();
+    await page.getByTestId("manage-sources").click();
     await page.getByTestId("citation-library-source-mendeley").click();
     await expect(page.getByTestId("citation-mendeley-body")).toBeVisible();
     await page

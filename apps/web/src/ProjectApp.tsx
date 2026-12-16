@@ -89,7 +89,7 @@ import type {
 } from "@galley/shared";
 import { type CollabConfig } from "./collab-session.js";
 import { applyMinimalDiff } from "@galley/agent-apply";
-import { authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
+import { authorColor, authorKey, authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
 import { ReadOnlyAgentGrant } from "./components/ReadOnlyAgentGrant.js";
 import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
@@ -235,6 +235,7 @@ import { IdbProjectStore } from "./idb-project-store.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { FigurePanel } from "./components/FigurePanel.js";
 import { GeneratedImagePanel } from "./components/GeneratedImagePanel.js";
+import { figureRange, type FigureTarget, type Placement } from "./generated-figure.js";
 import { directImageProvider } from "./direct-image.js";
 import {ProjectCitations} from "./components/ProjectCitations.js";
 import {captureInsertion,insertionRange,placeSnippet,type Insertion} from "./writing-insert.js";
@@ -1130,6 +1131,7 @@ export function ProjectApp({
   // when "Revise selection…" is invoked, plus the prompt's open state. Closed by
   // default — additive, the shipped path is byte-for-byte unchanged until opened.
   const [revisePrompt, setRevisePrompt] = useState<{
+    from: number; to: number; review: boolean;
     fileId: string; path: string; base: string;
     text: string;
     startLine: number;
@@ -1627,7 +1629,7 @@ export function ProjectApp({
   // the AgentPanel. `adviceOnly` marks an explain run (text answer, no diff).
   const commandNonce=useRef(0);
   const [pendingRun, setPendingRun] = useState<
-    { request: string; nonce: number; adviceOnly?: boolean;valid?:()=>boolean } | undefined
+    { request: string; nonce: number; adviceOnly?: boolean; selection?: {from:number; to:number; text:string}; valid?:()=>boolean } | undefined
   >(undefined);
   // Responsive collapse (#11.9): below the breakpoint the 4-column project grid
   // becomes a tabbed files/editor/preview/agent stack. At/above it the layout is
@@ -3761,6 +3763,7 @@ export function ProjectApp({
   const uploadBinaryFiles = (
     files: File[],
     folderPrefix?: string,
+    figure?: {valid: () => boolean; apply: (path: string) => void},
   ): Promise<{ path: string; mime: string }[]> => {
     const run = async (): Promise<{ path: string; mime: string }[]> => {
       if (isViewer || !blobStore || files.length === 0) return [];
@@ -3801,6 +3804,7 @@ export function ProjectApp({
         );
         return [];
       }
+      if (figure && !figure.valid()) return [];
       if (stored.length > 0) {
         // RE-check uniqueness against a FRESH snapshot: during the put window a
         // remote peer, an agent apply, or a serialized-sibling gesture may have
@@ -3818,6 +3822,8 @@ export function ProjectApp({
         project.doc.transact(() => {
           for (const s of stored) project.createBinary(s.path, s.asset, HUMAN);
         }, authorOrigin(HUMAN));
+        // Commit the captured insertion before yielding to any more I/O.
+        if (figure) figure.apply(stored[0]!.path);
         // Servable-provenance (Contract A): the binary POINTER tx has just LANDED
         // via a trusted local action (upload / paste / drag-drop / editor-insert).
         // ONLY NOW — strictly AFTER createBinary, never at the NEUTRAL `put` above —
@@ -3894,26 +3900,39 @@ export function ProjectApp({
 
   const generatedImagesAvailable =
     !!blobStore && (!!activeImageProvider || !!window.__GALLEY_CONFIG__?.managedProvider);
-  const insertGeneratedImage = async (
-    file: File,
-    details: ImageFigureDetails,
-  ): Promise<boolean> => {
+  const [figureTarget, setFigureTarget] = useState<FigureTarget | null>(null);
+  const [captionPair, setCaptionPair] = useState("");
+  const [illustrating, setIllustrating] = useState(false);
+  const captureFigure = (): FigureTarget | null => {
     const view = editorViewRef.current;
-    const anchor = appendAtEnd && activeFile && insertAnchor?.fileId === activeFileId
-      ? captureInsertion(project, activeFileId, { from: activeFile.text.length, to: activeFile.text.length })
-      : insertAnchor;
-    if (!insertionRange(project, activeFileId, anchor)) {
-      setNotice(errorNotice("Choose a new insertion point before inserting the image."));
-      return false;
-    }
-    const uploaded = await uploadBinaryFiles([file]);
-    if (!uploaded.length) return false;
-    if (view && view === editorViewRef.current) {
-      insertImageFiguresAtCursor(anchor,uploaded, details);
-    } else {
-      setNotice(infoNotice("Generated image added to Files."));
-    }
-    return true;
+    if (!activeFile || !view || !canMutateRef.current || activeFile.text !== view.state.doc.toString()) return null;
+    const {from, to} = view.state.selection.main;
+    return {fileId:activeFile.fileId, path:activeFile.path, source:activeFile.text, from, to};
+  };
+  const figureCurrent = (target: FigureTarget) => {
+    const file = project.getFile(target.fileId);
+    const view = editorViewRef.current;
+    const selection = view?.state.selection.main;
+    return canMutateRef.current && activeFileIdRef.current === target.fileId &&
+      file && !file.deleted && file.path === target.path && file.text === target.source &&
+      view?.state.doc.toString() === target.source &&
+      selection?.from === target.from && selection.to === target.to;
+  };
+  const insertGeneratedImage = async (
+    file: File, details: ImageFigureDetails, placement: Placement,
+  ): Promise<boolean> => {
+    if (!figureTarget || !figureCurrent(figureTarget)) return false;
+    const target = figureTarget;
+    const range = figureRange(target, placement);
+    let inserted = false;
+    await uploadBinaryFiles([file], undefined, {
+      valid: () => !!figureCurrent(target),
+      apply: path => {
+        const source = placeSnippet(target.source, range, imageSnippet(path, details));
+        inserted = reviewedSource(source);
+      },
+    });
+    return inserted;
   };
 
   // The hidden picker: "files" just uploads; "insert" uploads then inserts a
@@ -4141,7 +4160,7 @@ export function ProjectApp({
 
   const openTreeMenu = (e: ReactMouseEvent, target: TreeMenuTarget) => {
     // Keep the browser's native text-edit menu on the inline rename input.
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement || (isViewer && target.kind !== "binary")) return;
     e.preventDefault();
     treeEditor.cancel();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -4152,6 +4171,7 @@ export function ProjectApp({
   // explicit handler guarantees support even where the browser does not
   // synthesize a `contextmenu` event for Shift+F10).
   const treeMenuKeyDown = (e: ReactKeyboardEvent, target: TreeMenuTarget) => {
+    if (isViewer && target.kind !== "binary") return;
     if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
       e.preventDefault();
       e.stopPropagation();
@@ -4933,6 +4953,14 @@ export function ProjectApp({
   const [appendAtEnd,setAppendAtEnd]=useState(false);
   const captureTarget=()=>captureInsertion(project,activeFileIdRef.current,editorViewRef.current?.state.selection.main);
   const openInsert = (tab: InsertTab) => {
+    if (tab === "image") {
+      const target = figureTarget ?? captureFigure();
+      if (!target) return setNotice(infoNotice("Choose a location in Write first."));
+      closePanel("insert");
+      setFigureTarget(target);
+      setIllustrating(true);
+      return;
+    }
     const view = editorViewRef.current;
     const selection = view?.state.selection.main;
     // A citation annotates the selected passage. Keep the quoted text intact.
@@ -5175,7 +5203,7 @@ export function ProjectApp({
   // Open the revise prompt for the CURRENT selection. Snapshots the region so a
   // later selection change can't silently retarget the run; no-ops (with a
   // notice) when the selection is empty/stale. Mirrors onQuickFix's shape.
-  const openReviseSelection = useCallback(() => {
+  const openSelectionPrompt = useCallback((review: boolean) => {
     if (!canMutate) return; // SEC: revise yields an Accept-gated doc edit (raw shortcut too)
     const sel = readEditorSelection();
     if (!sel) {
@@ -5192,12 +5220,15 @@ export function ProjectApp({
       setNotice(infoNotice("The selected file changed. Select the passage again."));return;
     }
     setRevisePrompt({
+      review, from: sel.from, to: sel.to,
       fileId: sourceFile.fileId, path:sourceFile.path, base:sourceFile.text,
       text: sel.text,
       startLine: sel.startLine,
       endLine: sel.endLine,
     });
   }, [readEditorSelection, canMutate,project]);
+
+  const openReviseSelection = useCallback(() => openSelectionPrompt(false), [openSelectionPrompt]);
 
   // Submit the revise prompt: compose the scoped request from the snapshot + the
   // typed instruction and hand it to the AgentPanel via `pendingRun` (mirrors
@@ -5208,14 +5239,20 @@ export function ProjectApp({
     setRevisePrompt(null);
     if (!snap) return;
     if (instruction.trim() === "") return;
-    const request = composeReviseRequest({
+    const request = snap.review
+      ? "Review the selected passage. Give feedback in plain text without proposing edits. " + instruction + "\n\nPassage:\n" + snap.text
+      : composeReviseRequest({
       selectedText: snap.text,
       startLine: snap.startLine,
       endLine: snap.endLine,
       instruction,
     });
     revealAgentPanel();
-    setPendingRun({request,nonce:++commandNonce.current,valid:()=>{
+    setAgentScope("selection");
+    setPendingRun({request, adviceOnly:snap.review,
+      selection: {from:snap.from, to:snap.to, text:snap.text},
+      nonce:++commandNonce.current,valid:()=>{
+      if (!canMutateRef.current) return false;
       const f=project.getFile(snap.fileId);
       return !!f && !f.deleted && f.path===snap.path && f.text===snap.base && activeFileIdRef.current===snap.fileId;
     }});
@@ -5281,29 +5318,18 @@ export function ProjectApp({
   // the cursor to its anchor, then open the card. Same-file jumps go straight
   // through; cross-file stashes the thread id for the post-remount effect (the
   // editor remounts on a file switch, so we can't jump/anchor synchronously).
-  const onJumpToThread = useCallback(
-    (threadId: string) => {
-      const thread = getThread(project, threadId);
-      if (!thread) return;
-      const range = projectThreadRange(project, thread);
-      // An ORPHANED thread (range null) has nothing to scroll to — switching files
-      // would land on a file with nothing to see. Open its card over the CURRENT
-      // view at a centered rect instead (caretRectForThread falls back to that).
-      const targetFileId =
-        thread.fileId === SINGLE_FILE_ID ? activeFileId : thread.fileId;
-      if (range && targetFileId && targetFileId !== activeFileId) {
-        setPendingThreadOpen(threadId);
-        setActiveFileId(targetFileId);
-        return;
-      }
-      if (range) jumpToOffset(editorViewRef.current, range.from);
-      setActiveThread({
-        id: threadId,
-        anchor: caretRectForThread(editorViewRef.current, project, threadId),
-      });
-    },
-    [project, activeFileId],
-  );
+  const onJumpToThread = (threadId: string) => {
+    const thread = getThread(project, threadId);
+    if (!thread) return;
+    const range = projectThreadRange(project, thread);
+    const file = thread.fileId === SINGLE_FILE_ID ? activeFileId : thread.fileId;
+    if (range && file) {
+      navigateToWritingLocation(file, range.from);
+      setPendingThreadOpen(threadId);
+      return;
+    }
+    setActiveThread({id:threadId, anchor:caretRectForThread(editorViewRef.current,project,threadId)});
+  };
 
   // The live view of the open thread (re-derived from `threads` so a remote reply
   // / status flip refreshes the card), and whether its anchor is orphaned.
@@ -5782,7 +5808,32 @@ export function ProjectApp({
   // behavior, no auto-apply — panels opened here still gate every change
   // through the same Accept flow). Rebuilt per render so the closures are
   // never stale; this is a tiny array, so no memo gymnastics.
+  const pngReady = renderFresh && svg !== null;
+  const exportsMenu: (ExportMenuItem & {section:string; title?:string; keywords?:string[]})[] = [
+    {section:"Export", testId:"export-pdf", label:ui("Export PDF"), shortcut:formatKeys("Mod-e",detectMac()),
+      keywords:["download","save"], disabled:!ready, hint:ready ? "Typeset document" : "The compiler is not ready. Check compile settings if this continues.", run:runPdfExport},
+    {section:"Export", testId:"export-png", label:"PNG image", title:"Export PNG image", disabled:!pngReady,
+      keywords:["picture","raster","share","screenshot"], hint:pngReady ? "Page image (.png / .tar)" : "Wait for a successful preview of this revision", run:onExportPng},
+    {section:"Export", testId:"export-png-range", label:"PNG page range", disabled:!pngReady,
+      hint:pngReady ? "Choose pages to export" : "Wait for a successful preview of this revision", run:()=>png.start(true)},
+    {section:"Project source", testId:"export-bundle", label:"Source bundle", title:"Export source bundle (.tar)",
+      keywords:["archive","download"], hint:".typ project tar", run:onExportBundle},
+    {section:"Project source", testId:"export-git-repo", label:"Git repository", title:"Export git repository (.git.tar)",
+      keywords:["repo","download"], hint:"Clone-ready bare repo tar", run:onExportGitRepo},
+    {section:"Backup & recovery", testId:"export-history-backup", label:"Backup with named history", title:"Back up source and named history",
+      keywords:["backup","milestones","versions","archive"], hint:"Archive with historical assets", run:()=>exportRecovery(true)},
+    {section:"Backup & recovery", testId:"export-latest-backup", label:"Backup with latest version",
+      hint:"Current source and the newest saved version only", run:()=>exportRecovery(true,false,1)},
+    {section:"Backup & recovery", testId:"verify-recovery-backup", label:"Test a backup of this project",
+      keywords:["verify","restore","integrity"], hint:"Test a temporary copy without downloading it", run:()=>exportRecovery(true,true)},
+    {section:"Backup & recovery", testId:"verify-saved-archive", label:"Verify a saved archive",
+      hint:"Rebuild a downloaded .tar locally", run:()=>setRehearsalOpen(true)},
+  ];
   const paletteRegistry = createCommandRegistry([
+    { id: "show-authorship", group: "View",
+      title: editorPreferences.showAuthorship ? "Hide authorship" : "Show authorship",
+      keywords: ["authors", "attribution", "highlight", "colors"],
+      run: () => setEditorPreferences({ showAuthorship: !editorPreferences.showAuthorship }) },
     ...(narrow ? [
       {id: "wrap-lines", title: editorPreferences.lineWrap ? "Turn off line wrapping" : "Wrap long lines",
         group: "View", keywords: ["wrap", "soft", "lines"], run: () => setEditorPreferences({lineWrap: !editorPreferences.lineWrap})},
@@ -5791,47 +5842,13 @@ export function ProjectApp({
       {id: "writing-forward", title: "Forward to next writing location", group: "View",
         available: () => writingNavigation.canForward, run: () => moveWritingLocation("forward")},
     ] : []),
-    {
-      id: "export-pdf",
-      title: ui("Export PDF"),
-      keywords: ["pdf", "download", "save"],
-      shortcut: "Mod-e",
-      group: "File",
-      available: () => ready,
-      unavailableReason: "The compiler is not ready. Check compile settings if this continues.",
-      setup: { label: "Open compile settings", run: () => gotoSettings("compile") },
-      run: runPdfExport,
-    },
-    {
-      id: "export-bundle",
-      title: "Export source bundle (.tar)",
-      keywords: ["tar", "archive", "download", "source"],
-      group: "File",
-      run: onExportBundle,
-    },
-    {
-      id: "export-history-backup", title: "Back up source and named history", keywords: ["backup", "milestones", "versions", "archive"], group: "File",
-      run: () => exportRecovery(true),
-    },
-    {
-      id: "verify-recovery-backup", title: "Test a backup of this project", keywords: ["backup", "verify", "restore", "integrity"], group: "File",
-      run: () => exportRecovery(true, true),
-    },
-    {
-      id: "export-git-repo",
-      title: "Export git repository (.git.tar)",
-      keywords: ["git", "repo", "clone", "download"],
-      group: "File",
-      run: onExportGitRepo,
-    },
-    {
-      id: "export-png",
-      title: "Export PNG image",
-      keywords: ["png", "image", "picture", "raster", "share", "screenshot"],
-      group: "File",
-      available: () => renderFresh && svg !== null,
-      run: onExportPng,
-    },
+    ...exportsMenu.map(({testId, label, section, hint, run, disabled, keywords, title}): Command => ({
+      id: testId, title: title ?? label, group: section, run,
+      keywords: ["export", ...(keywords ?? []), hint ?? ""],
+      available: () => !disabled,
+      ...(disabled && hint ? {unavailableReason:hint} : {}),
+      ...(testId === "export-pdf" ? {shortcut:"Mod-e", setup:{label:"Open compile settings", run:()=>gotoSettings("compile")}} : {}),
+    })),
     {
       id: "new-file",
       title: "New file…",
@@ -5990,6 +6007,11 @@ export function ProjectApp({
       group: "Edit",
       available: () => canMutate,
       run: openContributionStatement,
+    },
+    {
+      id: "review-selection", title: "Review selection…", group: "Edit", ai: true,
+      keywords: ["feedback", "critique", "advice"], available: () => canMutate && hasSelection(),
+      run: () => openSelectionPrompt(true),
     },
     {
       // 11.8b — revise the selected region with the agent (Accept-gated diff).
@@ -6192,8 +6214,24 @@ export function ProjectApp({
   ] satisfies Command[]);
   const commandHistory = useCommandHistory(paletteRegistry.listAll(), !!selectedSourceText);
   writingActions.current = commandHistory.actions;
-  const runWritingAction = (id: string) => commandHistory.actions.find(c => c.id === id)?.run();
+  const runWritingAction = (id: string) => {
+    if (id === "more") return setPaletteOpen(true);
+    if (id === "generate-image" && !generatedImagesAvailable) {
+      setNotice(infoNotice("Connect an image model in AI settings to illustrate this passage."));
+      return;
+    }
+    commandHistory.actions.find(c => c.id === id)?.run();
+  };
   const insertHost = useRef<HTMLDivElement>(null);
+  const toolDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = toolDialog.current;
+    if (!node || dock !== "insert" || insertTab === "catalog" || !canMutate) return;
+    // Keep references alongside the manuscript while the author checks sources.
+    if (insertTab === "citation") node.show();
+    else node.showModal();
+    return () => node.close();
+  }, [dock, insertTab, canMutate]);
   useEffect(() => {
     if (dock !== "insert") return;
     const frame = requestAnimationFrame(() => {
@@ -6240,7 +6278,7 @@ export function ProjectApp({
   // row's hint. Empty for a text-only project.
   const binaryMetaByPath = new Map(liveBinaryFiles.map((f) => [f.path, f]));
 
-  const touchActions = (target: TreeMenuTarget) => !isViewer && (
+  const touchActions = (target: TreeMenuTarget) => (!isViewer || target.kind === "binary") && (
     <button type="button" className="file-touch-menu" aria-haspopup="menu"
       aria-label={`${ui("More actions")} ${target.path}`}
       onClick={event => openTreeMenu(event, target)}>•••</button>
@@ -6670,9 +6708,20 @@ export function ProjectApp({
       )}
     </div>
   );
+  const authors = editorPreferences.showAuthorship && activeText
+    ? new Map(textAttributedRanges(project, activeText).flatMap(({author}) =>
+        author ? [[authorKey(author), author] as const] : []))
+    : null;
   const editorNode = activeText ? (
+    <>
+    {authors && <div className="author-legend" aria-label="Authorship" role="group">
+      <strong>Authors</strong>
+      {Array.from(authors, ([key, author]) => <span key={key} style={{borderBottomColor:authorColor(author)}}>{authorLabel(author)}</span>)}
+      <button type="button" onClick={() => setEditorPreferences({showAuthorship:false})}>Hide authorship</button>
+    </div>}
     <ProjectEditor
       lineWrap={editorPreferences.lineWrap}
+      showAuthorship={!!editorPreferences.showAuthorship}
       key={activeFileId}
       ytext={activeText}
       sessions={editorSessions}
@@ -6704,6 +6753,7 @@ export function ProjectApp({
       placeholder={`Blank page. Try "= A heading", plain text, or $x^2$ math — the preview typesets as you type.`}
       readOnly={isViewer}
     />
+    </>
   ) : (
     <div className="editor" data-testid="editor" key="editor" />
   );
@@ -6783,8 +6833,25 @@ export function ProjectApp({
       el.setAttribute("aria-hidden", String(hidden));
     }
   }, [narrow, activeTab, workspaceView, agentMode, activeFileId]);
+  const toolSections = [
+    ["Data", "writing-data"], ["Evidence", "writing-evidence"], ["Reviewer responses", "writing-responses"],
+    ["Layout", "writing-layout"], ["Preflight", "writing-preflight"],
+  ] as const;
   const documentToolsNode = (
     <div className="workspace-document-tools">
+      {activeFile && <nav aria-label="Document tools" className="tool-examples">
+        {toolSections.map(([title, id]) => <button key={id} type="button" onClick={() => {
+          const section = document.getElementById(id);
+          const parent = section?.closest("details");
+          if (parent) parent.open = true;
+          const destination = section?.querySelector("summary, legend") ?? section;
+          if (destination instanceof HTMLElement) {
+            destination.tabIndex = -1;
+            destination.focus({preventScroll:true});
+            destination.scrollIntoView({block:"start"});
+          }
+        }}>{title}</button>)}
+      </nav>}
       {canMutate&&<DataAssets assets={liveBinaryFiles} load={loadBinaryBytes} convert={(asset,text)=>{
         const snap=project.snapshot();
         if(!canMutateRef.current || !snap.binaryFiles?.some(f=>!f.deleted&&f.fileId===asset.fileId&&f.hash===asset.hash&&f.path===asset.path)||
@@ -7381,7 +7448,14 @@ export function ProjectApp({
           <>
             {insertTab === "catalog" && dock === "insert" &&
               <InsertCatalog history={commandHistory} close={() => closePanel("insert")} />}
-            <div className="insert-panel-host" hidden={insertTab === "catalog"}>
+            <dialog ref={toolDialog} className="insert-panel-host"
+              aria-label={insertTab === "citation" ? "Add citation" : insertTab === "import" ? "Import document" :
+                insertTab === "table" ? "Insert table" : "Create a Typst figure"}
+              onCancel={event => {
+                if (event.target !== event.currentTarget) return;
+                event.preventDefault();
+                closePanel("insert");
+              }}>
               {insertTab !== "catalog" && <button type="button" className="insert-back"
                 onClick={() => openInsert("catalog")}>‹ All insert tools</button>}
               <FigurePanel key={insertTab === "plot" ? "plot" : "figure"}
@@ -7398,15 +7472,6 @@ export function ProjectApp({
                 {...(capabilities !== undefined ? { capabilities } : {})}
                 {...verifyCompilerFactoryProp}
               />
-              {generatedImagesAvailable && (
-                <GeneratedImagePanel
-                  key={projectId}
-                  open={dock === "insert" && insertTab === "image"}
-                  directProvider={activeImageProvider}
-                  onClose={() => closePanel("insert")}
-                  onInsert={insertGeneratedImage}
-                />
-              )}
               {insertTab==="citation"&&<ProjectCitations open={dock === "insert"}
                 project={project} files={liveFiles} active={activeFile} main={snapshot.mainFileId} sessions={editorSessions}
                 author={HUMAN} canEdit={()=>canMutateRef.current} preview={s=>previewInsert(s,true)}
@@ -7434,7 +7499,7 @@ export function ProjectApp({
                   setAppendAtEnd(end);
                 }}
                 refresh={() => {setInsertAnchor(captureTarget()); setAppendAtEnd(false);}} />}
-            </div>
+            </dialog>
           </>
         ) : (
           <p className="agent-provider-hint" data-testid="insert-readonly-hint">
@@ -7555,9 +7620,26 @@ export function ProjectApp({
       />
       {/* 11.8b — the selection-scoped revise prompt. Renders absent until
           "Revise selection…" snapshots a region — shipped path unchanged. */}
+      {figureTarget && <GeneratedImagePanel
+        open={illustrating} target={figureTarget} stale={!figureCurrent(figureTarget)}
+        retarget={() => {const target = captureFigure(); if (target) setFigureTarget(target);}}
+        approved={captionPair} setApproved={setCaptionPair}
+        vision={activeProvider ? model : null}
+        destination={activeProvider ? modelDisplayName(activeProvider.model) + " · " +
+          (isManagedProvider(activeProvider) ? "Svincolo" : privacyStatement(activeProvider)) : ""}
+        directProvider={activeImageProvider}
+        onClose={keep => {
+          setIllustrating(false);
+          if (!keep) setFigureTarget(null);
+          requestAnimationFrame(() => editorViewRef.current?.focus());
+        }}
+        onInsert={insertGeneratedImage}
+      />}
       <ReviseSelectionPrompt
         open={revisePrompt !== null}
-        summary={revisePrompt ? reviseSummary(revisePrompt) : ""}
+        review={!!revisePrompt?.review}
+        summary={revisePrompt ? reviseSummary(revisePrompt).replace("Revise", revisePrompt.review ? "Review" : "Revise") : ""}
+        destination={activeProvider ? privacyStatement(activeProvider) : "Demo on this device"}
         onSubmit={onReviseSelectionSubmit}
         onCancel={() => setRevisePrompt(null)}
       />
@@ -7871,44 +7953,7 @@ export function ProjectApp({
                 <span className="pill-sep" aria-hidden="true" />
               </>
             )}
-            <ExportMenu
-              items={
-                [
-                  {
-                    testId: "export-pdf",
-                    label: ui("Export PDF"),
-                    hint: "Typeset document",
-                    shortcut: formatKeys("Mod-e", detectMac()),
-                    disabled: !ready,
-                    run: runPdfExport,
-                  },
-                  {
-                    testId: "export-bundle",
-                    label: "Source bundle",
-                    hint: ".typ project tar",
-                    run: onExportBundle,
-                  },
-                  { testId: "export-history-backup", label: "Backup with named history", hint: "Larger archive; deduplicated historical assets", run: () => exportRecovery(true) },
-                  { testId: "export-latest-backup", label: "Backup with latest version", hint: "Current source and the newest saved version only", run: () => exportRecovery(true, false, 1) },
-                  { testId: "verify-recovery-backup", label: "Test a backup of this project", hint: "Test a temporary copy without downloading it", run: () => exportRecovery(true, true) },
-                  { testId: "verify-saved-archive", label: "Verify a saved archive", hint: "Rebuild a downloaded .tar locally", run: () => setRehearsalOpen(true) },
-                  {
-                    testId: "export-git-repo",
-                    label: "Git repository",
-                    hint: "Clone-ready bare repo tar",
-                    run: onExportGitRepo,
-                  },
-                  {
-                    testId: "export-png",
-                    label: "PNG image",
-                    hint: renderFresh ? "Page image (.png / .tar)" : "Wait for a successful preview of this revision",
-                    disabled: !renderFresh || svg === null,
-                    run: onExportPng,
-                  },
-                  { testId: "export-png-range", label: "PNG page range", hint: "Choose pages to export", disabled: !renderFresh || !svg, run: () => png.start(true) },
-                ] satisfies ExportMenuItem[]
-              }
-            />
+            <ExportMenu items={exportsMenu} />
             <span className="pill-sep" aria-hidden="true" />
             {narrow && insertTrigger}
             {/* CX-1: on narrow (touch) the "⌘K" keycap reads as keyboard jargon
@@ -8414,8 +8459,8 @@ export function ProjectApp({
         </div>
         <div className="workspace-review-host" ref={setReviewSurface} />
       </div>
-      {treeMenu && (
-        <FileTreeMenu
+      {treeMenu && (!isViewer || treeMenu.target.kind === "binary") && (
+        <FileTreeMenu readOnly={isViewer}
           target={treeMenu.target}
           anchor={treeMenu.anchor}
           onAction={runTreeMenuAction}

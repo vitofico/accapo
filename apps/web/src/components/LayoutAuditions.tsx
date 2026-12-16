@@ -94,7 +94,7 @@ export function LayoutAuditions({
   };
   const chosen = selected === null ? undefined : run?.candidates[selected];
   return (
-    <details data-testid="layout-auditions">
+    <details id="writing-layout" data-testid="layout-auditions">
       <summary>Layout auditions</summary>
       <p>
         Compile three local scratch copies of the main document. Wording, assets

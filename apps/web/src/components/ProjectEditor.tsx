@@ -67,8 +67,10 @@ export function ProjectEditor({
   filePath,
   onSelectionChange,
   lineWrap,
+  showAuthorship = false,
 }: {
   lineWrap?: boolean;
+  showAuthorship?: boolean;
   ytext: Y.Text;
   /**
    * The active file's id — the key comment threads are anchored to (Comments
@@ -140,6 +142,7 @@ export function ProjectEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const authorSlot = useRef(new Compartment());
   const preferenceSlot = useRef(new Compartment());
   const onViewRef = useRef(onView);
   onViewRef.current = onView;
@@ -185,7 +188,7 @@ export function ProjectEditor({
           typstHighlightStyle,
           Prec.highest(keymap.of(yUndoManagerKeymap)),
           yCollab(ytext, awareness, { undoManager }),
-          ...(project ? [projectAttributionDecorations(project, ytext)] : []),
+          authorSlot.current.of([]),
           ...(project && fileId
             ? [
                 commentDecorations(project, fileId, {
@@ -334,6 +337,12 @@ export function ProjectEditor({
       editorPrefsExtensions({...loadPrefs(), lineWrap}),
     )});
   }, [lineWrap, ytext, fileId, awareness, project, readOnly, sessions, filePath]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: authorSlot.current.reconfigure(
+      showAuthorship && project ? projectAttributionDecorations(project, ytext) : [],
+    ) });
+  }, [showAuthorship, project, ytext, fileId, awareness, readOnly, sessions, filePath]);
 
   // Push diagnostics into the existing view (no remount). Undefined → cleared.
   useEffect(() => {

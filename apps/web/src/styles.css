@@ -1591,3 +1591,17 @@ body.panes-dragging {
     --chrome: rgba(252, 249, 241, 0.9);
   }
 }
+
+.author-legend {
+  display:flex;
+  align-items:center;
+  gap: .75rem;
+  padding:.35rem .7rem;
+  overflow-x:auto;
+  white-space:nowrap;
+  background:var(--paper-raised);
+  font: .8rem var(--font-ui);
+  border-bottom:1px solid var(--line);
+}
+.author-legend span { border-bottom: 3px solid; }
+.author-legend button { margin-left:auto; color:var(--accent); background:none; border:none; cursor:pointer; }

@@ -14,7 +14,7 @@ import { ui } from "../ui-locale.js";
  * Escape closes and returns focus to the trigger. An outside pointerdown
  * closes without stealing focus.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   firstEnabledIndex,
   lastEnabledIndex,
@@ -27,6 +27,7 @@ export interface ExportMenuItem {
   /** Stable id; doubles as the data-testid the e2e suite already targets. */
   testId: string;
   label: string;
+  section?: string;
   /** Quiet second line (e.g. the produced file shape). */
   hint?: string;
   /** Inline shortcut hint (e.g. "⌘E"). Display-only. */
@@ -106,8 +107,9 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
           onKeyDown={onMenuKeyDown}
         >
           {items.map((item, i) => (
+            <Fragment key={item.testId}>
+            {item.section && item.section !== items[i-1]?.section && <div role="presentation" className="export-section">{item.section}</div>}
             <button
-              key={item.testId}
               type="button"
               ref={(el) => {
                 itemRefs.current[i] = el;
@@ -128,6 +130,7 @@ export function ExportMenu({ items }: { items: readonly ExportMenuItem[] }) {
               </span>
               {item.shortcut && <kbd className="export-menu-keys">{item.shortcut}</kbd>}
             </button>
+            </Fragment>
           ))}
         </div>
       )}

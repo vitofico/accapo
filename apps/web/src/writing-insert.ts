@@ -59,7 +59,7 @@ export function placeSnippet(
     before +
     gap(before) +
     source.trimEnd() +
-    (after ? gap(after.slice(0, 2).split("").reverse().join("")) : "\n") +
+    (after ? (/^\n[ \t]*\n/.test(after) ? "" : after.startsWith("\n") ? "\n" : "\n\n") : "\n") +
     after
   );
 }

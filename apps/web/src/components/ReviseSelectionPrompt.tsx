@@ -21,6 +21,8 @@ export interface ReviseSelectionPromptProps {
   open: boolean;
   /** One-line human summary of the selection being revised. */
   summary: string;
+  review?: boolean;
+  destination?: string;
   /** Submit the typed instruction (already trimmed; never empty). */
   onSubmit: (instruction: string) => void;
   /** Close without submitting. */
@@ -29,7 +31,7 @@ export interface ReviseSelectionPromptProps {
 
 export function ReviseSelectionPrompt({
   open,
-  summary,
+  summary, review = false, destination,
   onSubmit,
   onCancel,
 }: ReviseSelectionPromptProps) {
@@ -86,14 +88,14 @@ export function ReviseSelectionPrompt({
       >
         <p className="revise-selection-eyebrow">Agent</p>
         <h2 className="revise-selection-title" id="revise-selection-title">
-          Revise selection
+          {review ? "Review selection" : "Revise selection"}
         </h2>
         <p className="revise-selection-summary" data-testid="revise-selection-summary">
-          {summary}
+          {summary} Selected passage only. {destination}
         </p>
 
         <div className="tool-examples">
-          {["Rewrite for clarity", "Make shorter", "Translate to…"].map(label =>
+          {(review ? ["Check clarity", "Find gaps", "Review tone"] : ["Rewrite for clarity", "Make shorter", "Translate to…"]).map(label =>
             <button key={label} type="button" onClick={() => {
               setInstruction(label.replace("…", " "));
               inputRef.current?.focus();
@@ -113,14 +115,14 @@ export function ReviseSelectionPrompt({
             data-testid="revise-selection-input"
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder="How should the agent revise this? (e.g. make it shorter)"
-            aria-label="Revision instruction"
+            placeholder={review ? "What should I check?" : "How should the agent revise this? (e.g. make it shorter)"}
+            aria-label={review ? "Review instruction" : "Revision instruction"}
             spellCheck={false}
           />
 
           <div className="revise-selection-actions">
             <span className="revise-selection-hint">
-              The revision is shown as a diff you Accept — nothing changes until then.
+              {review ? "Feedback only. Your document stays unchanged." : "Compare the revision and accept or reject it."}
             </span>
             <span className="revise-selection-actions-spacer" />
             <button
@@ -137,7 +139,7 @@ export function ReviseSelectionPrompt({
               data-testid="revise-selection-submit"
               disabled={trimmed === ""}
             >
-              Revise
+              {review ? "Review" : "Revise"}
             </button>
           </div>
         </form>

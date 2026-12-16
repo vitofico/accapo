@@ -22,7 +22,7 @@ async function openLibraryWithEntries(page: import("@playwright/test").Page) {
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 
-  await page.getByTestId("citation-mode-library").click();
+  await page.getByTestId("manage-sources").click();
   await page.getByTestId("citation-library-input").fill(LIBRARY);
   await page.getByTestId("citation-library-parse").click();
   await expect(page.getByTestId("citation-library-list")).toBeVisible();

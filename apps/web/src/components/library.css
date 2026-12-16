@@ -285,7 +285,10 @@
 .library-tag-editor > button:hover {
   background: var(--paper-sunk);
 }
+.library-tag-editor summary { cursor:pointer; padding:.45rem .6rem; font-size:.82rem; }
 .library-card-menu > .library-card-delete {
+  border-top: 1px solid var(--line);
+  margin-top:.4rem;
   color: var(--err);
 }
 .library-tag-editor {

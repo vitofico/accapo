@@ -58,7 +58,7 @@ test("selection toolbar opens AI revision or cites after the passage", async ({
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("Keep this passage");
   await page.keyboard.press("ControlOrMeta+a");
-  await page.locator(".cm-comment-bubble").getByText("Revise · AI").click();
+  await page.locator(".cm-comment-bubble").getByText("Revise").click();
   await page.getByRole("button", { name: "Make shorter" }).click();
   await expect(page.getByTestId("revise-selection-input")).toHaveValue(
     "Make shorter",
@@ -87,4 +87,65 @@ test("phone catalog opens a focused table workflow and inserts a starter table",
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText("#table(");
+});
+
+test("Review limits the agent to feedback on the captured passage", async ({
+  page,
+}) => {
+  await gotoEditor(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("Keep my original words.");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page
+    .locator(".cm-comment-bubble")
+    .getByText("Review", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "Check clarity" }).click();
+  await page.getByTestId("revise-selection-submit").click();
+  await expect(page.getByTestId("agent-transcript")).toContainText(
+    "Check clarity",
+  );
+  await expect(
+    page.locator(".agent-context-controls summary").first(),
+  ).toContainText("Selected passage only");
+  await expect(
+    page
+      .getByTestId("agent-transcript")
+      .locator(".agent-turn-assistant")
+      .last(),
+  ).toContainText("tailored feedback");
+  await expect(page.getByTestId("accept")).toHaveCount(0);
+  await expect(editor).toHaveText("Keep my original words.");
+});
+
+test("short windows keep Export accessible and phone Menu offers every export action", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  await gotoEditor(page);
+  await page.getByTestId("share-button").click();
+  const trigger = page.getByTestId("export-menu-button");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("share-popover")).toHaveCount(0);
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("verify-saved-archive")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.getByTestId("palette-button").click();
+  for (const id of [
+    "export-pdf",
+    "export-png",
+    "export-png-range",
+    "export-bundle",
+    "export-git-repo",
+    "export-history-backup",
+    "export-latest-backup",
+    "verify-recovery-backup",
+    "verify-saved-archive",
+  ])
+    await expect(page.locator(`[data-command-id="${id}"]`)).toHaveCount(1);
 });

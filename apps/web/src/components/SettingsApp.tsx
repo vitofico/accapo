@@ -312,7 +312,11 @@ export function SettingsApp() {
   useEffect(() => {
     const section = sectionFromHash(window.location.hash);
     if (!section) return;
-    document.getElementById(section)?.scrollIntoView({ block: "start" });
+    const target = document.getElementById(section);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({ block: "start" });
   }, []);
 
   const saveName = () => {

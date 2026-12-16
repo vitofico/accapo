@@ -39,7 +39,9 @@ export interface TreeMenuItemSpec {
  * row (set-main only when it is NOT already the main file, matching the row's
  * conditional `main` button), a folder gets its row's `+` and `✎` ops.
  */
-export function treeMenuItems(target: TreeMenuTarget): TreeMenuItemSpec[] {
+export function treeMenuItems(target: TreeMenuTarget, readOnly = false): TreeMenuItemSpec[] {
+  if (readOnly) return treeMenuItems(target).filter(({id}) =>
+    id === "preview-binary" || id === "download-binary");
   if (target.kind === "folder") {
     return [
       { id: "new-file-in-folder", label: "New file here" },

@@ -1437,6 +1437,21 @@ export function LibraryApp({
                               : "Keep only in this browser"}
                           </button>
                         )}
+                      <details className="library-tag-editor">
+                        <summary data-testid="edit-tags">Edit tags</summary>
+                        {(project.tags ?? []).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            data-testid="remove-tag"
+                            aria-label={`Remove tag ${tag} from ${project.name}`}
+                            onClick={() => void handleRemoveTag(project, tag)}
+                          >
+                            {tag} <span aria-hidden="true">×</span>
+                          </button>
+                        ))}
+                        <AddTagForm project={project} onAdd={handleAddTag} />
+                      </details>
                       <button
                         type="button"
                         className="library-card-delete"
@@ -1454,21 +1469,6 @@ export function LibraryApp({
                           ? "Delete permanently"
                           : "Move to trash"}
                       </button>
-                      <div className="library-tag-editor">
-                        <span className="library-menu-label">Tags</span>
-                        {(project.tags ?? []).map((tag) => (
-                          <button
-                            key={tag}
-                            type="button"
-                            data-testid="remove-tag"
-                            aria-label={`Remove tag ${tag} from ${project.name}`}
-                            onClick={() => void handleRemoveTag(project, tag)}
-                          >
-                            {tag} <span aria-hidden="true">×</span>
-                          </button>
-                        ))}
-                        <AddTagForm project={project} onAdd={handleAddTag} />
-                      </div>
                     </div>
                   )}
                 </div>

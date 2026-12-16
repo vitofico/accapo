@@ -93,6 +93,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
     ref,
   ) {
     const [query, setQuery] = useState("");
+    const [replacing, setReplacing] = useState(false);
     const [replacement, setReplacement] = useState("");
     const [busy, setBusy] = useState(false);
     const [wholeWord, setWholeWord] = useState(false);
@@ -262,6 +263,8 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
           <small>Use one extension, with or without the dot. Press Enter in search to jump, or ↑ ↓ to browse visible matches.</small>
           {filters > 0 && <button type="button" className="nav-action" onClick={resetScope}>Reset scope</button>}
         </details>
+        <details onToggle={event=>setReplacing(event.currentTarget.open)}>
+          <summary data-testid="search-replace-toggle">Replace{canMutate ? "" : " · Read only"}</summary>
         <div className="search-replace-row">
           <input
             className="search-input search-replace-input"
@@ -314,6 +317,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             <small>Replace all saves a checkpoint in History first.</small>
           </details>
         )}
+        </details>
         {plan.truncated && (
           <div
             className="search-replace-note"
@@ -376,7 +380,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
           {result.files.length > 1 && <button type="button" className="nav-action" onClick={() =>
             setFolds({ result, ids: folded.size ? new Set() : new Set(result.files.map(file => file.fileId)) })
           }>{folded.size ? "Expand all" : "Collapse all"}</button>}
-          {canMutate && <>
+          {replacing && canMutate && <>
             <span role="status">{plan.totalReplacements} selected{identical ? " · No text would change" : !replacement && plan.totalReplacements ? " · Empty replacement deletes selected text" : ""}</span>
             {!!excluded?.size && <button type="button" className="nav-action" onClick={() => setSelection(null)}>Include all</button>}
           </>}
@@ -403,7 +407,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                     <span className="search-file-more"> (truncated)</span>
                   )}
                   </button>
-                  {canMutate && <button type="button" className="nav-action"
+                  {replacing && canMutate && <button type="button" className="nav-action"
                     aria-label={`${group.matches.every(m => excluded?.has(matchKey(group.fileId, m.from))) ? "Include" : "Exclude"} file ${group.path}`}
                     onClick={() => {
                       const next = new Set(excluded);
@@ -455,7 +459,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                             {parts.after}
                           </span>
                         </button>
-                        {canMutate && (
+                        {replacing && canMutate && (
                           <input
                             type="checkbox"
                             aria-label={`Include ${group.path} line ${m.line} column ${m.columnStart + 1}`}
@@ -471,7 +475,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                             }}
                           />
                         )}
-                        {canMutate && (
+                        {replacing && canMutate && (
                           <button
                             disabled={
                               busy || parts.hit === replacement ||

@@ -490,13 +490,44 @@ button.brand:hover {
   -webkit-backdrop-filter: blur(var(--blur-chrome));
   backdrop-filter: blur(var(--blur-chrome));
 }
-.insert-panel-host[hidden] { display: none; }
-.insert-panel-host {
+.insert-panel-host[open] {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  width: min(44rem, 95vw);
+  max-width: 100vw;
+  max-height: 90dvh;
   min-height: 0;
+  padding: 0;
+  background: var(--paper-raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-2);
+  font-family: var(--font-ui);
+}
+.insert-panel-host[open]:not(:modal) {
+  position: static;
+  flex: 1;
   width: 100%;
+  max-height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+}
+.insert-panel-host::backdrop { background: rgb(10 20 34 / .38); }
+.insert-panel-host .authoring-actions { flex-wrap: wrap; }
+@media (max-width:620px) {
+  .insert-panel-host[open] {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    box-sizing: border-box;
+  }
 }
 
 .insert-dock .authoring-panel--docked {
@@ -874,7 +905,17 @@ button.brand:hover {
   line-height: 1;
   color: var(--ink-soft);
 }
+.export-section {
+  font-size: .75rem;
+  font-weight: 650;
+  color: var(--ink-soft);
+  padding: .4rem .6rem .15rem;
+}
 .export-menu {
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
   right: 0;
   min-width: 16.5rem;
   padding: 0.35rem;
@@ -883,6 +924,7 @@ button.brand:hover {
   gap: 0.1rem;
 }
 .export-menu-item {
+  flex-shrink: 0;
   appearance: none;
   display: flex;
   align-items: center;

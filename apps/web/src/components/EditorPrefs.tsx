@@ -159,6 +159,11 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
               onChange={(e) => onChange({ lineWrap: e.currentTarget.checked })}
             />
           </div>
+          <label className="editor-prefs-row">
+            Show authorship
+            <input type="checkbox" checked={!!prefs.showAuthorship}
+              onChange={event => onChange({ showAuthorship: event.currentTarget.checked })} />
+          </label>
         </div>
       </div>
   );
