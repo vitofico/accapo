@@ -1,6 +1,6 @@
 # Starting and reviewing a document
 
-Phone users can open Menu and choose Practice. Dismissing its invitation leaves Practice the writing loop available under Help. Both practice and Learn Typst offline compile disposable documents locally. They never invoke an agent. The latter is also available from Insert. With a fresh source map it recognizes common heading, table, reference and equation lines at the cursor. Otherwise it offers editable examples. Only a successful preview can be inserted. Insert adds a block after the captured cursor line in a single undo step. A concurrent change cancels insertion. Cancel never changes the source. Initial offline use requires the bundled compiler and fonts to be available.
+Phone users can open Menu and choose Practice. Dismissing its invitation leaves Practice the writing loop available under Help. Both practice and Learn Typst offline compile disposable documents locally. They never invoke an agent. Find Learn Typst offline under Help in the command palette. With a fresh source map it recognizes common heading, table, reference and equation lines at the cursor. Otherwise it offers editable examples. Only a successful preview can be inserted. Insert adds a block after the captured cursor line in a single undo step. A concurrent change cancels insertion. Cancel never changes the source. Initial offline use requires the bundled compiler and fonts to be available.
 
 ## Counts and languages
 

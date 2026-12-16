@@ -55,47 +55,22 @@ test("narrow TabBar: arrow keys move focus across tabs; tabs control the tabpane
   expect(await focusedTab()).toBe("agent");
 });
 
-/**
- * #H7 — the docked Insert tablist is keyboard-navigable too: roving tabIndex +
- * arrow keys, and the three tabs `aria-controls` the single `insert-panel`
- * tabpanel host (only the open tab renders content, so the host's label tracks
- * the active tab).
- */
-test("Insert tablist: arrow keys move focus; tabs control the insert-panel tabpanel", async ({
-  page,
-}) => {
+test("Insert catalog supports search, arrow navigation, activation and return", async ({ page }) => {
   await gotoEditor(page);
-  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
-
-  // Open the Insert dock via the command palette (rail icon is wide-only chrome).
-  await page.keyboard.press("ControlOrMeta+k");
-  await expect(page.getByTestId("command-palette")).toBeVisible();
-  await page.getByTestId("command-palette-input").fill("Generate a figure");
-  await page.locator('[data-command-id="generate-figure"]').click();
-
-  const figureTab = page.locator('[data-testid="figure-button"]');
-  await expect(figureTab).toBeVisible();
-  await expect(figureTab).toHaveAttribute("aria-selected", "true");
-  await expect(figureTab).toHaveAttribute("tabindex", "0");
-  await expect(figureTab).toHaveAttribute("aria-controls", "insert-panel");
-
-  const panel = page.locator("#insert-panel");
-  await expect(panel).toHaveAttribute("role", "tabpanel");
-  await expect(panel).toHaveAttribute("aria-labelledby", "insert-tab-figure");
-
-  // Arrow across the tabs (figure → citation → import); manual activation, so
-  // the open panel stays on figure while focus walks.
-  await figureTab.focus();
-  const focusedInsertTab = () =>
-    page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null);
-
-  await page.keyboard.press("ArrowRight");
-  expect(await focusedInsertTab()).toBe("add-citation");
-  await expect(figureTab).toHaveAttribute("aria-selected", "true"); // unchanged
-
-  await page.keyboard.press("End");
-  expect(await focusedInsertTab()).toBe("import-button");
-
-  await page.keyboard.press("ArrowRight"); // wraps → first
-  expect(await focusedInsertTab()).toBe("figure-button");
+  await page.getByTestId("browse-insert").click();
+  const search = page.getByRole("searchbox", { name: "Search tools" });
+  await expect(search).toBeFocused();
+  await search.fill("diagram");
+  await search.press("ArrowDown");
+  await expect(page.getByTestId("figure-button")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("figure-description")).toBeFocused();
+  await page.getByRole("button", {name: "All insert tools"}).click();
+  await expect(search).toBeFocused();
+  await search.press("ArrowUp");
+  await expect(page.locator(".tool-action").last()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".tool-action").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("insert-dock")).toBeHidden();
 });

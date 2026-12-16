@@ -271,8 +271,8 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    // #19.2: the citation control is a tab of the rail's docked Insert panel.
-    await chooseWorkspaceAction(page, "generate-figure");
+
+    await chooseWorkspaceAction(page, "insert-tools");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-input").fill(BIBTEX_SHOT);
@@ -450,7 +450,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    await chooseWorkspaceAction(page, "generate-figure");
+    await chooseWorkspaceAction(page, "insert-tools");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-mode-library").click();
@@ -472,7 +472,7 @@ for (const theme of ["light", "dark"] as const) {
     await gotoEditor(page);
     await settle(page);
     await setTheme(page, theme);
-    await chooseWorkspaceAction(page, "generate-figure");
+    await chooseWorkspaceAction(page, "insert-tools");
     await page.getByTestId("add-citation").click();
     await expect(page.getByTestId("citation-panel")).toBeVisible();
     await page.getByTestId("citation-mode-library").click();

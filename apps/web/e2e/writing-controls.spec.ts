@@ -6,7 +6,7 @@ test("changing the pasted passage invalidates the previous import review", async
   page,
 }) => {
   await gotoEditor(page);
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("import-button").click();
   const passage = page.getByTestId("import-input");
   await passage.fill("# Original");
@@ -34,7 +34,7 @@ test("inserting a reviewed citation keeps the following punctuation", async ({
   await expect(editor.locator(".cm-line")).toHaveText([source]);
   await editor.press("ControlOrMeta+End");
   await editor.press("ArrowLeft");
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await page
     .getByTestId("citation-input")

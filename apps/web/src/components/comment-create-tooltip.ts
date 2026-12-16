@@ -1,7 +1,7 @@
 /**
  * The floating "Comment" affordance over a live text selection (Comments Phase A,
  * Layer 3). A CodeMirror `showTooltip` extension: whenever the editor holds a
- * non-empty selection it floats a one-button bubble at the selection head, and
+ * non-empty selection it floats a toolbar at the selection head, and
  * clicking it hands the snapshotted range up to the host (`onComment`) to open
  * the create composer.
  *
@@ -55,8 +55,9 @@ const focusEffect = StateEffect.define<boolean>();
  */
 export function commentCreateTooltip({
   ytext,
-  onComment,
+  onComment, onAction,
 }: {
+  onAction?: (id: string) => void;
   /** The shared `Y.Text` the selection lives in — anchors are encoded off it. */
   ytext: Y.Text;
   onComment: CommentSelectionHandler;
@@ -74,7 +75,7 @@ export function commentCreateTooltip({
       if (focused === value.focused && !tr.selection && !tr.docChanged) return value;
       return {
         focused,
-        tooltip: focused ? buildTooltip(tr.state.selection.main, ytext, onComment) : null,
+        tooltip: focused ? buildTooltip(tr.state.selection.main, ytext, onComment, onAction) : null,
       };
     },
     provide: (f) => showTooltip.from(f, (v) => v.tooltip),
@@ -98,20 +99,24 @@ const bubbleTheme = EditorView.baseTheme({
     boxShadow: "none",
   },
   ".cm-comment-bubble": {
-    display: "inline-flex",
+    display: "inline-flex", width: "max-content", gap: "3px", padding: "3px", flexWrap: "wrap",
+    maxWidth: "min(90vw, 21rem)", background: "var(--paper-raised)",
+    border: "1px solid var(--line)", borderRadius: "10px", boxShadow: "var(--shadow-2)",
   },
   ".cm-comment-bubble-btn": {
     font: "inherit",
     fontSize: "0.78rem",
     fontWeight: "600",
     lineHeight: "1",
-    padding: "0.32rem 0.62rem",
+    padding: "0.4rem 0.45rem",
     border: "1px solid color-mix(in srgb, var(--accent, #f0510e) 40%, transparent)",
-    borderRadius: "999px",
-    background: "var(--accent, #f0510e)",
-    color: "var(--on-accent, #fff)",
+    borderRadius: "7px",
+    background: "var(--paper-raised)",
+    color: "var(--ink)",
     cursor: "pointer",
-    boxShadow: "var(--shadow-2, 0 6px 18px rgba(0, 0, 0, 0.18))",
+  },
+  ".cm-comment-bubble-btn:hover": {
+    background: "var(--accent-soft)",
   },
 });
 
@@ -130,6 +135,7 @@ function buildTooltip(
   range: { from: number; to: number },
   ytext: Y.Text,
   onComment: CommentSelectionHandler,
+  onAction?: (id: string) => void,
 ): Tooltip | null {
   const pos = selectionTooltipPos(range);
   if (pos === null) return null;
@@ -139,12 +145,12 @@ function buildTooltip(
     above: true,
     strictSide: false,
     arrow: false,
-    create: (view) => renderBubble(view, ytext, onComment),
+    create: (view) => renderBubble(view, ytext, onComment, onAction),
   };
 }
 
-/** The bubble DOM: a single "Comment" button that snapshots the live selection. */
-function renderBubble(view: EditorView, ytext: Y.Text, onComment: CommentSelectionHandler) {
+/** The bubble DOM: contextual actions on the live selection. */
+function renderBubble(view: EditorView, ytext: Y.Text, onComment: CommentSelectionHandler, onAction?: (id: string) => void) {
   const dom = document.createElement("div");
   dom.className = "cm-comment-bubble";
   const button = document.createElement("button");
@@ -170,5 +176,28 @@ function renderBubble(view: EditorView, ytext: Y.Text, onComment: CommentSelecti
     });
   });
   dom.appendChild(button);
+  if (onAction && !view.state.readOnly) {
+    const text = selectionFromEditor(view.state)?.text ?? "";
+    const context = text.includes("#image(") || text.includes("#figure(")
+      ? ["Diagram", "generate-figure"] as const
+      : text.includes("@") ? ["Sources", "add-citation"] as const
+      : text.includes("$") ? ["Ask AI", "ask-ai"] as const
+      : ["Math", "equation-inline"] as const;
+    for (const [label, id] of [
+      ["Revise · AI", "revise-selection"], context,
+      ...(context[1] === "add-citation" ? [] : [["Cite", "add-citation"] as const]),
+    ] as const) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = button.className;
+      action.textContent = label;
+      action.addEventListener("mousedown", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (selectionFromEditor(view.state)) onAction(id);
+      });
+      dom.appendChild(action);
+    }
+  }
   return { dom };
 }

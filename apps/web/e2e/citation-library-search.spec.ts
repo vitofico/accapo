@@ -18,7 +18,7 @@ async function openLibraryWithEntries(page: import("@playwright/test").Page) {
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 

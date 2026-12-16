@@ -42,7 +42,7 @@ async function seedAndDedup(page: import("@playwright/test").Page) {
   await expect(editor).toContainText("10.1234/shared");
 
   // Open the Add-citation panel and switch to the Deduplicate tab.
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
   await page.getByTestId("citation-mode-dedup").click();

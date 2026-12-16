@@ -390,7 +390,7 @@
   }
   .shell-workspace
     .actions-pill
-    > :not(.pill-menu, .share-popover-wrap, .comments-toggle-wrap) {
+    > :not(.pill-menu, .share-popover-wrap, .comments-toggle-wrap, .insert-trigger) {
     display: none;
   }
   .shell-workspace .actions-pill button {

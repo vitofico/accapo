@@ -30,14 +30,16 @@ test("#8/#10 figure: the capability-gated vision section is reachable (Demo → 
   await waitReady(page);
 
   // Open the Figure panel via its existing control; this triggers the probe-on-open.
-  // (#19.2: the control lives on a tab of the rail's docked Insert panel now.)
-  await chooseWorkspaceAction(page, "generate-figure");
+
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("figure-button").click();
   await expect(page.getByTestId("figure-panel")).toBeVisible();
 
   // Demo model probes locally → supportsImageInput:false → the calm vision hint.
   // This proves the capabilities prop is wired (the section only mounts when
   // capabilities !== undefined) AND that it self-gates honestly.
+  await expect(page.getByTestId("figure-vision-disabled")).toBeHidden();
+  await page.getByText("Sketch import and visual review", { exact: false }).click();
   await expect(page.getByTestId("figure-vision-disabled")).toBeVisible({ timeout: 30_000 });
 });
 
@@ -47,8 +49,8 @@ test("#17.1/#17.4 citation: library-import and literature-search modes are reach
   await gotoEditor(page);
   await waitReady(page);
 
-  // #19.2: the citation control is a tab of the rail's docked Insert panel.
-  await chooseWorkspaceAction(page, "generate-figure");
+
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 

@@ -1,3 +1,4 @@
+import { AuthoringPreview } from "./AuthoringPreview.js";
 import { useEffect, useRef, useState } from "react";
 import { endpointDestination } from "@galley/agent";
 import type { ImageFigureDetails } from "../binary-upload.js";
@@ -84,6 +85,8 @@ export function GeneratedImagePanel({
     return () => request.abort();
   }, [directProvider, open, reload]);
   useEffect(() => () => generation.current?.abort(), []);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => { if (!open) setExpanded(false); }, [open]);
   const previewUrl = preview?.url;
   useEffect(
     () => () => {
@@ -314,6 +317,8 @@ export function GeneratedImagePanel({
                 );
               }}
             />
+            <button type="button" className="authoring-secondary" onClick={() => setExpanded(true)}>Enlarge preview</button>
+            {expanded && <AuthoringPreview image={preview.url} close={() => setExpanded(false)} />}
             <label className="generated-image-prompt">
               Alt text
               <textarea

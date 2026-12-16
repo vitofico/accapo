@@ -25,8 +25,9 @@ test("#6 citation: paste BibTeX → resolve → insert the @cite", async ({ page
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
   // Open the Add-citation panel from the rail's docked Insert panel (#19.2).
-  await chooseWorkspaceAction(page, "generate-figure");
+  await chooseWorkspaceAction(page, "insert-tools");
   await page.getByTestId("add-citation").click();
+  await page.locator(".insert-target").getByRole("button", { name: "Change" }).click();
   await page.getByRole("combobox", { name: "Insert", exact: true }).selectOption("end");
   await expect(page.getByTestId("citation-panel")).toBeVisible();
 

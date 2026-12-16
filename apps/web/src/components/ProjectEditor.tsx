@@ -10,7 +10,7 @@
 import { useEffect, useRef } from "react";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
-import { keymap, placeholder as cmPlaceholder } from "@codemirror/view";
+import { keymap, tooltips, placeholder as cmPlaceholder } from "@codemirror/view";
 import {
   autocompletion,
   type CompletionSource,
@@ -55,6 +55,7 @@ export function ProjectEditor({
   onView,
   onOpenThread,
   onComment,
+  onWritingAction,
   onCursorChange,
   onPasteImage,
   onDropImage,
@@ -92,6 +93,7 @@ export function ProjectEditor({
    * host opens the create composer for. Absent → no comment-create affordance.
    */
   onComment?: CommentSelectionHandler;
+  onWritingAction?: (id: string) => void;
   /**
    * OPTIONAL cursor-position callback (#11.3 forward sync). Fires on selection
    * moves with the head's 1-based-line / 0-based-column position. Default
@@ -150,6 +152,8 @@ export function ProjectEditor({
   const onOpenThreadRef = useRef(onOpenThread);
   onOpenThreadRef.current = onOpenThread;
   // Same fresh-closure-without-remount discipline for the create handler.
+  const actionsRef = useRef(onWritingAction);
+  actionsRef.current = onWritingAction;
   const onCommentRef = useRef(onComment);
   onCommentRef.current = onComment;
   // …and for the image paste/drop handlers (the extension is mount-time too).
@@ -175,6 +179,8 @@ export function ProjectEditor({
         extensions: [
           basicSetup,
           EditorView.contentAttributes.of({ "aria-label": filePath ? `Source editor for ${filePath}` : "Source editor" }),
+          // The workspace header and adjacent panes cover tooltips outside the editor.
+          tooltips({ tooltipSpace: view => view.dom.getBoundingClientRect() }),
           typstLanguage,
           typstHighlightStyle,
           Prec.highest(keymap.of(yUndoManagerKeymap)),
@@ -194,6 +200,7 @@ export function ProjectEditor({
             ? [
                 commentCreateTooltip({
                   ytext,
+                  onAction: id => actionsRef.current?.(id),
                   onComment: (sel) => onCommentRef.current?.(sel),
                 }),
               ]
