@@ -181,3 +181,51 @@
 .preview-thumbnails img, .thumbnail-placeholder { width: 5rem; height: 7rem; object-fit: contain; background: white; }
 .rendered-text-reader table { border-collapse: collapse; width: 100%; margin-block: 1rem; }
 .rendered-text-reader th, .rendered-text-reader td { border: 1px solid var(--line-strong); padding: 0.4rem; text-align: start; }
+
+.proof-find, .proof-presets, .proof-jumps, .proof-zoom-edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.proof-find, .proof-jumps {
+  position: sticky;
+  top: 0;
+  background: var(--chrome);
+  color: var(--ink);
+  padding-block: 0.25rem;
+  font: inherit;
+  font-size: 0.86rem;
+  z-index: 1;
+}
+.proof-find input { flex: 1 1 7rem; min-width: 0; max-width: 100%; }
+.proof-find button, .proof-find input, .preview-thumbnails .proof-jumps button {
+  min-height: 2rem;
+  padding-inline: 0.45rem;
+  justify-content: center;
+  font: inherit;
+}
+.proof-find button[aria-pressed="true"] { text-decoration: underline; background: var(--accent-soft); }
+.proof-jumps { grid-column: 1 / -1; }
+.preview-thumbnails > button { scroll-margin-block-start: 5rem; }
+.proof-zoom-edit {
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  width: min(19rem, 100%);
+  border: 1px solid var(--chrome-border);
+  padding: 0.5rem;
+  border-radius: 0.6rem;
+  background: var(--chrome);
+  color: var(--ink);
+  box-shadow: var(--shadow-2);
+  box-sizing: border-box;
+  font-size: 0.82rem;
+  justify-content: center;
+}
+.proof-zoom-edit input { width: 4.5rem; margin-inline-start: 0.4rem; min-height: 2rem; }
+.proof-zoom-edit .proof-presets { justify-content: center; }
+@media (max-width: 600px) {
+  .preview-host .preview-page-nav { gap: 0.2rem; padding: 0.25rem; }
+  .preview-host .preview-page-nav input { width: 3.5rem; }
+  .rendered-text-reader { padding: 0.65rem; }
+}

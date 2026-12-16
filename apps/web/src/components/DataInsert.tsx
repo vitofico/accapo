@@ -92,32 +92,54 @@ export function tableSource(
   alignment: string,
   caption: string,
 ) {
-  if (
-    text.length > MAX_SOURCE_VERSION ||
-    !/^(left|center|right)$/.test(alignment)
-  )
-    return null;
+  const selection = selectTableCells(text, range);
+  return typeof selection === "string"
+    ? null
+    : renderTable(selection, header, alignment, caption);
+}
+
+export function selectTableCells(
+  text: string,
+  range: string,
+): string[][] | string {
+  if (text.length > MAX_SOURCE_VERSION)
+    return "Choose a smaller CSV (up to 500 KB).";
   const matches = /^(\d+)\.(\d+):(\d+)\.(\d+)$/.exec(range.trim());
-  if (!matches) return null;
+  if (!matches) return "Enter row.column:row.column, for example 1.1:4.3.";
   const r = Number(matches[1]),
     c = Number(matches[2]),
     last = Number(matches[3]),
     right = Number(matches[4]);
-  if (!r || !c || r > last || c > right || last - r >= 100 || right - c >= 20)
-    return null;
+  if (!r || !c) return "Rows and columns start at 1.";
+  if (r > last || c > right)
+    return "Start with the top-left cell and end at the bottom-right.";
+  if (last - r >= 100 || right - c >= 20)
+    return "Select up to 100 rows and 20 columns.";
   let rows: string[][];
   try {
     rows = parseCsv(text);
   } catch {
-    return null;
+    return "Check the CSV for an unclosed quoted field.";
   }
-  if (last > rows.length) return null;
+  if (last > rows.length)
+    return `The CSV contains ${rows.length} rows. Reduce the last row.`;
   const cells = rows.slice(r - 1, last);
-  if (cells.some((row) => row.length < right)) return null;
+  const short = cells.findIndex((row) => row.length < right);
+  if (short >= 0)
+    return `Row ${r + short} only has ${cells[short]!.length} columns.`;
+  return cells.map((row) => row.slice(c - 1, right));
+}
+
+function renderTable(
+  cells: string[][],
+  header: boolean,
+  alignment: string,
+  caption: string,
+) {
+  if (!/^(left|center|right)$/.test(alignment)) return null;
   const body = cells
     .map((row, i) => {
       const values = row
-        .slice(c - 1, right)
         .map((value) => "[" + "#text(" + JSON.stringify(value) + ")]")
         .join(", ");
       return (
@@ -129,7 +151,7 @@ export function tableSource(
     .join("\n");
   const table =
     "table(columns: " +
-    (right - c + 1) +
+    cells[0]!.length +
     ", align: " +
     alignment +
     ",\n" +
@@ -157,9 +179,15 @@ export function TableInsert({
   const [header, setHeader] = useState(true);
   const [caption, setCaption] = useState("");
   const source = options.find((f) => f.fileId === id);
+  const selection = useMemo(
+    () => source && selectTableCells(source.text, range),
+    [source, range],
+  );
   const snippet = useMemo(
-    () => source && tableSource(source.text, range, header, align, caption),
-    [source, range, header, align, caption],
+    () =>
+      Array.isArray(selection) &&
+      renderTable(selection, header, align, caption),
+    [selection, header, align, caption],
   );
   return (
     <details className="writing-detail">
@@ -183,6 +211,11 @@ export function TableInsert({
             Range (row.column to row.column){" "}
             <input value={range} onChange={(e) => setRange(e.target.value)} />
           </label>
+          {range !== "1.1:2.2" && (
+            <button type="button" onClick={() => setRange("1.1:2.2")}>
+              Reset range
+            </button>
+          )}
           <label>
             <input
               type="checkbox"
@@ -206,20 +239,55 @@ export function TableInsert({
               onChange={(e) => setCaption(e.target.value)}
             />
           </label>
-          {snippet ? (
+          {caption && (
+            <button type="button" onClick={() => setCaption("")}>
+              Clear caption
+            </button>
+          )}
+          {snippet && Array.isArray(selection) ? (
             <>
               <p>
                 Static snapshot. Changes to the CSV will not update this table.
               </p>
-              <pre>{snippet}</pre>
+              <p role="status">
+                {selection.length} rows × {selection[0]!.length} columns
+              </p>
+              <div className="csv-preview">
+                <table aria-label="Selected CSV cells">
+                  <tbody>
+                    {selection.slice(0, 5).map((row, i) => (
+                      <tr key={i}>
+                        {row.map((cell, j) =>
+                          header && i === 0 ? (
+                            <th scope="col" key={j}>
+                              {cell}
+                            </th>
+                          ) : (
+                            <td key={j}>{cell}</td>
+                          ),
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {selection.length > 5 && (
+                <small>
+                  First five rows shown. All selected rows will be inserted.
+                </small>
+              )}
+              <details>
+                <summary>Review Typst source</summary>
+                <pre>{snippet}</pre>
+              </details>
               <button type="button" onClick={() => accept(snippet)}>
                 Insert reviewed table
               </button>
             </>
           ) : (
-            <p>
-              Use a range such as 1.1:4.3 within the CSV, up to 100 rows and 20
-              columns.
+            <p role="status">
+              {selection ??
+                "Choose a CSV to preview up to 100 rows and 20 columns."}
             </p>
           )}
         </>

@@ -60,17 +60,26 @@ export function CommentCreateComposer({
         <textarea
           ref={inputRef}
           className="comment-input"
+          aria-label="New comment text"
+          rows={Math.min(6, draft.split("\n", 6).length + 1)}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           data-testid="comment-create-input"
           placeholder="Add a comment…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               submit();
             }
           }}
         />
+        <small className="comment-help">
+          {draft && !draft.trim() ? "Add text before posting." : <>
+            <span>Ctrl/⌘ + Enter to post</span>
+            {draft && <span>{Array.from(draft.trim()).length} characters</span>}
+          </>}
+        </small>
         <div className="comment-actions">
           <button
             type="button"

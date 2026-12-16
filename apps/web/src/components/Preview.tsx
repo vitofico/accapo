@@ -47,6 +47,7 @@ import { previewScrollTarget } from "./preview-scroll.js";
 import { VirtualPreviewPages } from "./VirtualPreviewPages.js";
 import { RenderedTextReader } from "./RenderedTextReader.js";
 import type { OutlineFile } from "./document-navigation.js";
+import { pageInBounds } from "./proof-tools.js";
 import { PageThumbnails } from "./PageThumbnails.js";
 
 export function Preview({
@@ -130,6 +131,12 @@ export function Preview({
   // Scroll events update only currentPage. A pending render from a smooth
   // scroll must never replace a number the reader is selecting or typing.
   const [pageDraft, setPageDraft] = useState<string | null>(null);
+  const invalidPage = pageDraft !== null && !pageInBounds(pageDraft, pages.length);
+  const thumbTrigger = useRef<HTMLButtonElement>(null);
+  function closeThumbnails() {
+    setThumbnails(false);
+    thumbTrigger.current?.focus({ preventScroll: true });
+  }
   const jumpToPage = (page: number) => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
@@ -137,9 +144,11 @@ export function Preview({
     const index = Math.max(0, Math.min(Math.trunc(page) - 1, pages.length - 1));
     setPageDraft(null);
     if (reader) {
+      setFollowSource(false);
       const el=container.querySelector(`[data-reader-page="${index + 1}"]`);
       if(!el)return;
-      el.scrollIntoView({block:"start"});
+      const findHeight = container.querySelector<HTMLElement>(".proof-find")?.offsetHeight ?? 0;
+      container.scrollTop += el.getBoundingClientRect().top - container.getBoundingClientRect().top - findHeight;
       readingAnchor.current={page:index,fraction:0};
       setCurrentPage(index + 1); return;
     }
@@ -164,7 +173,8 @@ export function Preview({
   const recordReadingAnchor = () => {
     const container = previewRef.current;
     if(reader&&container){
-      const offset=container.getBoundingClientRect().top+8;
+      const findHeight = container.querySelector<HTMLElement>(".proof-find")?.offsetHeight ?? 0;
+      const offset = container.getBoundingClientRect().top + findHeight + 8;
       let page=1;
       for(const row of container.querySelectorAll<HTMLElement>("[data-reader-page]")){
         if(row.getBoundingClientRect().top>offset)break;
@@ -528,7 +538,7 @@ export function Preview({
   return (
     <div className="preview-host">
       {svg && pages.length > 0 && <form className="preview-page-nav" aria-label="Page navigation" onSubmit={event => {
-        event.preventDefault(); jumpToPage(Number(pageDraft ?? currentPage));
+        event.preventDefault(); if (!invalidPage) jumpToPage(Number(pageDraft ?? currentPage));
       }}>
         <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
         <label>Page <input
@@ -536,6 +546,10 @@ export function Preview({
           min="1"
           max={pages.length}
           aria-label="Jump to page"
+          required
+          aria-invalid={invalidPage}
+          inputMode="numeric"
+          onClick={event => event.currentTarget.select()}
           value={pageDraft ?? String(currentPage)}
           onFocus={event => setPageDraft(event.currentTarget.value)}
           onBlur={event => {
@@ -552,16 +566,18 @@ export function Preview({
           onChange={event => setPageDraft(event.target.value)}
         /></label>
         <span>of {pages.length}</span>
+        {invalidPage && <span role="status">Enter a whole page from 1 to {pages.length}.</span>}
         <button type="submit" data-page-go="" onMouseDown={event => event.preventDefault()} onBlur={() => setPageDraft(null)}>Go</button>
         <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
         <button className="reader-toggle" type="button" aria-pressed={reader} onClick={() => {
           setReader(value => !value);
           readingAnchor.current = { page: currentPage - 1, fraction: 0 };
         }}>{reader ? "Visual proof" : "Text reader"}</button>
-        {pages.length > 1 && <button type="button" aria-expanded={thumbnails} onClick={() => setThumbnails(value => !value)}>Thumbnails</button>}
-        {sourceMap && onSourceClick && <button type="button" aria-pressed={followSource} onClick={() => setFollowSource(value => !value)}>Follow editor</button>}
+        {pages.length > 1 && <button ref={thumbTrigger} type="button" aria-expanded={thumbnails} onClick={() => setThumbnails(value => !value)}>Thumbnails</button>}
+        {sourceMap && onSourceClick && <button type="button" aria-pressed={followSource}
+          title={followSource ? "Preview follows your text cursor. Jump to a page to pause." : "Following paused. Resume tracking the text cursor."} onClick={() => setFollowSource(value => !value)}>Follow editor</button>}
       </form>}
-      {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onPage={page => { setThumbnails(false); requestAnimationFrame(() => jumpToPage(page)); }} />}
+      {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onClose={closeThumbnails} onPage={page => { closeThumbnails(); requestAnimationFrame(() => jumpToPage(page)); }} />}
       {svg && staleNotice && (
         <div
           className="preview-stale-notice"
@@ -638,10 +654,11 @@ export function Preview({
       {svg && !reader && (
         <ZoomPill
           zoom={zoom}
-          atActual={atActual}
+          atActual={atActual && zoomMode === "manual"}
           canZoomOut={zoom > ZOOM_MIN}
           canZoomIn={zoom < ZOOM_MAX}
           mode={zoomMode}
+          onManual={value => { setZoomMode("manual"); setZoom(value); }}
           onZoomOut={() => { setZoomMode("manual"); setZoom((z) => zoomOut(z)); }}
           onZoomIn={() => { setZoomMode("manual"); setZoom((z) => zoomIn(z)); }}
           onFit={() => { setZoomMode("fit-width"); zoomModeRef.current = "fit-width"; fitWidth(); }}

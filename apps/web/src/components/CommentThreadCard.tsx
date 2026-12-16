@@ -63,6 +63,7 @@ export function CommentThreadCard({
   onClose: () => void;
 }) {
   const { rootRef, position, close } = useCommentPopover(anchor, onClose);
+  const messages = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState("");
 
@@ -103,7 +104,14 @@ export function CommentThreadCard({
           {viewers === 1 ? "1 other viewing" : `${viewers} others viewing`}
         </p>
       )}
-      <div className="comment-messages">
+      {thread.messages.length > 2 && <button type="button" className="comment-btn" onClick={() => {
+        const list = messages.current;
+        if (list) {
+          list.focus();
+          list.scrollTop = list.scrollHeight;
+        }
+      }}>Latest reply ↓</button>}
+      <div className="comment-messages" ref={messages} tabIndex={0} role="region" aria-label="Thread messages">
         {thread.messages.map((m) => (
           <div key={m.id} className="comment-message">
             <div className="comment-message-head">
@@ -111,7 +119,8 @@ export function CommentThreadCard({
                 {authorName(m.author)}
               </span>
               {formatTimestamp(m.createdAt) && (
-                <span className="comment-time">{formatTimestamp(m.createdAt)}</span>
+                <time className="comment-time" title={new Date(m.createdAt).toLocaleString()}
+                  aria-label={new Date(m.createdAt).toLocaleString()}>{formatTimestamp(m.createdAt)}</time>
               )}
             </div>
             <p className="comment-body">{m.body}</p>
@@ -122,18 +131,27 @@ export function CommentThreadCard({
         <textarea
           ref={replyRef}
           className="comment-input"
+          aria-label="Reply"
+          rows={Math.min(6, draft.split("\n", 6).length + 1)}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
           data-testid="comment-reply-input"
           placeholder="Reply…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             // ⌘/Ctrl+Enter submits (a plain Enter inserts a newline in the body).
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
               submitReply();
             }
           }}
         />
+        <small className="comment-help">
+          {draft && !draft.trim() ? "Add text before posting." : <>
+            <span>Ctrl/⌘ + Enter to post</span>
+            {draft && <span>{Array.from(draft.trim()).length} characters</span>}
+          </>}
+        </small>
         <div className="comment-actions">
           {resolved ? (
             <button

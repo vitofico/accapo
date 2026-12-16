@@ -5,12 +5,11 @@ import { initialSampleId } from "../durable-seed.js";
 import {
   applyLibraryBulkAction,
   readLibraryViews,
-  selectedLibraryProjects,
   type BulkProgress,
   type LibrarySavedView,
 } from "../library-bulk.js";
 import { hostedStorageEnabled } from "../blob-session.js";
-import {deletionIntent, journalAvailable, recordDeletion, finishDeletion, finishRemoteDeletion, type DeletionIntent} from "../project-deletion.js";
+import {deletionIntent, pendingProjectDeletions, journalAvailable, recordDeletion, finishDeletion, finishRemoteDeletion, type DeletionIntent} from "../project-deletion.js";
 import {downloadBytes} from "../download.js";
 import { OfflinePreparation } from "./OfflinePreparation.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -299,6 +298,7 @@ export function LibraryApp({
   const [importing, setImporting] = useState(false);
 
   // #12.4 organize controls.
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -528,7 +528,8 @@ export function LibraryApp({
   const runBulk = async (
     action: Parameters<typeof applyLibraryBulkAction>[2],
   ) => {
-    if (bulkBusy || selection.size === 0) return;
+    const targets = action.kind === "tag" ? checked : action.archived ? toTrash : toRestore;
+    if (bulkBusy || hiddenCount || !targets.length) return;
     setBulkBusy(true);
     setBulkProgress(null);
     setNotice(null);
@@ -536,7 +537,7 @@ export function LibraryApp({
     try {
       const result = await applyLibraryBulkAction(
         store,
-        [...selection].filter(id => !deletionIntent(id)),
+        targets.map(project => project.id).filter(id => !deletionIntent(id)),
         action,
         setBulkProgress,
       );
@@ -569,6 +570,17 @@ export function LibraryApp({
       setPickedView("");
       setViewName("");
     } catch { setNotice("This browser could not save the view."); }
+  };
+  const currentView = savedViews.find(view => view.name === pickedView);
+  const viewChanged = currentView && (
+    currentView.query !== query || currentView.tag !== activeTag ||
+    currentView.showArchived !== showArchived || currentView.order !== order
+  );
+  const applyView = (view: LibrarySavedView) => {
+    setQuery(view.query);
+    setActiveTag(view.tag);
+    setShowArchived(view.showArchived);
+    setOrder(view.order);
   };
   const saveView = (rename = false) => {
     const name = viewName.trim();
@@ -718,6 +730,14 @@ export function LibraryApp({
       ),
     [projects, query, activeTag, showArchived, order],
   );
+  const trashCount = projects.filter(project => project.archived).length;
+  const available = projects.length - (showArchived ? 0 : trashCount);
+  const pendingIds = new Set(pendingProjectDeletions());
+  const eligible = visible.filter(project => !pendingIds.has(project.id));
+  const checked = eligible.filter(project => selection.has(project.id));
+  const toTrash = checked.filter(p => !p.archived);
+  const toRestore = checked.filter(p => p.archived);
+  const hiddenCount = selection.size - checked.length;
   const filtering = query.trim().length > 0 || activeTag !== null;
 
   return (
@@ -878,6 +898,13 @@ export function LibraryApp({
             <path d="m13 13 4 4" />
           </svg>
           <input
+            ref={searchRef}
+            onKeyDown={event => {
+              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                setQuery("");
+              }
+            }}
             className="library-search"
             data-testid="library-search"
             type="search"
@@ -913,12 +940,7 @@ export function LibraryApp({
                 const view = savedViews.find(
                   (v) => v.name === event.target.value,
                 );
-                if (view) {
-                  setQuery(view.query);
-                  setActiveTag(view.tag);
-                  setShowArchived(view.showArchived);
-                  setOrder(view.order);
-                }
+                if (view) applyView(view);
               }}
             >
               <option value="">Choose a view</option>
@@ -931,8 +953,12 @@ export function LibraryApp({
             aria-label={ui("New view name")}
             value={viewName}
             onChange={(event) => setViewName(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) saveView();
+            }}
             placeholder="Name this view"
           />
+          {viewName && !viewName.trim() && <small role="status">Use a name with at least one visible character.</small>}
           <button type="button" disabled={!viewName.trim()} onClick={() => saveView()}>
             Save view
           </button>
@@ -949,11 +975,25 @@ export function LibraryApp({
             checked={showArchived}
             onChange={(e) => setShowArchived(e.target.checked)}
           />{" "}
-          {ui("Show trash")}
+          {ui("Show trash")} ({trashCount})
         </label>
       </div>
-      {showArchived && <small>Trash includes previously archived projects. Restore to return a document to Projects.</small>}
+      {showArchived && !loading && <small>{trashCount
+        ? "Trash is shown alongside active projects. Restore a document to return it to Projects."
+        : "Trash is empty. Only active projects are shown."}</small>}
+      {currentView && <div className="library-filter-feedback">
+        <small>
+          <bdi>{currentView.name}</bdi>{viewChanged && " (modified)"} · {currentView.query && <>“<bdi>{currentView.query}</bdi>” · </>}
+          {currentView.tag && <>#<bdi>{currentView.tag}</bdi> · </>}
+          {currentView.showArchived ? "Including trash" : "Active only"} · {ui(currentView.order === "name" ? "Name (A–Z)" : "Recently edited")}
+        </small>
+        {viewChanged && <button type="button" onClick={() => applyView(currentView)}>Reapply saved view</button>}
+      </div>}
       {filtering && <div className="library-filter-feedback">
+        {!loading && <small role="status">{visible.length} / {available} {ui("Projects")}</small>}
+        {query && <button type="button" onClick={() => { setQuery(""); searchRef.current?.focus(); }}>
+          {uiLocale === "it" ? "Azzera ricerca" : "Clear search"}
+        </button>}
         {activeTag && <button type="button" onClick={() => { setActiveTag(null); setPickedView(""); }}>× <bdi>{activeTag}</bdi></button>}
         <button type="button" onClick={() => { setQuery(""); setActiveTag(null); setPickedView(""); }}>{ui("Clear filters")}</button>
       </div>}
@@ -1062,9 +1102,19 @@ export function LibraryApp({
             <p className="library-empty" data-testid="library-no-matches">
               {filtering
                 ? "No projects match your search."
-                : "No projects to show."}
+                : "No active projects."}
+              {!showArchived && trashCount > 0 && (
+                <button type="button" onClick={() => setShowArchived(true)}>Include trash in results</button>
+              )}
             </p>
           ) : null}
+          {!bulkBusy && selection.size === 0 && eligible.length > 1 && (
+            <div className="library-filter-feedback">
+              <button type="button" onClick={() => setSelection(new Set(eligible.map(p => p.id)))}>
+                Select all {eligible.length} shown
+              </button>
+            </div>
+          )}
           {(selection.size > 0 || bulkBusy) && <div
             className="library-bulk"
             role="group"
@@ -1072,59 +1122,67 @@ export function LibraryApp({
           >
             <button
               type="button"
-              disabled={bulkBusy}
-              onClick={() => setSelection(new Set(visible.map((p) => p.id)))}
+              disabled={bulkBusy || checked.length === eligible.length}
+              onClick={() => { setConfirmBulkArchive(false); setSelection(new Set(eligible.map(p => p.id))); }}
             >
-              Select all {visible.length} shown
+              Select all {eligible.length} shown
+            </button>
+            <button type="button" disabled={bulkBusy || !eligible.length} onClick={() => {
+              setConfirmBulkArchive(false);
+              setSelection(new Set(eligible.filter(p => !selection.has(p.id)).map(p => p.id)));
+            }}>
+              Invert selection
             </button>
             <button
               type="button"
               disabled={bulkBusy || selection.size === 0}
-              onClick={() => setSelection(new Set())}
+              onClick={() => { setConfirmBulkArchive(false); setSelection(new Set()); }}
             >
               Clear selection
             </button>
             <span role="status">
               {selection.size} selected
+              {!!toRestore.length && !!toTrash.length && ` · ${toTrash.length} active, ${toRestore.length} in trash`}
+              {!!hiddenCount && !bulkBusy && " · Some projects became unavailable. Select again."}
               {bulkBusy && bulkProgress
-                ? ` · ${bulkProgress.completed}/${bulkProgress.total} updated`
+                ? ` · ${bulkProgress.completed}/${bulkProgress.total} processed · ${bulkProgress.failures.length} failed`
                 : ""}
             </span>
             <input
               aria-label="Tag selected projects"
               placeholder="Tag selected"
+              disabled={bulkBusy}
               value={bulkTag}
               onChange={(event) => setBulkTag(event.target.value)}
             />
+            {bulkTag && !bulkTag.trim() && <small role="status">A tag cannot contain only spaces.</small>}
+            {bulkTag && <button type="button" disabled={bulkBusy} onClick={() => setBulkTag("")}>Clear tag</button>}
             <button
               type="button"
-              disabled={bulkBusy || !selection.size || !bulkTag.trim()}
+              disabled={bulkBusy || !!hiddenCount || !selection.size || !bulkTag.trim()}
               onClick={() => void runBulk({ kind: "tag", tag: bulkTag })}
             >
               Add tag
             </button>
             <button
               type="button"
-              disabled={bulkBusy || !selection.size}
+              disabled={bulkBusy || !!hiddenCount || !toTrash.length}
               onClick={() => setConfirmBulkArchive(true)}
             >
               Move selected to trash
             </button>
-            <button
+            {toRestore.length > 0 && <button
               type="button"
-              disabled={bulkBusy || !selection.size}
+              disabled={bulkBusy || !!hiddenCount}
               onClick={() => void runBulk({ kind: "archive", archived: false })}
             >
               Restore selected
-            </button>
-            {confirmBulkArchive && (
+            </button>}
+            {confirmBulkArchive && !hiddenCount && toTrash.length > 0 && (
               <div role="group" aria-label="Confirm selected trash">
                 <p>
-                  Move {selection.size} selected projects to recoverable trash:{" "}
-                  {selectedLibraryProjects(projects, selection)
-                    .map((p) => p.name)
-                    .join(", ")}
-                  . Their documents and history are kept until permanent
+                  Move {toTrash.length} selected {toTrash.length === 1 ? "project" : "projects"} to recoverable trash:{" "}
+                  {toTrash.map((p) => p.name).join(", ")}. Documents and history are kept until permanent
                   deletion.
                 </p>
                 <button
@@ -1159,8 +1217,9 @@ export function LibraryApp({
                     aria-label={`${ui("Select")} ${project.name}`}
                     data-testid="select-project"
                     checked={selection.has(project.id)}
-                    disabled={bulkBusy}
+                    disabled={bulkBusy || pendingIds.has(project.id)}
                     onChange={(event) => {
+                      setConfirmBulkArchive(false);
                       const checked = event.target.checked;
                       setSelection((previous) => {
                         const next = new Set(previous);

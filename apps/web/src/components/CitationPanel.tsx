@@ -1,6 +1,6 @@
 import {matchWork, removedUses} from "../writing-citations.js";
 import type {SourceFile} from "../writing-paths.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   detectInputKind,
   parseBibtex,
@@ -299,6 +299,15 @@ export function CitationPanel({
   docked,
 }: CitationPanelProps) {
   const [mode, setMode] = useState<CitationMode>("paste");
+  const lookup = useRef(0);
+  const [reviewSource, setReviewSource] = useState("");
+  const pasteRef = useRef<HTMLTextAreaElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const libraryFilterRef = useRef<HTMLInputElement>(null);
+  const [hideAdded, setHideAdded] = useState(false);
+  const [hideSearchAdded, setHideSearchAdded] = useState(false);
+  const [resultFilter, setResultFilter] = useState("");
+  const [submitted, setSubmitted] = useState("");
   const [input, setInput] = useState("");
   const [resolved, setResolved] = useState<ResolvedCitation | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -383,9 +392,14 @@ export function CitationPanel({
   if (!open) return null;
 
   const kind = detectInputKind(input);
+  const libraryRows = filterCitationRows(library?.entries ?? [], libraryFilter)
+    .filter(row => !hideAdded || !added.has(row.key));
+  const resultRows = filterCitationRows(results ?? [], resultFilter)
+    .filter(row => !hideSearchAdded || !citationInBibliography(row.key, existingKeys, searchAdded));
 
   const resolve = async () => {
     if (input.trim().length === 0 || resolving) return;
+    const request = ++lookup.current;
     setResolving(true);
     setError(null);
     setResolved(null);
@@ -397,16 +411,17 @@ export function CitationPanel({
         // Default to the global fetch; the DOI/URL path is the only consumer.
         fetch: defaultFetch,
       });
-      setResolved(result);
+      if (request === lookup.current) setResolved(result);
     } catch (err) {
       // Fail-closed: a visible message, and `onInsert` is never reached.
-      setError(err instanceof Error ? err.message : String(err));
+      if (request === lookup.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setResolving(false);
+      if (request === lookup.current) setResolving(false);
     }
   };
 
   const reset = () => {
+    setReviewSource("");
     setResolved(null);
     setError(null);
   };
@@ -467,6 +482,7 @@ export function CitationPanel({
     );
     setAdded(new Set());
     setLibraryFilter("");
+    setHideAdded(false);
   };
 
   // Add ONE reviewed library row to the bibliography (no in-text cite — a library
@@ -512,6 +528,9 @@ export function CitationPanel({
   const runSearch = async () => {
     if (query.trim().length === 0 || searching) return;
     setSearching(true);
+    setSubmitted(query.trim());
+    setResultFilter("");
+    setHideSearchAdded(false);
     setResults(null);
     setSearchError(null);
     setSearchAdded(new Set());
@@ -632,6 +651,10 @@ export function CitationPanel({
   };
 
   const switchMode = (m: CitationMode) => {
+    if (m !== mode) {
+      lookup.current++;
+      setResolving(false);
+    }
     setMode(m);
     setError(null);
   };
@@ -729,6 +752,12 @@ export function CitationPanel({
 
         {mode === "paste" && (
         <div className="authoring-body">
+          {reviewSource ? (
+            <div className="authoring-actions">
+              <span>Reviewing a result from {reviewSource}</span>
+              <button type="button" className="authoring-secondary" onClick={reset}>Back to pasted citation</button>
+            </div>
+          ) : <>
           <p className="authoring-status" data-testid="citation-kind">
             {input.trim().length === 0
               ? "Paste a DOI, a DOI/URL, or a BibTeX entry."
@@ -748,9 +777,15 @@ export function CitationPanel({
             placeholder={"Paste a DOI (10.1145/…), a DOI URL, or a @article{…} BibTeX entry"}
             aria-label="Citation to add"
             rows={5}
-            onChange={(e) => setInput(e.target.value)}
+            ref={pasteRef}
+            readOnly={resolving}
+            onChange={(e) => { setInput(e.target.value); reset(); }}
           />
 
+          {input && !input.trim() && <p role="status">Paste a citation. This field contains only spaces or line breaks.</p>}
+          {kind === "bibtex" && (input.match(/^\s*@\w+\s*[{(]/gm)?.length ?? 0) > 1 && (
+            <p role="status">Only the first entry will be resolved. Use Import library to review multiple entries.</p>
+          )}
           <div className="authoring-actions">
             <button
               type="button"
@@ -761,18 +796,24 @@ export function CitationPanel({
             >
               {resolving ? "Resolving…" : "Resolve"}
             </button>
-            {(resolved || error) && (
+            {(input || resolved || error) && (
               <button
                 type="button"
                 className="authoring-secondary"
                 data-testid="citation-reset"
-                onClick={reset}
+                disabled={resolving}
+                onClick={() => {
+                  reset();
+                  setInput("");
+                  pasteRef.current?.focus();
+                }}
               >
                 Clear
               </button>
             )}
           </div>
 
+          </>}
           {error && (
             <Notice severity="error" testId="citation-error" message={`Error: ${error}`} />
           )}
@@ -869,7 +910,11 @@ export function CitationPanel({
               placeholder={"Paste a .bib or .ris export — one or many references"}
               aria-label="Reference library to import"
               rows={6}
-              onChange={(e) => setLibraryText(e.target.value)}
+              onChange={(e) => {
+                setLibraryText(e.target.value);
+                setLibrary(null);
+                setAdded(new Set());
+              }}
             />
 
             <div className="authoring-actions">
@@ -900,7 +945,7 @@ export function CitationPanel({
 
             {library && (
               <>
-                <p className="authoring-status" data-testid="citation-library-summary">
+                <p role="status" className="authoring-status" data-testid="citation-library-summary">
                   {library.parsedCount === 0
                     ? "No references found in the pasted text."
                     : `Parsed ${library.parsedCount} reference${
@@ -942,18 +987,29 @@ export function CitationPanel({
                       type="text"
                       className="authoring-input citation-library-filter"
                       data-testid="citation-library-filter"
+                      ref={libraryFilterRef}
                       value={libraryFilter}
                       placeholder={"Search this library by title, author, or key…"}
                       aria-label="Search the imported library"
                       onChange={(e) => setLibraryFilter(e.target.value)}
                     />
-                    {filterCitationRows(library.entries, libraryFilter).length === 0 ? (
+                    <div className="citation-filter-tools">
+                      <span role="status">{libraryRows.length} of {library.entries.length} shown · {library.entries.length - added.size} left to add</span>
+                      <label><input type="checkbox" checked={hideAdded} onChange={event => setHideAdded(event.target.checked)} /> Hide added</label>
+                      {(libraryFilter || hideAdded) && <button type="button" className="authoring-secondary" onClick={() => {
+                        setLibraryFilter("");
+                        setHideAdded(false);
+                        libraryFilterRef.current?.focus();
+                      }}>Reset filters</button>}
+                    </div>
+                    {libraryFilter.trim() && <p className="authoring-status">Add all includes entries outside the filter.</p>}
+                    {libraryRows.length === 0 ? (
                       <p className="authoring-status" data-testid="citation-library-no-matches">
-                        No references match “{libraryFilter}”.
+                        {hideAdded ? "No unadded references match these filters." : `No references match “${libraryFilter}”.`}
                       </p>
                     ) : (
                       <ul className="citation-list" data-testid="citation-library-list">
-                        {filterCitationRows(library.entries, libraryFilter).map((row) => (
+                        {libraryRows.map((row) => (
                           <li
                             key={row.key}
                             className="citation-list-item"
@@ -1059,13 +1115,16 @@ export function CitationPanel({
                   </label>
                 </div>
 
+                {zoteroId.trim() && !/^\d+$/.test(zoteroId.trim()) && (
+                  <p role="status">Use the numeric {zoteroKind} ID, without the library URL.</p>
+                )}
                 <div className="authoring-actions">
                   <button
                     type="button"
                     className="authoring-primary"
                     data-testid="citation-zotero-connect"
                     disabled={
-                      zoteroId.trim().length === 0 ||
+                      !/^\d+$/.test(zoteroId.trim()) ||
                       zoteroKey.trim().length === 0 ||
                       zoteroConnecting
                     }
@@ -1195,6 +1254,7 @@ export function CitationPanel({
                   role="tab"
                   className="citation-source-tab"
                   data-testid={`citation-search-source-${s.id}`}
+                  disabled={searching}
                   aria-selected={searchSource === s.id}
                   onClick={() => switchSearchSource(s.id)}
                 >
@@ -1208,12 +1268,13 @@ export function CitationPanel({
                 type="text"
                 className="authoring-input citation-search-input"
                 data-testid="citation-search-input"
+                ref={searchRef}
                 value={query}
                 placeholder={"e.g. attention is all you need"}
                 aria-label="Literature search query"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void runSearch();
                   }
@@ -1226,10 +1287,18 @@ export function CitationPanel({
                 disabled={query.trim().length === 0 || searching}
                 onClick={() => void runSearch()}
               >
-                {searching ? "Searching…" : `Search ${searchSourceLabel(searchSource)}`}
+                {searching ? "Searching…" : `${searchError && submitted === query.trim() ? "Retry" : "Search"} ${searchSourceLabel(searchSource)}`}
               </button>
             </div>
 
+            {(query || results || searchError) && !searching && (
+              <button type="button" className="authoring-secondary" onClick={() => {
+                setQuery("");
+                setResults(null);
+                setSearchError(null);
+                searchRef.current?.focus();
+              }}>Clear search</button>
+            )}
             {searchError !== null && (
               <Notice
                 severity="error"
@@ -1250,9 +1319,22 @@ export function CitationPanel({
               </p>
             )}
 
+            {results && (
+              <p role="status" className="authoring-status">{searchSourceLabel(searchSource)} · “{submitted}” · {resultRows.length} of {results.length} shown</p>
+            )}
             {results !== null && results.length > 0 && (
+              <div className="citation-filter-tools">
+                <input type="search" className="authoring-input" value={resultFilter}
+                  onChange={event => setResultFilter(event.target.value)}
+                  aria-label="Filter results locally" placeholder="Filter these results by title, author or key…" />
+                <label><input type="checkbox" checked={hideSearchAdded} onChange={event => setHideSearchAdded(event.target.checked)} /> Hide added</label>
+                {(resultFilter || hideSearchAdded) && <button type="button" className="authoring-secondary"
+                  onClick={() => { setResultFilter(""); setHideSearchAdded(false); }}>Reset filters</button>}
+              </div>
+            )}
+            {resultRows.length > 0 && (
               <ul className="citation-list" data-testid="citation-search-list">
-                {results.map((hit) => (
+                {resultRows.map((hit) => (
                   <li
                     key={hit.key}
                     className="citation-list-item"
@@ -1293,8 +1375,9 @@ export function CitationPanel({
                         className="authoring-tertiary"
                         data-testid={`citation-search-select-${hit.key}`}
                         onClick={() => {
+                          switchMode("paste");
+                          setReviewSource(searchSourceLabel(searchSource));
                           setResolved(hit);
-                          setMode("paste");
                         }}
                       >
                         Review

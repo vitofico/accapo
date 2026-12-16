@@ -1,0 +1,20 @@
+.template-shelf-files {
+  overflow-wrap: anywhere;
+}
+.template-shelf-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+.template-shelf-controls :is(input, button) {
+  min-height: 2.25rem;
+  max-width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 0.4rem 0.65rem;
+  font: inherit;
+}

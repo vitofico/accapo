@@ -5,6 +5,7 @@ import {
   planRasterExport,
   splitSvgPages,
 } from "../export-raster.js";
+import { pageInBounds, rangeIssue } from "./proof-tools.js";
 import { downloadBytes } from "../download.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 
@@ -25,7 +26,11 @@ export function usePngExport(
   const [dialog, setDialog] = useState<{ svg: string; count: number } | null>(
     null,
   );
-  const [page, setPage] = useState<number | null>(null);
+  const [from, setFrom] = useState("1");
+  const [to, setTo] = useState("1");
+  const problem = dialog && rangeIssue(from, to, dialog.count);
+  const total = Number(to) - Number(from) + 1;
+  const [page, setPage] = useState<{ current: number; first: number; last: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   useFocusTrap(root, !!dialog);
   useEffect(() => {
@@ -45,7 +50,7 @@ export function usePngExport(
     if (!svg || owner.current) return;
     const controller = new AbortController();
     owner.current = controller;
-    setPage(first);
+    setPage({ current: first, first, last });
     setDialog(null);
     let stream: Writer | undefined;
     try {
@@ -64,7 +69,7 @@ export function usePngExport(
           first,
           last,
           signal: controller.signal,
-          progress: setPage,
+          progress: current => setPage({ current, first, last }),
           ...(stream
             ? { write: (bytes: Uint8Array) => stream!.write(bytes) }
             : {}),
@@ -92,7 +97,11 @@ export function usePngExport(
   const start = (select = false) => {
     if (!svg || owner.current || dialog) return;
     const count = splitSvgPages(svg).length;
-    if (select || count > 20) setDialog({ svg, count });
+    if (select || count > 20) {
+      setFrom("1");
+      setTo(String(count));
+      setDialog({ svg, count });
+    }
     else void run(1, count, false);
   };
   return {
@@ -112,14 +121,8 @@ export function usePngExport(
           className="authoring-panel authoring-body"
           onSubmit={(event) => {
             event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            const first = Number(form.get("first")),
-              last = Number(form.get("last"));
-            if (first > last) {
-              fail("The first page must precede the last.");
-              return;
-            }
-            void run(first, last, form.has("stream"));
+            if (problem || svg !== dialog.svg) return;
+            void run(Number(from), Number(to), new FormData(event.currentTarget).has("stream"));
           }}
         >
           <h2>Export PNG pages</h2>
@@ -127,6 +130,13 @@ export function usePngExport(
             Multiple pages download as a tar archive. Browser downloads are
             limited to 64 MiB.
           </p>
+          <div className="proof-presets">
+            <button type="button" onClick={() => { setFrom("1"); setTo(String(dialog.count)); }}>
+              All {dialog.count} pages
+            </button>
+            <button type="button" disabled={!pageInBounds(from, dialog.count)}
+              onClick={() => setTo(from)}>Only page {from}</button>
+          </div>
           <label>
             First page{" "}
             <input
@@ -134,7 +144,8 @@ export function usePngExport(
               name="first"
               min={1}
               max={dialog.count}
-              defaultValue={1}
+              value={from} onChange={event => setFrom(event.target.value)}
+              aria-invalid={!pageInBounds(from, dialog.count)}
               required
             />
           </label>
@@ -145,10 +156,14 @@ export function usePngExport(
               name="last"
               min={1}
               max={dialog.count}
-              defaultValue={dialog.count}
+              value={to} onChange={event => setTo(event.target.value)}
+              aria-invalid={!pageInBounds(to, dialog.count) || Number(from) > Number(to)}
               required
             />
           </label>
+          <p role="status">{problem || (total === 1
+            ? "1 page · document.png"
+            : `${total} pages · document-pages.tar`)}</p>
           {pick && (
             <label>
               <input type="checkbox" name="stream" defaultChecked /> Write
@@ -158,7 +173,7 @@ export function usePngExport(
           {svg !== dialog.svg && (
             <p role="status">The proof changed. Close and reopen export.</p>
           )}
-          <button type="submit" disabled={svg !== dialog.svg}>
+          <button type="submit" disabled={!!problem || svg !== dialog.svg}>
             Export pages
           </button>
           <button type="button" onClick={() => setDialog(null)}>
@@ -168,7 +183,7 @@ export function usePngExport(
       </div>
     ) : page !== null ? (
       <div className="durability-bar">
-        <span role="status">Exporting page {page}</span>
+        <span role="status">Exporting page {page.current} · {page.current - page.first + 1} of {page.last - page.first + 1}</span>
         <button type="button" onClick={() => owner.current?.abort()}>
           Cancel PNG export
         </button>

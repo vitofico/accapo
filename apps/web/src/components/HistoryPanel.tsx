@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IdbVersionStore, VersionCursor } from "../idb-version-store.js";
 import type { ProjectId, Version, VersionStore } from "@galley/shared";
 import "./history-panel.css";
@@ -72,6 +72,22 @@ export function historyView(
   return count === 0 ? "empty" : "list";
 }
 
+function filterVersions(
+  versions: Version[],
+  query: string,
+  withMessage: boolean,
+) {
+  const match = query.trim().toLowerCase();
+  return versions.filter(
+    (version) =>
+      (!withMessage || !!version.message?.trim()) &&
+      (!match ||
+        [version.name, version.message, ...(version.contributors ?? [])].some(
+          (value) => value?.toLowerCase().includes(match),
+        )),
+  );
+}
+
 export function HistoryPanel({
   store,
   projectId,
@@ -81,6 +97,11 @@ export function HistoryPanel({
   autoSnapshotEnabled,
   onToggleAutoSnapshot,
 }: HistoryPanelProps) {
+  const [query, setQuery] = useState("");
+  const [withMessage, setWithMessage] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const [versions, setVersions] = useState<Version[]>([]);
   const [nextCursor, setNextCursor] = useState<VersionCursor | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -121,7 +142,7 @@ export function HistoryPanel({
     return () => {
       alive = false;
     };
-  }, [store, projectId]);
+  }, [store, projectId, attempt]);
 
   const loadMore = async () => {
     if (!store.listVersionPage || !nextCursor || loadingMore) return;
@@ -151,6 +172,12 @@ export function HistoryPanel({
   }, []);
 
   const compareReady = useMemo(() => canCompare(selected), [selected]);
+
+  const visible = useMemo(
+    () => filterVersions(versions, query, withMessage),
+    [versions, query, withMessage],
+  );
+  const pair = versions.filter((v) => selected.includes(v.id)).reverse();
 
   const handleCompare = useCallback(() => {
     if (!onCompare || !canCompare(selected)) return;
@@ -185,17 +212,50 @@ export function HistoryPanel({
         <span className="history-title">History</span>
       </header>
 
-      <p>New versions include text, figures, fonts and project settings. Restore replaces the saved manuscript and file list; a complete pre-restore checkpoint provides Undo. Agent instructions and workbench settings change only when selected below.</p>
-      <label><input type="checkbox" data-testid="restore-version-instructions" checked={restoreInstructions} onChange={(event) => setRestoreInstructions(event.target.checked)} />Restore saved agent instructions</label>
-      <label><input type="checkbox" data-testid="restore-version-workbench" checked={restoreWorkbench} onChange={(event) => setRestoreWorkbench(event.target.checked)} />Restore saved workbench settings</label>
+      <p>
+        New versions include text, figures, fonts and project settings. Restore
+        replaces the saved manuscript and file list; a complete pre-restore
+        checkpoint provides Undo. Agent instructions and workbench settings
+        change only when selected below.
+      </p>
+      <label>
+        <input
+          type="checkbox"
+          data-testid="restore-version-instructions"
+          checked={restoreInstructions}
+          onChange={(event) => setRestoreInstructions(event.target.checked)}
+        />
+        Restore saved agent instructions
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          data-testid="restore-version-workbench"
+          checked={restoreWorkbench}
+          onChange={(event) => setRestoreWorkbench(event.target.checked)}
+        />
+        Restore saved workbench settings
+      </label>
       {onSaveVersion && (
         <form
           className="history-save"
           data-testid="save-version-form"
           onSubmit={handleSave}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              (event.ctrlKey || event.metaKey) &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              event.currentTarget.requestSubmit();
+            }
+          }}
         >
           <input
             className="history-save-name"
+            ref={nameInput}
+            required
             data-testid="save-version-name"
             type="text"
             value={name}
@@ -212,6 +272,25 @@ export function HistoryPanel({
             aria-label="Version message"
             onChange={(e) => setMessage(e.target.value)}
           />
+          {(name || message) && (
+            <div className="history-tools">
+              <small>
+                {!name.trim() ? "Add a name to save" : "Ctrl/⌘ + Enter to save"}
+                {message &&
+                  ` · ${Array.from(message.trim()).length} characters in message`}
+              </small>
+              <button
+                type="button"
+                onClick={() => {
+                  setName("");
+                  setMessage("");
+                  nameInput.current?.focus();
+                }}
+              >
+                Clear draft
+              </button>
+            </div>
+          )}
           <button
             className="history-save-submit"
             data-testid="save-version"
@@ -240,13 +319,66 @@ export function HistoryPanel({
         </label>
       )}
 
+      {!loading && !error && versions.length > 0 && (
+        <div className="history-tools">
+          <input
+            type="search"
+            ref={search}
+            value={query}
+            aria-label="Search loaded versions"
+            placeholder="Name, message or contributor"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <label>
+            <input
+              type="checkbox"
+              checked={withMessage}
+              onChange={(event) => setWithMessage(event.target.checked)}
+            />
+            With messages
+          </label>
+          {(query || withMessage) && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setWithMessage(false);
+                search.current?.focus();
+              }}
+            >
+              Reset filters
+            </button>
+          )}
+          <small role="status">
+            {visible.length === 0 ? "No matches" : visible.length} of{" "}
+            {versions.length} loaded
+            {nextCursor && " · Load older versions to search further"}
+          </small>
+        </div>
+      )}
       {onCompare && (
         <div className="history-compare-bar" data-testid="history-compare-bar">
-          <span className="history-compare-hint">
+          <span className="history-compare-hint" role="status">
             {compareReady
               ? "Two versions selected"
               : `Select two versions to compare (${selected.length}/2)`}
+            {pair.length > 0 && (
+              <span className="history-pair">
+                {pair.map((v) => v.name).join(" → ")}
+                {compareReady &&
+                  " (older → newer). Selecting another replaces your first pick."}
+              </span>
+            )}
           </span>
+          {pair.length > 0 && (
+            <button
+              type="button"
+              className="history-compare"
+              onClick={() => setSelected([])}
+            >
+              Clear selection
+            </button>
+          )}
           <button
             className="history-compare"
             data-testid="compare-versions"
@@ -265,7 +397,10 @@ export function HistoryPanel({
         </div>
       ) : historyView(loading, error, versions.length) === "error" ? (
         <div className="history-error" data-testid="history-error" role="alert">
-          Couldn't load version history — reopen the panel to retry.
+          Couldn't load version history.{" "}
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            Retry
+          </button>
         </div>
       ) : historyView(loading, error, versions.length) === "empty" ? (
         <div className="history-empty" data-testid="history-empty">
@@ -273,7 +408,7 @@ export function HistoryPanel({
         </div>
       ) : (
         <ol className="history-list" data-testid="history-list">
-          {versions.map((version) => {
+          {visible.map((version) => {
             const isSelected = selected.includes(version.id);
             return (
               <li
@@ -285,6 +420,7 @@ export function HistoryPanel({
               >
                 <div className="history-version-main">
                   <span className="history-version-name">{version.name}</span>
+                  {version === versions[0] && <small>Latest version</small>}
                   {version.message != null && version.message.length > 0 && (
                     <span className="history-version-message">
                       {version.message}
@@ -312,17 +448,27 @@ export function HistoryPanel({
                         aria-label={`Select ${version.name} to compare`}
                         onChange={() => toggleSelected(version.id)}
                       />
-                      Compare
+                      {isSelected && compareReady
+                        ? version === pair[0]
+                          ? "Older"
+                          : "Newer"
+                        : "Compare"}
                     </label>
                   )}
                   <button
                     className="history-version-restore"
                     data-testid="restore-version"
                     type="button"
-                    aria-label={`Restore ${version.name}`}
-                    onClick={() => onRestore(version.id, { instructions: restoreInstructions, workbench: restoreWorkbench })}
+                    aria-label={`Restore ${version.name}${restoreInstructions ? ", including agent instructions" : ""}${restoreWorkbench ? ", including workbench settings" : ""}`}
+                    onClick={() =>
+                      onRestore(version.id, {
+                        instructions: restoreInstructions,
+                        workbench: restoreWorkbench,
+                      })
+                    }
                   >
                     Restore
+                    {(restoreInstructions || restoreWorkbench) && " + settings"}
                   </button>
                 </div>
               </li>

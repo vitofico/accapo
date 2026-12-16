@@ -285,3 +285,67 @@
 }
 .vcompare-line-add { background: color-mix(in srgb, var(--ok, #1f7a4d) 16%, transparent); }
 .vcompare-line-del { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+.history-tools,
+.history-version,
+.history-compare-bar,
+.history-version-actions {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.history-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+
+.history-tools :is(input[type="search"], button, select) {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.38rem 0.55rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.history-tools input[type="search"] {
+  flex: 1 1 13rem;
+}
+
+.history-tools button:enabled {
+  cursor: pointer;
+}
+
+.history-tools button:enabled:hover {
+  background: var(--accent-soft);
+}
+
+.history-pair {
+  display: block;
+  color: var(--ink);
+}
+
+.history-version-main,
+.history-compare-hint {
+  flex: 1 1 10rem;
+}
+
+.history-pair,
+.history-version-name,
+.history-version-message,
+.history-version-contributors,
+.vcompare-title,
+.vcompare-path,
+.reading-trail button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vcompare-files[data-wrap="true"] .vcompare-diff {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

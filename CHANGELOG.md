@@ -7,6 +7,10 @@ describes current review and Auto controls.
 
 ## What’s new in Accapo
 
+- **Find and review changes.** Exclude files from replacements, filter versions and comparisons, and search rendered text. Check the selected range and filename before exporting PNGs.
+- **Check source material.** Preview CSV cells before inserting a table, filter literature results locally and keep a pasted citation draft while reviewing a search result.
+- **Organize projects.** Reapply a saved library view, invert a selection and check exactly which projects will move to trash.
+
 - **From first draft to submission.** Start a report or article with a clean outline, personalize a journal example or save a private template. Use **Before you send** to check your own submission rules.
 - **Resume long documents.** Turn on cursor memory in **Reading trail and reminders**. Review suggested link updates when moving files and check references before exporting a PDF.
 - **Control AI edits.** Open **Context, budget and privacy** to limit what the model can read, estimate costs and flag changes to selected numbers, citations or formulas. Auto saves a checkpoint and protects later edits when you undo.

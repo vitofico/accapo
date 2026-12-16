@@ -73,6 +73,10 @@ export function CommentsOverview({
   const [open, setOpen] = useState(initiallyOpen);
   useEffect(() => { if (initiallyOpen) setOpen(true); }, [initiallyOpen]);
   const [filter, setFilter] = useState<Filter>("open");
+  const [query, setQuery] = useState("");
+  const [file, setFile] = useState("");
+  const [detached, setDetached] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -90,9 +94,12 @@ export function CommentsOverview({
 
   // The filter applies to non-orphaned threads; orphans get their own section so
   // they're never silently hidden (you still want to read + reopen/resolve them).
+  const files = useMemo(() => new Map(ordered.map(t => [t.fileId, t.filePath])), [ordered]);
+  const activeFile = files.has(file) ? file : "";
+  const filtering = Boolean(query.trim() || activeFile || detached);
   const { live, orphans } = useMemo(
-    () => partitionOverviewThreads(ordered, filter),
-    [ordered, filter],
+    () => filterOverview(ordered, filter, activeFile, query, detached),
+    [ordered, filter, activeFile, query, detached],
   );
 
   const row = (t: OverviewThread) => (
@@ -113,7 +120,7 @@ export function CommentsOverview({
         <span>
           {t.messageCount} {t.messageCount === 1 ? "message" : "messages"}
         </span>
-        {t.orphaned && <span>· detached</span>}
+        {t.orphaned && <span>· detached · {t.status}</span>}
       </span>
     </button>
   );
@@ -152,8 +159,8 @@ export function CommentsOverview({
                 type="button"
                 className="comments-filter-btn"
                 data-testid="comments-filter-open"
-                aria-pressed={filter === "open"}
-                onClick={() => setFilter("open")}
+                aria-pressed={!detached && filter === "open"}
+                onClick={() => { setDetached(false); setFilter("open"); }}
               >
                 Open
               </button>
@@ -161,19 +168,43 @@ export function CommentsOverview({
                 type="button"
                 className="comments-filter-btn"
                 data-testid="comments-filter-resolved"
-                aria-pressed={filter === "resolved"}
-                onClick={() => setFilter("resolved")}
+                aria-pressed={!detached && filter === "resolved"}
+                onClick={() => { setDetached(false); setFilter("resolved"); }}
               >
                 Resolved
               </button>
             </div>
           </div>
+          {threads.length > 0 && (
+            <div className="comment-tools">
+              <input ref={search} type="search" value={query} aria-label="Search quoted text or file"
+                placeholder="Find quote or file…" onChange={e => setQuery(e.target.value)} />
+              {query && <button type="button" className="comment-btn" onClick={() => {
+                setQuery("");
+                search.current?.focus();
+              }}>Clear</button>}
+              {files.size > 1 && <select aria-label="Comments in file" value={activeFile}
+                onChange={e => setFile(e.target.value)}>
+                <option value="">All files</option>
+                {[...files].map(([id, path]) => <option key={id} value={id}>{path}</option>)}
+              </select>}
+              <label><input type="checkbox" checked={detached}
+                onChange={e => setDetached(e.target.checked)} /> Detached only</label>
+              <span role="status">{live.length + orphans.length} of {threads.length} shown</span>
+              {filtering && <button type="button" className="comment-btn" onClick={() => {
+                setQuery("");
+                setFile("");
+                setDetached(false);
+                search.current?.focus();
+              }}>Reset filters</button>}
+            </div>
+          )}
           <div className="comments-list">
             {live.length === 0 && orphans.length === 0 ? (
-              <p className="comments-empty">No {filter} comments.</p>
+              <p className="comments-empty">{filtering ? "No matching comments. Try resetting filters." : `No ${filter} comments.`}</p>
             ) : (
               <>
-                {live.length === 0 ? (
+                {detached ? null : live.length === 0 ? (
                   <p className="comments-empty">No {filter} comments.</p>
                 ) : (
                   live.map(row)
@@ -191,4 +222,13 @@ export function CommentsOverview({
       )}
     </div>
   );
+}
+
+
+export function filterOverview(ordered: OverviewThread[], filter: Filter, file: string, query: string, detached: boolean) {
+  const match = query.trim().toLowerCase();
+  return partitionOverviewThreads(ordered.filter(t =>
+    (!detached || t.orphaned) && (!file || t.fileId === file) &&
+    (!match || t.anchorText.toLowerCase().includes(match) || t.filePath.toLowerCase().includes(match))
+  ), filter);
 }
