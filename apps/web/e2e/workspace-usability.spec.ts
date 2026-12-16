@@ -148,7 +148,12 @@ test("authoring lesson compiles locally, cancels cleanly and inserts one undoabl
   await editor.fill("Original");
   const open = async () => {
     await page.getByTestId("palette-button").click();
-    await page.getByTestId("command-palette-input").fill("Learn Typst offline");
+    // The palette clears the previous query and restores focus on open.
+    const input = page.getByTestId("command-palette-input");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("");
+    await input.fill("Learn Typst offline");
+    await expect(page.getByRole("option", { selected: true, name: /Learn Typst offline/ })).toBeVisible();
     await page.keyboard.press("Enter");
   };
   const dialog = page.getByRole("dialog", { name: "Learn Typst offline" });
