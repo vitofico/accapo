@@ -320,3 +320,11 @@ export type {
 } from "./contribution-statement.js";
 
 export type { AgentProjectOp, ProjectDraftOptions } from "./project-draft.js";
+
+export { maintenanceSuggestions, conventionGroup } from "./organization-maintenance.js";
+export { organizeProject, isOrganizationDestination, type OrganizationSuggestion } from "./organization.js";
+export {
+  organizationContext,
+  suggestOrganization,
+  type OrganizationPreset,
+} from "./organization-model.js";

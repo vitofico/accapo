@@ -195,6 +195,95 @@ The finished draft must be sent to the existing unsigned multi-file mailbox and
 manually accepted or rejected there as one conflict-aware transaction, including
 when local Auto mode is enabled. Selection-only runs cannot enable this tool.
 
+## Organize workspace
+
+Open **Contents → Files → Organize workspace** or use the command palette.
+This action covers the current project. **AI plan** uses a configured text
+model. **Maintenance** also works without a model. Both require manual approval
+for every file change, including in Auto mode.
+
+1. Choose Minimal for moves and renames only, Structured for sections and
+   folders, Book for chapters, Academic for papers, or Custom to give the
+   planner specific instructions. Inspect the project context and provider
+   destination before choosing **Suggest organization**.
+2. Review individual destinations, clear unwanted suggestions and choose
+   **Check changes** after editing the plan. This repeats the local
+   transformation and compiler check without another model call. Compare the
+   current and proposed file trees and expand each source change to inspect it.
+3. **Apply organization** saves a complete local checkpoint in History and
+   applies the reviewed batch together. **Undo organization** reverses the batch
+   on the same file IDs while the revision is current. After another edit,
+   compare the saved checkpoint in History. Reject or cancel to leave files alone.
+
+### Maintain the structure as you write
+
+Open **Maintenance** for a local check. Expand **Duplicate files** to compare
+paths. Text matches must be identical and nonblank. Assets match by stored
+SHA-256 and size. The check skips deleted, reserved and ambiguous paths and
+does not load asset bytes. These groups are informational. Accapo never
+merges or removes copies.
+
+Choose **Set up ongoing checks** to configure your folders, filename style
+and section length. You can also select **Remember this layout and check for
+changes** before applying an AI plan. Accapo infers conventions from the
+changes you kept, including any destination edits. It shows the resulting
+preferences before approval. Undo affects files, leaving these preferences
+in place. Use **Edit conventions → Forget and stop checks** to remove them.
+
+- While the project is open, a local check runs after a one-second pause in
+  editing. Look for a dot on Contents and counts in Files. No background
+  request, compilation or file change is involved. Review suggestions to
+  start the usual compiler checks and inspect the proposed changes.
+- Checks suggest folders for loose images, bibliographies and Typst files
+  with headings. They can suggest lowercase names with dashes or underscores
+  inside the configured folders. They leave nested subfolders alone.
+- By default a section of 150 or more lines in the main file is eligible for
+  extraction. Choose a threshold from 20 to 2,000 or disable extraction.
+  Checks skip ambiguous headings, section wrappers containing includes and
+  single-section manuscripts without a preceding chapter include. Each pass
+  suggests at most 32 changes.
+- Saved preferences are scoped to this project and profile in this browser.
+  They contain the preset, three folders, filename style and line threshold.
+  They exclude prompts and source text. Projects opened only through a room
+  link can use one-time checks. Permanent library deletion clears saved
+  conventions for that project. To give an AI plan your preferences, select
+  **Include saved conventions in this request** and inspect the context.
+  Only headings meeting the saved minimum are offered for extraction then.
+
+### Planner and verification contract
+
+The agent package builds a reviewable inventory with visible paths, text
+lengths, unique top-level Typst headings and the first 200 characters of each
+Typst file. Binary contents and reserved project settings are excluded.
+The inventory and response each have a 48,000-character limit. Custom
+instructions add up to 2,000 characters. One tool-free model turn proposes up
+to 32 moves and section extractions combined. Each move names a source and
+destination. Each extraction also identifies an exact, unique heading line
+starting with a single equals sign and whitespace at the left margin.
+
+Accapo constructs the text from the snapshot. It preserves the main path, file
+extensions and moved file identities, extracts whole sections into new Typst
+files, and updates recognized literal references including imports, includes,
+images, bibliographies and data reads. Folders follow from paths. Colliding
+destinations, unsafe names and recognized computed paths block the proposal.
+Review custom loaders, aliases and files outside the main document carefully.
+The scanner is lexical and the compile check only exercises the selected main.
+
+Both complete snapshots, including assets, follow the configured compiler
+route. Server or Auto mode may send them to the configured compiler. The
+isolated check requires clean compilation, matching warning messages and
+matching SVG output across all pages, ignoring generated group tracking IDs.
+It refuses incomplete renders, over 500 pages or over 32 Mi characters of SVG
+per render. This checks rendered output only. It cannot certify PDF metadata,
+future builds or behavior on different inputs.
+
+The review stays in memory. An edit and a rename of the same file can occur
+together, so the organizer validates text changes and renames separately
+against the existing file proposal bounds and resolves them together against
+the live snapshot. Permission and revision must still match after the
+checkpoint. The shared agent apply helper merges a single agent-attributed
+update. No proposal is sent to external agents or automatically accepted.
+
 ## Who can apply an edit
 
 Ask is the default. In-app Auto requires a project-specific choice and an

@@ -22,6 +22,7 @@ export function libraryCacheKey(id: string, scope: string): string {
   return libraryProjectPrefix(id) + encodeURIComponent(scope);
 }
 
+export const ORGANIZATION_PREFIX = "galley.organization.v1.";
 export const READING_PREFIX = "galley.library.reading.";
 const EDITED_PREFIX = "galley.library.edited.";
 
@@ -50,7 +51,7 @@ export function localEditTime(id: string, scope: string | null): number {
 }
 
 export function forgetLibraryEdits(id: string): void {
-  const prefixes = [EDITED_PREFIX, READING_PREFIX].map(base => base + libraryProjectPrefix(id));
+  const prefixes = [EDITED_PREFIX, READING_PREFIX, ORGANIZATION_PREFIX].map(base => base + libraryProjectPrefix(id));
   try {
     for (const key of Object.keys(localStorage)) {
       if (prefixes.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key);
