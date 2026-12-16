@@ -303,3 +303,31 @@
   position: relative;
   display: inline-flex;
 }
+
+.comment-tools, .comment-help {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem;
+  font-size: .75rem;
+  color: var(--ink-soft);
+}
+.comment-tools :is(input[type=search], select) {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--chrome-border);
+  border-radius: .4rem;
+  font: inherit;
+  padding: .35rem;
+}
+.comment-card, .comments-overview {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.comment-card { max-height: calc(100dvh - 1rem); }
+.comment-messages, .comments-list { min-height: 3rem; }
+.comment-messages:focus-visible { outline: 2px solid var(--accent); }

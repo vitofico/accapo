@@ -8,9 +8,12 @@ import {
 /** An explicit scalar picker. Clicking a cell fills the established exact selector. */
 export function LivingNumberPicker({ files }: { files: WorkbenchFile[] }) {
   const supported = files.filter((f) => /\.(csv|json)$/i.test(f.path));
-  const [chosenPath, setChosenPath] = useState("");
-  const path = chosenPath || supported[0]?.path || "";
-  const origin = supported.find((f) => f.path === path);
+  // FormData posts a path, but the selected identity must survive reordering
+  // and must never transfer to a replacement file at the same path.
+  const [chosenId, setChosenId] = useState(() => supported[0]?.fileId);
+  const origin = supported.find((f) => f.fileId === chosenId);
+  const path = origin?.path ?? "";
+  const [filter, setFilter] = useState("");
   const [selector, setSelector] = useState("");
   const [selectedValue, setSelectedValue] = useState<string | null>(null);
   const preview = useMemo(() => {
@@ -27,6 +30,12 @@ export function LivingNumberPicker({ files }: { files: WorkbenchFile[] }) {
       };
     }
   }, [origin?.text, origin?.path]);
+  const term = filter.trim().toLowerCase();
+  const matches = preview.choices.filter((choice) =>
+    [choice.selector, choice.value].some((field) =>
+      field.toLowerCase().includes(term),
+    ),
+  );
   let value = "";
   try {
     if (origin && selector)
@@ -44,13 +53,14 @@ export function LivingNumberPicker({ files }: { files: WorkbenchFile[] }) {
           required
           value={path}
           onChange={(event) => {
-            setChosenPath(event.target.value);
+            setChosenId(supported.find(f => f.path === event.target.value)?.fileId);
+            setFilter("");
             setSelector("");
             setSelectedValue(null);
           }}
         >
-          {!supported.length && (
-            <option value="">Import a CSV or JSON first</option>
+          {!origin && (
+            <option value="" disabled>{supported.length ? "Select a data file" : "Import a CSV or JSON first"}</option>
           )}
           {supported.map((f) => (
             <option key={f.fileId} value={f.path}>
@@ -59,7 +69,33 @@ export function LivingNumberPicker({ files }: { files: WorkbenchFile[] }) {
           ))}
         </select>
       </label>
+      {chosenId && !origin && <p role="status">The selected file is unavailable. Choose a source again.</p>}
       {preview.error && <p role="alert">{preview.error}</p>}
+      {preview.choices.length > 0 && (
+        <>
+          <label>
+            Filter selectors or values
+            <input
+              type="search"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.preventDefault();
+              }}
+            />
+          </label>
+          <span role="status">
+            {matches.length
+              ? `${matches.length} of ${preview.choices.length} preview values`
+              : "No matching preview values. You can still enter an exact path below."}
+          </span>
+          {filter && (
+            <button type="button" onClick={() => setFilter("")}>
+              Clear filter
+            </button>
+          )}
+        </>
+      )}
       <div style={{ maxHeight: "16rem", overflow: "auto" }}>
         <table aria-label="Source values">
           <thead>
@@ -70,7 +106,7 @@ export function LivingNumberPicker({ files }: { files: WorkbenchFile[] }) {
             </tr>
           </thead>
           <tbody>
-            {preview.choices.map((choice) => (
+            {matches.map((choice) => (
               <tr key={choice.selector}>
                 <td>{choice.selector}</td>
                 <td>{choice.type}</td>

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { hasConstraints } from "@galley/agent";
 import type { DocumentConstraints } from "@galley/agent";
 import { computeWritingGoals } from "../writing-goals.js";
@@ -25,6 +25,7 @@ export interface WritingGoalsProps {
 }
 
 export function WritingGoals({ constraints, source }: WritingGoalsProps) {
+  const [unmetOnly, setUnmetOnly] = useState(false);
   const status = useMemo(
     () => computeWritingGoals(source, constraints),
     [source, constraints],
@@ -38,7 +39,9 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
     ? "All goals met"
     : `${remaining} to go`;
 
-  const word = status.word;
+  const hideMet = unmetOnly && !status.allMet;
+  const sections = status.sections.filter(section => !hideMet || !section.present);
+  const word = hideMet && status.word?.ok ? undefined : status.word;
   const wordPct =
     word === undefined
       ? 0
@@ -67,6 +70,16 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
         </span>
       </header>
 
+      <div className="writing-goals-tools">
+        <details>
+          <summary>What’s checked?</summary>
+          Main source file, or the active file if there is no main file. These checks use the agent’s counting rules, independently of the status bar.
+        </details>
+        {!status.allMet && status.totalCount > 1 && <label>
+          <input type="checkbox" checked={unmetOnly} onChange={e => setUnmetOnly(e.target.checked)} />
+          Unmet only
+        </label>}
+      </div>
       {word && (
         <div
           className={`writing-goals-words${word.ok ? " is-met" : " is-unmet"}`}
@@ -92,6 +105,9 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
                 </>
               )}
             </span>
+            {word.max !== undefined && word.ok && (
+              <span>{word.max === status.wordCount ? "At limit" : `${word.max - status.wordCount} left`}</span>
+            )}
             {word.over !== undefined && (
               <span className="writing-goals-flag" data-testid="writing-goals-words-over">
                 {word.over} over
@@ -103,7 +119,9 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
               </span>
             )}
           </div>
-          <div className="writing-goals-bar" role="presentation">
+          <div className="writing-goals-bar" role="progressbar" aria-label="Word goal"
+            aria-valuenow={Math.round(wordPct)}
+            aria-valuetext={`${status.wordCount} words, ${word.max !== undefined ? "maximum " + word.max : "minimum " + word.min}`}>
             <span
               className="writing-goals-bar-fill"
               style={{ width: `${wordPct}%` }}
@@ -112,9 +130,9 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
         </div>
       )}
 
-      {status.sections.length > 0 && (
+      {sections.length > 0 && (
         <ul className="writing-goals-sections">
-          {status.sections.map((s) => (
+          {sections.map((s) => (
             <li
               key={s.name}
               className={`writing-goals-section${s.present ? " is-met" : " is-unmet"}`}
@@ -123,6 +141,7 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
               <span className="writing-goals-check" aria-hidden="true">
                 {s.present ? "✓" : "○"}
               </span>
+              <span className="sr-only">{s.present ? "Present" : "Missing"} section </span>
               <span className="writing-goals-section-name">{s.name}</span>
             </li>
           ))}
@@ -131,6 +150,9 @@ export function WritingGoals({ constraints, source }: WritingGoalsProps) {
 
       {status.forbidden.length > 0 && (
         <ul className="writing-goals-forbidden-list">
+          <li className="writing-goals-occurrences">
+            Forbidden word matches · {status.forbidden.reduce((sum, f) => sum + f.count, 0)}
+          </li>
           {status.forbidden.map((f) => (
             <li
               key={f.word}

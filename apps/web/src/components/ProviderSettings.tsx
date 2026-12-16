@@ -51,15 +51,18 @@ type ProviderDraft = {
   upstreamId: string;
 };
 
-export function ProviderSettings({
-  config,
-  onSave,
-  onUseDemo,
-}: {
+type SettingsProps = {
   config: ProviderConfig | null;
   onSave: (config: ProviderConfig, remember:boolean) => void;
   onUseDemo: () => void;
-}) {
+};
+
+export function ProviderSettings(props: SettingsProps) {
+  const [revision, reset] = useState(0);
+  return <ProviderForm key={revision} {...props} discard={() => reset(n => n + 1)} />;
+}
+
+function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {discard: () => void}) {
   const [remember,setRemember]=useState(!isTemporaryConnection(PROVIDER_KEY));
   const [kind, setKind] = useState<ProviderKind>(
     config?.kind ?? "openai-compatible",
@@ -95,6 +98,13 @@ export function ProviderSettings({
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelStatus, setModelStatus] = useState("");
+  const [filter, setFilter] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const matches = models.filter(id => id.toLowerCase().includes(filter.trim().toLowerCase()));
+  const [total, setTotal] = useState(String((config?.modelTimeoutMs ?? 300000) / 1000));
+  const [idle, setIdle] = useState(String((config?.modelIdleTimeoutMs ?? 60000) / 1000));
+  const totalTimeout = Math.round(Number(total) * 1000);
+  const idleTimeout = Math.round(Number(idle) * 1000);
   const probeRequest = useRef(0);
   const modelsRequest = useRef(0);
   const isOllama = kind === "ollama";
@@ -108,10 +118,12 @@ export function ProviderSettings({
     return () => {
       probeRequest.current++;
     };
-  }, [kind, baseUrl, model, mode, apiKey, proxyUrl, upstreamId, responsesApi]);
+  }, [kind, baseUrl, model, mode, apiKey, proxyUrl, upstreamId, responsesApi, total, idle]);
   useEffect(() => {
     modelsRequest.current++;
     setModels([]);
+    setFilter("");
+    setLoadFailed(false);
     setModelStatus("");
     setLoadingModels(false);
     return () => {
@@ -156,8 +168,34 @@ export function ProviderSettings({
       : {}),
   });
 
-  const [totalTimeout, setTotalTimeout] = useState(config?.modelTimeoutMs ?? 300_000);
-  const [idleTimeout, setIdleTimeout] = useState(config?.modelIdleTimeoutMs ?? 60_000);
+  const invalidTime = (seconds: string) => {
+    const value = Number(seconds);
+    return value < 1 || value > 900 || Math.round(value * 1000) / 1000 !== value;
+  };
+  const missing = [
+    !model.trim() && "model ID",
+    mode === "proxy" && !proxyUrl.trim() && "proxy URL",
+    mode === "proxy" && !upstreamId.trim() && "upstream ID",
+  ].filter(Boolean);
+  const invalid = !!missing.length || invalidTime(total) || invalidTime(idle);
+  const original = config?.transport;
+  const previous = PRESETS[config?.kind ?? "openai-compatible"];
+  const dirty = kind !== (config?.kind ?? "openai-compatible") ||
+    baseUrl !== (config?.baseUrl ?? previous.baseUrl) ||
+    model !== (config?.model ?? previous.model) ||
+    mode !== (original?.mode ?? "direct") ||
+    (mode === "direct"
+      ? apiKey !== (original?.mode === "direct" ? original.apiKey ?? "" : "")
+      : original?.mode !== "proxy" || proxyUrl !== original.proxyUrl || upstreamId !== original.upstreamId) ||
+    responsesApi !== (config?.responsesApi ?? false) ||
+    totalTimeout !== (config?.modelTimeoutMs ?? 300000) ||
+    idleTimeout !== (config?.modelIdleTimeoutMs ?? 60000) ||
+    remember === isTemporaryConnection(PROVIDER_KEY);
+  const destination = endpointDestination(effectiveBaseUrl);
+  const baseline = config?.kind === kind ? config.baseUrl : preset.baseUrl;
+  const changedHost = destination.host !== endpointDestination(baseline).host ||
+    effectiveBaseUrl.split(":")[0]?.toLowerCase() !== baseline.split(":")[0]?.toLowerCase();
+
   const testConnection = async (capability: "connection" | "streaming" | "tools" | "vision" = "connection") => {
     const request = ++probeRequest.current;
     setProbing(true);
@@ -182,12 +220,14 @@ export function ProviderSettings({
   const loadModels = async () => {
     const request = ++modelsRequest.current;
     setLoadingModels(true);
+    setLoadFailed(false);
     setModelStatus("");
     const result = await listModels(build(), (url, init) =>
       fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }),
     );
     if (request !== modelsRequest.current) return;
     setLoadingModels(false);
+    setFilter("");
     if (result.ok) {
       setModels(result.models);
       setModelStatus(
@@ -196,6 +236,8 @@ export function ProviderSettings({
           : "No models returned. Enter a model ID manually.",
       );
     } else {
+      setModels([]);
+      setLoadFailed(true);
       setModelStatus(
         "Could not load models. Check the endpoint and credentials, or enter a model ID manually.",
       );
@@ -205,26 +247,32 @@ export function ProviderSettings({
   return (
     <section className="settings" data-testid="provider-settings">
       <div className="settings-row">
-        <label>Provider</label>
+        <label htmlFor={`${modelListId}-kind`}>Provider</label>
         <select
           value={kind}
           onChange={(e) => selectKind(e.target.value as ProviderKind)}
+          id={`${modelListId}-kind`}
           data-testid="provider-kind"
         >
           <option value="openai-compatible">OpenAI-compatible</option>
           <option value="anthropic">Anthropic</option>
-          <option value="ollama">Ollama (local)</option>
+          <option value="ollama">Ollama</option>
         </select>
       </div>
       <div className="settings-row">
-        <label>Base URL</label>
+        <label htmlFor={`${modelListId}-baseurl`}>Base URL</label>
         <input
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
           placeholder={preset.baseUrl}
+          id={`${modelListId}-baseurl`}
           data-testid="provider-baseurl"
         />
       </div>
+      {!baseUrl.trim() && <small>Blank uses {preset.baseUrl}.</small>}
+      {mode === "direct" && apiKey && changedHost && (
+        <p role="alert">The destination changed. Loading models and running tests will send your key to {destination.host ?? "the configured endpoint"}. Verify the address first.</p>
+      )}
       {kind === "openai-compatible" && (
         <div className="settings-row">
           <label>
@@ -270,7 +318,7 @@ export function ProviderSettings({
               disabled={loadingModels}
               data-testid="provider-load-models"
             >
-              {loadingModels ? "Loading…" : "Load available models"}
+              {loadingModels ? "Loading…" : loadFailed ? "Retry loading models" : "Load available models"}
             </button>
           </div>
         ) : (
@@ -279,6 +327,24 @@ export function ProviderSettings({
             which models are available.
           </p>
         )}
+        {models.length > 0 && (
+          <>
+            <input type="search" aria-label="Filter available models" placeholder="Filter loaded models"
+              value={filter} onChange={e => setFilter(e.target.value)} />
+            <div className="settings-actions">
+              <span role="status">{matches.length} of {models.length} models</span>
+              {filter && <button type="button" onClick={() => setFilter("")}>Clear filter</button>}
+            </div>
+            {matches.length > 0 && (
+              <select aria-label="Choose a loaded model" value={matches.includes(model) ? model : ""}
+                style={{minWidth: 0, maxWidth: "100%"}}
+                onChange={event => setModel(event.target.value)}>
+                <option disabled value="">Choose a loaded model</option>
+                {matches.map(id => <option key={id} value={id}>{id}</option>)}
+              </select>
+            )}
+          </>
+        )}
         {modelStatus && (
           <p role="status" data-testid="provider-model-status">
             {modelStatus}
@@ -286,10 +352,11 @@ export function ProviderSettings({
         )}
       </div>
       <div className="settings-row">
-        <label>Transport</label>
+        <label htmlFor={`${modelListId}-mode`}>Transport</label>
         <select
           value={mode}
           onChange={(e) => setMode(e.target.value as "direct" | "proxy")}
+          id={`${modelListId}-mode`}
           data-testid="provider-mode"
         >
           <option value="direct">Direct</option>
@@ -303,30 +370,37 @@ export function ProviderSettings({
       </p>
       {mode === "direct" ? (
         <div className="settings-row">
-          <label>API key</label>
+          <label htmlFor={`${modelListId}-apikey`}>API key</label>
           <input
             type="password"
+            autoComplete="off"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             placeholder="Stored here; sent to the endpoint"
+            id={`${modelListId}-apikey`}
             data-testid="provider-apikey"
           />
+          {apiKey && <div className="settings-actions">
+            <button type="button" onClick={() => setApiKey("")}>Clear draft key</button>
+          </div>}
         </div>
       ) : (
         <>
           <div className="settings-row">
-            <label>Proxy URL</label>
+            <label htmlFor={`${modelListId}-proxyurl`}>Proxy URL</label>
             <input
               value={proxyUrl}
               onChange={(e) => setProxyUrl(e.target.value)}
+              id={`${modelListId}-proxyurl`}
               data-testid="provider-proxyurl"
             />
           </div>
           <div className="settings-row">
-            <label>Upstream id</label>
+            <label htmlFor={`${modelListId}-upstream`}>Upstream id</label>
             <input
               value={upstreamId}
               onChange={(e) => setUpstreamId(e.target.value)}
+              id={`${modelListId}-upstream`}
               data-testid="provider-upstream"
             />
           </div>
@@ -337,25 +411,44 @@ export function ProviderSettings({
         {privacyStatement(build())}
       </p>
 
-      <label>Model total timeout (seconds)<input type="number" min="1" max="900" value={totalTimeout / 1000} onChange={event => setTotalTimeout(Math.max(1000, Math.min(900000, Number(event.target.value) * 1000 || 300000)))} /></label>
+      <div className="settings-row">
+        <label>Model total timeout (seconds) <input type="number" min="1" max="900" step="0.001"
+          aria-invalid={invalidTime(total)} value={total} onChange={e => setTotal(e.target.value)} /></label>
+        <label>Stream idle timeout (seconds) <input type="number" min="1" max="900" step="0.001"
+          aria-invalid={invalidTime(idle)} value={idle} onChange={e => setIdle(e.target.value)} /></label>
+        {invalidTime(total) || invalidTime(idle)
+          ? <span role="alert">Enter 1–900 seconds with up to three decimal places.</span>
+          : <small>{idleTimeout > totalTimeout
+            ? "The total limit will expire before a longer idle wait can finish."
+            : "Idle limits the wait between updates. Total limits the whole request."}</small>}
+        {(total !== "300" || idle !== "60") && <div className="settings-actions">
+          <button type="button" onClick={() => {setTotal("300"); setIdle("60");}}>Reset timeouts</button>
+        </div>}
+      </div>
       <label><input type="checkbox" data-testid="provider-remember" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember on this device</label>
-      {!remember && <p>Use in memory until reload. This keeps any earlier saved settings.</p>}
-      <label>Stream idle timeout (seconds)<input type="number" min="1" max="900" value={idleTimeout / 1000} onChange={event => setIdleTimeout(Math.max(1000, Math.min(900000, Number(event.target.value) * 1000 || 60000)))} /></label>
+      {remember
+        ? <small>Saving replaces the remembered connection{mode === "direct" && apiKey ? " and stores this key in this browser" : ""}.</small>
+        : <p>Use in memory until reload. This keeps any earlier saved settings.</p>}
+      {missing.length > 0 && <p role="status">Enter {missing.join(", ")} to test or use this provider.</p>}
+      {dirty && <div className="settings-actions">
+        <span>Changes apply when you choose “Use this provider”. Tests use this draft.</span>
+        <button type="button" onClick={discard}>Discard connection edits</button>
+      </div>}
       <div className="settings-actions">
         <button
           onClick={() => void testConnection()}
-          disabled={probing}
+          disabled={probing || invalid}
           data-testid="provider-test"
         >
           {probing ? "Testing…" : "Test connection"}
         </button>
         {(["streaming", "tools", "vision"] as const).map(capability => (
-          <button key={capability} disabled={probing} onClick={() => void testConnection(capability)}>Test {capability}</button>
+          <button key={capability} disabled={probing || invalid} onClick={() => void testConnection(capability)}>Test {capability}</button>
         ))}
         <p>Tests send tiny sample requests to this endpoint and may incur provider charges. Vision stays unknown until tested.</p>
         <button
           onClick={() => onSave(build(),remember)}
-          disabled={!model.trim()}
+          disabled={invalid}
           data-testid="provider-save"
         >
           Use this provider
@@ -368,6 +461,7 @@ export function ProviderSettings({
       {probe && (
         <p
           className={`settings-probe ${probe.reachable ? "ok" : "err"}`}
+          role="status"
           data-testid="provider-probe-result"
         >
           {probe.reachable

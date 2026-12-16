@@ -487,3 +487,8 @@
 .library-card-selection {
   min-height: 36px;
 }
+
+.library-filter-feedback small,
+.library-bulk p {
+  overflow-wrap: anywhere;
+}

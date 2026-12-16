@@ -154,3 +154,17 @@
   color: var(--accent-deep);
   font-weight: 600;
 }
+
+.writing-goals-tools, .writing-goals-words-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.writing-goals-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  font-size: .75rem;
+}
+.writing-goals-tools summary { cursor: pointer; }
+.writing-goals-occurrences { font-size: .75rem; }

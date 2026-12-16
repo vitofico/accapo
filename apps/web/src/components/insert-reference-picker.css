@@ -119,3 +119,26 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.insert-ref-filter {
+  display: flex;
+  gap: .5rem;
+}
+.insert-ref-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: .6rem .8rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: .6rem;
+}
+.insert-ref-panel {
+  min-width: 0;
+  overflow: auto;
+  max-height: min(34rem, 85dvh);
+}
+.insert-ref-option {
+  overflow-wrap: anywhere;
+}

@@ -44,6 +44,12 @@ test("#6 library: filter narrows the rows, and a non-match shows an empty note",
   await page.getByTestId("citation-library-filter").fill("zzz-nothing");
   await expect(page.getByTestId("citation-library-no-matches")).toBeVisible();
   await expect(page.locator('[data-testid^="citation-library-row-"]')).toHaveCount(0);
+  const panel = page.getByTestId("citation-panel");
+  await panel.getByRole("button", { name: "Reset filters" }).click();
+  await expect(page.getByTestId("citation-library-filter")).toBeFocused();
+  await expect(panel.getByText("2 of 2 shown", {exact: false})).toBeVisible();
+  await page.getByTestId("citation-library-input").fill("new draft");
+  await expect(page.getByTestId("citation-library-list")).toHaveCount(0);
 });
 
 test("#6 library: Insert cites a row in one click and closes the panel", async ({ page }) => {

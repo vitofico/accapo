@@ -58,20 +58,51 @@ export function PageThumbnails({
   svg,
   currentPage,
   onPage,
+  onClose,
 }: {
   svg: string;
   currentPage: number;
+  onClose: () => void;
   onPage: (page: number) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const pages = useMemo(() => splitSvgPages(svg), [svg]);
+  useEffect(() => {
+    root.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus();
+  }, []);
   return (
     <div
       ref={root}
       className="preview-thumbnails"
       role="navigation"
       aria-label="Page thumbnails"
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onClose();
+          return;
+        }
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[aria-label]"));
+        const index = buttons.indexOf(event.target as HTMLButtonElement);
+        if (index < 0) return;
+        const columns = Math.max(1, getComputedStyle(event.currentTarget).gridTemplateColumns.split(" ").length);
+        const targets: Record<string, number> = {
+          ArrowRight: index + 1, ArrowLeft: index - 1,
+          ArrowDown: index + columns, ArrowUp: index - columns,
+          Home: 0, End: buttons.length - 1,
+        };
+        const target = targets[event.key];
+        if (typeof target === "number") {
+          event.preventDefault();
+          buttons[target]?.focus();
+        }
+      }}
     >
+      <div className="proof-jumps">
+        <button type="button" onClick={() => onPage(1)}>First page</button>
+        <button type="button" onClick={() => onPage(pages.length)}>Last page</button>
+        <button type="button" onClick={onClose}>Close thumbnails</button>
+      </div>
       {pages.map((page) => (
         <Thumbnail
           key={page.index}

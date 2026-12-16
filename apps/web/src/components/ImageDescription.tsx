@@ -13,7 +13,8 @@ export function ImageDescription({
   const ref = useRef<HTMLDetailsElement>(null);
   const images = useMemo(() => literalImages(source), [source]);
   const [choice, choose] = useState("");
-  const current = images.find((i) => String(i.offset) + i.name === choice);
+  const index = images.findIndex((i) => String(i.offset) + i.name === choice);
+  const current = images[index];
   const draft =
     current && value.trim() ? withAlt(source, current.offset, value) : null;
   useEffect(() => {
@@ -47,6 +48,20 @@ export function ImageDescription({
         Description
         <textarea value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
+      <p>
+        {current && `Image ${index + 1} of ${images.length} · `}
+        {value.trim()
+          ? `${Array.from(value).length} characters`
+          : "An empty description leaves the source unchanged."}
+      </p>
+      {suggestion && suggestion !== value && (
+        <button type="button" onClick={() => setValue(suggestion)}>
+          Restore suggested description
+        </button>
+      )}
+      {choice && !current && (
+        <p role="status">The source changed. Select the image again.</p>
+      )}
       {draft && current && (
         <>
           <pre>

@@ -38,7 +38,11 @@ export interface InstructionsPanelProps {
 
 const KNOWN_KEYS = "max-words, min-words, required-section, forbidden-word";
 
-export function InstructionsPanel({
+export function InstructionsPanel(props: InstructionsPanelProps) {
+  return props.open ? <OpenInstructions {...props} /> : null;
+}
+
+function OpenInstructions({
   open,
   initialText,
   onSave,
@@ -54,11 +58,9 @@ export function InstructionsPanel({
   // on close. Additive — autofocus + Escape are handled separately below.
   useFocusTrap(dialogRef, open);
 
-  // Re-seed the editor each time it opens so it reflects the CURRENT file (or the
-  // SEED for a new one). Keyed on `open` edge so typing isn't clobbered mid-edit.
-  useEffect(() => {
-    if (open) setText(initialText ?? INSTRUCTIONS_SEED);
-  }, [open, initialText]);
+  // Keep the opening revision stable while collaborators edit the file.
+  const [revision, setRevision] = useState(initialText);
+  const changedElsewhere = revision !== initialText;
 
   // Focus the textarea when the modal opens.
   useEffect(() => {
@@ -82,6 +84,18 @@ export function InstructionsPanel({
   const parsed = useMemo(() => parseInstructions(text), [text]);
   const steering = parsed.steering.trim();
   const c = parsed.constraints;
+
+  const baseline = revision ?? INSTRUCTIONS_SEED;
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const constraintLine = lines.findIndex(line => /^#{1,6}\s*constraints$/i.test(line.trim()));
+  const jump = (index: number) => {
+    const field = textareaRef.current;
+    if (!field || index < 0) return;
+    const start = lines.slice(0, index).reduce((sum, line) => sum + line.length + 1, 0);
+    field.setSelectionRange(start, start + (lines[index]?.length ?? 0));
+    // Focus after selection lets the browser scroll wrapped lines into view.
+    field.focus();
+  };
 
   // Additive: render NOTHING when closed.
   if (!open) return null;
@@ -109,9 +123,30 @@ export function InstructionsPanel({
         <p className="instructions-help" id="instructions-help">
           Steering prose guides the AI agent for this project. An optional{" "}
           <code>## Constraints</code> section adds deterministic checks — supported
-          keys: <code>{KNOWN_KEYS}</code>.
+          keys: <code>{KNOWN_KEYS}</code>. Example: <code>max-words: 800</code>.
         </p>
 
+        <div className="instructions-tools">
+          <span>{lines.length} {lines.length === 1 ? "line" : "lines"}{text !== baseline ? " · Unsaved changes" : ""}</span>
+          {constraintLine >= 0 && <button type="button" onClick={() => jump(constraintLine)}>Go to constraints</button>}
+          {!changedElsewhere && text !== baseline && <button type="button" onClick={() => {
+            setText(baseline);
+            textareaRef.current?.focus();
+          }}>{hasExisting ? "Revert draft" : "Restore example"}</button>}
+        </div>
+
+        {changedElsewhere && <div className="instructions-tools" role="alert">
+          <span>Instructions changed elsewhere. Review the latest version before saving.</span>
+          <details>
+            <summary>Latest version</summary>
+            <pre>{initialText ?? "No instructions file"}</pre>
+            <button type="button" onClick={() => {
+              setRevision(initialText);
+              setText(initialText ?? INSTRUCTIONS_SEED);
+            }}>Discard draft and reload</button>
+            <button type="button" onClick={() => setRevision(initialText)}>Keep my draft for editing</button>
+          </details>
+        </div>}
         <div className="instructions-body">
           <textarea
             ref={textareaRef}
@@ -119,6 +154,14 @@ export function InstructionsPanel({
             data-testid="instructions-textarea"
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={e => {
+              if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
+                  e.key.toLowerCase() === "s" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!changedElsewhere) onSave(text);
+              }
+            }}
             spellCheck={false}
             rows={14}
             aria-label="Project instructions content"
@@ -140,7 +183,7 @@ export function InstructionsPanel({
             <div className="instructions-warnings" data-testid="instructions-warnings">
               {parsed.warnings.length === 0 ? (
                 <p className="instructions-ok" data-testid="instructions-no-warnings">
-                  No problems.
+                  {text.trim() ? "No problems." : "This draft has no guidance or checks. Add a writing instruction above any constraints."}
                 </p>
               ) : (
                 <ul className="instructions-warning-list">
@@ -150,7 +193,7 @@ export function InstructionsPanel({
                       className="instructions-warning"
                       data-testid="instructions-warning"
                     >
-                      line {w.line}: {w.message}
+                      <button type="button" onClick={() => jump(w.line - 1)}>line {w.line}</button>: {w.message}
                     </li>
                   ))}
                 </ul>
@@ -164,6 +207,7 @@ export function InstructionsPanel({
             <button
               type="button"
               className="instructions-remove"
+              disabled={changedElsewhere}
               data-testid="instructions-remove"
               onClick={() => onRemove()}
             >
@@ -182,6 +226,8 @@ export function InstructionsPanel({
           <button
             type="button"
             className="instructions-save"
+            title="Save from the editor with Ctrl/⌘ + S"
+            disabled={changedElsewhere}
             data-testid="instructions-save"
             onClick={() => onSave(text)}
           >

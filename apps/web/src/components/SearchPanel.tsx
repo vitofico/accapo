@@ -15,6 +15,7 @@ import {
   type ReplaceChange,
 } from "../project-replace.js";
 import "./search-panel.css";
+import "./navigation-tools.css";
 
 /**
  * In-document full-text search panel (Tier E #2 — "find in files"), now with
@@ -131,6 +132,23 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
       () => planSearchResults(files, result, replacement, excluded),
       [files, result, replacement, excluded],
     );
+    const [folds, setFolds] = useState<{ result: typeof result; ids: Set<string> } | null>(null);
+    const folded = folds?.result === result ? folds.ids : new Set<string>();
+    const filters = [wholeWord, caseSensitive, pathContains.trim(), extension.trim()].filter(Boolean).length;
+    const resetScope = () => {
+      setWholeWord(false);
+      setCaseSensitive(false);
+      setPath("");
+      setExtension("");
+      inputRef.current?.focus();
+    };
+    const identical = plan.files.length > 0 && plan.files.every(file => file.prevText === file.nextText);
+    const moveFocus = (direction: number, current?: HTMLButtonElement) => {
+      const buttons = Array.from(inputRef.current?.closest(".search-panel")?.querySelectorAll<HTMLButtonElement>(".search-result") ?? []);
+      if (!buttons.length) return;
+      const start = current ? buttons.indexOf(current) : direction === 1 ? -1 : 0;
+      buttons[(start + direction + buttons.length) % buttons.length]?.focus();
+    };
     const undoValid = useMemo(() => !!undo?.resolve(), [undo, files]);
     const replace = async (plans: FileReplacePlan[], bulk: boolean) => {
       if (!canMutate || busy || !plans.length) return;
@@ -173,6 +191,11 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
       >
         <header className="search-header">
           <span className="search-title">Find in files</span>
+          {query && <button type="button" className="nav-action" onClick={() => {
+            setQuery("");
+            setConflict(false);
+            inputRef.current?.focus();
+          }}>Clear search</button>}
         </header>
 
         <input
@@ -184,6 +207,17 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
           placeholder="Search the open project…"
           aria-label="Search the open project"
           autoFocus
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+            if (event.key === "Enter" && result.files.length) {
+              event.preventDefault();
+              const first = result.files[0]!;
+              onJump({ fileId: first.fileId, from: first.matches[0]!.from });
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              moveFocus(event.key === "ArrowDown" ? 1 : -1);
+            }
+          }}
           onChange={(e) => {
             setQuery(e.target.value);
             setConflict(false);
@@ -193,9 +227,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
         <details>
           <summary>
             Search scope
-            {wholeWord || caseSensitive || pathContains || extension
-              ? " · filtered"
-              : ""}
+            {filters > 0 && ` · ${filters} active`}
           </summary>
           <label>
             <input
@@ -203,7 +235,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
               checked={caseSensitive}
               onChange={(e) => setCaseSensitive(e.target.checked)}
             />{" "}
-            Match case
+            Match case (A ≠ a)
           </label>
           <label>
             <input
@@ -227,6 +259,8 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             value={extension}
             onChange={(e) => setExtension(e.target.value)}
           />
+          <small>Use one extension, with or without the dot. Press Enter in search to jump, or ↑ ↓ to browse visible matches.</small>
+          {filters > 0 && <button type="button" className="nav-action" onClick={resetScope}>Reset scope</button>}
         </details>
         <div className="search-replace-row">
           <input
@@ -247,7 +281,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             type="button"
             className="search-replace-all"
             data-testid="search-replace-all"
-            disabled={busy || !canMutate || plan.totalReplacements === 0}
+            disabled={busy || !canMutate || identical || plan.totalReplacements === 0}
             title={
               !canMutate
                 ? READ_ONLY_TIP
@@ -328,7 +362,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
         )}
 
         {hasQuery && (
-          <div className="search-count" data-testid="search-count">
+          <div role="status" className="search-count" data-testid="search-count">
             {result.totalMatches === 0
               ? "No matches"
               : `${result.totalMatches} match${result.totalMatches === 1 ? "" : "es"} in ${
@@ -338,21 +372,53 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
           </div>
         )}
 
+        {result.files.length > 0 && <div className="nav-tools">
+          {result.files.length > 1 && <button type="button" className="nav-action" onClick={() =>
+            setFolds({ result, ids: folded.size ? new Set() : new Set(result.files.map(file => file.fileId)) })
+          }>{folded.size ? "Expand all" : "Collapse all"}</button>}
+          {canMutate && <>
+            <span role="status">{plan.totalReplacements} selected{identical ? " · No text would change" : !replacement && plan.totalReplacements ? " · Empty replacement deletes selected text" : ""}</span>
+            {!!excluded?.size && <button type="button" className="nav-action" onClick={() => setSelection(null)}>Include all</button>}
+          </>}
+        </div>}
         {hasQuery && result.files.length === 0 ? (
           <div className="search-empty" data-testid="search-empty">
-            No matches in the open project.
+            {filters ? <>No matches within this scope. <button type="button" className="nav-action" onClick={resetScope}>Search without filters</button></> : "No matches in the open project."}
           </div>
         ) : (
           <div className="search-results" data-testid="search-results">
             {result.files.map((group) => (
               <div key={group.fileId} className="search-file-group">
-                <div className="search-file-path" title={group.path}>
-                  {group.path}
+                <div className="nav-tools">
+                  <button type="button" className="search-file-path nav-action" title={group.path}
+                    aria-expanded={!folded.has(group.fileId)}
+                    onClick={() => {
+                      const ids = new Set(folded);
+                      if (ids.has(group.fileId)) ids.delete(group.fileId);
+                      else ids.add(group.fileId);
+                      setFolds({ result, ids });
+                    }}>
+                  {folded.has(group.fileId) ? "▸" : "▾"} {group.path} ({group.matches.length})
                   {group.truncated && (
                     <span className="search-file-more"> (truncated)</span>
                   )}
+                  </button>
+                  {canMutate && <button type="button" className="nav-action"
+                    aria-label={`${group.matches.every(m => excluded?.has(matchKey(group.fileId, m.from))) ? "Include" : "Exclude"} file ${group.path}`}
+                    onClick={() => {
+                      const next = new Set(excluded);
+                      const include = group.matches.every(m => next.has(matchKey(group.fileId, m.from)));
+                      for (const match of group.matches) {
+                        const key = matchKey(group.fileId, match.from);
+                        if (include) next.delete(key);
+                        else next.add(key);
+                      }
+                      setSelection({ result, excluded: next });
+                    }}>
+                    {group.matches.every(m => excluded?.has(matchKey(group.fileId, m.from))) ? "Include file" : "Exclude file"}
+                  </button>}
                 </div>
-                <ul className="search-match-list">
+                {!folded.has(group.fileId) && <ul className="search-match-list">
                   {group.matches.map((m, i) => {
                     const parts = splitSnippet(
                       m.snippet,
@@ -371,6 +437,11 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                           data-path={group.path}
                           data-line={m.line}
                           title={`${group.path}:${m.line}`}
+                          onKeyDown={event => {
+                            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                            event.preventDefault();
+                            moveFocus(event.key === "ArrowDown" ? 1 : -1, event.currentTarget);
+                          }}
                           onClick={() =>
                             onJump({ fileId: group.fileId, from: m.from })
                           }
@@ -403,7 +474,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                         {canMutate && (
                           <button
                             disabled={
-                              busy ||
+                              busy || parts.hit === replacement ||
                               excluded?.has(matchKey(group.fileId, m.from))
                             }
                             type="button"
@@ -420,7 +491,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                       </li>
                     );
                   })}
-                </ul>
+                </ul>}
               </div>
             ))}
           </div>

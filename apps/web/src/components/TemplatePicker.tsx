@@ -71,6 +71,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const cardRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
@@ -97,8 +98,12 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
       setCreating(false);
     }
   };
-  const visible = catalog.filter(template => (!category || templateCategory(template) === category) &&
-    projectSearchKey(`${template.name} ${ui(template.name)} ${template.description} ${templateDescription(template)}`).includes(projectSearchKey(query.trim())));
+  const term = projectSearchKey(query.trim());
+  const matches = term ? catalog.filter(template => projectSearchKey([
+    template.name, ui(template.name), template.description, templateDescription(template),
+    templatePaper(template), ...template.files.map(file => file.path),
+  ].join(" ")).includes(term)) : catalog;
+  const visible = matches.filter(template => !category || templateCategory(template) === category);
   const selected = visible.find((t) => t.id === selectedId) ?? visible[0] ?? null;
   const editable = !!selected?.files.length && selected.id !== EINSTEIN_TEMPLATE_ID;
   const personalized = selected && editable ? personalizeTemplate(selected, documentTitle, author, clean) : selected;
@@ -173,10 +178,33 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
         </header>
 
         <div className="template-filters">
-          <label>{ui("Find a template")}<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <label>{ui("Find a template")}<input
+            ref={searchRef}
+            type="search"
+            placeholder={uiLocale === "it" ? "Nome, formato o file" : "Name, paper or file"}
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || !visible.length || event.key !== "ArrowDown") return;
+              event.preventDefault();
+              setSelectedId(visible[0]!.id);
+              cardRefs.current[0]?.focus();
+            }}
+          /></label>
           <label>{ui("Category")}<select value={category} onChange={event => setCategory(event.target.value)}>
-            <option value="">{ui("All categories")}</option>{[...new Set(catalog.map(templateCategory))].map(value => <option key={value} value={value}>{ui(value)}</option>)}
+            <option value="">{ui("All categories")} ({matches.length})</option>
+            {[...new Set(catalog.map(templateCategory))].map(value => (
+              <option key={value} value={value}>
+                {ui(value)} ({matches.filter(t => templateCategory(t) === value).length})
+              </option>
+            ))}
           </select></label>
+          {(query || category) && <button type="button" onClick={() => {
+            setQuery("");
+            setCategory("");
+            searchRef.current?.focus();
+          }}>{ui("Clear filters")}</button>}
+          {selected && <small role="status">{ui("Templates")} · {visible.indexOf(selected) + 1} / {visible.length}</small>}
         </div>
 
         <div
@@ -246,6 +274,13 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
           {editable && <><label>{ui("Document title")}<input value={documentTitle} placeholder={selected?.name}
             onChange={event => setDocumentTitle(event.target.value)} /></label>
           <label>{ui("Author")}<input value={author} onChange={event => setAuthor(event.target.value)} /></label>
+          {documentTitle && !documentTitle.trim() && <small role="status">
+            {uiLocale === "it" ? "Gli spazi non sostituiscono il titolo." : "Spaces alone won’t override the template title."}
+          </small>}
+          {(documentTitle || author || (clean && ["article", "report"].includes(selected.id))) &&
+            <button type="button" onClick={() => { setDocumentTitle(""); setAuthor(""); setClean(false); }}>
+              {uiLocale === "it" ? "Ripristina modello" : "Reset customization"}
+            </button>}
           <p>{ui("These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.")}</p></>}
           <TemplateProof template={personalized} />
         </div>}

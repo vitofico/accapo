@@ -146,3 +146,15 @@
 .editor-prefs--embedded .editor-prefs-body {
   padding: 0;
 }
+
+.editor-prefs-row { flex-wrap: wrap; }
+.editor-size-help { font-size: .75rem; color: var(--ink-soft); }
+.editor-size-help button {
+  color: var(--accent-deep);
+  border: none;
+  text-decoration: underline;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.editor-prefs button:disabled { opacity: .6; cursor: default; }

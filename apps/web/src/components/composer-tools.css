@@ -1,0 +1,21 @@
+.agent-input .composer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.45rem;
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+}
+
+.agent-input .composer-tools button {
+  background: var(--paper-raised);
+  color: var(--ink);
+  padding: 0.2rem 0.4rem;
+  border-color: var(--line-strong);
+  min-height: 1.65rem;
+  font-size: inherit;
+}
+
+.agent-input .composer-tools button:hover:not(:disabled) {
+  background: var(--paper-sunk);
+}

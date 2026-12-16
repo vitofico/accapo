@@ -210,3 +210,12 @@
 .template-panel { max-height: calc(100dvh - 5rem); overflow: auto; }
 .template-footer { position: sticky; bottom: 0; background: var(--chrome); z-index: 1; }
 .template-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.template-filters > :is(button, small) {
+  align-self: center;
+}
+.template-filters label,
+.template-filters select {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -200,3 +200,41 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.instructions-panel { min-width: 0; overflow-y: auto; }
+.instructions-body { min-height: 10rem; }
+.instructions-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  font-size: .78rem;
+  color: var(--ink-soft);
+}
+.instructions-tools span { margin-right: auto; }
+.instructions-tools button, .instructions-warning button {
+  background: transparent;
+  border: none;
+  color: var(--accent-deep);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (max-width: 40rem) {
+  .instructions-backdrop { padding: .5rem; }
+  .instructions-panel { padding: 1rem; }
+  .instructions-body { flex: none; grid-template-columns: minmax(0, 1fr); }
+  .instructions-actions { flex-wrap: wrap; }
+}
+
+.instructions-tools[role="alert"] {
+  max-height: 28vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.instructions-tools details {
+  min-width: 0;
+}
+.instructions-tools pre {
+  white-space: pre-wrap;
+}

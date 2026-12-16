@@ -7,7 +7,7 @@
  * coordinator materializes both version trees and hands the comparison in; this
  * component holds no store/CRDT logic.
  */
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import type { VersionComparison, VersionFileDiff } from "../version-compare.js";
 import { diffLines } from "../version-compare.js";
 
@@ -25,53 +25,116 @@ const STATUS_LABEL: Record<VersionFileDiff["status"], string> = {
   unchanged: "unchanged",
 };
 
-/** A single file's expandable line diff (only meaningful when modified). */
-function FileDiff({ diff }: { diff: VersionFileDiff }) {
-  // Modified files are the interesting ones — expand them by default; leave the
-  // rest collapsed so the summary stays scannable.
-  const [open, setOpen] = useState(diff.status === "modified");
-  const ops =
-    diff.status === "modified" ? diffLines(diff.baseText ?? "", diff.otherText ?? "") : [];
-
+function FileDiff({
+  diff,
+  open,
+  toggle,
+}: {
+  diff: VersionFileDiff;
+  open: boolean;
+  toggle: () => void;
+}) {
+  const ops = useMemo(
+    () =>
+      open && diff.status === "modified"
+        ? diffLines(diff.baseText ?? "", diff.otherText ?? "")
+        : [],
+    [open, diff],
+  );
+  const content = diff.otherText ?? diff.baseText;
   return (
-    <li className={`vcompare-file vcompare-${diff.status}`} data-testid="vcompare-file" data-path={diff.path}>
+    <li
+      className={`vcompare-file vcompare-${diff.status}`}
+      data-testid="vcompare-file"
+      data-path={diff.path}
+    >
       <button
         type="button"
         className="vcompare-file-head"
         data-testid="vcompare-file-head"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
       >
-        <span className={`vcompare-badge vcompare-badge-${diff.status}`}>{STATUS_LABEL[diff.status]}</span>
+        <span className={`vcompare-badge vcompare-badge-${diff.status}`}>
+          {STATUS_LABEL[diff.status]}
+        </span>
         <span className="vcompare-path">{diff.path}</span>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
       </button>
+      {open &&
+        diff.status !== "modified" &&
+        (content ? (
+          <pre tabIndex={0} className="vcompare-diff">
+            {content}
+          </pre>
+        ) : (
+          <small>Empty file</small>
+        ))}
       {open && diff.status === "modified" && (
-        <pre className="vcompare-diff" data-testid="vcompare-diff">
-          {ops.map((op, i) => (
-            <div key={i} className={`vcompare-line vcompare-line-${op.type}`}>
-              <span className="vcompare-gutter">
-                {op.type === "add" ? "+" : op.type === "del" ? "−" : " "}
-              </span>
-              {op.text}
-            </div>
-          ))}
-        </pre>
+        <>
+          <small>
+            {ops.filter((op) => op.type === "add").length} lines added ·{" "}
+            {ops.filter((op) => op.type === "del").length} removed
+          </small>
+          <pre
+            tabIndex={0}
+            className="vcompare-diff"
+            data-testid="vcompare-diff"
+          >
+            {ops.map((op, i) => (
+              <div key={i} className={`vcompare-line vcompare-line-${op.type}`}>
+                <span className="vcompare-gutter">
+                  {op.type === "add" ? "+" : op.type === "del" ? "−" : " "}
+                </span>
+                {op.text}
+              </div>
+            ))}
+          </pre>
+        </>
       )}
     </li>
   );
 }
 
-export function VersionCompare({ comparison, baseLabel, otherLabel }: VersionCompareProps) {
+export function VersionCompare({
+  comparison,
+  baseLabel,
+  otherLabel,
+}: VersionCompareProps) {
   const { files, summary } = comparison;
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
+  const [wrap, setWrap] = useState(true);
+  const [expanded, setExpanded] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
+  const visible = files.filter(
+    (file) =>
+      file.path.toLowerCase().includes(query.trim().toLowerCase()) &&
+      (status === "all" ||
+        status === file.status ||
+        (status === "changed" && file.status !== "unchanged")),
+  );
+  function expand(show: boolean) {
+    setExpanded((previous) => {
+      const next = new Map(previous);
+      for (const file of visible) next.set(file.path, show);
+      return next;
+    });
+  }
   return (
-    <section className="vcompare" data-testid="version-compare" aria-label="Compare versions">
+    <section
+      className="vcompare"
+      data-testid="version-compare"
+      aria-label="Compare versions"
+    >
       <header className="vcompare-header">
         <span className="vcompare-title">
           Comparing <strong>{baseLabel}</strong> → <strong>{otherLabel}</strong>
         </span>
         <span className="vcompare-summary" data-testid="vcompare-summary">
-          {summary.added} added · {summary.removed} removed · {summary.modified} modified ·{" "}
-          {summary.unchanged} unchanged
+          {summary.added} added · {summary.removed} removed · {summary.modified}{" "}
+          modified · {summary.unchanged} unchanged
         </span>
       </header>
       {files.length === 0 ? (
@@ -79,11 +142,88 @@ export function VersionCompare({ comparison, baseLabel, otherLabel }: VersionCom
           No files to compare.
         </div>
       ) : (
-        <ul className="vcompare-files">
-          {files.map((diff) => (
-            <FileDiff key={diff.path} diff={diff} />
-          ))}
-        </ul>
+        <>
+          <div className="history-tools">
+            <input
+              type="search"
+              aria-label="Filter by file path"
+              placeholder="Filter by file path"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <select
+              aria-label="File changes"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+            >
+              <option value="all">All files</option>
+              <option value="changed">
+                Changed ({files.length - summary.unchanged})
+              </option>
+              {Object.values(STATUS_LABEL).map((label) => (
+                <option value={label} key={label}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <label>
+              <input
+                type="checkbox"
+                checked={wrap}
+                onChange={(event) => setWrap(event.target.checked)}
+              />
+              Wrap lines
+            </label>
+            <button
+              type="button"
+              disabled={!visible.length}
+              onClick={() => expand(true)}
+            >
+              Expand visible
+            </button>
+            <button
+              type="button"
+              disabled={!visible.length}
+              onClick={() => expand(false)}
+            >
+              Collapse visible
+            </button>
+            <small role="status">
+              {visible.length
+                ? `${visible.length} of ${files.length} files`
+                : "No files match"}
+            </small>
+            {(query || status !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setStatus("all");
+                }}
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+          <ul className="vcompare-files" data-wrap={wrap}>
+            {visible.map((diff) => {
+              const open =
+                expanded.get(diff.path) ?? diff.status === "modified";
+              return (
+                <FileDiff
+                  key={diff.path}
+                  diff={diff}
+                  open={open}
+                  toggle={() =>
+                    setExpanded((previous) =>
+                      new Map(previous).set(diff.path, !open),
+                    )
+                  }
+                />
+              );
+            })}
+          </ul>
+        </>
       )}
     </section>
   );
