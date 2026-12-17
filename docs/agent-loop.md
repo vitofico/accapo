@@ -213,8 +213,15 @@ for every file change, including in Auto mode.
 3. For an independent copy, choose **Download original workspace (.tar)**.
    Accapo reads the archive back through the normal importer and checks the
    main path, all live text, project settings and asset bytes before download.
-   Reimport opens a new project with fresh IDs. Comments, authorship, deleted
-   files and history stay in the original project. Asset types may be inferred.
+   By default the archive includes current source, settings and assets.
+   To keep discussion threads, replies, authorship and local named versions
+   too, select **Include comments, authorship and local version history in
+   the download**. This may include private messages, author names and IDs,
+   older drafts and historical assets. Accapo tests restoration on a private
+   copy before downloading. Reimport creates fresh project, thread and message
+   IDs. Treat imported names and author IDs as unverified. Asset types may
+   be inferred. Sharing access, presence, session IDs, deleted files and a
+   raw editing log are excluded.
 4. **Apply organization** saves a complete local checkpoint in History and
    applies the reviewed batch together. **Undo organization** reverses the batch
    on the same file IDs while the revision is current. After another edit,
@@ -266,6 +273,13 @@ to 32 moves and section extractions combined. Each move names a source and
 destination. Each extraction also identifies an exact, unique heading line
 starting with a single equals sign and whitespace at the left margin.
 
+Accapo accepts a single JSON plan, including one fenced block, and can
+resolve project-relative paths and an unambiguous heading without its leading
+equals sign. It rejects ambiguous, incomplete or unapproved operations as a
+batch. Validation errors identify the problem without showing raw model text.
+**Retry AI plan** explicitly requests a smaller plan with the reviewed context.
+**Use local suggestions** opens Maintenance without a model request.
+
 Accapo constructs the text from the snapshot. It preserves the main path, file
 extensions and moved file identities, extracts whole sections into new Typst
 files, and updates recognized literal references including imports, includes,
@@ -285,10 +299,23 @@ SHA-256 digest, even if the document never uses it.
 Accapo also applies and undoes the batch on an isolated copy of the
 collaborative document. It checks the main file, paths, IDs, text, deletion
 flags and binary metadata in both directions. Undo moves newly extracted
-files to the trash. If a previously anchored comment loses its selected
-text, the check blocks the plan. Rewritten spans receive agent attribution.
-Undo restores the source text without recreating prior per-character
-authorship.
+files to the trash. Exact source offsets map unchanged text to its destination,
+including repeated passages. Existing threads move in place with their replies,
+status, timestamps and authors. A selection crossing a split or a rewritten
+reference blocks the plan. The organizer keeps original text items between
+changes and copies author identities onto moved text using distinct transient
+peers. Unattributed text stays unattributed. Only newly generated includes
+and reference repairs receive organization credit. Undo publishes the tested
+inverse update, restoring the original selections and author ranges.
+
+The live project retains its collaborative document and previous versions.
+The separate History checkpoint records files and asset pointers. A later
+file restore from History does not reconstruct historical collaboration
+metadata. Use the optional archive for a portable snapshot of discussions
+and attribution. It supports up to 1,000 threads, 10,000 messages, 64 authors
+and 50,000 spans within 8 MiB of collaboration metadata and the existing
+32 MiB history entry limit. If a thread belongs to a deleted file or the
+archive cannot preserve a selection, the enriched download stops.
 
 Both complete snapshots, including assets, follow the configured compiler
 route. Server or Auto mode may send them to the configured compiler. The

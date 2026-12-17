@@ -42,6 +42,36 @@ export function authorLabel(author: Author): string {
   return name ? name : ANON_AUTHOR_LABEL;
 }
 
+/** Number only duplicate display labels, keeping each identity's color. Sort
+ * identities within a group so reordering paragraphs cannot swap the numbers.
+ * Use the same labels in the legend and on the corresponding editor marks. */
+export function authorLegend(ranges: readonly { author: Author | undefined }[]) {
+  const unique = new Map<string, Author>();
+  for (const { author } of ranges) {
+    if (author) unique.set(authorKey(author), author);
+  }
+  const groups = new Map<string, string[]>();
+  for (const [key, author] of unique) {
+    const label = authorLabel(author);
+    const group = groups.get(label);
+    if (group) group.push(key);
+    else groups.set(label, [key]);
+  }
+  const entries = new Map<string, { label: string; color: string }>();
+  for (const [label, keys] of groups) {
+    let number = 0;
+    for (const key of keys.sort()) {
+      let name = label;
+      if (keys.length > 1) {
+        // Someone may already be named "Editor 1".
+        do { name = `${label} ${++number}`; } while (groups.has(name));
+      }
+      entries.set(key, { label: name, color: authorColor(unique.get(key)!) });
+    }
+  }
+  return entries;
+}
+
 /** A deterministic color for an author identity, hashed into the palette. */
 export function authorColor(author: Author): string {
   const seed = authorKey(author);

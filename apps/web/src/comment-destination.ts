@@ -1,3 +1,4 @@
+import * as Y from "yjs";
 import {
   createThreadAnchored,
   resolveThreadRange,
@@ -21,6 +22,28 @@ export function projectThreadRange(
     if (!live) return null;
   }
   return resolveThreadRange(project, thread);
+}
+
+/** Offsets alone cannot prove both endpoints belong to the declared file.
+ * Require that stronger check before moving or exporting a selection. */
+export function verifiedThreadRange(
+  project: CollabProject,
+  thread: ThreadView,
+) {
+  const range = resolveThreadRange(project, thread);
+  if (!range) return null;
+  const text = project.fileText(thread.fileId);
+  for (const encoded of [thread.anchorStart, thread.anchorEnd]) {
+    const point = Y.createAbsolutePositionFromRelativePosition(
+      Y.decodeRelativePosition(encoded),
+      project.doc,
+    );
+    if (!text || point?.type !== text)
+      throw new Error(
+        "Invalid collaboration metadata. A comment points to a different file.",
+      );
+  }
+  return range;
 }
 
 export function submitComment(

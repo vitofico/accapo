@@ -27,6 +27,10 @@ import {
   readNativeProjectTar,
   prepareProjectImport,
 } from "./components/native-project-import.js";
+import {
+  validateCollaboration,
+  type PortableCollaboration,
+} from "./portable-collaboration.js";
 
 export const BACKUP_MANIFEST_PATH = ".galley/backup.json";
 export const PORTABLE_HISTORY_PATH = ".galley/history.json";
@@ -39,6 +43,7 @@ export interface PortableVersion {
   tree: VersionedFile[];
 }
 export interface PortableHistory {
+  collaboration?: PortableCollaboration;
   versions: PortableVersion[];
   blobs: { hash: string; bytes: Uint8Array }[];
 }
@@ -87,6 +92,7 @@ export async function buildRecoveryBackup(
   snapshot: ProjectSnapshot,
   getBytes: (hash: string) => Promise<Uint8Array | undefined>,
   versions: PortableVersion[] = [],
+  collaboration?: PortableCollaboration,
 ): Promise<{ bytes: Uint8Array; missing: string[] }> {
   const text = materializeProject(snapshot, {
     includeInstructions: true,
@@ -104,7 +110,8 @@ export async function buildRecoveryBackup(
   const sizes = text.result.files.map(file => encode(file.text).length);
   sizes.push(...requested.map(file => file.size));
   const seen = new Set(requested.map(file => file.hash));
-  let historyBytes = 0;
+  if (collaboration) validateCollaboration(collaboration, snapshot.files.filter(file => !file.deleted));
+  let historyBytes = collaboration ? encode(JSON.stringify(collaboration)).length : 0;
   for (const version of versions) {
     historyBytes += encode(JSON.stringify(version)).length;
     if (historyBytes > MAX_ENTRY_BYTES) throw new Error(historyLimitMessage);
@@ -114,7 +121,7 @@ export async function buildRecoveryBackup(
       seen.add(file.hash);
     }
   }
-  if (versions.length) sizes.push(historyBytes);
+  if (versions.length || collaboration) sizes.push(historyBytes);
   preflightArchive([...sizes, 0]); // allow at least one header for the final manifest
   for (const file of requested) {
     if (blobs.has(file.hash)) {
@@ -150,7 +157,7 @@ export async function buildRecoveryBackup(
     })),
     ...binaries.files.map((file) => ({ path: file.path, bytes: file.bytes })),
   ];
-  if (versions.length) {
+  if (versions.length || collaboration) {
     const historic = new Set(
       versions.flatMap(
         (version) =>
@@ -174,7 +181,7 @@ export async function buildRecoveryBackup(
     entries.push({
       path: PORTABLE_HISTORY_PATH,
       bytes: encode(
-        JSON.stringify({ schema: "accapo.history/v1", versions, blobPaths }),
+        JSON.stringify({ schema: "accapo.history/v1", versions, blobPaths, collaboration }),
       ),
     });
   }
@@ -263,11 +270,12 @@ export async function readPortableHistory(
   if (!entries.length) return undefined;
   if (entries.length !== 1) throw new Error("Duplicate portable history");
   const value = JSON.parse(
-    new TextDecoder().decode(fileBytes(entries[0]!)),
+    new TextDecoder("utf-8", { fatal: true }).decode(fileBytes(entries[0]!)),
   ) as {
     schema: string;
     versions: PortableVersion[];
     blobPaths?: Record<string, string>;
+    collaboration?: unknown;
   };
   if (
     value.schema !== "accapo.history/v1" ||
@@ -336,7 +344,16 @@ export async function readPortableHistory(
       throw new Error("Historic asset integrity mismatch");
     blobs.push({ hash, bytes });
   }
-  return { versions: value.versions, blobs };
+  const history: PortableHistory = { versions: value.versions, blobs };
+  if (value.collaboration !== undefined) {
+    const manifest = files.find(file => file.path === BACKUP_MANIFEST_PATH);
+    if (!manifest || JSON.parse(new TextDecoder().decode(fileBytes(manifest))).missing.length)
+      throw new Error("Collaboration metadata requires a complete native recovery archive.");
+    const source = prepareProjectImport({ files: [...files] }, true);
+    validateCollaboration(value.collaboration, source.files);
+    history.collaboration = value.collaboration;
+  }
+  return history;
 }
 
 /** Compile only a freshly reconstructed scratch input; never mutate the original. */

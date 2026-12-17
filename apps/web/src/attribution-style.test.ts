@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Author } from "@galley/shared";
-import { authorKey, authorColor, authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
+import { authorKey, authorColor, authorLabel, authorLegend, ANON_AUTHOR_LABEL } from "./attribution-style.js";
 
 const ALICE: Author = { kind: "human", userId: "alice" };
 const BOB: Author = { kind: "human", userId: "bob" };
@@ -36,6 +36,24 @@ describe("attribution style helpers", () => {
     const named: Author = { kind: "human", userId: "alice", name: "Alice P." };
     expect(authorKey(named)).toBe("human:alice");
     expect(authorColor(named)).toBe(authorColor(ALICE));
+  });
+
+  it("numbers duplicate legend labels without exposing identities or changing their colors", () => {
+    const entries = authorLegend([BOB, ALICE, BOB, AGENT].map(author => ({ author })));
+    expect([...entries]).toEqual([
+      [authorKey(ALICE), { label: "Editor 1", color: authorColor(ALICE) }],
+      [authorKey(BOB), { label: "Editor 2", color: authorColor(BOB) }],
+      [authorKey(AGENT), { label: "Agent", color: authorColor(AGENT) }],
+    ]);
+    expect(authorLegend([ALICE, BOB, AGENT].map(author => ({ author })))).toEqual(entries);
+  });
+
+  it("leaves unique names alone, even when one matches a generated number", () => {
+    const named: Author = { kind: "human", userId: "third", name: "Editor 1" };
+    const entries = authorLegend([ALICE, BOB, named].map(author => ({ author })));
+    expect(Array.from(entries.values(), entry => entry.label)).toEqual([
+      "Editor 2", "Editor 3", "Editor 1",
+    ]);
   });
 
   it("assigns a deterministic color per identity", () => {

@@ -349,5 +349,5 @@ export function ProjectEditor({
     if (viewRef.current) setDiagnostics(viewRef.current, diagnostics);
   }, [diagnostics]);
 
-  return <div ref={host} className="editor" data-testid="editor" />;
+  return <div ref={host} className="project-editor-host" />;
 }

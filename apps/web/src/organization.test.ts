@@ -1,5 +1,16 @@
+import { restoreAuthorshipBatch } from "./organization-authorship.js";
 import { describe, it, expect, vi } from "vitest";
-import { CollabProject, createThread } from "@galley/collab";
+import {
+  CollabProject,
+  createThread,
+  getThread,
+  getComments,
+  resolveThreadRange,
+  registerAuthor,
+  textAttributedRanges,
+  setThreadStatus,
+  addMessage,
+} from "@galley/collab";
 import {
   acceptOrganization,
   captureOrganization,
@@ -150,11 +161,11 @@ describe("workspace organization acceptance", () => {
     expect(checkpoint).not.toHaveBeenCalled();
   });
 
-  it("blocks extraction that would strand a comment but allows a path-only move", async () => {
+  it("moves a discussion to the exact section and restores it on Undo across peers", async () => {
     const { project, draft, bytes, plan } = fixture();
     const ytext = project.fileText(draft)!;
     const from = ytext.toString().indexOf("Some");
-    createThread(
+    const id = createThread(
       project,
       {
         fileId: draft,
@@ -166,24 +177,211 @@ describe("workspace organization acceptance", () => {
       },
       author,
     );
+    registerAuthor(project, author);
+    const reviewer = { kind: "human", userId: "peer", name: "Rae" } as const;
+    const peer = new CollabProject();
+    peer.applyUpdate(project.encodeState());
+    registerAuthor(peer, reviewer);
+    peer.transactFile(
+      draft,
+      (text) => text.insert(text.length, " ✅"),
+      reviewer,
+    );
+    addMessage(peer, id, "Reply", reviewer);
+    setThreadStatus(peer, id, "resolved", reviewer);
+    project.applyUpdate(peer.encodeState());
     const base = captureOrganization(project, new Map([[hash, bytes]]));
-    const signal = new AbortController().signal;
-    await expect(
-      rehearseOrganization(
-        project,
-        prepareOrganization(base, plan.suggestion),
-        signal,
-      ),
-    ).rejects.toThrow(/comment/);
+    const suggestion = prepareOrganization(base, plan.suggestion);
+    const original = getThread(project, id)!;
+    const updates: Uint8Array[] = [];
+    project.doc.on("update", (update: Uint8Array) => updates.push(update));
     await rehearseOrganization(
       project,
-      prepareOrganization(base, {
-        moves: [{ from: "/draft.typ", to: "/next.typ" }],
-        sections: [],
-      }),
-      signal,
+      suggestion,
+      new AbortController().signal,
     );
+    expect(updates).toHaveLength(0);
+    const undo = await acceptOrganization(
+      project,
+      suggestion,
+      () => true,
+      async () => "history",
+    );
+    expect(updates).toHaveLength(1);
+    peer.applyUpdate(updates[0]!);
+    function checkThread(doc: CollabProject, path: string) {
+      const thread = getThread(doc, id)!;
+      const file = doc.getFile(thread.fileId)!;
+      expect(file.path).toBe(path);
+      expect(thread).toMatchObject({
+        status: "resolved",
+        messages: original.messages,
+        createdBy: author,
+        createdAt: original.createdAt,
+      });
+      const start = file.text.indexOf("Some");
+      expect(resolveThreadRange(doc, thread)).toEqual({
+        from: start,
+        to: start + 4,
+      });
+      const ranges = textAttributedRanges(doc, doc.fileText(thread.fileId)!);
+      expect(
+        ranges.find((range) => range.from <= start && range.to > start)?.author,
+      ).toEqual(author);
+      expect(ranges.at(-1)?.author).toEqual(reviewer);
+    }
+    for (const doc of [project, peer]) {
+      checkThread(doc, "/chapters/methods.typ");
+      expect(
+        textAttributedRanges(doc, doc.fileText(draft)!).at(-1)?.author,
+      ).toEqual({ kind: "agent", runId: "organize-history" });
+    }
+    undo.undo(author);
+    expect(updates).toHaveLength(2);
+    peer.applyUpdate(updates[1]!);
+    for (const doc of [project, peer]) {
+      checkThread(doc, "/draft.typ");
+      expect(doc.toProjectInput()!.files).toEqual(base.input.files);
+      expect(
+        textAttributedRanges(doc, doc.fileText(draft)!).every(
+          (range) => range.author?.kind === "human",
+        ),
+      ).toBe(true);
+    }
+    peer.destroy();
+  });
+
+  it("blocks comment anchors from a different file even at plausible offsets", async () => {
+    const { project, draft, main, bytes, plan } = fixture();
+    const id = createThread(
+      project,
+      {
+        fileId: main,
+        ytext: project.fileText(main)!,
+        from: 0,
+        to: 2,
+        anchorText: "#i",
+        body: "Wrong file",
+      },
+      author,
+    );
+    getComments(project).get(id)!.set("fileId", draft);
+    const base = captureOrganization(project, new Map([[hash, bytes]]));
+    const changes = prepareOrganization(base, plan.suggestion);
+    await expect(
+      rehearseOrganization(project, changes, new AbortController().signal),
+    ).rejects.toThrow(/different file/);
     expect(project.revision()).toBe(base.revision);
+  });
+
+  it("refuses a selection spanning two destinations without publishing changes", async () => {
+    const { project, draft, bytes, plan } = fixture();
+    const text = project.fileText(draft)!;
+    const from = text.toString().indexOf(")"),
+      to = text.length;
+    createThread(
+      project,
+      {
+        fileId: draft,
+        ytext: text,
+        from,
+        to,
+        anchorText: text.toString().slice(from),
+        body: "Discussion",
+      },
+      author,
+    );
+    const base = captureOrganization(project, new Map([[hash, bytes]]));
+    const changes = prepareOrganization(base, plan.suggestion);
+    await expect(
+      rehearseOrganization(project, changes, new AbortController().signal),
+    ).rejects.toThrow(/comment.*boundary/);
+    expect(project.revision()).toBe(base.revision);
+  });
+
+  it("keeps the right occurrence of repeated text and the original author of retained spans", async () => {
+    const project = new CollabProject();
+    registerAuthor(project, author);
+    const source = "= One\nRepeat\n= Two\nRepeat\n= Three\nRepeat";
+    const fileId = project.create("/main.typ", source, author);
+    const text = project.fileText(fileId)!;
+    const from = source.indexOf("Repeat", source.indexOf("= Two"));
+    const id = createThread(
+      project,
+      {
+        fileId,
+        ytext: text,
+        from,
+        to: from + 6,
+        anchorText: "Repeat",
+        body: "Two",
+      },
+      author,
+    );
+    const plan = prepareOrganization(captureOrganization(project, new Map()), {
+      moves: [],
+      sections: [
+        { from: "/main.typ", heading: "= One", to: "/a.typ" },
+        { from: "/main.typ", heading: "= Three", to: "/c.typ" },
+      ],
+    });
+    const undo = await acceptOrganization(
+      project,
+      plan,
+      () => true,
+      async () => "version",
+    );
+    const start = text.toString().indexOf("Repeat");
+    expect(resolveThreadRange(project, getThread(project, id)!)).toEqual({
+      from: start,
+      to: start + 6,
+    });
+    expect(
+      textAttributedRanges(project, text).find(
+        (s) => s.from <= start && s.to > start,
+      )?.clientID,
+    ).toBe(project.doc.clientID);
+    undo.undo(author);
+    expect(text.toString()).toBe(source);
+    expect(resolveThreadRange(project, getThread(project, id)!)).toEqual({
+      from,
+      to: from + 6,
+    });
+  });
+
+  it("restores adjacent alternating contributors from one snapshot and supports cancellation", async () => {
+    const project = new CollabProject();
+    const text = Array.from({ length: 96 }, (_, i) =>
+      String.fromCodePoint(0x410 + i),
+    ).join("");
+    const id = project.create("/main.typ", text, author);
+    const roles = Array.from(
+      { length: 24 },
+      (_, i) => ({ kind: "agent", runId: String(i) }) as const,
+    );
+    const ranges = Array.from(text, (_, i) => ({
+      from: i,
+      to: i + 1,
+      author: roles[i % roles.length],
+    }));
+    const files = new Map([[id, ranges]]);
+    const scratch = new CollabProject();
+    scratch.applyUpdate(project.encodeState());
+    let calls = 0;
+    await expect(
+      restoreAuthorshipBatch(scratch, files, () => {
+        if (++calls === 3) throw new Error("cancel");
+      }),
+    ).rejects.toThrow("cancel");
+    scratch.destroy();
+    const encoded = vi.spyOn(project, "encodeState");
+    await restoreAuthorshipBatch(project, files);
+    expect(encoded).toHaveBeenCalledOnce();
+    expect(project.getFile(id)?.text).toBe(text);
+    expect(
+      textAttributedRanges(project, project.fileText(id)!).map((r) => r.author),
+    ).toEqual(ranges.map((r) => r.author));
+    project.destroy();
   });
 
   it("blocks missing assets and duplicate paths", () => {

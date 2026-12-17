@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  InvalidOrganizationPlanError,
   organizationContext,
   suggestOrganization,
   type LanguageModelClient,
@@ -128,7 +129,11 @@ export function OrganizeWorkspace({
   provider: ProviderConfig | null;
   mode: CompileMode;
   onRehearse: (draft: OrganizationDraft, signal: AbortSignal) => Promise<void>;
-  onBackup: (draft: OrganizationDraft, signal: AbortSignal) => Promise<void>;
+  onBackup: (
+    draft: OrganizationDraft,
+    signal: AbortSignal,
+    includeCollaboration: boolean,
+  ) => Promise<void>;
   onAccept: (
     draft: OrganizationDraft,
     signal: AbortSignal,
@@ -141,6 +146,8 @@ export function OrganizeWorkspace({
   const run = useRef<AbortController | null>(null);
   const [local, setLocal] = useState(() => !provider || !!maintenance.summary);
   const [remember, setRemember] = useState(false);
+  const [includeCollaboration, setIncludeCollaboration] = useState(false);
+  const [invalidPlan, setInvalidPlan] = useState(false);
   const [includeRules, setIncludeRules] = useState(false);
   const [duplicates] = useState(() => duplicateGroups(projectSnapshot));
   const [snapshot] = useState(() => {
@@ -222,16 +229,19 @@ export function OrganizeWorkspace({
     if (run.current || stale) return;
     const controller = new AbortController();
     run.current = controller;
+    setInvalidPlan(false);
     setError("");
     try {
       await task(controller.signal);
     } catch (failure) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
+        setInvalidPlan(failure instanceof InvalidOrganizationPlanError);
         setError(
           failure instanceof Error
             ? failure.message
             : "Could not complete the organization. Try again.",
         );
+      }
     } finally {
       if (!controller.signal.aborted) setProgress("");
       run.current = null;
@@ -276,6 +286,7 @@ export function OrganizeWorkspace({
         preset,
         instructions,
         signal,
+        invalidPlan,
       );
       await review(proposal, signal);
     });
@@ -284,6 +295,7 @@ export function OrganizeWorkspace({
   function update(items: Row[] | null) {
     setRows(items);
     setRemember(false);
+    setIncludeCollaboration(false);
     setError("");
     setRoute("");
     setVerified(null);
@@ -324,6 +336,7 @@ export function OrganizeWorkspace({
               aria-pressed={!local}
               disabled={busy}
               onClick={() => {
+                setInvalidPlan(false);
                 setLocal(false);
                 setError("");
                 setPreset(maintenance.rules?.preset ?? "structured");
@@ -336,6 +349,7 @@ export function OrganizeWorkspace({
               aria-pressed={local}
               disabled={busy}
               onClick={() => {
+                setInvalidPlan(false);
                 setLocal(true);
                 setError("");
               }}
@@ -517,6 +531,18 @@ export function OrganizeWorkspace({
                     Apply saves a checkpoint in local History before changing
                     any files.
                   </p>
+                  <label className="organization-opt-in">
+                    <input
+                      type="checkbox"
+                      checked={includeCollaboration}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setIncludeCollaboration(event.target.checked)
+                      }
+                    />
+                    Include comments, authorship and local version history in
+                    the download
+                  </label>
                   <button
                     type="button"
                     disabled={busy}
@@ -525,16 +551,20 @@ export function OrganizeWorkspace({
                         setProgress(
                           "Preparing and checking the recovery copy…",
                         );
-                        await onBackup(verified.draft, signal);
+                        await onBackup(
+                          verified.draft,
+                          signal,
+                          includeCollaboration,
+                        );
                       })
                     }
                   >
                     Download original workspace (.tar)
                   </button>
                   <p className="organization-note">
-                    Includes source, project settings and assets. Reimport
-                    creates a new project without comments, authorship or
-                    history.
+                    {includeCollaboration
+                      ? "This copy can contain private discussions, contributor names and IDs, earlier drafts and historical assets. Import creates a new project without room access or a keystroke log."
+                      : "This copy includes current source, project settings and assets only. Import creates a new project."}
                   </p>
                 </div>
                 {snapshot.base && (
@@ -592,7 +622,9 @@ export function OrganizeWorkspace({
                 )}
                 <p className="organization-note">
                   Check references in unused files and any computed paths.
-                  Rewritten text is attributed to the agent.
+                  Comments and authors follow moved text. Generated includes and
+                  changed references are credited to the agent. Existing History
+                  stays in this project.
                 </p>
               </>
             )}
@@ -606,7 +638,30 @@ export function OrganizeWorkspace({
             latest files.
           </p>
         ) : (
-          error && <p role="alert">{error}</p>
+          error && (
+            <>
+              <p role="alert">{error}</p>
+              {invalidPlan && (
+                <div>
+                  <p className="organization-note">
+                    No files changed. Retry asks the model for a smaller plan.
+                    Maintenance can suggest changes without a model.
+                  </p>
+                  <button
+                    type="button"
+                    className="authoring-secondary"
+                    onClick={() => {
+                      setInvalidPlan(false);
+                      setError("");
+                      setLocal(true);
+                    }}
+                  >
+                    Use local suggestions
+                  </button>
+                </div>
+              )}
+            </>
+          )
         )}
       </div>
       <footer className="authoring-actions">
@@ -647,7 +702,7 @@ export function OrganizeWorkspace({
                     }
                     onClick={suggest}
                   >
-                    Suggest organization
+                    {invalidPlan ? "Retry AI plan" : "Suggest organization"}
                   </button>
                 )
               ) : verified ? (

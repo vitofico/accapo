@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectInput } from "@galley/shared";
 import {
+  InvalidOrganizationPlanError,
   organizationContext,
   suggestOrganization,
 } from "./organization-model.js";
@@ -189,7 +190,7 @@ describe("suggestOrganization", () => {
     const signal = new AbortController().signal;
     await expect(
       suggestOrganization(respond(plan), context(), "minimal", "", signal),
-    ).rejects.toThrow(/invalid/);
+    ).rejects.toThrow(/Minimal mode/);
     const model = new FakeModel([
       {
         text: JSON.stringify(plan),
@@ -198,7 +199,126 @@ describe("suggestOrganization", () => {
     ]);
     await expect(
       suggestOrganization(model, context(), "book", "", signal),
-    ).rejects.toThrow(/invalid/);
+    ).rejects.toThrow(/requested a tool/);
+  });
+
+  function academic(reply: unknown, inventory = context()) {
+    return suggestOrganization(
+      respond(reply),
+      inventory,
+      "academic",
+      "",
+      new AbortController().signal,
+    );
+  }
+
+  it("accepts one fenced plan with incidental prose and restores exact paths and headings", async () => {
+    const reply = {
+      moves: [{ from: "x.png", to: "./figures/x.png" }],
+      sections: [
+        {
+          from: "./report.typ",
+          heading: "Methods",
+          to: "sections/methods.typ",
+        },
+      ],
+    };
+    const wrapped =
+      "Here is the plan.\r\n```JSON\r\n" +
+      JSON.stringify(reply) +
+      "\r\n```\nReview before applying.";
+    await expect(academic(wrapped)).resolves.toEqual(plan);
+  });
+
+  it("only restores a missing marker for a unique offered title, preserving exact source syntax", async () => {
+    const heading = '=   Résumé: "Findings"  ';
+    const ctx = (text: string) =>
+      organizationContext({
+        ...project,
+        files: [{ path: project.main, text }],
+      });
+    const suggestion = (title: string) => ({
+      ...empty,
+      sections: [{ ...section, heading: title }],
+    });
+    const title = 'Résumé: "Findings"';
+    await expect(academic(suggestion(title), ctx(heading))).resolves.toEqual(
+      suggestion(heading),
+    );
+    const ambiguous = ctx(heading + "\n= " + title);
+    await expect(academic(suggestion(title), ambiguous)).rejects.toThrow(
+      /multiple headings/,
+    );
+    await expect(academic(suggestion(heading), ambiguous)).resolves.toEqual(
+      suggestion(heading),
+    );
+    await expect(
+      academic(suggestion("Methods"), ctx("= Methods\n= Methods")),
+    ).rejects.toThrow(/available heading/);
+    for (const mismatch of ["methods", "Method", "== Methods", "Subsection"]) {
+      await expect(academic(suggestion(mismatch))).rejects.toThrow(
+        /available heading/,
+      );
+    }
+  });
+
+  it("rejects ambiguous wrappers and repeated keys even when the last value is valid", async () => {
+    const fenced = "```json\n" + JSON.stringify(plan) + "\n```";
+    for (const reply of [
+      fenced + fenced,
+      JSON.stringify(empty) + fenced,
+      fenced + JSON.stringify(empty),
+      "[" + fenced + "]",
+      JSON.stringify([plan]),
+    ])
+      await expect(academic(reply)).rejects.toThrow(
+        InvalidOrganizationPlanError,
+      );
+    for (const reply of [
+      '{"moves":[],"moves":[],"sections":[]}',
+      '{"moves":[{"from":"/report.typ","from":"/x.png","to":"/p.png"}],"sections":[]}',
+    ])
+      await expect(academic(reply)).rejects.toThrow(/repeated a field/);
+  });
+
+  it("gives safe reasons without quoting untrusted output or automatically retrying", async () => {
+    const model = respond({
+      ...plan,
+      moves: [move, { ...move, from: "PRIVATE.txt" }],
+    });
+    await expect(
+      suggestOrganization(
+        model,
+        context(),
+        "academic",
+        "",
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(
+      /^Move 2 uses an unknown source\. Ask for exact file paths from the project context\.$/,
+    );
+    expect(model.seen).toHaveLength(1);
+    await expect(academic(" ")).rejects.toThrow(/empty reply/);
+    await expect(academic('{"moves":[')).rejects.toThrow(/incomplete JSON/);
+    await expect(academic({ moves: [] })).rejects.toThrow(/two arrays/);
+    await expect(
+      academic({ ...plan, moves: [{ ...move, from: "./report.typ" }] }),
+    ).rejects.toThrow(/main file/);
+    await expect(
+      academic({ ...plan, moves: Array(32).fill(move) }),
+    ).rejects.toThrow(/32 moves/);
+    for (const to of [
+      "./.galley/config",
+      "../x.png",
+      "a/../x.png",
+      ".git/config",
+      "C:\\x.png",
+      "https://example.org/x.png",
+    ]) {
+      await expect(
+        academic({ ...plan, moves: [{ ...move, to }] }),
+      ).rejects.toThrow(/unsafe or unsupported/);
+    }
   });
 
   it("rejects malformed, unauthorized and oversized replies as a whole", async () => {
@@ -225,7 +345,7 @@ describe("suggestOrganization", () => {
           "",
           new AbortController().signal,
         ),
-      ).rejects.toThrow(/invalid/);
+      ).rejects.toThrow(InvalidOrganizationPlanError);
     }
   });
 });
