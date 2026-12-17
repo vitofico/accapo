@@ -13,6 +13,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket as WS } from "ws";
+import { unwrapClient } from "../test-contract.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createConnectorToken, revokeConnectorToken } from "@galley/auth";
@@ -41,7 +42,7 @@ import type {
   ConnectorCheckpoint,
 } from "@galley/shared";
 import { createConnectorApp, type ConnectorAppDeps } from "./app.js";
-import { ProjectUnavailableError } from "./room.js";
+import { createProjectRunner, ProjectUnavailableError } from "./room.js";
 import { MAX_PENDING_PROPOSALS } from "./tools.js";
 import { buildConnectorDeps, createStateSweep } from "./wiring.js";
 
@@ -135,7 +136,7 @@ async function client(
   });
   const c = new Client({ name: "test", version: "0" });
   await c.connect(transport);
-  return c;
+  return unwrapClient(c);
 }
 
 const call = async (
@@ -226,14 +227,22 @@ describe("the token is the only way in", () => {
     const app = createConnectorApp(deps);
     for (const via of ["header", "path"] as const) {
       const c = await client(app, aliceToken, via);
-      expect((await c.listTools()).tools.map((t) => t.name)).toEqual([
-        "list_projects",
+      expect((await c.listTools()).tools.map((t) => t.name).sort()).toEqual([
+        "check_document",
+        "get_capabilities",
+        "get_context",
+        "get_project",
+        "get_proposal",
+        "get_version",
+        "import_files",
+        "list_bibliography",
         "list_files",
+        "list_projects",
+        "list_versions",
+        "propose_changes",
         "read_file",
-        "project_context",
-        "compile",
-        "propose_edit",
-        "propose_files",
+        "search_project",
+        "semantic_search",
       ]);
       await c.close();
     }
@@ -289,6 +298,8 @@ describe("reading a connected project with no tab open", () => {
     const c = await client(createConnectorApp(deps), aliceToken);
     const { text } = await call(c, "list_projects");
     expect(JSON.parse(text)).toEqual({
+      capabilities: expect.objectContaining({ mode: "hosted" }),
+      truncated: false,
       projects: [
         { projectId: "proj-novel", name: "My novel", reviewMode: "ask" },
         { projectId: "proj-empty", reviewMode: "ask" },
@@ -296,6 +307,48 @@ describe("reading a connected project with no tab open", () => {
     });
     expect(text).not.toContain("share-");
     await c.close();
+  });
+
+  it("asks the relay for the full initial state only once per fresh replica", async () => {
+    const sockets: WS[] = [];
+    const run = createProjectRunner(`ws://127.0.0.1:${relay.port}`, {
+      socketFactory: (url) => {
+        const ws = new WS(url);
+        vi.spyOn(ws, "send");
+        sockets.push(ws);
+        return ws as unknown as WebSocketLike;
+      },
+    });
+    const main = await run(NOVEL, (p) => p.getFile(p.mainFileId()!)?.text);
+    expect(main).toContain("Chapter one");
+    expect(sockets).toHaveLength(1);
+    // Standard y-protocols frame prefix [sync, step1].
+    const requests = vi.mocked(sockets[0]!.send).mock.calls.filter(([frame]) =>
+      frame instanceof Uint8Array && frame[0] === 0 && frame[1] === 0,
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it("does not flatten the project on reads and compiles one snapshot", async () => {
+    const project = new CollabProject();
+    project.create("/start.typ", "hello", HUMAN);
+    const snapshots = vi.spyOn(project, "snapshot");
+    const c = await client(createConnectorApp({
+      ...deps,
+      withProject: async (_, fn) => fn(project),
+      compileService: { check: async () => ({ ok: true, diagnostics: [], pageCount: 1, durationMs: 0 }) },
+    }), aliceToken);
+    try {
+      const args = { project: "proj-novel" };
+      expect(JSON.parse((await call(c, "list_files", args)).text).mainFile).toBe("/start.typ");
+      expect((await call(c, "read_file", { ...args, path: "/start.typ" })).text).toBe("hello");
+      expect(snapshots).not.toHaveBeenCalled();
+      expect(JSON.parse((await call(c, "compile", args)).text)).toMatchObject({ target: "live", mainFile: "/start.typ" });
+      expect(snapshots).toHaveBeenCalledTimes(1);
+    } finally {
+      await c.close();
+      project.destroy();
+    }
   });
 
   it("lists, reads and searches the relay's copy", async () => {
@@ -315,7 +368,7 @@ describe("reading a connected project with no tab open", () => {
     });
     const ctx = JSON.parse(
       (
-        await call(c, "project_context", {
+        await call(c, "get_context", {
           project: "proj-novel",
           query: "lighthouse keeper",
         })
@@ -383,8 +436,10 @@ describe("reading a connected project with no tab open", () => {
 describe("compile", () => {
   it("is honest when the server has no compile service", async () => {
     const c = await client(createConnectorApp(deps), aliceToken);
-    const res = await call(c, "compile", { project: "proj-novel" });
-    expect(JSON.parse(res.text).status).toBe("not_configured");
+    const caps = JSON.parse((await call(c, "get_capabilities")).text);
+    expect(caps.compile).toBe("unavailable");
+    expect(caps.tools).toEqual((await c.listTools()).tools.map(t => t.name).sort());
+    expect((await call(c, "compile", { project: "proj-novel" })).isError).toBe(true);
     await c.close();
   });
 
@@ -431,11 +486,10 @@ describe("proposing a change (published for review, never applied)", () => {
     const before = mainText();
     const res = JSON.parse(
       (
-        await call(c, "propose_edit", {
+        await call(c, "propose_changes", {
           project: "proj-novel",
-          path: "/main.typ",
           request: "Calmer weather",
-          edits: [{ search: "dark and stormy", replace: "quiet" }],
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "dark and stormy", replace: "quiet" }] }],
         })
       ).text,
     );
@@ -460,7 +514,12 @@ describe("proposing a change (published for review, never applied)", () => {
       settle,
     );
     expect(mainText()).toBe(before);
+    const status = async () => JSON.parse((await call(c, "get_proposal", {
+      project: "proj-novel", proposalId: res.proposalId,
+    })).text).status;
+    expect(await status()).toBe("pending");
     resolveProposal(novel.project, res.proposalId, "rejected", HUMAN);
+    await vi.waitFor(async () => expect(await status()).toBe("rejected"), settle);
     await c.close();
   });
 
@@ -468,7 +527,7 @@ describe("proposing a change (published for review, never applied)", () => {
     const c = await client(createConnectorApp(deps), aliceToken);
     const res = JSON.parse(
       (
-        await call(c, "propose_files", {
+        await call(c, "propose_changes", {
           project: "proj-novel",
           request: "Add chapter two",
           ops: [
@@ -511,18 +570,17 @@ describe("proposing a change (published for review, never applied)", () => {
     const pendingBefore = getPendingProposals(novel.project).length;
     const failed = JSON.parse(
       (
-        await call(c, "propose_edit", {
+        await call(c, "propose_changes", {
           project: "proj-novel",
-          path: "/main.typ",
           request: "x",
-          edits: [{ search: "not in the text", replace: "y" }],
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "not in the text", replace: "y" }] }],
         })
       ).text,
     );
     expect(failed).toMatchObject({ status: "edit_failed", path: "/main.typ" });
     const unsafe = JSON.parse(
       (
-        await call(c, "propose_files", {
+        await call(c, "propose_changes", {
           project: "proj-novel",
           request: "x",
           ops: [{ kind: "create", path: "../escape.typ", text: "" }],
@@ -531,7 +589,7 @@ describe("proposing a change (published for review, never applied)", () => {
     );
     expect(unsafe.status).toBe("invalid_path");
     // A binary op is not part of the connector's tool at all.
-    const binary = await call(c, "propose_files", {
+    const binary = await call(c, "propose_changes", {
       project: "proj-novel",
       request: "x",
       ops: [{ kind: "create-binary", path: "/a.png", bytes: "AAAA" }],
@@ -548,11 +606,10 @@ describe("proposing a change (published for review, never applied)", () => {
     const c = await client(createConnectorApp(deps), aliceToken);
     const res = JSON.parse(
       (
-        await call(c, "propose_edit", {
+        await call(c, "propose_changes", {
           project: "proj-auto",
-          path: "/main.typ",
           request: "two",
-          edits: [{ search: "one", replace: "two" }],
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "one", replace: "two" }] }],
         })
       ).text,
     );
@@ -569,11 +626,10 @@ describe("proposing a change (published for review, never applied)", () => {
     const flood = await seed(room, { "/main.typ": "0\n" });
     const c = await client(createConnectorApp(deps), aliceToken);
     const propose = (n: number) =>
-      call(c, "propose_edit", {
+      call(c, "propose_changes", {
         project: "proj-flood",
-        path: "/main.typ",
         request: `change ${n}`,
-        edits: [{ search: "0", replace: String(n) }],
+        ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "0", replace: String(n) }] }],
       });
     for (let n = 1; n <= MAX_PENDING_PROPOSALS; n++)
       expect(JSON.parse((await propose(n)).text).status).toBe("pending_review");
@@ -593,14 +649,14 @@ describe("proposing a change (published for review, never applied)", () => {
       },
     });
     const c = await client(app, aliceToken);
-    const res = await call(c, "propose_edit", {
+    const res = await call(c, "propose_changes", {
       project: "proj-novel",
-      path: "/notes.typ",
       request: "rename the keeper",
-      edits: [{ search: "Marta", replace: "Ines" }],
+      ops: [{ kind: "edit", path: "/notes.typ", edits: [{ search: "Marta", replace: "Ines" }] }],
     });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/could not be confirmed on the server/);
+    expect(JSON.parse(res.text)).toMatchObject({ status: "unconfirmed", proposalId: expect.any(String) });
     await c.close();
   });
 });
@@ -635,12 +691,33 @@ describe("Auto mode: the server applies, under its safeguards", () => {
   };
   const trail = (room: string) => new FsConnectorActivityLog(stateDir).read(room);
   const edit = (c: Client, project: string, search: string, replace: string) =>
-    call(c, "propose_edit", {
+    call(c, "propose_changes", {
       project,
-      path: "/main.typ",
       request: `${search} to ${replace}`,
-      edits: [{ search, replace }],
+      ops: [{ kind: "edit", path: "/main.typ", edits: [{ search, replace }] }],
     });
+
+  it("searches live text and keeps an import pending on an Auto connection", async () => {
+    const p = await autoProject({"/main.typ": "A [title]"});
+    const c = await client(createConnectorApp(autoDeps), aliceToken);
+    try {
+      const project = p.projectId;
+      const response = await call(c, "search_project", { project, query: "[TITLE]" });
+      expect(JSON.parse(response.text).files[0].matches[0]).toMatchObject({from:2,to:9});
+      const files = [{path:"/chapter.typ",format:"markdown",text:"# Chapter"}];
+      const result = await call(c, "import_files", { project, request:"Add chapter", files });
+      const { proposalId, status } = JSON.parse(result.text);
+      expect(status).toBe("pending_review");
+      expect(JSON.parse((await call(c, "get_proposal", { project, proposalId })).text).status).toBe("pending");
+      await vi.waitFor(() => expect(getPendingFileProposals(p.peer.project)).toHaveLength(1),settle);
+      expect(p.text("/chapter.typ")).toBeUndefined();
+      expect(await trail(p.room)).toEqual([]);
+      expect((await call(c, "import_files", {project:"proj-bob",request:"Add",files})).isError).toBe(true);
+    } finally {
+      await c.close();
+      p.peer.close();
+    }
+  });
 
   it("applies an edit, leaving a checkpoint, a trail and a resolved record", async () => {
     const p = await autoProject({ "/main.typ": "one\n" });
@@ -682,7 +759,7 @@ describe("Auto mode: the server applies, under its safeguards", () => {
     const c = await client(createConnectorApp(autoDeps), aliceToken);
     const res = JSON.parse(
       (
-        await call(c, "propose_files", {
+        await call(c, "propose_changes", {
           project: p.projectId,
           request: "Add an intro",
           ops: [
@@ -869,6 +946,7 @@ describe("Auto mode: the server applies, under its safeguards", () => {
     const res = await edit(c, p.projectId, "one", "two");
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/could not be confirmed on the server/);
+    expect(JSON.parse(res.text)).toMatchObject({ status: "unconfirmed", proposalId: expect.any(String) });
     expect((await trail(p.room)).map((e) => e.state)).toEqual(["started", "unconfirmed"]);
     p.peer.close();
     await c.close();

@@ -152,6 +152,17 @@ describe("file-proposal mailbox — a shared multi-file pending-proposal record"
 describe("fileProposalSizeViolation + readFileRecord double enforcement", () => {
   const okOp = INPUT.ops[0]!;
 
+  it("counts rename bases toward the relay budget before publishing", () => {
+    const baseText = "x".repeat(1800 * 1024);
+    const ops = Array.from({ length: 5 }, (_, i) => ({
+      kind: "rename" as const, path: `/old${i}`, newPath: `/new${i}`,
+      expectedTarget: { kind: "text" as const, fileId: String(i) },
+      baseText, proposedText: "", blocks: [],
+    }));
+    expect(fileProposalSizeViolation({ request: "move", ops })).toMatch(/relay budget/);
+    expect(fileProposalSizeViolation({ request: "move", ops: ops.slice(0, 3) })).toBeNull();
+  });
+
   it("accepts a within-bounds input", () => {
     expect(fileProposalSizeViolation(INPUT)).toBeNull();
   });

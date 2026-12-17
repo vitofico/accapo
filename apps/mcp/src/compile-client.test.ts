@@ -158,3 +158,34 @@ describe("compile client asset wire contract", () => {
     expect(sent).toBe("");
   });
 });
+
+describe("PDF compile transport", () => {
+  it("sends binary assets as base64 and refuses noncanonical or oversized results", async () => {
+    let encoded = "aGk=";
+    const service = createHttpCompileService("http://compile", async (_, init) => {
+      expect(JSON.parse(init.body)).toMatchObject({
+        op: "export", input: { binaryFiles: [{ path: "/a", base64: "AQI=" }] },
+      });
+      return jsonResponse({ ok: true, diagnostics: [], pdfBase64: encoded });
+    });
+    const run = () => service.export!({
+      kind: "project", main: "/main.typ", files: [{ path: "/main.typ", text: "hello" }],
+      binaryFiles: [{ path: "/a", bytes: new Uint8Array([1, 2]) }],
+    });
+    expect(await run()).toEqual(Buffer.from("hi"));
+    encoded += "!";
+    await expect(run()).rejects.toThrow(/base64/);
+    encoded = Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64");
+    await expect(run()).rejects.toThrow(/4 MiB/);
+  });
+
+  it("covers the response body in the request deadline", async () => {
+    const service = createHttpCompileService("http://compile", async (_, init) => ({
+      ok: true, status: 200,
+      text: () => new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () => reject(new Error("deadline")));
+      }),
+    }), { timeoutMs: 20 });
+    await expect(service.export!("hello")).rejects.toThrow(/timed out/);
+  });
+});

@@ -256,6 +256,7 @@ export async function publishProposal(
   author: Author,
   signer?: ProposalSigner,
   born: "pending" | "accepted" = "pending",
+  beforePublish?: () => void,
 ): Promise<string> {
   const violation = proposalSizeViolation(input);
   if (violation !== null) throw new Error(`publishProposal: ${violation}`);
@@ -269,6 +270,8 @@ export async function publishProposal(
   const sig = signer
     ? await signer(singleToSignable({ ...input, id, createdAt }, recordSeq), MAILBOX_KEY)
     : undefined;
+  // Last synchronous precondition after sequence allocation and signing.
+  beforePublish?.();
   const record = new Y.Map<unknown>();
   host.doc.transact(() => {
     record.set("id", id);
@@ -606,6 +609,29 @@ function binaryAssetViolation(asset: unknown): string | null {
   return null;
 }
 
+/** Original identity of a file to be renamed or deleted. */
+type ProposalTarget =
+  | { kind: "text"; fileId: string }
+  | { kind: "binary"; fileId: string; hash: string };
+
+function validTarget(target: unknown): target is ProposalTarget {
+  if (typeof target !== "object" || target === null) return false;
+  const t = target as Record<string, unknown>;
+  return typeof t.fileId === "string" && t.fileId.length > 0 &&
+    t.fileId.length <= FILE_PROPOSAL_LIMITS.maxIdChars &&
+    (t.kind === "text" || (t.kind === "binary" &&
+      typeof t.hash === "string" && SHA256_HEX_RE.test(t.hash)));
+}
+
+function targetFields(op: FileProposalOp) {
+  const t = op.expectedTarget;
+  if (!t) return {};
+  const expectedTarget: ProposalTarget = t.kind === "text"
+    ? { kind: "text", fileId: t.fileId }
+    : { kind: "binary", fileId: t.fileId, hash: t.hash };
+  return { expectedTarget };
+}
+
 /** One file operation in a multi-file proposal. */
 export interface FileProposalOp {
   /**
@@ -619,7 +645,9 @@ export interface FileProposalOp {
   path: string;
   /** `rename` ONLY: the destination path the file moves to (safe, in-tree, ≠ `path`). */
   newPath?: string;
-  /** Text the edit blocks were computed against. create/rename/delete/create-binary carry "". */
+  /** Required to apply mailbox rename/delete. Older records remain readable. */
+  expectedTarget?: ProposalTarget;
+  /** Original text for edits and text rename/delete. Empty for other operations. */
   baseText: string;
   /** Full proposed text. `create`: the whole new file; `edit`: base + blocks applied; rename/delete/create-binary: "". */
   proposedText: string;
@@ -672,6 +700,10 @@ export interface FileProposalRecord extends FileProposalInput {
  * session start and validated there).
  */
 export function fileProposalSizeViolation(input: FileProposalInput): string | null {
+  return validateFileProposal(input, true);
+}
+
+function validateFileProposal(input: FileProposalInput, publishing: boolean): string | null {
   if (input.request.length > FILE_PROPOSAL_LIMITS.maxRequestChars) {
     return `request exceeds ${FILE_PROPOSAL_LIMITS.maxRequestChars} characters`;
   }
@@ -682,6 +714,9 @@ export function fileProposalSizeViolation(input: FileProposalInput): string | nu
     return `more than ${FILE_PROPOSAL_LIMITS.maxOps} ops`;
   }
   const seenPaths = new Set<string>();
+  // The relay sends a single 8 MiB update. Reserve 1 MiB for paths, pointer
+  // metadata, signatures and framing. Existing records remain readable.
+  let textBudget = 7 * 1024 * 1024;
   let totalProposed = 0;
   let totalBlocks = 0;
   let totalBlobBytes = 0;
@@ -705,6 +740,11 @@ export function fileProposalSizeViolation(input: FileProposalInput): string | nu
       return `duplicate path within the proposal: ${op.path}`;
     }
     seenPaths.add(op.path);
+    if (op.expectedTarget !== undefined && (
+      (op.kind !== "rename" && op.kind !== "delete") ||
+      !validTarget(op.expectedTarget) ||
+      (op.expectedTarget.kind === "binary" && op.baseText !== "")
+    )) return "invalid rename/delete target";
     // create-binary (A2): the op carries a POINTER, never text — so it must have
     // a well-formed binaryAsset AND empty text/blocks (the bytes are pushed over
     // the blob channel, not inlined). Every OTHER kind must NOT carry a
@@ -748,12 +788,12 @@ export function fileProposalSizeViolation(input: FileProposalInput): string | nu
       return `an op has more than ${FILE_PROPOSAL_LIMITS.maxBlocks} edit blocks`;
     }
     for (const block of op.blocks) {
-      if (
-        utf8BytesWithinCap(block.search, FILE_PROPOSAL_LIMITS.maxBlockBytes) === null ||
-        utf8BytesWithinCap(block.replace, FILE_PROPOSAL_LIMITS.maxBlockBytes) === null
-      ) {
+      const search = utf8BytesWithinCap(block.search, FILE_PROPOSAL_LIMITS.maxBlockBytes);
+      const replace = utf8BytesWithinCap(block.replace, FILE_PROPOSAL_LIMITS.maxBlockBytes);
+      if (search === null || replace === null) {
         return `an edit block exceeds ${FILE_PROPOSAL_LIMITS.maxBlockBytes} bytes`;
       }
+      textBudget -= search + replace;
     }
     // Cheap length precheck inside utf8BytesWithinCap rejects an over-cap string
     // BEFORE encoding it — a forged record can't force an attacker-sized encode.
@@ -761,9 +801,13 @@ export function fileProposalSizeViolation(input: FileProposalInput): string | nu
     if (proposedBytes === null) {
       return `an op's proposedText exceeds ${FILE_PROPOSAL_LIMITS.maxTextBytes} bytes`;
     }
-    if (utf8BytesWithinCap(op.baseText, FILE_PROPOSAL_LIMITS.maxTextBytes) === null) {
+    const baseBytes = utf8BytesWithinCap(op.baseText, FILE_PROPOSAL_LIMITS.maxTextBytes);
+    if (baseBytes === null) {
       return `an op's baseText exceeds ${FILE_PROPOSAL_LIMITS.maxTextBytes} bytes`;
     }
+    textBudget -= baseBytes + proposedBytes;
+    if (publishing && textBudget < 0)
+      return "total proposal text including bases and edit blocks exceeds the 7 MiB relay budget";
     totalProposed += proposedBytes;
     totalBlocks += op.blocks.length;
   }
@@ -801,6 +845,7 @@ export async function publishFileProposal(
   author: Author,
   signer?: ProposalSigner,
   born: "pending" | "accepted" = "pending",
+  beforePublish?: () => void,
 ): Promise<string> {
   const violation = fileProposalSizeViolation(input);
   if (violation !== null) throw new Error(`publishFileProposal: ${violation}`);
@@ -814,6 +859,8 @@ export async function publishFileProposal(
   const sig = signer
     ? await signer(fileToSignable({ ...input, id, createdAt }, recordSeq), FILE_MAILBOX_KEY)
     : undefined;
+  // Last synchronous precondition after sequence allocation and signing.
+  beforePublish?.();
   const record = new Y.Map<unknown>();
   host.doc.transact(() => {
     record.set("id", id);
@@ -824,6 +871,7 @@ export async function publishFileProposal(
       input.ops.map((op) => ({
         kind: op.kind,
         path: op.path,
+        ...targetFields(op),
         // newPath only rides along for rename ops (omitted otherwise).
         ...(op.kind === "rename" ? { newPath: op.newPath } : {}),
         baseText: op.baseText,
@@ -861,6 +909,7 @@ export async function publishFileProposal(
 function isFileProposalOp(op: unknown): op is FileProposalOp {
   if (typeof op !== "object" || op === null) return false;
   const o = op as Record<string, unknown>;
+  if (o.expectedTarget !== undefined && !validTarget(o.expectedTarget)) return false;
   // A create-binary op (A2) carries a well-formed binaryAsset pointer and NO
   // text/blocks — validated here so a malformed binary op is dropped on read
   // exactly like any other malformed record (the size gate re-checks the asset
@@ -923,6 +972,7 @@ function readFileRecord(entry: unknown, key: string): FileProposalRecord | undef
   // record lives under, else it was relocated — drop it (mirrors readRecord).
   if (id !== key) return undefined;
   const normalizedOps: FileProposalOp[] = ops.map((op) => ({
+    ...targetFields(op),
     kind: op.kind,
     path: op.path,
     ...(op.kind === "rename" ? { newPath: op.newPath } : {}),
@@ -946,7 +996,7 @@ function readFileRecord(entry: unknown, key: string): FileProposalRecord | undef
   // The read-side half of the double enforcement: a forged over-limit/unsafe
   // record is as unusable as a malformed one (never surface attacker-sized text
   // or a traversal path to the Accept gate).
-  if (fileProposalSizeViolation({ request, ops: normalizedOps }) !== null) {
+  if (validateFileProposal({ request, ops: normalizedOps }, false) !== null) {
     return undefined;
   }
   const createdAt = entry.get("createdAt");

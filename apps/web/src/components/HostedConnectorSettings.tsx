@@ -113,7 +113,10 @@ export function HostedConnectorSettings() {
       </p>
       <p className="settings-note">
         An AI client can <strong>read</strong> a connected project and{" "}
-        <strong>change</strong> it. How a change lands is set per project.{" "}
+        <strong>change</strong> it. It can export a PDF and read text from
+        retained server checkpoints, including earlier copies from before you
+        connected the project. File imports always wait for your review.
+        For other changes, choose a mode per project.{" "}
         <strong>Ask</strong>: it waits for you to accept or reject it, the next
         time you open the project in Accapo. <strong>Auto</strong>: the server
         applies it with nobody watching.

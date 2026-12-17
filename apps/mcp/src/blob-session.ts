@@ -112,8 +112,8 @@ export interface KernelBlobSession {
   takeBlob(hash: string): ReceivedBlob | undefined;
   /**
    * PIN an already-verified blob into the hash-keyed buffer keyed by `blob.hash`
-   * so a later {@link takeBlob}(hash) can fetch it — used by export_compiled to
-   * retain the exported PDF for save_artifact. Returns false if the buffer cannot
+   * so a later {@link takeBlob}(hash) can fetch it — used by export_document to
+   * retain the exported PDF for export_document with save delivery. Returns false if the buffer cannot
    * hold it (count/byte cap). Idempotent for the same hash; pinned, never evicted.
    */
   retainBlob(blob: ReceivedBlob): boolean;
@@ -344,7 +344,7 @@ export function createKernelBlobSession(
     },
     retainBlob(blob) {
       // PIN an already-verified blob into the hash-keyed buffer (e.g. the export
-      // tool retains the exported PDF for a later save_artifact). Does NOT touch
+      // tool retains the exported PDF for a later export_document with save delivery). Does NOT touch
       // transferReserved — the caller still owns the transferId reservation and
       // withdraws it via unexpectTransfer right after this returns, so the account
       // ordering is net-neutral: retain charges one buffer slot, then the transfer

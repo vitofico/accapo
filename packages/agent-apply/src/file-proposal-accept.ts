@@ -57,6 +57,21 @@ export type FileProposalPlanResult =
   | { ok: true; plan: FileProposalPlan }
   | { ok: false; reason: string };
 
+/** Unlike synchronous in-app drafts, a mailbox record can outlive its target. */
+export function planMailboxFileProposalAccept(
+  snapshot: ProjectSnapshot,
+  ops: FileProposalOp[],
+): FileProposalPlanResult {
+  for (const op of ops) {
+    if ((op.kind === "rename" || op.kind === "delete") && !op.expectedTarget)
+      return {
+        ok: false,
+        reason: `This older proposal does not identify the original file at ${op.path}. Request a new proposal.`,
+      };
+  }
+  return planFileProposalAccept(snapshot, ops);
+}
+
 export function planFileProposalAccept(
   snapshot: ProjectSnapshot,
   ops: FileProposalOp[],
@@ -97,24 +112,31 @@ export function planFileProposalAccept(
     return { ok: true, file: textMatches[0]! };
   };
 
-  const resolveMutable = (path: string) => {
-    const matches = [
-      ...liveText
-        .filter((f) => f.path === path)
-        .map((f) => ({ fileId: f.fileId })),
-      ...liveBinary
-        .filter((f) => f.path === path)
-        .map((f) => ({ fileId: f.fileId, binary: true as const })),
-    ];
-    return matches.length === 1
-      ? { ok: true as const, file: matches[0]! }
-      : {
-          ok: false as const,
-          reason:
-            matches.length === 0
-              ? `${path} is no longer in the project.`
-              : `${matches.length} files share the path ${path}. Resolve the duplicate-path conflict first.`,
-        };
+  const resolveMutable = ({ path, expectedTarget, baseText }: FileProposalOp) => {
+    const texts = liveText.filter((f) => f.path === path);
+    const binaries = liveBinary.filter((f) => f.path === path);
+    const count = texts.length + binaries.length;
+    if (count !== 1)
+      return {
+        ok: false as const,
+        reason: count === 0
+          ? `${path} is no longer in the project.`
+          : `${count} files share the path ${path}. Resolve the duplicate-path conflict first.`,
+      };
+    const text = texts[0];
+    const binary = binaries[0];
+    if (expectedTarget && (expectedTarget.kind === "text"
+      ? text?.fileId !== expectedTarget.fileId || text.text !== baseText
+      : binary?.fileId !== expectedTarget.fileId || binary.hash !== expectedTarget.hash)) {
+      return {
+        ok: false as const,
+        reason: `${path} changed or was replaced since the proposal. Request a new proposal.`,
+      };
+    }
+    const file = binary
+      ? { fileId: binary.fileId, binary: true as const }
+      : { fileId: text!.fileId };
+    return { ok: true as const, file };
   };
 
   for (const op of ops) {
@@ -166,14 +188,14 @@ export function planFileProposalAccept(
     }
 
     if (op.kind === "delete") {
-      const resolved = resolveMutable(op.path);
+      const resolved = resolveMutable(op);
       if (!resolved.ok) return resolved;
       deletes.push(resolved.file);
       continue;
     }
 
     if (op.kind === "rename") {
-      const resolved = resolveMutable(op.path);
+      const resolved = resolveMutable(op);
       if (!resolved.ok) return resolved;
       const dest = op.newPath!;
       const destTaken =

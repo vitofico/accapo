@@ -271,6 +271,14 @@ on every project. Back up the persist volume: it holds documents.
 
 #### Hosted connector (connected projects)
 
+Connected clients can read retained checkpoint text, including older server
+copies. Explain this to existing users before upgrading. Relay history requires
+hosted storage and access to the sync service's `/history/` endpoint. The
+connector state directory supplies pre-Auto checkpoints. PDF export uses
+the configured compile service and returns up to 4 MiB of PDF bytes as an
+embedded resource. Allow for base64 expansion in response limits. See
+[history and PDF delivery](mcp.md#inspect-versions-and-export-pdfs).
+
 The hosted connector lets an AI chat client work on a project with no Galley
 tab open ([ADR-0033](decisions/ADR-0033-hosted-connector.md)). It has three
 parts: connected projects, access tokens, and an endpoint an AI client can use

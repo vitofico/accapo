@@ -55,12 +55,15 @@ describe("computeRestoreDiff — the pure live→target file diff (B3)", () => {
     const ops = computeRestoreDiff(
       [
         { path: "/main.typ", text: "keep" },
-        { path: "/gone.typ", text: "remove me" },
+        { fileId: "gone", path: "/gone.typ", text: "remove me" },
       ],
       [{ path: "/main.typ", text: "keep" }],
     );
     expect(ops).toEqual([
-      { kind: "delete", path: "/gone.typ", baseText: "remove me", proposedText: "", blocks: [] },
+      {
+        kind: "delete", path: "/gone.typ", baseText: "remove me", proposedText: "", blocks: [],
+        expectedTarget: { kind: "text", fileId: "gone" },
+      },
     ]);
   });
 

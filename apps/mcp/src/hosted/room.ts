@@ -75,7 +75,7 @@ export function createProjectRunner(
             fail();
           }
         });
-        connection.connect();
+        connection.connect({ freshRelayReplica: true });
       });
       return await fn(project);
     } finally {

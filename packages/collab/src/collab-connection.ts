@@ -286,10 +286,13 @@ export class CollabConnection {
     return [...this.awareness.getStates().values()].filter(isPresence);
   }
 
-  connect(): void {
+  connect(options?: { freshRelayReplica?: boolean }): void {
     if (this.connected) return;
     this.connected = true;
-    this.resyncRequested = false;
+    // A one-shot, empty replica already requests the entire relay state in
+    // sendHandshake. Still answer the relay's step1, but don't ask twice.
+    // Reconnects and ordinary peers keep symmetric reconciliation.
+    this.resyncRequested = options?.freshRelayReplica === true;
     this.rehandshakeOnOpen = false;
     // Re-announce our presence (a prior disconnect cleared local state).
     if (this.desiredPresence !== null) this.awareness.setLocalState(this.desiredPresence);

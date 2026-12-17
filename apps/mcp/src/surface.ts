@@ -36,6 +36,8 @@ import {
   type ProposalInput,
   type ProposalRecord,
   type FileProposalInput,
+  type FileProposalRecord,
+  type ProjectSnapshot,
   type ProposalSigner,
 } from "@galley/collab";
 import type { Author, CompileInput } from "@galley/shared";
@@ -256,6 +258,7 @@ export type ListOutcome =
       files: FileListEntry[];
       /** True when live files past READ_LIMITS.maxListEntries were cut off. */
       truncated: boolean;
+      nextCursor?: string;
       /** Live entries hidden because their forged path exceeds maxPathChars. */
       omitted: number;
     }
@@ -302,6 +305,7 @@ export type ContextOutcome =
       omitted: number;
       /** True when live files past READ_LIMITS.maxListEntries were never considered. */
       filesTruncated: boolean;
+      nextCursor?: string;
       /** True when the materialization budget cut the scan short. */
       scanTruncated: boolean;
       /** True when chunk collection hit READ_LIMITS.maxContextChunks. */
@@ -312,8 +316,8 @@ export type ContextOutcome =
   | { ok: false; error: string };
 
 /**
- * Which mailbox a published proposal lives in — the single-file `propose_edit`
- * mailbox, or the multi-file `propose_files` one. Drives which collab
+ * Which mailbox a published proposal lives in — the single-file `propose_changes`
+ * mailbox, or the multi-file `propose_changes` one. Drives which collab
  * get/observe pair {@link ToolSurface.awaitProposalResolution} reads.
  */
 export type ProposalKind = "single" | "file";
@@ -326,9 +330,13 @@ export type ProposalKind = "single" | "file";
  */
 export type ProposalResolution = "accepted" | "rejected" | "timeout";
 
+export class StalePreviewError extends Error {}
+
 export interface ToolSurface {
+  revision(): string;
   /** The project's main file: the readiness anchor and the single-file compile fallback. */
   readonly filePath: string;
+  readonly mainPath: string | null;
   /**
    * Whether this session can produce AUTO-ACCEPTABLE proposals (ADR-0023): true
    * exactly when a per-grant signer is bound, because the signature is the only
@@ -361,7 +369,13 @@ export interface ToolSurface {
    * READ_LIMITS (entries, path length, AND sizing work). Listing only; write
    * scope is untouched.
    */
-  listFiles(): ListOutcome;
+  listFiles(offset?: number): ListOutcome;
+  readonly readLimits: Required<ReadLimitOverrides>;
+  mutableTarget(path: string):
+    | { kind: "text"; fileId: string; text: string }
+    | { kind: "binary"; fileId: string; hash: string }
+    | null;
+  proposalStatus(id: string): "pending" | "accepted" | "rejected" | "unknown";
   /**
    * READ (#16.2a): the live replicated text of ANY project file by EXACT path
    * (a VFS key as listed by listFiles — no normalization, no traversal
@@ -385,27 +399,31 @@ export interface ToolSurface {
    * Duplicate-path, over-cap, and past-budget files are skipped with an honest
    * reason, never silently. Read-only; structured errors; never throws.
    */
-  projectContext(query: string, budgetChars?: number): ContextOutcome;
+  projectContext(query: string, budgetChars?: number, offset?: number): ContextOutcome;
   /**
    * READ: what the compile service should check — the whole project's compile
    * input when it is valid (so cross-file imports resolve, matching the browser
-   * preview), else the scoped file's text alone.
+   * preview). Refuse incomplete or ambiguous projects.
    */
   compileInput(): CompileInput | { error: string };
   /**
    * WRITE: park a single-file pending proposal for `input.filePath` in the
    * shared mailbox. ASYNC because publishing may sign the record (ADR-0023).
    */
-  publishProposal(input: ProposalInput): Promise<string>;
+  publishProposal(input: ProposalInput, guardPreview?: boolean): Promise<string>;
   /**
    * WRITE: park a MULTI-FILE pending proposal (create + edit change set) in the
    * sibling mailbox. Each op carries its own path (no session-file injection);
    * like {@link publishProposal} it writes ONLY the mailbox, never file text —
    * the browser's Accept gate lands the whole set atomically. ASYNC (signing).
    */
-  publishFileProposal(input: FileProposalInput): Promise<string>;
+  publishFileProposal(input: FileProposalInput, options?: { guardPreview?: boolean; reviewOnly?: boolean }): Promise<string>;
+  hasLivePath(path: string): boolean;
   /** READ: a published proposal's current record (for status reporting). */
   getProposal(id: string): ProposalRecord | undefined;
+  getFileProposal(id: string): FileProposalRecord | undefined;
+  /** Detached state for local scratch planning. Never send a snapshot as a tool result. */
+  previewSnapshot(): ProjectSnapshot | null;
 }
 
 /**
@@ -469,6 +487,7 @@ function liveText(project: CollabProject, fileId: string): Y.Text | undefined {
 
 /** A live binary file's cheap pointer (A3): canonical path + content-address. */
 interface LiveBinaryEntry {
+  fileId: string;
   path: string;
   hash: string;
   size: number;
@@ -496,6 +515,7 @@ function liveBinaryEntries(project: CollabProject): LiveBinaryEntry[] {
     out.push({
       fileId,
       entry: {
+        fileId,
         path: canonicalizePath(rawPath),
         hash: rawHash,
         size: typeof rawSize === "number" ? rawSize : 0,
@@ -625,17 +645,6 @@ function lineOf(starts: number[], offset: number): number {
 }
 
 /**
- * The session-scoped file for compileInput: FIRST live match in
- * deterministic order (the pre-16.2a `snapshot().find` semantics, preserved
- * byte-for-byte) — but now only THAT one file's text is ever materialized.
- */
-function liveFile(project: CollabProject, path: string): { path: string; text: string } | undefined {
-  const entry = liveEntries(project).find((e) => e.path === path);
-  if (!entry) return undefined;
-  return { path: entry.path, text: liveText(project, entry.fileId)?.toString() ?? "" };
-}
-
-/**
  * Build the read+propose-only capability over one project + one file. The
  * returned object closes over the project — it never escapes to the tool layer.
  */
@@ -716,8 +725,41 @@ export function createToolSurface(
   // cleared on teardown — defense in depth on top of the unref above.
   options.registerDisposer?.(clearIdleTimer);
 
+  // Capture after run metadata is written. Only signing yields before publication.
+  function publicationGuard(enabled?: boolean) {
+    if (!enabled || !signer) return;
+    const revision = project.revision();
+    return () => {
+      if (project.revision() !== revision) throw new StalePreviewError();
+    };
+  }
+
+  // Reuse metadata for multi-read scans. Never retain text or Yjs handles.
+  function index<T extends {path:string}>(files: T[]) {
+    const paths = new Map<string,T[]>();
+    for (const file of files) {
+      const row = paths.get(file.path);
+      if (row) row.push(file);
+      else paths.set(file.path, [file]);
+    }
+    return paths;
+  }
+  function buildIndex() {
+    return {revision:project.revision(), text:index(liveEntries(project)), binary:index(liveBinaryEntries(project))};
+  }
+  let cached: ReturnType<typeof buildIndex> | undefined;
+  function lookup() {
+    if (cached?.revision !== project.revision()) cached = buildIndex();
+    return cached;
+  }
+
   return {
+    revision: () => project.revision(),
     filePath,
+    get mainPath() {
+      const path = project.projectMetadata().mainPath;
+      return path && path.length <= READ_LIMITS.maxPathChars ? path : null;
+    },
     autoAcceptEligible,
 
     awaitProposalResolution(
@@ -764,7 +806,27 @@ export function createToolSurface(
       });
     },
 
-    listFiles(): ListOutcome {
+    readLimits: { maxFileBytes, maxListEntries, defaultContextChars },
+
+    mutableTarget(path) {
+      const read = this.readFile(path);
+      if (!read.ok) return null;
+      if ("kind" in read) {
+        const match = lookup().binary.get(path)?.[0];
+        return match ? { kind: "binary", fileId: match.fileId, hash: read.hash } : null;
+      }
+      const match = lookup().text.get(path)?.[0];
+      return match ? { kind: "text", fileId: match.fileId, text: read.text } : null;
+    },
+
+    proposalStatus(id) {
+      const single = getProposal(project, id);
+      const multi = getFileProposal(project, id);
+      if (single && multi) return "unknown";
+      return (single ?? multi)?.status ?? "unknown";
+    },
+
+    listFiles(offset = 0): ListOutcome {
       try {
         // Cheap metadata pass FIRST (no text): live-only, forged over-long
         // paths skipped, duplicate-path counts, deterministic order, entry cap
@@ -798,7 +860,7 @@ export function createToolSurface(
             : cmp(a.path, b.path),
         );
         const totalSurfaced = surfaced.length + surfacedBinary.length;
-        const listed = rows.slice(0, maxListEntries);
+        const listed = rows.slice(offset, offset + maxListEntries);
 
         // Sizing pass, under the cumulative budget: exact UTF-8 bytes while it
         // lasts, then the O(1) length lower bound — never unbounded encoding.
@@ -834,7 +896,8 @@ export function createToolSurface(
         return {
           ok: true,
           files,
-          truncated: totalSurfaced > listed.length,
+          truncated: totalSurfaced > offset + listed.length,
+          ...(totalSurfaced > offset + listed.length ? { nextCursor: String(offset + listed.length) } : {}),
           omitted: live.length - surfaced.length + (liveBinary.length - surfacedBinary.length),
         };
       } catch (err) {
@@ -863,8 +926,9 @@ export function createToolSurface(
         // is a duplicate-path conflict with no honest "the file at this path".
         // We refuse it (the browser's conflict-blocked-compile posture) rather
         // than silently pick a winner and mislead the agent about project state.
-        const matches = liveEntries(project).filter((e) => e.path === path);
-        const binaryMatches = liveBinaryEntries(project).filter((e) => e.path === path);
+        const files = lookup();
+        const matches = files.text.get(path) ?? [];
+        const binaryMatches = files.binary.get(path) ?? [];
         const total = matches.length + binaryMatches.length;
         if (total === 0) {
           return {
@@ -923,7 +987,7 @@ export function createToolSurface(
       }
     },
 
-    projectContext(query: string, budgetChars?: number): ContextOutcome {
+    projectContext(query: string, budgetChars?: number, offset = 0): ContextOutcome {
       // Defense in depth behind the zod boundary (the readFile posture): the
       // surface refuses junk input rather than trusting every future caller.
       if (typeof query !== "string" || query.length === 0) {
@@ -952,7 +1016,7 @@ export function createToolSurface(
         const surfaced = live.filter((e) => e.path.length <= READ_LIMITS.maxPathChars);
         const pathCounts = new Map<string, number>();
         for (const e of surfaced) pathCounts.set(e.path, (pathCounts.get(e.path) ?? 0) + 1);
-        const considered = surfaced.slice(0, maxListEntries);
+        const considered = surfaced.slice(offset, offset + maxListEntries);
 
         // Materialization pass, under the cumulative scan budget. Each file is
         // gated by the O(1) Y.Text length BEFORE its body is materialized:
@@ -974,7 +1038,10 @@ export function createToolSurface(
         let scanTruncated = false;
         let chunksTruncated = false;
         let order = 0;
-        for (const e of considered) {
+        let resume = offset + considered.length;
+        for (const [index, e] of considered.entries()) {
+          if (scanTruncated || allChunks.length >= READ_LIMITS.maxContextChunks)
+            resume = Math.min(resume, offset + index);
           if ((pathCounts.get(e.path) ?? 0) > 1) {
             // Same refusal posture as readFile: under a duplicate-path CRDT
             // conflict there is no honest "the file at this path", so neither
@@ -997,6 +1064,7 @@ export function createToolSurface(
           }
           if (scanTruncated || units > scanBudget) {
             scanTruncated = true;
+            if (index > 0) resume = Math.min(resume, offset + index);
             skipped.push({ path: e.path, reason: "scan-budget" });
             continue;
           }
@@ -1023,6 +1091,9 @@ export function createToolSurface(
           const capacity = READ_LIMITS.maxContextChunks - allChunks.length;
           let chunkBody = body;
           if (estimateChunks(body) > capacity) {
+            // A partial later file can be ranked in full on the next page.
+            // Always progress past the first file, even if it alone hits the cap.
+            if (index > 0) resume = Math.min(resume, offset + index);
             chunksTruncated = true;
             chunkBody = body.slice(0, chunkSafePrefix(body, capacity));
             if (chunkBody.length === 0) {
@@ -1048,18 +1119,11 @@ export function createToolSurface(
           }
         }
 
-        // Rank ALL collected chunks against the query and select under the
-        // response budget (BM25 greedy fill — the agent loop's own substrate).
-        const picked = selectContext(allChunks, query, { maxChars: budget });
+        // Rank the bounded candidate set before charging for both provenance
+        // and text. A text-only budget here could discard the best match.
+        const totalChars = allChunks.reduce((n, c) => n + c.text.length, 0);
+        const picked = selectContext(allChunks, query, { maxChars: totalChars, rankOrder: true });
 
-        // HARD output bound: selectContext guarantees at least one chunk even
-        // when it exceeds the budget (a single blank-line-free paragraph can
-        // be megabytes), and it budgets TEXT only. Re-enforce the cap charging
-        // each excerpt's full cost — text PLUS provenance metadata (path +
-        // bounded headings + a fixed per-record overhead) — so the SERIALIZED
-        // response is budget-scale (finding 1). The excerpt COUNT is capped
-        // too. When nothing fits whole, return a budget-cut PREFIX of the
-        // first selected chunk, flagged, never a dump.
         const metaCost = (chunk: Chunk): number => {
           const headingChars = chunk.headingPath.reduce((n, h) => n + h.length, 0);
           return (
@@ -1076,13 +1140,12 @@ export function createToolSurface(
           if (used + cost <= budget) {
             included.push({ chunk, text: chunk.text, truncated: false });
             used += cost;
-          }
-        }
-        if (included.length === 0 && picked.length > 0) {
-          const chunk = picked[0]!;
-          const room = budget - metaCost(chunk);
-          if (room > 0) {
-            included.push({ chunk, text: chunk.text.slice(0, room), truncated: true });
+          } else if (included.length === 0) {
+            const room = budget - metaCost(chunk);
+            if (room > 0) {
+              included.push({ chunk, text: chunk.text.slice(0, room), truncated: true });
+              break;
+            }
           }
         }
 
@@ -1116,14 +1179,14 @@ export function createToolSurface(
           };
         });
 
-        const totalChars = allChunks.reduce((n, c) => n + c.text.length, 0);
         const includedChars = included.reduce((n, e) => n + e.text.length, 0);
         return {
           ok: true,
           excerpts,
           skipped,
           omitted: live.length - surfaced.length,
-          filesTruncated: surfaced.length > considered.length,
+          filesTruncated: surfaced.length > offset + considered.length,
+          ...(resume < surfaced.length ? { nextCursor: String(resume) } : {}),
           scanTruncated,
           chunksTruncated,
           selectionTruncated: includedChars < totalChars,
@@ -1136,23 +1199,42 @@ export function createToolSurface(
     },
 
     compileInput(): CompileInput | { error: string } {
-      const projectInput = project.toProjectInput();
-      if (projectInput !== null) return projectInput;
-      const file = liveFile(project, filePath);
-      if (!file) return { error: `file ${filePath} is not present in this room` };
-      return file.text;
+      const view = project.snapshot();
+      if (view.duplicatePaths.length) return { error: "duplicate paths must be resolved before compiling" };
+      if (view.binaryFiles?.some((file) => !file.deleted))
+        return { error: "loopback compile cannot supply project assets. Use the paired browser preview." };
+      const input = project.toProjectInput(view);
+      if (input) return input;
+      const live = view.files.filter((file) => !file.deleted);
+      if (view.mainFileId === null && live.length === 1 && live[0]!.path === filePath)
+        return live[0]!.text;
+      return { error: live.some((file) => file.path === filePath)
+        ? "no live project entrypoint" : `file ${filePath} is not present in this room` };
     },
 
-    publishProposal(input): Promise<string> {
+    publishProposal(input, guardPreview): Promise<string> {
       // Tag this publish with the current run (Task 3): same runId for every
       // proposal in one run; a UI grouping hint only, never gating apply.
       const runId = beginProposalRun();
-      return publishProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, signer);
+      return publishProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, signer, "pending", publicationGuard(guardPreview));
     },
 
-    publishFileProposal(input): Promise<string> {
+    hasLivePath(path) {
+      const index = lookup();
+      return index.text.has(path) || index.binary.has(path);
+    },
+
+    publishFileProposal(input, {guardPreview, reviewOnly} = {}): Promise<string> {
       const runId = beginProposalRun();
-      return publishFileProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, signer);
+      return publishFileProposal(project, { ...input, runId, runOrdinal: nextOrdinal++ }, author, reviewOnly ? undefined : signer, "pending", publicationGuard(guardPreview));
+    },
+
+    previewSnapshot() {
+      return project.previewSnapshot();
+    },
+
+    getFileProposal(id) {
+      return getFileProposal(project, id);
     },
 
     getProposal(id): ProposalRecord | undefined {

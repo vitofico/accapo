@@ -36,7 +36,7 @@ import {
   singleToSignable,
 } from "@galley/collab";
 import { resolveAccept } from "./accept.js";
-import { planFileProposalAccept } from "./file-proposal-accept.js";
+import { planMailboxFileProposalAccept } from "./file-proposal-accept.js";
 import type { AutoAcceptAudit } from "./auto-accept-audit.js";
 
 const utf8 = new TextEncoder();
@@ -354,7 +354,7 @@ export async function decideAutoAcceptSingle(
 
 /**
  * Decide whether a MULTI-file proposal may auto-apply. On success the planner is
- * `planFileProposalAccept` against the live snapshot — the same all-or-nothing
+ * `planMailboxFileProposalAccept` against the live snapshot — the same all-or-nothing
  * gate the multi-file Accept card uses (validate every op, plan nothing partial).
  * Returns the frozen normalized signed payload only when every gate passes.
  */
@@ -367,7 +367,7 @@ export async function decideAutoAcceptFile(
   if (!common.ok) return { manual: common.manual };
 
   // 9. PLANNER — the conflict-aware multi-file planner against the live snapshot.
-  const planned = planFileProposalAccept(ctx.snapshot, record.ops);
+  const planned = planMailboxFileProposalAccept(ctx.snapshot, record.ops);
   if (!planned.ok) return { manual: planned.reason };
 
   // 10. BLOB PRESENCE (A2/B3) — for a create-binary proposal, the bytes must be in

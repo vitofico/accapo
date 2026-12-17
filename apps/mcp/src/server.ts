@@ -1,31 +1,25 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import { SERVER_VERSION, type ToolSink } from "./catalog.js";
+import { projectParam, registerProjectReads } from "./project-tools.js";
+import { importFilesTool, prepareImport } from "./import-files.js";
+import { localOperation, prepareProposal, proposalSpec, textOperation } from "./proposal-tools.js";
 import {
-  PROPOSAL_LIMITS,
-  proposalSizeViolation,
   FILE_PROPOSAL_LIMITS,
-  fileProposalSizeViolation,
   inferMime,
   sha256Hex,
   type FileProposalOp,
 } from "@galley/collab";
 import type { Diagnostic } from "@galley/shared";
-import { readFile as fsReadFile, stat as fsStat } from "node:fs/promises";
+import { open as fsOpen, stat as fsStat } from "node:fs/promises";
 import { isAbsolute as pathIsAbsolute } from "node:path";
 import type { CompileService } from "./compile-client.js";
 import {
   buildTextOp,
   claimPath,
-  TEXT_OP_SCHEMAS,
 } from "./propose-build.js";
-import { READ_LIMITS, type ToolSurface } from "./surface.js";
+import { StalePreviewError, type ToolSurface } from "./surface.js";
 import {
-  compileServiceResult,
   errorResult,
   jsonResult,
-  listFilesResult,
-  projectContextResult,
-  readFileResult,
   textResult,
   withLiveness,
   type ToolResult,
@@ -46,45 +40,38 @@ import type { Liveness } from "./session.js";
  *
  *   - `list_files` / `read_file` (#16.2a): READ-ONLY context, bounded by
  *     READ_LIMITS (surface.ts). An over-cap file is refused, never dumped.
- *   - `project_context` (#16.2b): retrieval-aware READ-ONLY context across the
+ *   - `get_context` (#16.2b): retrieval-aware READ-ONLY context across the
  *     whole project, with provenance and honest skip/truncation accounting.
- *   - `propose_edit` / `propose_files` NEVER mutate file text: they apply the
- *     agent's search/replace contract to a scratch copy and publish a
+ *   - `propose_changes` never mutates file text. It applies the
+ *     agent's search/replace contract to a scratch copy and publishes a
  *     pending-proposal record. The browser's review gate (or its own
  *     auto-accept, ADR-0023) is the only path that can land it.
  *   - `compile` type-checks through the configured loopback compile service,
  *     else through the paired browser's preview compiler.
  *
  * The tool list is STATIC: a tool whose project this session is not attached
- * to answers with a structured refusal, never by disappearing. Without `tools`
- * (no joined room) the server exposes only `galley_ping`. Failure discipline:
+ * to answers with a structured refusal. An unconfigured local server
+ * exposes only `get_capabilities`. Failure discipline:
  * operational failures are `isError` results with an honest one-line message,
  * never a stack; contract failures (`edit_failed` etc.) are structured DATA the
  * client model uses to retry.
  */
 export const GALLEY_MCP_SERVER_NAME = "galley";
-export const GALLEY_MCP_SERVER_VERSION = "0.0.0";
+export const GALLEY_MCP_SERVER_VERSION = SERVER_VERSION;
 
-/** What serves one attached project's tools (absent = ping only). */
+/** What serves one attached project's tools. */
 export interface KernelTools {
   surface: ToolSurface;
-  /** The compile seam; absent → `compile` reports `not_configured`. */
+  /** Optional loopback compiler. Paired sessions also have a browser route. */
   compileService?: CompileService;
   /**
-   * Browser-routed compile fallback (F9/F5). When the loopback {@link compileService}
-   * is ABSENT, `compile` routes a DIAGNOSTICS-ONLY compile through the paired BROWSER
-   * over the control RPC (`deps.rpc("compile", {projectId})`) — the browser already
-   * compiles its live preview, so it relays the `{ok, pageCount, diagnostics}` it
-   * already computed (no new build, no document leaves the browser). The loopback
-   * service ALWAYS wins when configured (`--compile-url`): this seam is only consulted
-   * when `compileService === undefined`. ABSENT — or returning `{unavailable:true}` —
-   * → the historical `not_configured` no-op, byte-for-byte. `{error}` → an honest
-   * one-line `isError` result (no stack). Scope is diagnostics only; PDF bytes remain
-   * `export_compiled`'s separate, blob-channel path.
+   * Browser diagnostics for live builds when loopback is absent, and for
+   * isolated scratch checks when loopback is absent or local assets are needed.
+   * Scratch checks require a matching digest. PDF bytes use export_document.
    */
-  compileBrowser?: () => Promise<
-    | { ok: boolean; pageCount: number | null; diagnostics: Diagnostic[] }
-    | { error: string }
+  compileBrowser?: (scratch?: import("./scratch-tools.js").ScratchRequest) => Promise<
+    | { ok: boolean; pageCount: number | null; diagnostics: Diagnostic[]; scratchDigest?:string }
+    | { error: string; code?: "too_large" }
     | { unavailable: true }
   >;
   /**
@@ -113,8 +100,8 @@ export interface KernelTools {
    * `putBlob`s the bytes (resolving only on the browser's verified COMPLETE).
    * Returns the `{hash,size,mime}` pointer on success, or a STRUCTURED reason
    * (`blob_too_large` / `blob_quota_exceeded` / `push_failed`) on failure — the
-   * propose_files handler publishes NO proposal if any upload fails. ABSENT (a
-   * local/sync-only join with no blob channel) → propose_files refuses any
+   * propose_changes handler publishes NO proposal if any upload fails. ABSENT (a
+   * local/sync-only join with no blob channel) → propose_changes refuses any
    * create-binary op with `binary_unsupported`, leaving text-only behavior
    * byte-for-byte unchanged.
    */
@@ -151,13 +138,15 @@ export type ProjectLookup = (
 ) => ProjectAttachment | { refusal: ToolResult };
 
 export interface ProjectToolOptions {
+  allowBinary?: boolean;
+  compiler?: boolean;
   /**
    * Read a project this session is NOT attached to. Control mode answers
    * through the browser, under that project's file-access grant; without this
    * seam the lookup's refusal is the answer.
    */
   readElsewhere?: (
-    tool: "list_files" | "read_file",
+    tool: "list_files" | "read_file" | "search_project",
     project: string,
     params: Record<string, unknown>,
   ) => Promise<ToolResult>;
@@ -258,6 +247,7 @@ async function proposalDisposition(
   proposalId: string,
   identity: Record<string, unknown>,
   liveness?: () => Liveness,
+  reviewOnly = false,
 ): Promise<ToolResult> {
   // ADR-0024 §1: merge room liveness into every disposition, and when a
   // proposal lands in an UNWATCHED room (a browser may attach later, but none is
@@ -266,9 +256,9 @@ async function proposalDisposition(
   // to act. The unwatched downgrade only ever applies to a `pending_review`
   // disposition. With no provider (the surface-only fixtures) the result is
   // byte-for-byte as before — additive + default-safe.
-  const live = liveness?.();
-  const unwatched = live !== undefined && !live.browserAttached;
   const finish = (value: Record<string, unknown>): ToolResult => {
+    const live = liveness?.();
+    const unwatched = live !== undefined && !live.browserAttached;
     const downgrade = unwatched && value.status === "pending_review";
     const payload = downgrade
       ? { ...value, status: "pending_review_unwatched", note: UNWATCHED_NOTE }
@@ -276,7 +266,7 @@ async function proposalDisposition(
     return liveness === undefined ? jsonResult(payload) : jsonResult({ ...payload, liveness: live });
   };
 
-  if (!surface.autoAcceptEligible) {
+  if (reviewOnly || !surface.autoAcceptEligible) {
     return finish({
       status: "pending_review",
       proposalId,
@@ -315,85 +305,9 @@ async function proposalDisposition(
     ...identity,
     message:
       "Published to Galley (no accepted/rejected verdict within 750ms). Auto-accept may still be in flight, " +
-      "or the proposal may await a manual Accept — re-check with read_file / list_files.",
+      "or the proposal may await a manual Accept — re-check with get_proposal using proposalId.",
   });
 }
-
-export function createGalleyMcpServer(tools?: KernelTools): McpServer {
-  const server = new McpServer({
-    name: GALLEY_MCP_SERVER_NAME,
-    version: GALLEY_MCP_SERVER_VERSION,
-  });
-
-  // galley_ping stops meaning process-only health (ADR-0024 §1): when a session
-  // is bound (a liveness provider is present) it reports the relay/browser status
-  // alongside pong+version as JSON; with NO session it keeps the historical plain
-  // `pong <version>` line byte-for-byte (the unconfigured/control-mode path).
-  const liveness = tools?.liveness;
-  server.registerTool(
-    "galley_ping",
-    {
-      title: "Ping the Galley MCP kernel",
-      description: "Liveness check. Returns 'pong' with the kernel version.",
-      inputSchema: { echo: z.string().optional() },
-    },
-    async ({ echo }) => {
-      if (liveness === undefined) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: `pong ${GALLEY_MCP_SERVER_VERSION}${echo ? ` ${echo}` : ""}`,
-            },
-          ],
-        };
-      }
-      const live = liveness();
-      return jsonResult({
-        pong: true,
-        version: GALLEY_MCP_SERVER_VERSION,
-        relayConnected: live.relayConnected,
-        browserAttached: live.browserAttached,
-        humanPeers: live.humanPeers,
-        ...(echo !== undefined ? { echo } : {}),
-      });
-    },
-  );
-
-  if (tools === undefined) return server;
-  server.registerTool(
-    "list_projects",
-    {
-      title: "List the projects this session can reach",
-      description:
-        "Returns the one project this kernel was started on, as " +
-        `{ projectId: "${ROOM_PROJECT_ID}", mainFile }. Pass that projectId as \`project\` to the other tools.`,
-      inputSchema: {},
-    },
-    async () =>
-      jsonResult({
-        projects: [{ projectId: ROOM_PROJECT_ID, mainFile: tools.surface.filePath }],
-        truncated: false,
-      }),
-  );
-  registerProjectTools(server, (project, tool) =>
-    project === ROOM_PROJECT_ID
-      ? tools
-      : {
-          refusal: errorResult(
-            `${tool}: no project has that id. Call list_projects to see the one this session can reach.`,
-          ),
-        },
-  );
-  return server;
-}
-
-/** The `project` every project tool takes, as on the hosted connector. */
-const projectParam = z
-  .string()
-  .min(1)
-  .max(256)
-  .describe("The projectId of the project to work on, as returned by list_projects.");
 
 /**
  * Register the project tools. The list is STATIC: `lookup` decides per call
@@ -401,7 +315,7 @@ const projectParam = z
  * before, during and after a project is attached (control mode, ADR-0021).
  */
 export function registerProjectTools(
-  server: McpServer,
+  server: ToolSink,
   lookup: ProjectLookup,
   options: ProjectToolOptions = {},
 ): void {
@@ -412,261 +326,36 @@ export function registerProjectTools(
     tool: string,
   ): Promise<ProjectAttachment | { refusal: ToolResult }> => {
     const found = lookup(project, tool);
-    if (!("refusal" in found)) await found.whenReady?.();
+    if (!("refusal" in found)) {
+      try { await found.whenReady?.(); }
+      catch { return { refusal: errorResult("The project has not replicated yet. Retry after sync.", "project_not_ready") }; }
+    }
     return found;
   };
 
-  server.registerTool(
-    "list_files",
-    {
-      title: "List the project's files",
-      description:
-        "Lists the live (non-deleted) files of the shared project — exact path + size " +
-        "(UTF-8 bytes when sizeExact, else a cheap lower bound), deterministic order; " +
-        "duplicate-path conflicts are flagged per entry. BINARY files (images/PDFs) appear " +
-        'too, carrying a { kind:"binary", hash, mime } pointer descriptor with an exact ' +
-        "sizeBytes — pass that path to read_file to get the pointer. Read-only: changes go " +
-        "through propose_edit / propose_files.",
-      inputSchema: { project: projectParam },
-    },
-    async ({ project }) => {
-      const att = await on(project, "list_files");
-      if ("refusal" in att)
-        return (await options.readElsewhere?.("list_files", project, {})) ?? att.refusal;
-      return listFilesResult(att);
-    },
-  );
+  registerProjectReads(server, async (tool, project, run, params) => {
+    const att = await on(project, tool);
+    if (!("refusal" in att)) return run(att);
+    if (params && options.readElsewhere && (tool==="read_file" || tool==="list_files" || tool==="search_project"))
+      return options.readElsewhere(tool,project,params);
+    return att.refusal;
+  },{compiler:options.compiler??true,browserBibliography:!!options.readElsewhere});
+
+  server.registerTool("import_files", importFilesTool, async args => {
+    const att = await on(args.project, "import_files");
+    if ("refusal" in att) return att.refusal;
+    const prepared = prepareImport(att.surface, args);
+    if ("refusal" in prepared) return withLiveness(att, prepared.refusal);
+    // Unsigned records are always manual, even when the session has a signer.
+    const id = await att.surface.publishFileProposal(prepared.input, { reviewOnly: true });
+    return proposalDisposition(att.surface, "file", id, prepared.identity, att.liveness, true);
+  });
 
   server.registerTool(
-    "read_file",
-    {
-      title: "Read a project file by path",
-      description:
-        "Returns the live replicated text of any project file by EXACT path (as listed by " +
-        "list_files — no normalization, no globbing). Read-only. Files over " +
-        `${READ_LIMITS.maxFileBytes} UTF-8 bytes are refused with an error, never truncated. ` +
-        "A BINARY file (image/PDF) returns structured metadata { kind: \"binary\", path, hash, " +
-        "size, mime } instead of text — its bytes are not available through this tool.",
-      inputSchema: {
-        project: projectParam,
-        path: z
-          .string()
-          .min(1)
-          .max(READ_LIMITS.maxPathChars)
-          .describe("Exact file path as returned by list_files, e.g. /notes.typ."),
-      },
-    },
-    async ({ project, path }) => {
-      const att = await on(project, "read_file");
-      if ("refusal" in att)
-        return (await options.readElsewhere?.("read_file", project, { path })) ?? att.refusal;
-      return readFileResult(att, path);
-    },
-  );
-
-  server.registerTool(
-    "project_context",
-    {
-      title: "Query-relevant project context",
-      description:
-        "Returns the most RELEVANT excerpts across ALL the project's live files for a query " +
-        "(lexical ranking over structural chunks), each with provenance: file path, 1-based " +
-        "line range, and Typst heading path. Budget-limited and read-only: files with " +
-        "duplicate-path conflicts or over the per-file cap are skipped (listed in `skipped` " +
-        "with a reason), and `selectionTruncated` reports when relevant chunks did not fit " +
-        "the budget. Use read_file for a complete file.",
-      inputSchema: {
-        project: projectParam,
-        query: z
-          .string()
-          .min(1)
-          .max(READ_LIMITS.maxQueryChars)
-          .describe("What you are looking for — ranks chunks across the whole project."),
-        budget: z
-          .number()
-          .int()
-          .min(READ_LIMITS.minContextChars)
-          .max(READ_LIMITS.maxContextChars)
-          .optional()
-          .describe(
-            `Response budget in characters of excerpt text (default ${READ_LIMITS.defaultContextChars}).`,
-          ),
-      },
-    },
-    async ({ project, query, budget }) => {
-      const att = await on(project, "project_context");
-      if ("refusal" in att) return att.refusal;
-      return projectContextResult(att, query, budget);
-    },
-  );
-
-  server.registerTool(
-    "propose_edit",
-    {
-      title: "Propose an edit to one file (published for review)",
-      description:
-        "Applies search/replace edits to a scratch copy of ONE existing text file and publishes the result " +
-        "as a proposal. It never edits the document directly: the change is published for review — if this " +
-        "project has agent auto-accept armed it may apply automatically (the response says status \"applied\"), " +
-        "otherwise it awaits a human Accept in Galley. Inspect the returned `status` to know what happened. " +
-        "Each `search` must match the file's current text exactly once; failures come back as structured data " +
-        "(status: \"edit_failed\") — refine and retry. To create, rename or delete files, or to change " +
-        "several at once, use propose_files.",
-      inputSchema: {
-        // Input caps mirror PROPOSAL_LIMITS (finding 1): the protocol boundary
-        // rejects oversized requests before any work; the byte-exact check
-        // below (proposalSizeViolation) is the authoritative second gate.
-        project: projectParam,
-        path: z
-          .string()
-          .min(1)
-          .max(READ_LIMITS.maxPathChars)
-          .describe("Exact path of the EXISTING file to edit (as listed by list_files)."),
-        request: z
-          .string()
-          .min(1)
-          .max(PROPOSAL_LIMITS.maxRequestChars)
-          .describe("A short human-readable title for the change (shown in the review card)."),
-        edits: z
-          .array(
-            z.object({
-              search: z
-                .string()
-                .max(PROPOSAL_LIMITS.maxBlockBytes)
-                .describe("Exact text to find — must match exactly once."),
-              replace: z
-                .string()
-                .max(PROPOSAL_LIMITS.maxBlockBytes)
-                .describe("Replacement text."),
-            }),
-          )
-          .min(1)
-          .max(PROPOSAL_LIMITS.maxBlocks)
-          .describe("Search/replace blocks, applied in order against the running text."),
-      },
-    },
-    async ({ project, path, request, edits }) => {
-      const att = await on(project, "propose_edit");
-      if ("refusal" in att) return att.refusal;
-      const surface = att.surface;
-      // The path is caller-supplied: it passes the same in-tree safety gate as
-      // a propose_files op, and the edit is built by the code the hosted
-      // connector shares — on a SCRATCH copy, all-or-nothing, unique-match.
-      const seen = new Set<string>();
-      const pathRefusal = claimPath(seen, path);
-      if (pathRefusal !== null) return withLiveness(att, pathRefusal);
-      const built = buildTextOp(surface, { kind: "edit", path, edits }, seen);
-      if ("refusal" in built) return withLiveness(att, built.refusal);
-
-      // Byte-exact size gate (PROPOSAL_LIMITS, shared with the mailbox): an
-      // over-limit result — e.g. a near-cap document grown past the cap — is a
-      // structured rejection, and nothing is published into the room's CRDT.
-      const proposal = {
-        filePath: path,
-        baseText: built.op.baseText,
-        proposedText: built.op.proposedText,
-        blocks: built.op.blocks,
-        request,
-      };
-      const violation = proposalSizeViolation(proposal);
-      if (violation !== null) {
-        return withLiveness(att, {
-          status: "proposal_too_large",
-          message: `No proposal was published: ${violation}. Propose a smaller change.`,
-        });
-      }
-
-      const proposalId = await surface.publishProposal(proposal);
-      // Report the proposal's HONEST disposition (ADR-0023: signed → await the
-      // verdict; unsigned → manual review) with ADR-0024 §1 liveness merged in —
-      // a pending proposal downgrades to pending_review_unwatched when no
-      // browser is attached to review it.
-      return proposalDisposition(surface, "single", proposalId, { filePath: path }, att.liveness);
-    },
-  );
-
-  server.registerTool(
-    "propose_files",
-    {
-      title: "Propose a multi-file change (published for review)",
-      description:
-        "Proposes a change set across MULTIPLE files as ONE atomic proposal — create new " +
-        "files, edit existing ones, rename/move them (rename also moves into a folder), or delete them " +
-        "(e.g. add chapters/intro.typ and #include it from main.typ). It never changes the project " +
-        "directly: the set is published for review — if this project has agent auto-accept armed it may " +
-        "apply automatically (the response says status \"applied\"), otherwise it awaits a human Accept in " +
-        "Galley. Inspect the returned `status` to know what happened; the whole set lands all-or-nothing. " +
-        "For `edit` ops each `search` must match that file's current text exactly once; " +
-        "failures come back as structured data — refine and retry. Delete is a recoverable soft-delete. " +
-        "Paths must be safe in-tree project paths (leading slash, no traversal, not under /.galley). " +
-        "For binary files you may either inline the bytes (create-binary, base64) or, when the source " +
-        "already lives on the machine running the Galley kernel, reference it by ABSOLUTE local path " +
-        "(create-binary-path) so no base64 transfer is needed — both publish the same content-addressed pointer. " +
-        "A single proposal is capped at 32 ops (with aggregate size limits); to change more files, split the work " +
-        "across multiple sequential propose_files calls — each is reviewed and lands independently (there is no " +
-        "import-group transaction spanning proposals).",
-      inputSchema: {
-        project: projectParam,
-        request: z
-          .string()
-          .min(1)
-          .max(FILE_PROPOSAL_LIMITS.maxRequestChars)
-          .describe("A short human-readable title for the whole change set (shown in the review card)."),
-        ops: z
-          .array(
-            z.discriminatedUnion("kind", [
-              ...TEXT_OP_SCHEMAS,
-              z.object({
-                kind: z.literal("create-binary"),
-                path: z
-                  .string()
-                  .min(1)
-                  .max(READ_LIMITS.maxPathChars)
-                  .describe("Canonical path of the NEW binary file, e.g. /figures/logo.png."),
-                bytes: z
-                  .string()
-                  .min(1)
-                  // base64 expands ~4/3; bound the encoded string so the DECODED
-                  // bytes can never exceed the blob cap (re-checked exactly after decode).
-                  .max(Math.ceil((FILE_PROPOSAL_LIMITS.maxBlobBytes * 4) / 3) + 4)
-                  .describe("The file's bytes, base64-encoded (standard base64; decoded size is capped)."),
-                mime: z
-                  .string()
-                  .min(1)
-                  .max(FILE_PROPOSAL_LIMITS.maxMimeChars)
-                  .optional()
-                  .describe("Optional media type; inferred from the bytes/extension when omitted."),
-              }),
-              z.object({
-                kind: z.literal("create-binary-path"),
-                path: z
-                  .string()
-                  .min(1)
-                  .max(READ_LIMITS.maxPathChars)
-                  .describe("Canonical IN-TREE path of the NEW binary file, e.g. /figures/logo.png."),
-                srcPath: z
-                  .string()
-                  .min(1)
-                  .max(READ_LIMITS.maxPathChars)
-                  .describe(
-                    "ABSOLUTE path of the source file on the machine running the Galley kernel — the kernel reads its bytes locally (no base64 transfer). Decoded size is capped at the blob limit.",
-                  ),
-                mime: z
-                  .string()
-                  .min(1)
-                  .max(FILE_PROPOSAL_LIMITS.maxMimeChars)
-                  .optional()
-                  .describe("Optional media type; inferred from the file's bytes/extension when omitted."),
-              }),
-            ]),
-          )
-          .min(1)
-          .max(FILE_PROPOSAL_LIMITS.maxOps)
-          .describe("The file operations — applied all-or-nothing on Accept."),
-      },
-    },
-    async ({ project, request, ops }) => {
-      const att = await on(project, "propose_files");
+    "propose_changes",
+    proposalSpec(projectParam, options.allowBinary || options.readElsewhere ? localOperation : textOperation),
+    async ({ project, request, ops, previewId, mailbox }) => {
+      const att = await on(project, "propose_changes");
       if ("refusal" in att) return att.refusal;
       const surface = att.surface;
       // The fully-built op set, preserving the CALLER'S INPUT ORDER (A2-D3): each
@@ -686,7 +375,8 @@ export function registerProjectTools(
         path: string;
         mime: string | undefined;
         // EITHER a base64 string to decode in the upload phase (create-binary)…
-        // …OR bytes already read from disk (create-binary-path). Exactly one is set.
+        // …OR a path to read once the aggregate byte budget passes.
+        srcPath?: string;
         b64?: string;
         bytes?: Uint8Array;
         declaredLen: number;
@@ -811,34 +501,13 @@ export function registerProjectTools(
               message: `No proposal was published: ${op.srcPath} is ${st.size} bytes — the limit is ${FILE_PROPOSAL_LIMITS.maxBlobBytes}.`,
             });
           }
-          let bytes: Uint8Array;
-          try {
-            const buf = await fsReadFile(op.srcPath);
-            bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-          } catch (err) {
+          if (st.size === 0) {
             return withLiveness(att, {
-              status: "src_unreadable",
-              path: op.path,
-              message: `No proposal was published: could not read ${op.srcPath} for ${op.path} — ${err instanceof Error ? err.message : String(err)}.`,
-            });
-          }
-          // Re-check the ACTUAL byte length (a file can grow between stat and read; an
-          // empty file is meaningless for a binary asset).
-          if (bytes.length === 0) {
-            return withLiveness(att, {
-              status: "src_unreadable",
-              path: op.path,
+              status: "src_unreadable", path: op.path,
               message: `No proposal was published: ${op.srcPath} for ${op.path} is empty.`,
             });
           }
-          if (bytes.length > FILE_PROPOSAL_LIMITS.maxBlobBytes) {
-            return withLiveness(att, {
-              status: "blob_too_large",
-              path: op.path,
-              message: `No proposal was published: ${op.srcPath} is ${bytes.length} bytes — the limit is ${FILE_PROPOSAL_LIMITS.maxBlobBytes}.`,
-            });
-          }
-          pendingBinary.push({ index: i, path: op.path, mime: op.mime, bytes, declaredLen: bytes.length });
+          pendingBinary.push({ index: i, path: op.path, mime: op.mime, srcPath: op.srcPath, declaredLen: st.size });
           // PROVISIONAL pointer for the aggregate gate, identical shape to create-binary.
           built[i] = {
             kind: "create-binary",
@@ -849,7 +518,7 @@ export function registerProjectTools(
             binaryAsset: {
               type: "binary",
               hash: PLACEHOLDER_HASH,
-              size: bytes.length,
+              size: st.size,
               mime: op.mime ?? "application/octet-stream",
             },
           };
@@ -866,12 +535,45 @@ export function registerProjectTools(
       // NOW, on the complete set WITH the (provisional) binary pointers, BEFORE any
       // upload. So a multi-binary request whose blobs sum over maxTotalBlobBytes is
       // rejected as proposal_too_large and uploads NOTHING.
-      const violation = fileProposalSizeViolation({ request, ops: fullySet });
-      if (violation !== null) {
-        return withLiveness(att, {
-          status: "proposal_too_large",
-          message: `No proposal was published: ${violation}. Propose a smaller change set.`,
-        });
+      const prepared = prepareProposal(surface, request, fullySet, previewId, mailbox);
+      if ("refusal" in prepared) return withLiveness(att, prepared.refusal);
+      if (prepared.kind === "single") {
+        let proposalId: string;
+        try {
+          proposalId = await surface.publishProposal(prepared.input, !!previewId);
+        } catch (err) {
+          if (err instanceof StalePreviewError) return withLiveness(att, { status: "stale_preview" });
+          throw err;
+        }
+        return proposalDisposition(surface, "single", proposalId, prepared.identity, att.liveness);
+      }
+      // Read local sources only after the combined size check, before any upload.
+      // Never allocate beyond the amount charged, even if a source grows.
+      for (const b of pendingBinary) {
+        if (!b.srcPath) continue;
+        try {
+          const handle = await fsOpen(b.srcPath, "r");
+          try {
+            const stat = await handle.stat();
+            if (!stat.isFile() || stat.size !== b.declaredLen) throw Error("source changed");
+            const bytes = Buffer.alloc(b.declaredLen);
+            let offset = 0;
+            while (offset < bytes.length) {
+              const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+              if (!bytesRead) throw Error("source shortened");
+              offset += bytesRead;
+            }
+            if ((await handle.stat()).size !== bytes.length) throw Error("source changed");
+            b.bytes = bytes;
+          } finally {
+            await handle.close();
+          }
+        } catch {
+          return withLiveness(att, {
+            status: "src_unreadable", path: b.path,
+            message: `No proposal was published: could not read ${b.path} or its size changed.`,
+          });
+        }
       }
 
       // A1/A2/C1: ONLY now — after the whole proposal validated — DECODE → HASH →
@@ -944,8 +646,9 @@ export function registerProjectTools(
 
       let proposalId: string;
       try {
-        proposalId = await surface.publishFileProposal({ request, ops: fullySet });
+        proposalId = await surface.publishFileProposal(prepared.input, { guardPreview: !!previewId });
       } catch (err) {
+        if (err instanceof StalePreviewError) return withLiveness(att, { status: "stale_preview" });
         // C1: publish threw AFTER the bytes were uploaded — release the orphaned
         // blobs (best-effort) so they don't pin the browser store/quota, then fail.
         await releaseUploaded();
@@ -962,65 +665,10 @@ export function registerProjectTools(
         surface,
         "file",
         proposalId,
-        {
-          ops: fullySet.map((op) => ({
-            kind: op.kind,
-            path: op.path,
-            ...(op.kind === "rename" ? { newPath: op.newPath } : {}),
-          })),
-        },
+        prepared.identity,
         att.liveness,
       );
     },
   );
 
-  server.registerTool(
-    "compile",
-    {
-      title: "Compile the document for diagnostics",
-      description:
-        "Type-checks the shared project and returns its diagnostics (errors/warnings + page count); " +
-        "never modifies the document. Uses the configured loopback compile service when one is set " +
-        "(--compile-url); otherwise falls back to the paired browser's live preview compiler. Call " +
-        "this after propose_files/propose_edit to confirm the change set type-checks before asking " +
-        "the human to Accept.",
-      inputSchema: { project: projectParam },
-    },
-    async ({ project }) => {
-      const att = await on(project, "compile");
-      if ("refusal" in att) return att.refusal;
-      const compileService = att.compileService;
-      // The structured no-op: no loopback service AND no browser fallback, or
-      // the browser fallback reports `{unavailable:true}`.
-      const notConfigured = (): ToolResult =>
-        withLiveness(att, {
-          status: "not_configured",
-          message:
-            "compile service not configured — start the kernel with --compile-url (e.g. http://localhost:3001).",
-        });
-      // F9/F5: when no loopback service is configured, route a DIAGNOSTICS-ONLY
-      // compile through the paired BROWSER (the loopback service ALWAYS wins when
-      // present — checked first below). The browser already compiles its live
-      // preview, so it relays the diagnostics it computed; no document leaves it.
-      if (compileService === undefined) {
-        if (att.compileBrowser === undefined) return notConfigured();
-        try {
-          const browser = await att.compileBrowser();
-          if ("unavailable" in browser) return notConfigured();
-          if ("error" in browser) return errorResult(`compile: ${browser.error}`);
-          return withLiveness(att, {
-            status: "ok",
-            source: "browser",
-            ok: browser.ok,
-            pageCount: browser.pageCount,
-            diagnostics: browser.diagnostics,
-          });
-        } catch (err) {
-          // Fail-closed: honest one-line message, never a stack.
-          return errorResult(`compile: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      return compileServiceResult(att, compileService, "loopback");
-    },
-  );
 }

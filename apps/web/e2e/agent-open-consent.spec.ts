@@ -86,9 +86,11 @@ async function enableAgentAccess(page: Page): Promise<{ syncUrl: string; control
   // Open settings via the in-app shortcut (SPA navigation — no reload).
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByTestId("settings-page")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("settings-section-agent-access")).toContainText("--room and --file");
   await page.getByTestId("agent-access-enable").click();
   const pairing = page.getByTestId("agent-access-pairing");
   await expect(pairing).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("agent-access-resume")).toContainText("omit --pairing-code");
   const command = await pairing.inputValue();
   const syncMatch = command.match(/--sync\s+(\S+)/);
   const codeMatch = command.match(/--pairing-code\s+(\S+)/);
@@ -324,10 +326,14 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
     },
     stderr: "ignore",
   });
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
+  const call = async (name: string, args: Record<string, unknown> = {}, expectedError?: string) => {
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 90_000 });
-    expect(result.isError, `MCP ${name} succeeded`).not.toBe(true);
-    return JSON.parse(result.content[0].text);
+    const payload = JSON.parse(result.content[0].text);
+    expect(payload.meta.contractVersion).toBe(2);
+    expect(payload.ok, `MCP ${name}`).toBe(!expectedError);
+    expect(payload.error?.code).toBe(expectedError);
+    expect(Boolean(result.isError)).toBe(Boolean(expectedError));
+    return payload.data;
   };
   try {
     await client.connect(makeTransport());
@@ -338,9 +344,9 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
     const readMain = () => call("read_file", { project, path: "/main.typ" });
     // The tool list is static: it is the same before and after a project opens.
     const toolsBefore = (await client.listTools()).tools.map((t: { name: string }) => t.name);
-    expect(await call("propose_edit", { project, path: "/main.typ", request: "too early", edits: [
+    expect(await call("propose_changes", { project, request: "too early", ops: [{ kind: "edit", path: "/main.typ", edits: [
       { search: "x", replace: "y" },
-    ] })).toMatchObject({ status: "no_project_attached" });
+    ] }] }, "no_project_attached")).toMatchObject({ status: "no_project_attached" });
     const opening = call("open_project", { project });
     await expect(page.getByTestId("agent-open-consent")).toBeVisible();
     await page.getByTestId("agent-open-consent-auto").check();
@@ -358,9 +364,9 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
     await page.getByTestId("share-button").click();
 
     const before = await readMain();
-    await call("propose_edit", { project, path: "/main.typ", request: "First kernel single-file edit", edits: [
+    await call("propose_changes", { project, request: "First kernel single-file edit", ops: [{ kind: "edit", path: "/main.typ", edits: [
       { search: before.text, replace: before.text + "\n// First kernel sequence check\n" },
-    ] });
+    ] }] });
     await expect.poll(async () => (await readMain()).text).toContain("First kernel sequence check");
     const original = await readMain();
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -371,7 +377,7 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
       { path: "/fonts/math.otf", bytes: font },
       { path: "/CV.pdf", bytes: pdf },
     ];
-    const proposal = await call("propose_files", {
+    const proposal = await call("propose_changes", {
       project,
       request: "Import a Typst document with its photo, font and PDF in one approval",
       ops: [
@@ -385,7 +391,7 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
       await expect.poll(async () => {
         const result = await client.callTool({ name: "read_file", arguments: { project, path: asset.path } });
         if (result.isError) return null;
-        return JSON.parse(result.content[0].text).hash;
+        return JSON.parse(result.content[0].text).data.hash;
       }).toBe(hash);
     }
     await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
@@ -398,15 +404,15 @@ test("real stdio kernel reuses one approval and uploads a mixed binary project",
     expect((await call("open_project", { project })).status).toBe("opened");
     await expect(page.getByTestId("agent-open-consent")).toBeHidden();
     expect((await readMain()).text).toContain("= CV import");
-    await call("propose_edit", { project, path: "/main.typ", request: "Fresh kernel single-file edit without tab reload", edits: [
+    await call("propose_changes", { project, request: "Fresh kernel single-file edit without tab reload", ops: [{ kind: "edit", path: "/main.typ", edits: [
       { search: "CV import", replace: "CV import resumed" },
-    ] });
+    ] }] });
     await expect.poll(async () => (await readMain()).text).toContain("CV import resumed");
     await page.getByTestId("share-button").click();
     await page.getByTestId("share-display-name").fill("CV reconnected host");
     await page.getByTestId("share-display-name-save").click();
     await page.getByTestId("share-button").click();
-    await call("propose_files", {
+    await call("propose_changes", {
       project,
       request: "Reuse the approved project after reconnect",
       ops: [

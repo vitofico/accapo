@@ -17,7 +17,7 @@ import {
   applyAcceptedFileSetAsAgent,
 } from "./apply-accepted-files.js";
 import {
-  planFileProposalAccept,
+  planMailboxFileProposalAccept,
   verifyBinaryBlobsPresent,
 } from "./file-proposal-accept.js";
 
@@ -96,7 +96,7 @@ export async function acceptFileProposal(
   deps: ProposalMutationDeps,
 ): Promise<ProposalMutationOutcome> {
   if (!deps.canMutate()) return { applied: false, reason: "forbidden" };
-  const probe = planFileProposalAccept(deps.project.snapshot(), record.ops);
+  const probe = planMailboxFileProposalAccept(deps.project.snapshot(), record.ops);
   if (!probe.ok)
     return { applied: false, reason: "conflict", detail: probe.reason };
   if (probe.plan.binaryCreates.length) {
@@ -116,7 +116,7 @@ export async function acceptFileProposal(
   if (!deps.canMutate()) return { applied: false, reason: "forbidden" };
   if (getFileProposal(deps.project, record.id)?.status !== "pending")
     return { applied: false, reason: "resolved" };
-  const planned = planFileProposalAccept(deps.project.snapshot(), record.ops);
+  const planned = planMailboxFileProposalAccept(deps.project.snapshot(), record.ops);
   if (!planned.ok)
     return { applied: false, reason: "conflict", detail: planned.reason };
   try {

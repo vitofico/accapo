@@ -198,15 +198,22 @@ claude mcp add galley -- galley-mcp \
   --sync ws://localhost:1234 --room <room-id> --file /main.typ
 ```
 
-Your agent gets the live document, the file tree, query-relevant excerpts across
-files, and real Typst diagnostics, through the same tool list the hosted
-connector serves. What it does **not** get is write access:
-`propose_edit` and `propose_files` publish a pending review card, and a human
-clicks Accept. That gate is structural, not a preference.
+Your agent can search literal text or related passages, inspect citations and writing goals,
+and use `preview_changes` to correct a draft before publishing a proposal.
+It can also check pending proposals by ID. The separate `compile` tool checks
+the live project. Room mode needs a loopback compile service. Paired mode
+can use the browser preview. Ask requires human acceptance. Auto requires
+separate explicit authorization and records a checkpoint before applying.
+
+Use `import_files` to add text or convert Markdown and LaTeX into one proposal
+that always waits for human review. Hosted clients can inspect retained server
+checkpoints and receive a PDF as an embedded resource.
 
 Control mode goes further and lets the agent list your library and ask to open a
 project, behind a one-time pairing code, per-project read grants that default to
-zero, and a blocking confirmation for every open.
+zero, and approval when opening a project under a new access scope.
+
+Existing MCP clients should follow the [v2 migration guide](docs/mcp-v2-migration.md) before upgrading.
 
 → **[Use your own coding agent with Accapo](docs/mcp.md)** for the walkthrough,
 or [the full kernel reference](docs/mcp-kernel-setup.md) for every flag.

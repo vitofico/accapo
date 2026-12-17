@@ -8,6 +8,8 @@
  * All bounding lives in the surface (metadata-first scans, byte caps, escaped
  * path echoes); nothing here touches the replica directly.
  */
+import { z } from "zod";
+import type { CompileInput } from "@galley/shared";
 import type { CompileService } from "./compile-client.js";
 import type { ToolSurface } from "./surface.js";
 import {
@@ -16,6 +18,8 @@ import {
 } from "./truncation-summary.js";
 
 export type ToolResult = {
+  _meta?: {code:string};
+  structuredContent?: Record<string, unknown>;
   content: { type: "text"; text: string }[];
   isError?: boolean;
 };
@@ -25,11 +29,17 @@ export function textResult(text: string): ToolResult {
 }
 
 export function jsonResult(value: unknown): ToolResult {
-  return textResult(JSON.stringify(value, null, 2));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Tool data must be an object");
+  // Domain-only callers can still read text. The wire adapter consumes the object
+  // directly so large listings and search results are serialized only once.
+  return {
+    content: [{ type: "text", get text() { return JSON.stringify(value); } }],
+    structuredContent: value as Record<string, unknown>,
+  };
 }
 
-export function errorResult(message: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text: message }] };
+export function errorResult(message: string, code="operation_failed"): ToolResult {
+  return { _meta:{code}, isError: true, content: [{ type: "text", text: message }] };
 }
 
 /** What a read needs of a project binding. */
@@ -60,19 +70,36 @@ export const textOrJson = (att: ReadBinding, text: string): ToolResult =>
     ? textResult(text)
     : jsonResult({ text, liveness: att.liveness() });
 
-export function listFilesResult(att: ReadBinding): ToolResult {
-  const listed = att.surface.listFiles();
+export const cursorParam = z.string().regex(/^(0|[1-9]\d{0,8})$/).optional()
+  .describe("Pass nextCursor from the preceding page. Restart if the project changes.");
+
+export const proposalStatusTool = {
+  title: "Check a proposal's review status",
+  description: "Look up a proposalId in this project. Returns pending, accepted, rejected or unknown. Unknown includes expired or unreplicated records and is not a reason to resubmit.",
+  inputSchema: { project: z.string().min(1).max(256), proposalId: z.string().min(1).max(256) },
+  annotations: { readOnlyHint: true, openWorldHint: false },
+};
+
+export function proposalStatusResult(att: ReadBinding, proposalId: string): ToolResult {
+  return withLiveness(att, { proposalId, status: att.surface.proposalStatus(proposalId) });
+}
+
+export function listFilesResult(att: ReadBinding, offset = 0, mainFile?: string | null): ToolResult {
+  const listed = att.surface.listFiles(offset);
   if (!listed.ok) return errorResult(`list_files: ${listed.error}`);
   // D1: one human-readable line when the listing was cut (entry cap, hidden
   // forged paths, or sizes reported as lower bounds). Null ⇒ omitted, so a
   // complete listing's result is byte-for-byte unchanged.
   const truncationSummary = summarizeListTruncation({
+    maxListEntries: att.surface.readLimits?.maxListEntries,
     truncated: listed.truncated,
     omitted: listed.omitted,
     inexactSizes: listed.files.filter((f) => !f.sizeExact).length,
   });
   return withLiveness(att, {
     files: listed.files,
+    mainFile,
+    nextCursor: listed.nextCursor,
     truncated: listed.truncated,
     omitted: listed.omitted,
     ...(truncationSummary !== null ? { truncationSummary } : {}),
@@ -105,17 +132,19 @@ export function projectContextResult(
   att: ReadBinding,
   query: string,
   budget: number | undefined,
+  offset = 0,
 ): ToolResult {
   // ALL context bounding lives in the surface (the read_file pattern): the
   // metadata-first scan, the per-file cap, the cumulative materialization
   // budget, and the response budget are enforced there. Surface errors echo no
   // caller-controlled text (the query is ranking input, never an echo).
-  const ctx = att.surface.projectContext(query, budget);
-  if (!ctx.ok) return errorResult(`project_context: ${ctx.error}`);
+  const ctx = att.surface.projectContext(query, budget, offset);
+  if (!ctx.ok) return errorResult(`get_context: ${ctx.error}`);
   // D1: one human-readable line aggregating what was left out of the ranking
   // / selection (file cap, hidden forged paths, per-reason skips, response
   // budget). Null ⇒ omitted, so an untruncated result is unchanged.
   const truncationSummary = summarizeContextTruncation({
+    maxListEntries: att.surface.readLimits?.maxListEntries,
     omitted: ctx.omitted,
     filesTruncated: ctx.filesTruncated,
     scanTruncated: ctx.scanTruncated,
@@ -125,6 +154,7 @@ export function projectContextResult(
   });
   return withLiveness(att, {
     excerpts: ctx.excerpts,
+    nextCursor: ctx.nextCursor,
     skipped: ctx.skipped,
     omitted: ctx.omitted,
     filesTruncated: ctx.filesTruncated,
@@ -144,15 +174,17 @@ export async function compileServiceResult(
   att: ReadBinding,
   compileService: CompileService,
   source: "loopback" | "server",
+  input: CompileInput | { error: string } = att.surface.compileInput(),
 ): Promise<ToolResult> {
-  const input = att.surface.compileInput();
   if (typeof input === "object" && input !== null && "error" in input) {
-    return errorResult(`compile: ${input.error}`);
+    return withLiveness(att, { status: "incomplete_inputs", target: "live", message: input.error });
   }
   try {
     const check = await compileService.check(input);
     return withLiveness(att, {
       status: "ok",
+      target: "live",
+      mainFile: typeof input === "string" ? att.surface.filePath : input.main,
       // ADDITIVE (F9): symmetry with the browser-routed path so an agent can
       // tell which diagnostics source answered.
       source,

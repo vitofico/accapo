@@ -18,8 +18,8 @@ The split is worth stating plainly, because it is the whole point:
 | --- | --- | --- |
 | Where the model runs | Accapo calls the provider | Your MCP client calls it |
 | What it costs | Per-token, against your API key | Whatever your client already costs you |
-| What Accapo needs from you | A provider key, stored in the browser | Nothing. The kernel holds no secrets |
-| Who sees your document | The provider you configured | Your client's provider, and nothing else |
+| What Accapo needs from you | A provider key, stored in the browser | No model key. Pairing credentials stay on the kernel host |
+| Who sees your document | The provider you configured | Your client and its provider, plus the relay and any configured compile service as described below |
 
 What Accapo contributes is the part a general coding agent does not have: the
 live document, the file tree, real Typst diagnostics, and a review gate that
@@ -27,23 +27,23 @@ stops an agent from silently editing your work.
 
 ## Two ways to connect: local bridge or hosted connector
 
-Your own agent can reach a Accapo project in two ways. They share one tool
-list: the hosted connector's seven tools exist on the local bridge under the
-same names with the same inputs, and every call names its `project`. So
-instructions written for one work on the other. They differ in where the bridge
-runs and who applies a change.
+[Contract v2](mcp-v2-migration.md) defines 21 tools. Paired mode advertises all 21.
+Room mode offers 13, plus `compile` and `preview_changes` with a compiler.
+Hosted mode offers 13 to 18 depending on compiler, history and PDF services.
+Only paired sessions with a working byte channel can upload assets in
+`propose_changes`. Each project tool takes a `project` from `list_projects`.
 
 | | Local bridge | Hosted connector |
 | --- | --- | --- |
 | What it is | A program on your machine (`galley-mcp`) | An address on your Accapo server (`https://<your-galley>/mcp`) |
 | Made for | Coding agents that run on your machine: Claude Code, Codex, and the like | Chat apps that connect to a remote MCP server, from any device |
-| Needs a Accapo tab open | Yes. The tab is the other end of the bridge | No |
+| Needs an Accapo tab open | Yes. The tab is the other end of the bridge | No |
 | Who applies a change | Your browser, after your Accept (or its own auto-accept) | **Ask:** your browser, after your Accept the next time you open Accapo. **Auto:** the server, with nobody watching |
 | Where your document lives | The bridge uses a relay. Storage depends on the deployment and your project choice. | Connecting a project keeps a server replica. Other projects may have independent server copies. |
 | What the client presents | A room id you mint, or a one-time pairing code and then a key kept on your machine | An access token you create in Settings: shown once, expiring, revocable |
 | Which projects it reaches | The one you scope it to or approve with `open_project`, one per run. Files of other projects you granted can still be read | Every project you connected |
-| Tools | The same seven, plus `open_project`, versions, export, bibliography, search and creating a project | `list_projects`, `list_files`, `read_file`, `project_context`, `compile`, `propose_edit`, `propose_files` |
-| Not available | | Export, versions, creating a project. Compile needs hosted storage for binary assets. |
+| Extra workflows | Pairing adds library access, project creation, browser versions, reviewed restore, PDF export and saving artifacts locally | Inspect retained server checkpoints and export a PDF to an MCP client |
+| Limits | Direct rooms have no history or PDF delivery | No browser library, named local saves, restore, project creation, binary upload or local filesystem access |
 | Needs from the deployment | Nothing beyond the relay | Sign-in, and an operator who enabled it ([`self-host.md`](self-host.md#hosted-connector-connected-projects)) |
 | How to undo an applied change | The checkpoint taken before it, in History | The server's checkpoint taken before it, in the project's History |
 
@@ -62,7 +62,7 @@ Before clearing browser data, check the project’s current server confirmation 
 follow the [device transfer walkthrough](device-transfer.md). The operator can
 read server copies. [Storage configuration](self-host.md) describes the prerequisites.
 
-The rest of this page covers the **local bridge**. For the hosted connector:
+To set up the **hosted connector**,
 connect a project and create a token in **Settings → Agent Access → Hosted
 connector**, which also shows the address to give your chat app, and choose
 **Ask** or **Auto** per project there. The reasoning is in
@@ -86,30 +86,179 @@ assets within its input budget. Resolve incomplete inputs before relying on outp
 
 ## What your agent can do
 
-Your agent gets these tools. Each one except `list_projects` takes a `project`:
-the `projectId` that `list_projects` returned.
+All three modes use these project tools. Compilation and preview require a
+configured route. Pass a `projectId` from `list_projects` as `project` for every
+row except `get_capabilities` and `list_projects`.
 
 | Tool | What it does |
 | --- | --- |
+| `get_capabilities` | Inspect enabled tools, limits and connection mode. |
+| `get_project` | Read the entrypoint, review mode and effective limits for an accessible live project. |
 | `list_projects` | List the projects this session can reach. A kernel started on one room answers with a single project, `current`. |
 | `list_files` | List the project's files. |
 | `read_file` | Read any project file by exact path. Read-only. |
-| `project_context` | Pull query-relevant excerpts across all files, with provenance. |
-| `propose_edit` | Publish a **pending** search/replace proposal for one file, named by `path`. Never writes. |
-| `propose_files` | Publish a **pending** multi-file change set, applied all-or-nothing. Never writes. |
-| `compile` | Type-check through a loopback compile service. Requires `--compile-url`. |
+| `search_project` | Search for a case-insensitive literal string in project text. |
+| `import_files` | Propose new text files, optionally converting Markdown or LaTeX into Typst. Always requires human approval. |
+| `get_context` | Pull query-relevant excerpts across all files, with provenance. |
+| `propose_changes` | Submit one edit or an atomic file set using an array of operations. |
+| `get_proposal` | Look up a single or multi-file `proposalId` in the same project. |
+| `preview_changes` | Compile proposed text operations or one pending proposal without publishing or accepting. |
+| `check_document` | Check live writing goals, editorial markers and references, or inspect a pending edit for changed tokens. |
+| `list_bibliography` | List compact BibTeX entries. Verify display keys against source before citing. |
+| `semantic_search` | Rank related passages in one project without an external embedding service. |
+| `compile` | Check live inputs through loopback, the paired browser preview or the hosted compiler. Pending proposals are excluded. |
 
-## What it cannot do
+### Discovery and continuation
 
-**It cannot edit your document.** This is structural, not a setting. `propose_edit`
-and `propose_files` apply their changes to a scratch copy and publish the result
-as a pending proposal. In Accapo it appears as a review card with a read-only
-diff, and a human clicks **Accept** or **Reject**. A multi-file set lands
-atomically or not at all, and never overwrites edits you made in the meantime: a
-conflict surfaces and the set stays pending.
+Read `get_capabilities` or `list_projects` → `data.capabilities` for the connection mode, compile route, upload
+support and effective read limits. A browser route still needs an available
+preview. Hosted `list_files` → `data.mainFile` gives the live entrypoint or null.
 
-The tool response tells your agent the honest outcome, `applied` or `rejected` or
-`pending_review`, rather than pretending every proposal is waiting for a click.
+Pass a returned `meta.nextCursor` unchanged as `cursor` on the next call with the
+same arguments. This works for `list_projects`, `list_versions`, `get_version`,
+`list_files`, `get_context` and searches on attached or hosted projects. Restart after changes to the collection.
+Project and version metadata pages contain at most 200 entries. A full page
+from an older browser may be incomplete with no continuation. Update that
+browser before assuming the library is complete.
+
+Context pages rank text files independently. Follow cursors for more files.
+A partially ranked file may reappear. Check the truncation flags even on the
+last page, since a single large file may exhaust the chunk budget. Use
+`read_file` for its complete text within the configured byte limit.
+
+### Search for literal text
+
+Use `search_project` with `project` and `query`. Matching uses the editor's
+case-insensitive substring search. Surrounding whitespace is trimmed and
+punctuation is literal. In room, attached and hosted projects, each result
+gives the path, one-based line and UTF-16 range from `from` to `to` (exclusive).
+The snippet may be clipped. Each page covers up to one configured file listing
+and 2 MiB of text, returning at most ten matching files with ten hits each.
+Check `skipped`, `incomplete` and file-level `truncated`. The cursor advances
+by file. Refine the query for more matches in a truncated file.
+Unopened paired projects still use the browser's file-access grant and return
+a text summary. Open the project for structured, paged results.
+
+### Import files for review
+
+Use `import_files` for inline text in an existing project. For example, to
+convert a Markdown chapter and add a data file, send the following arguments.
+
+```json
+{
+  "project": "current",
+  "request": "Import the methods chapter and readings",
+  "files": [
+    {"path": "/methods.typ", "format": "markdown", "text": "# Methods"},
+    {"path": "/data/readings.csv", "text": "day,value\n1,42\n"}
+  ]
+}
+```
+
+Omit `format` or use `text` for unchanged content. Use `markdown` or `latex`
+with a new `.typ` destination for offline conversion. Inspect `warnings` and
+the diff for lost constructs. The limit is 32 files and 512 KiB of UTF-8
+input combined, subject to the hosted 1 MiB request envelope. Unsafe,
+duplicate or occupied destinations block the whole batch. A valid batch
+creates one pending proposal **even in Auto**. Review it in Accapo and use
+`get_proposal` to follow it. `preview_changes` with the ID checks the
+current entrypoint, so an unreferenced new file may never be compiled.
+The tool cannot open local paths, unpack ZIPs or upload binary files. Use
+Accapo's project importer for archives.
+
+### Inspect versions and export PDFs
+
+Paired and hosted clients share four more names. Check `list_projects.capabilities`
+for `historySourcesConfigured` and `pdfExport`. A configured source can be offline.
+
+- `list_versions` returns browser named versions when paired. Hosted connections
+  list retained relay snapshots and pre-Auto checkpoints from the connector
+  activity history. A project connection gives access to retained text, which
+  can include content deleted from the live project before you connected it.
+  Check `incomplete` and `unavailable` before assuming there is no history.
+- Pass the returned opaque ID as `versionId` to `get_version`. Supply `path` for text. Listings are paged at up to 200 entries. Hosted reads
+  cover non-reserved text files up to 24,000 UTF-16 code units each. No
+  checkpoint is restored by these calls. Reviewed restore is paired only.
+- `export_document` uses the live project. Paired mode returns a local artifact
+  handle. Call `export_document` again with `delivery: "save"`, `project`, `hash` and a new `.pdf` destination in `destPath`. Hosted mode returns a metadata text block and an
+  embedded MCP resource containing the PDF, with a SHA-256 URI. Use a client
+  that can save embedded resources. The connector creates no public download
+  link or persistent PDF. A client or its model provider may retain the file.
+  A hosted export requires the server compiler. The PDF limit is 4 MiB,
+  the input asset budget is 4 MiB and the encoded input limit is 8 MiB.
+  On `stale_export`, export again after edits settle. On `compile_failed`,
+  call `compile` for diagnostics.
+
+### Choose the shortest useful edit workflow
+
+For a known file, start with `read_file`. If only the phrase is known, use
+`search_project` to locate it first. Preview the intended change with
+`preview_changes` when available. Run `compile` separately when you need
+diagnostics for the live project. Use `get_context`, `list_files` and
+`check_document` when the task needs wider coverage.
+
+Each hosted project call syncs a fresh replica. Avoid redundant reads on
+large projects. Local sessions keep a replica while connected.
+
+To reproduce the comparison, run
+`pnpm -C apps/mcp exec tsx scripts/benchmark.mjs` from the repository root.
+It starts a disposable relay, creates 100 synthetic files and runs the same
+two workflows in each configuration. Each pair of measurements gives the
+median and p95 over 20 runs after one warm-up. Relay bytes count WebSocket
+payloads at the adapter. Content bytes count serialized MCP content blocks.
+The benchmark uses an in-memory SDK transport, simulated grants and browser
+approval, and a real Typst compiler. Workflow duration sums SDK calls and
+excludes benchmark checks, external client and model time. Run on a trusted
+network. The benchmark connects over loopback, but the relay listens on the
+system default interfaces until the script exits.
+
+### Check and revise drafts
+
+1. Read the current file. Call `preview_changes` with the full draft. For example, this call edits one title in room mode.
+
+   ```json
+   {"project":"current","ops":[{"kind":"edit","path":"/main.typ","edits":[{"search":"= Draft","replace":"= Report"}]}]}
+   ```
+
+2. Check for `target: "scratch"`, `status: "checked"` and `ok: true`. On errors, revise the complete operations against the **original live source** and preview again. No intermediate proposal, new model call or automatic retry is created by Accapo.
+3. Submit the same `ops` once with `propose_changes`, a `request` title and the returned `previewId`. The optional ID checks the current project and operations at submission. It grants no permissions and cannot guarantee that a later Accept will compile. If stale, reread and preview again.
+4. To check a pending proposal, pass its `proposalId` instead of `ops`. This checks how it would apply now. It leaves the original proposal pending. Never resubmit it just to validate it.
+
+The preview supports edits, text creation, moves and deletion. It needs a live main file, at most 500 live files and up to 8,388,608 UTF-16 code units of source and paths. New binary uploads are excluded. Hosted builds verify existing assets within the 4 MiB asset budget. Room mode needs a text-only project and loopback compiler. Paired mode uses loopback for text when configured. Otherwise the updated browser can run an isolated local worker, including for projects with assets. The browser route sends draft operations or a proposal ID through the paired control relay, with a 16 KiB request limit and a 4 MiB browser input budget. Package availability can differ from a managed compiler. Missing inputs or an unavailable compiler give no passing ID.
+
+### Search and inspect source
+
+`semantic_search` ranks visible Typst, Markdown and plain text passages within a single project using TF-IDF and latent semantic analysis. The connector learns associations from each window, which must contain at least one query term. It stores no index and calls no embedding provider. Accapo's opt-in cross-project embedding search remains separate. Follow `nextCursor` for more windows of up to 64 listed files, 48 passages and 57,600 UTF-16 units. Each window returns its top five matches by default, up to eight. Scores are local to the window. `start` is a UTF-16 offset.
+
+Use `check_document` with optional `goals` containing `minWords`, `maxWords`, `requiredSections` or `forbiddenWords` for the main file. The scan covers one listing, up to 100 text reads and 1 MiB of source. Check `data.incomplete` and `meta.truncated`. A null reference result means insufficient coverage. With `proposalId` instead of goals, the tool highlights token changes in stored edits, including signed quantities, citation keys and English obligation words. It cannot verify facts or detect reordered quantities.
+
+`list_bibliography` summarizes BibTeX. Display entries may be deduplicated and keys renamed. Reference checks use the original keys. Hayagriva YAML is excluded. Paired mode retains the browser's read-granted library lookup. Other modes scan up to 20 bibliography files and 400,000 characters within their source budget.
+
+### Propose, review and verify
+
+Ask is the default. Review the diff in Accapo and choose **Accept** or
+**Reject**. Save the returned `proposalId`. For `pending_review`,
+`pending_review_unwatched` or an `unconfirmed` error with an ID, call
+`get_proposal` with that ID and project. Its verdict is `pending`,
+`accepted`, `rejected` or `unknown`. An unknown ID may be expired or still
+replicating. Never resubmit solely because confirmation is missing. If no ID
+was returned, inspect History and the document first.
+
+A compile result with `target` set to `live` describes the project visible to
+that compiler. Use `preview_changes` for a pending proposal and compile again after
+acceptance. Resolve `incomplete_inputs` before relying on a build. Loopback
+requires a text-only project. Use browser preview for local assets, or enable
+asset storage for hosted compilation.
+
+Rename and delete bind the original file ID and text or binary hash. Replacing
+or changing the source invalidates the whole set. Reject older unbound
+move/delete proposals and request fresh ones. Update the browser and MCP
+together. An older browser lacks these manual review checks. Local signed
+target guards use signature v3. Unaffected signatures retain v2.
+
+Hosted Auto checks authorization and the replica again after saving its
+checkpoint and activity record. A changed replica stops the apply. Read the
+current state before retrying a conflict.
 
 You can opt into **auto-accept** per grant if you want the loop to run unattended.
 It is off by default, never available to a viewer, and when armed each applied
@@ -227,8 +376,8 @@ Per-project mode scopes the kernel to one room you minted by hand. **Control
 mode** instead lets the agent list your library and ask to open something.
 
 Enable it in **Settings → Agent Access**, which is off by default. Accapo mints a
-session-scoped control room and shows a pairing command carrying a **one-time
-code** that expires in 10 minutes. The code is not the secret: the kernel uses it
+persistent control room and shows a pairing command carrying a **one-time
+code** that expires in 10 minutes. Keep the code private. The kernel uses it
 to run an authenticated ECDH handshake and receives the real key over a sealed,
 forward-secret channel, so the long-lived key never appears in argv, shell
 history, or process listings.
@@ -245,13 +394,13 @@ the new code to replace the saved pairing.
 Three things stay under your control:
 
 - **Listing is metadata only.** `list_projects` returns ids, names and
-  timestamps. Nothing else.
-- **The tool list never changes.** Every tool is there from the start. One
+  timestamps along with connection capabilities.
+- **The tool list never changes.** Configured tools are visible from the start. One
   that needs an open project answers `no_project_attached` until you approve
   `open_project` for it, instead of appearing later.
 - **Reading requires a per-project grant.** `search_project`, `list_files`,
   `read_file` and `list_bibliography` answer only for projects where you clicked
-  **"Allow file access (this session)"** or approved project access. The default
+  **"Allow file access until revoked"** or approved project access. The default
   is zero grants.
 - **Approve project access once.** The first `open_project` for a new scope shows
   one dialog for file access, Ask/Auto review mode, and optional background access.
@@ -283,8 +432,8 @@ publishing a partial proposal. Failed transfers release their reservations.
 - **`--compile-url` must be loopback.** The kernel POSTs your document there on
   every compile, so a non-loopback URL is refused outright to prevent
   exfiltration.
-- **Agent Access is per-tab, session-scoped and revocable.** Revoke tears down
-  the responder and destroys the key. The next Enable mints a fresh room, key and
+- **Pairing and file grants persist until revoked.** Revoke tears down
+  the responder, clears file grants and destroys the key. The next Enable mints a fresh room, key and
   code.
 
 The full trust boundaries are in [`security-model.md`](security-model.md).

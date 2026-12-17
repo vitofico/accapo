@@ -39,6 +39,7 @@
  * mailbox subscription/drain loop, and the real seam implementations — lives in
  * control-responder-mount.ts, which the app mounts from main.tsx.
  */
+import { controlPage } from "./control-page.js";
 import { isSafeProjectPath } from "@galley/shared";
 import type { ControlRequest, ControlResponseInput, FileProposalOp } from "@galley/collab";
 import { fileProposalSizeViolation } from "@galley/collab";
@@ -319,11 +320,15 @@ export async function answerControlRequest(
       const projects = await seams.listProjects();
       // Emit ONLY the contract picks (drop any extra seam fields — no
       // file contents can ride along) and clamp to the kernel's entry cap.
-      const result = projects.slice(0, RESPONDER_LIMITS.maxProjectEntries).map((p) => ({
+      const pick = (p: (typeof projects)[number]) => ({
         projectId: p.projectId,
         name: p.name,
         ...(p.lastModified !== undefined ? { lastModified: p.lastModified } : {}),
-      }));
+      });
+      const limit = RESPONDER_LIMITS.maxProjectEntries;
+      const result = params["offset"] === undefined
+        ? projects.slice(0, limit).map(pick)
+        : controlPage(projects, params["offset"], limit, pick);
       return { id, ok: true, result };
     }
 
@@ -332,12 +337,16 @@ export async function answerControlRequest(
       if (projectId === undefined) return refuse(id, "list_versions requires a projectId");
       const versions = await seams.listVersions(projectId);
       if (versions === null) return refuse(id, "unknown project");
-      const result = versions.slice(0, RESPONDER_LIMITS.maxVersionEntries).map((v) => ({
+      const pick = (v: (typeof versions)[number]) => ({
         id: v.id,
         name: v.name,
         ...(v.message !== undefined ? { message: v.message } : {}),
         ...(v.createdAt !== undefined ? { createdAt: v.createdAt } : {}),
-      }));
+      });
+      const limit = RESPONDER_LIMITS.maxVersionEntries;
+      const result = params["offset"] === undefined
+        ? versions.slice(0, limit).map(pick)
+        : controlPage(versions, params["offset"], limit, pick);
       return { id, ok: true, result };
     }
 
@@ -601,6 +610,7 @@ export const COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS = 4000;
  * the shared {@link Diagnostic} minimal fields the kernel relays.
  */
 export interface CompileDiagnostics {
+  scratchDigest?: string;
   ok: boolean;
   pageCount: number | null;
   diagnostics: { severity: "error" | "warning"; message: string; path?: string }[];
@@ -608,15 +618,16 @@ export interface CompileDiagnostics {
 
 /**
  * The injected compile seam (F9). Given the request's already-validated +
- * consent-gated `projectId`, it must resolve the OPEN project's CURRENT compile
- * diagnostics + pageCount (the live preview already computed them — no fresh
- * compile is triggered), or a structured `{refused}` (nothing open / compiler not
+ * consent-gated `projectId`, return current preview diagnostics or, when
+ * scratch is requested, a fresh local check with its input digest. Return
+ * a structured `{refused}` (nothing open / compiler not
  * ready / a shared/joined session that cannot compile), or null for an unknown /
  * not-open project. NEVER throws across the boundary — the core wraps it, but a
  * structured refusal keeps the kernel's message precise.
  */
 export type CompileSeam = (
   projectId: string,
+  scratch?: unknown,
 ) => Promise<CompileDiagnostics | OpenProjectRefusal | null>;
 
 /**
@@ -642,7 +653,8 @@ export async function answerCompileRequest(
     const projectId = projectIdParam(params);
     if (projectId === undefined) return refuse(id, "compile requires a projectId");
 
-    const result = await compile(projectId);
+    const scratch = params["scratch"];
+    const result = await compile(projectId, scratch);
     if (result === null) return refuse(id, "unknown project");
     if ("refused" in result) {
       return refuse(id, result.refused.slice(0, OPEN_REFUSAL_MAX_CHARS));
@@ -655,7 +667,14 @@ export async function answerCompileRequest(
       message: d.message.slice(0, COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS),
       ...(d.path !== undefined ? { path: d.path } : {}),
     }));
-    return { id, ok: true, result: { ok: result.ok, pageCount: result.pageCount, diagnostics } };
+    if (scratch !== undefined && (typeof result.scratchDigest !== "string" ||
+        !/^[a-f0-9]{64}$/.test(result.scratchDigest))) {
+      return refuse(id, "The browser cannot confirm this scratch check.");
+    }
+    return { id, ok: true, result: {
+      ok: result.ok, pageCount: result.pageCount, diagnostics,
+      ...(scratch !== undefined ? { scratchDigest: result.scratchDigest } : {}),
+    } };
   } catch {
     // Fail-closed: any seam failure is refused, never surfaced, never thrown.
     return refuse(id, "the responder could not complete this request");
@@ -695,6 +714,11 @@ export async function answerVersionFileRequest(
     if (op === "list_version_files") {
       const tree = await versionTree(projectId, versionId);
       if (tree === null) return refuse(id, "unknown project or version");
+      if (params["offset"] !== undefined) {
+        const result = controlPage(tree, params["offset"], RESPONDER_LIMITS.maxVersionFileEntries,
+          f => ({path:f.path, size:f.text.length}));
+        return {id, ok:true, result};
+      }
       const clamped = tree.slice(0, RESPONDER_LIMITS.maxVersionFileEntries);
       // Path + SIZE only — never the text (no file contents on this list, exactly
       // like list_files). Size in UTF-16 code units, the unit read_version_file
@@ -944,6 +968,7 @@ export function restoreVersionOps(): readonly string[] {
 
 /** One TEXT file in a restore diff — a path + its full text. Binary files are excluded. */
 export interface RestoreFile {
+  fileId?: string; // Live files have stable identities. Version trees are path-based.
   path: string;
   text: string;
 }
@@ -984,7 +1009,10 @@ export function computeRestoreDiff(
   // `current`, so this can never touch a binary asset — the safety invariant).
   for (const c of current) {
     if (!targetByPath.has(c.path)) {
-      ops.push({ kind: "delete", path: c.path, baseText: c.text, proposedText: "", blocks: [] });
+      ops.push({
+        kind: "delete", path: c.path, baseText: c.text, proposedText: "", blocks: [],
+        ...(c.fileId ? { expectedTarget: { kind: "text" as const, fileId: c.fileId } } : {}),
+      });
     }
   }
   // Deterministic: sort by path (the mailbox enforces intra-proposal path

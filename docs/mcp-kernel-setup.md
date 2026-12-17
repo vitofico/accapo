@@ -1,16 +1,20 @@
 # Connecting an MCP client to Accapo (the local kernel)
 
-Accapo ships a **local MCP kernel** (`@galley/mcp`, in `apps/mcp`) that lets an
-external MCP client — Claude Code, or any other Model Context Protocol client —
-read and propose edits to a Accapo project. The kernel speaks MCP over **stdio**
-and joins your project through the same sync relay your browser already uses.
-It is **local-first and unauthenticated by design**: stdio reaches only the user
-who spawned the process, and the kernel never invents access — it only *joins*
-rooms whose unguessable ids the **browser** mints for you.
+The local bridge runs as `galley-mcp` over stdio. Choose one access preset
+for each launch. Both use the same local server and the browser's sync relay.
 
-This guide walks through the two ways to connect. If you only want one project,
-use **per-project mode**. If you want the agent to see your library and pick a
-project, use **control mode**.
+| Goal | Start in Accapo | Bridge arguments |
+| --- | --- | --- |
+| Work on one project | Share in the editor | `--sync <relay> --room <room-id> --file /main.typ` |
+| Browse the library | Settings → Agent Access | `--sync <relay> --pairing-code <code>` once |
+| Resume the paired library | Keep Agent Access enabled | `--sync <relay>` on the same computer |
+
+Use `--url <site>` in place of `--sync <relay>` for site discovery. A direct
+room leaves the saved pairing untouched. Either preset accepts lower read
+limits with `--max-file-bytes`, `--max-list-entries` and `--default-context-chars`.
+Use `get_capabilities` to check the selected mode and limits without reading files.
+For a remote client or access with the browser closed, see the
+[hosted connector](mcp.md#two-ways-to-connect-local-bridge-or-hosted-connector).
 
 > Deep dives: [ADR-0020](decisions/ADR-0020-mcp-local-kernel.md) (the local
 > kernel: sync-room peer + pending-proposal mailbox),
@@ -53,8 +57,7 @@ project, use **control mode**.
 ## Per-project mode (the primary flow)
 
 The kernel joins **one shared project room**. Reads span the whole project; the
-agent's writes are proposals — `propose_edit` (one file, named by `path`) or
-`propose_files` (a multi-file create + edit change set). A proposal never edits
+agent submits one edit or an atomic file set through `propose_changes`. A proposal never edits
 the document directly: it is **published for review** as a card in Accapo (a
 multi-file set lands all-or-nothing). By default it waits for a human **Accept**;
 when **auto-accept** is armed (see below) a signed proposal applies automatically.
@@ -128,15 +131,10 @@ Env fallbacks exist for every flag (`GALLEY_MCP_SYNC`, `GALLEY_MCP_ROOM`,
 
 The kernel starts serving MCP at once, before the file has replicated, so your
 client can connect and list the tools even if the Accapo tab is not open yet.
-Each tool call waits for the file instead. It logs to **stderr**:
-
-```
-galley mcp kernel listening on stdio (room configured: shar…(NN chars), file /main.typ, compile …)
-galley mcp kernel: joined room, /main.typ is live
-```
-
-(The room id is redacted to a non-reversible fingerprint in logs — that's
-intentional.)
+Only operations that use the document wait for the file. If the file has
+not arrived, check Share, the relay and the file path before retrying.
+The startup message on stderr identifies the room by a fingerprint and
+reports the compiler route.
 
 ### 4. Connect your MCP client
 
@@ -189,55 +187,65 @@ the app.
 
 ### 5. The project tools
 
-Once connected, the agent has these tools. They carry the same names and
-inputs as the hosted connector's
-([ADR-0033](decisions/ADR-0033-hosted-connector.md) §5): every one except
-`list_projects` takes a `project`, the `projectId` that `list_projects`
+The local bridge implements [contract v2](mcp-v2-migration.md).
+In room mode, `compile` and `preview_changes` appear only with a compiler.
+Each tool below except `get_capabilities` and `list_projects` takes
+a `project`, the `projectId` that `list_projects`
 returned. In this mode there is exactly one, `current`.
 
 | Tool | What it does |
 | --- | --- |
+| `get_capabilities` | Inspect enabled tools, limits and connection mode. |
+| `get_project` | Read the entrypoint, review mode and effective limits for an accessible live project. |
 | `list_projects` | The one project this kernel was started on: `{ projectId: "current", mainFile }`. |
 | `list_files` | List the project's files. |
 | `read_file` | Read any project file by exact path (read-only). |
-| `project_context` | Query-relevant excerpts across all files, with provenance. |
-| `propose_edit` | Publish a **pending** search/replace proposal for one existing file, named by `path` (never writes). |
-| `propose_files` | Publish a **pending** multi-file change set — create new files and/or edit existing ones, applied all-or-nothing (never writes). |
-| `compile` | Type-check via the loopback compile service (needs `--compile-url`). |
+| `search_project` | Literal text matches, with file cursors and UTF-16 offsets. |
+| `import_files` | Add text files as one pending human review. See [formats and limits](mcp.md#import-files-for-review). |
+| `get_context` | Query-relevant excerpts across all files, with provenance. |
+| `propose_changes` | Submit one edit or an atomic file set for review. |
+| `get_proposal` | Read the current verdict by project and proposal ID. |
+| `preview_changes` | Compile proposed text operations or one pending proposal without publishing or accepting. |
+| `check_document` | Check live writing goals, editorial markers and references, or inspect a pending edit for changed tokens. |
+| `list_bibliography` | List compact BibTeX entries. Verify display keys against source before citing. |
+| `semantic_search` | Rank related passages in one project without an external embedding service. |
+| `compile` | Check live text via loopback (`--compile-url`). Paired mode can also use browser preview when loopback is absent. |
 
-**The Accept gate is mandatory.** `propose_edit` and `propose_files` apply their
-edits to a scratch copy and publish the result as a pending proposal — they
-*never* mutate the project. In Accapo the proposal appears as a review card (a
+See [discovery and continuation](mcp.md#discovery-and-continuation) for
+`capabilities`, cursors and limits. The live `compile` tool excludes pending proposals. See
+[check and revise drafts](mcp.md#check-and-revise-drafts) for scratch checks,
+control-channel limits and the optional `previewId` proposal precondition.
+
+**The Accept gate is mandatory.** `propose_changes` prepares edits on a scratch copy and publishes a pending proposal. In Accapo the proposal appears as a review card (a
 multi-file set shows one read-only diff per file under a single **Accept all** /
 **Reject**); a human decides. Accept applies it to the live CRDT — a multi-file
 set lands atomically and never overwrites edits made meanwhile (a conflict
 surfaces and the set stays pending); reject discards it. The agent cannot bypass
 this.
 
-`propose_files` ops are `{ kind: "create", path, text }` or
-`{ kind: "edit", path, edits: [{ search, replace }] }`; paths must be safe
-in-tree project paths (leading slash, no traversal, not under `/.galley`), and
-the change set is bounded (max ops, total bytes) — over-limit or conflicting
-requests come back as structured data to refine, never a crash.
+The shared `propose_changes` operations are create, edit, rename and delete.
+Rename and delete capture the original identity and content for conflict
+checks. Each set allows 32 operations and 7 MiB of text including bases,
+new text and edit blocks, leaving space for relay framing and metadata.
+Paired byte channels additionally accept `create-binary` and
+`create-binary-path`. The 64 MiB combined binary limit is checked before
+reading local sources. The kernel refuses files that change size during
+the read. Use safe, absolute project paths outside `/.galley`.
 
 ---
 
 ## Control mode (list projects from the kernel)
 
-Control mode joins the browser's **Agent Access** control room and lets the
-agent ask the browser to *list* projects/versions (metadata only), *read* the
-files of projects you've **explicitly granted file access** (per-project,
-session-scoped — see step 4), and *open* a chosen project (with your explicit
-per-request approval). Opening a project attaches the session to its room, and
-the project tools above then answer for it.
+The paired bridge lists library metadata. Reading files requires a grant for
+each project. The first request to open a project under a new access scope
+requires approval. Opening it attaches the bridge to that project's room.
 
 ### 1. Enable Agent Access in the browser
 
-Open **Settings → Agent Access**. It is **off by default**. Click **"Enable for
-this session"**. The browser mints a fresh, session-scoped **control room** plus
-a per-session **response-authentication key**, starts the responder, and shows a
+Open **Settings → Agent Access** and click **Enable until revoked**.
+The browser creates a control room and response key, then displays a
 copyable **pairing command** carrying a **one-time pairing code** (B2,
-[ADR-0026](./decisions/ADR-0026-mcp-durable-pairing.md)) — **no secret**:
+[ADR-0026](./decisions/ADR-0026-mcp-durable-pairing.md)). Keep the code private until it expires.
 
 ```
 galley-mcp --sync <sync-url> --pairing-code <code>
@@ -257,9 +265,8 @@ logs), and even a recorded handshake plus a later code leak cannot recover it. W
 `--compile-url`**; a remote/absent compile URL is omitted (the kernel only POSTs
 the document to a loopback service), and you can still add `--compile-url` by
 hand. The code is bearer material for its 10-minute, one-time window; once the
-kernel pairs (or 10 minutes pass) it is inert. Agent Access is scoped to **this
-browser tab** and revocable — clicking **Revoke** tears the responder down (and
-destroys the key); the next Enable mints a brand-new room, key, and code.
+kernel pairs (or 10 minutes pass) it is inert. The browser stores the pairing until you revoke it. Closing the tab pauses
+the responder. Reopening Accapo resumes access.
 
 **Durable pairing.** After a successful handshake the kernel stores the obtained
 room + key under `${XDG_STATE_HOME:-$HOME/.local/state}/galley/kernel/pairing.json`
@@ -280,17 +287,14 @@ pnpm --filter @galley/mcp start -- \
   [--compile-url http://localhost:3001]
 ```
 
-`--room`/`--file`, `--pairing-code`, and `--control-room`/`--response-key` are
-**mutually exclusive** — a kernel runs in *either* per-project *or* control mode,
-and control mode pairs with *either* a one-time code (B2) *or* the legacy room+key
-(CI/manual; **memory-only, never written to the durable store**), never both.
-After the first successful code handshake, omit `--pairing-code` on later runs —
-the durable pairing resumes automatically. Control mode does **not** wait for a
-responder at startup; it logs and serves immediately:
+Direct room arguments cannot be combined with pairing credentials. A fresh
+code takes precedence over a saved pairing or legacy room and key. Mixing
+a fresh code with legacy credentials produces a warning. Legacy credentials
+alone are used in memory for that run.
 
-```
-galley mcp kernel listening on stdio (control room configured: …, compile …) — open Accapo and enable Agent Access to answer this session
-```
+After a successful handshake, omit `--pairing-code` and its value from
+subsequent runs. A resumed bridge can list tools while the browser is
+offline. Open Accapo with Agent Access enabled to answer project requests.
 
 ### 3. Connect your MCP client and use the control tools
 
@@ -305,10 +309,12 @@ listed. Each project-scoped tool takes a `project`, the `projectId` from
 | `list_projects` | The browser returns its projects' metadata (id, name, lastModified). |
 | `create_project` | Creates an empty library project and returns its `projectPath` plus `nextAction: "open_project"`. It does not navigate or share files. |
 | `list_versions` | One project's named-version metadata (no file contents). |
+| `get_version` | Page through a named version's files and read text under the browser grant. |
+| `request_restore` | Ask the browser to prepare a restore for human review. |
 | `open_project` | Asks the browser to open a project. The person approves in one dialog; if the project is not on screen, approving also switches the tab to it. The browser then mints a share room (plus a per-grant `grantId` for proposal provenance) and the kernel joins it. |
 | `search_project` | Searches a **file-access-granted** project's files for literal text (see step 4). |
-| `list_files`, `read_file` | For the open project they answer from the kernel's own replica, as in per-project mode. For any other **granted** project they answer through the browser (file paths; one file's text, line-numbered). |
-| `export_compiled`, `save_artifact` | Ask the browser for the open project's compiled PDF, then write it to local disk. |
+| `list_files`, `read_file` | For the open project they answer from the kernel's own replica, as in per-project mode. For any other **granted** project they answer through the browser (paged paths or complete raw text up to 24,000 UTF-16 units and the configured byte limit). Update older browsers that can only return numbered previews. Open the project for larger reads. |
+| `export_document` | Ask the browser for the open project's compiled PDF, then write it to local disk. |
 | `list_bibliography` | Lists a **granted** project's bibliography — every `.bib` file, de-duplicated, as compact one-line entries (read-only). Prefer it over `read_file` for a bibliography, which is often too large to read whole. Only BibTeX `.bib`, **not** Hayagriva `.yml`. |
 
 **Approve project access once.** The first `open_project` for a new access scope shows one dialog
@@ -326,8 +332,8 @@ leaves it where it was ([ADR-0032](./decisions/ADR-0032-mcp-open-switches-projec
 when Accapo could not make the switch itself.
 
 It's limited to one open project per kernel run. Before `open_project`
-succeeds, `project_context`, `propose_edit`, `propose_files`, `compile` and
-`export_compiled` answer `status: "no_project_attached"`; afterwards they
+succeeds, `get_project`, `import_files`, `preview_changes`, `check_document`, `semantic_search`, `get_context`, `propose_changes`, `get_proposal`, `compile` and
+`export_document` answer `status: "no_project_attached"`; afterwards they
 answer for that project, and for any other project they answer
 `status: "already_open"`. Reopening the same project returns
 `status: "opened", reused: true`; switching projects requires a new kernel.
@@ -352,18 +358,15 @@ Pairing alone is **metadata-only**: `search_project`, `list_files`, and
 and every call must name a `project`, a `projectId` from `list_projects`. Granting happens
 in the browser, never from the agent side:
 
-1. In **Settings → Agent Access** (while enabled), each local project is listed
-   with an **"Allow file access (this session)"** button.
-2. Clicking it grants the paired agent **read access to every file in that
-   project** for this browser session. The agent still cannot edit anything —
-   edits always go through `propose_edit` / `propose_files` + your Accept review.
-3. Grants are **session-scoped and revocable**: revoke a single project's grant
-   in the same list, or click **Revoke** on Agent Access to clear the pairing
-   *and* every grant at once. Closing the tab clears them too. The default is
-   always **zero grants**.
+1. In **Settings → Agent Access**, select **Allow file access until revoked**
+   for the relevant project.
+2. The bridge can now read the project's files. This grant alone does not
+   authorize automatic edits.
+3. Revoke a single grant in the same list, or use **Revoke** on Agent Access
+   to clear the pairing and its file grants together. Closing the tab
+   preserves both across restarts.
 
-Until you grant a project, the agent's calls fail with a `consent-required`
-error telling it (and you) where to grant.
+Without a grant, file requests return `consent_required`.
 
 Approving `open_project` also grants that project's file access, so no second
 "Allow file access" click is needed. Its dialog can enable Auto and background
@@ -392,14 +395,12 @@ browser reserves capacity but transfer completion still fails, check that the
 relay routes the `galley-blob-v1` WebSocket subprotocol. Failed uploads release
 their reservations and publish no partial proposal.
 
-**`timed out waiting for /<file> in room …`**
-The kernel is running but the file never replicated within the timeout. It keeps
-serving and keeps syncing, but until the file arrives every tool call fails with
-`/<file> has not replicated from the project room yet`. Check that:
-the project is actually **shared** (click Share so the room exists and is live),
-the **room id** matches the one from the Share link exactly, and the **file
-path** exists in the project (with a leading slash, e.g. `/main.typ`). Keep the
-Accapo tab open — the kernel mirrors what the browser is syncing.
+**`project_not_ready` or “waiting for the initial file”**
+
+The local bridge is still syncing. Tool discovery works while the document
+replicates. Check that the project is shared, that the room ID matches the
+Share link and that the file exists at the specified path. Keep Accapo open
+and retry the project operation after sync.
 
 **`no responder answered '<op>' within …ms`** (control mode)
 No Agent Access responder is listening on that control room. Open Accapo in the
@@ -422,8 +423,8 @@ the full pairing command and restart the kernel with it.
 **`… the browser has not granted file access for project …`** (control mode)
 The agent called `search_project`/`list_files`/`read_file` for a project you
 haven't granted. In Accapo, open **Settings → Agent Access** and click
-**"Allow file access (this session)"** next to that project, then retry. Grants
-are per-project, per-session, and default to zero.
+**Allow file access until revoked** next to that project, then retry.
+File grants persist across restarts.
 
 **Connection refused / the kernel exits at startup with a flag error**
 The kernel **fails loud** on bad config — the error names the exact flag. A
@@ -490,5 +491,5 @@ pnpm --filter @galley/mcp start -- \
 - [`decisions/ADR-0023-mcp-auto-accept-provenance.md`](decisions/ADR-0023-mcp-auto-accept-provenance.md) — authenticated proposal provenance + opt-in auto-accept.
 - [`server-and-collaboration.md`](server-and-collaboration.md) — the sync relay, rooms, and presence the kernel rides on.
 - [`server-side-compile.md`](server-side-compile.md) — the opt-in compile service `--compile-url` points at.
-- [`editing-and-diff.md`](editing-and-diff.md) — the search/replace + Accept-gate contract `propose_edit` uses.
+- [`editing-and-diff.md`](editing-and-diff.md) — the search/replace + Accept-gate contract `propose_changes` uses.
 - [`security-model.md`](security-model.md) — trust boundaries and per-surface posture, including the MCP surfaces.

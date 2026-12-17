@@ -18,12 +18,18 @@ import type { CheckResult, CompileArtifact, CompileInput } from "@galley/shared"
 
 export interface CompileService {
   check(input: CompileInput): Promise<CheckResult>;
+  /** Raw PDF bytes. A null result means the document failed to compile. */
+  export?(input: CompileInput): Promise<Uint8Array | null>;
 }
 
 /** Hard request deadline; generous over the service's own ~20s compile timeout. */
 const REQUEST_TIMEOUT_MS = 60_000;
 /** Max response bytes accepted before parsing (diagnostics JSON is small). */
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+export const MAX_EXPORT_PDF_BYTES = 4 * 1024 * 1024;
+// The PDF travels as base64 alongside service diagnostics.
+const MAX_EXPORT_RESPONSE_BYTES = 6 * 1024 * 1024;
+export class CompileSizeError extends Error {}
 
 /** The slice of `fetch` this client uses — injectable for tests. */
 export type FetchLike = (
@@ -56,7 +62,7 @@ async function readCapped(res: ResponseLike, maxBytes: number): Promise<string> 
   if (!reader) {
     const text = await res.text();
     if (new TextEncoder().encode(text).length > maxBytes) {
-      throw new Error(`compile service response exceeds ${maxBytes} bytes`);
+      throw new CompileSizeError(`compile service response exceeds ${maxBytes} bytes`);
     }
     return text;
   }
@@ -68,7 +74,7 @@ async function readCapped(res: ResponseLike, maxBytes: number): Promise<string> 
     if (value) {
       total += value.byteLength;
       if (total > maxBytes) {
-        throw new Error(`compile service response exceeds ${maxBytes} bytes`);
+        throw new CompileSizeError(`compile service response exceeds ${maxBytes} bytes`);
       }
       chunks.push(value);
     }
@@ -132,49 +138,63 @@ export function createHttpCompileService(
   opts: { timeoutMs?: number } = {},
 ): CompileService {
   const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  return {
-    async check(input: CompileInput): Promise<CheckResult> {
-      const wire = typeof input === "string" ? input : {
-        ...input,
-        ...(input.binaryFiles ? { binaryFiles: input.binaryFiles.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString("base64") })) } : {}),
-      };
-      const body = JSON.stringify({ op: "check", input: wire });
-      if (Buffer.byteLength(body, "utf8") > 8 * 1024 * 1024) throw new Error("compile request exceeds 8 MiB; no request was sent");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      (timer as { unref?: () => void }).unref?.();
-      let res: ResponseLike;
-      try {
-        res = await fetchImpl(`${baseUrl}/compile`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body,
-          redirect: "error",
-          signal: controller.signal,
-        });
-      } catch (err) {
-        // An abort is OUR deadline firing — report it as such, honestly.
-        if (controller.signal.aborted) {
-          throw new Error(`compile service timed out after ${timeoutMs}ms`);
-        }
-        throw err;
-      } finally {
-        clearTimeout(timer);
-      }
-      const raw = await readCapped(res, MAX_RESPONSE_BYTES);
+  async function post(op: "check" | "export", input: CompileInput): Promise<unknown> {
+    const wire = typeof input === "string" ? input : {
+      ...input,
+      ...(input.binaryFiles ? { binaryFiles: input.binaryFiles.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString("base64") })) } : {}),
+    };
+    const body = JSON.stringify({ op, input: wire });
+    if (Buffer.byteLength(body, "utf8") > 8 * 1024 * 1024) throw new CompileSizeError("compile request exceeds 8 MiB; no request was sent");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    (timer as { unref?: () => void }).unref?.();
+    try {
+      const res = await fetchImpl(`${baseUrl}/compile`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        redirect: "error",
+        signal: controller.signal,
+      });
+      const raw = await readCapped(res, op === "export" ? MAX_EXPORT_RESPONSE_BYTES : MAX_RESPONSE_BYTES);
       if (!res.ok) {
-        // The service's error bodies are small JSON `{ error }` strings (never a
-        // document echo); surface the status + reason, nothing else.
         let reason = "";
-        try {
-          const body = JSON.parse(raw) as { error?: string };
-          if (typeof body.error === "string") reason = `: ${body.error}`;
-        } catch {
-          /* non-JSON error body — the status alone is the message */
+        if (op === "check") {
+          try {
+            const parsed = JSON.parse(raw) as { error?: string };
+            if (typeof parsed.error === "string") reason = `: ${parsed.error}`;
+          } catch {
+            // Non-JSON error body.
+          }
         }
         throw new Error(`compile service responded ${res.status}${reason}`);
       }
-      return asCheckResult(JSON.parse(raw));
+      return JSON.parse(raw);
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error(`compile service timed out after ${timeoutMs}ms`);
+      controller.abort(); // cancel the stream on a size refusal
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    async check(input) {
+      return asCheckResult(await post("check", input));
+    },
+    async export(input) {
+      const wire = await post("export", input) as { ok?: unknown; diagnostics?: unknown; pdfBase64?: unknown } | null;
+      if (!wire || typeof wire.ok !== "boolean" || !Array.isArray(wire.diagnostics))
+        throw new Error("Invalid PDF response");
+      if (!wire.ok) return null;
+      const encoded = wire.pdfBase64;
+      if (typeof encoded !== "string" || !encoded.length) throw new Error("Missing PDF bytes");
+      if (encoded.length > Math.ceil(MAX_EXPORT_PDF_BYTES / 3) * 4) throw new CompileSizeError("PDF exceeds 4 MiB");
+      const bytes = Buffer.from(encoded, "base64");
+      if (bytes.length > MAX_EXPORT_PDF_BYTES) throw new CompileSizeError("PDF exceeds 4 MiB");
+      if (bytes.toString("base64") !== encoded) throw new Error("Invalid base64 PDF");
+      return bytes;
     },
   };
 }

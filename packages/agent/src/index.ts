@@ -48,6 +48,7 @@ export {
 export {
   TOOL_REGISTRY,
   PROJECT_TOOL_CAPS,
+  formatBibEntry,
   PROJECT_TOOL_SPECS,
   offeredToolSpecs,
   offeredEntry,
@@ -115,6 +116,8 @@ export {
   DEFAULT_CHUNK_MAX_CHARS,
 } from "./context-view.js";
 export type { RetrievalContextOptions, ChunkRanker } from "./context-view.js";
+
+export { editorialMarkers, meaningChanges, type MeaningChange } from "./document-checks.js";
 
 // Cross-reference labels (roadmap #13): the offline label/ref index.
 export {
@@ -330,3 +333,4 @@ export {
   suggestOrganization,
   type OrganizationPreset,
 } from "./organization-model.js";
+export * from "./project-search.js";

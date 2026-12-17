@@ -1,3 +1,4 @@
+import { SERVER_VERSION } from "../catalog.js";
 /**
  * The hosted connector's HTTP surface (ADR-0033): an MCP endpoint at `/mcp`
  * that works with no Galley tab open.
@@ -22,6 +23,7 @@ import type { ConnectedProject } from "@galley/auth";
 import { isConnectorToken } from "@galley/shared";
 import type { CompileService } from "../compile-client.js";
 import type { HostedAssetReader } from "./compile-assets.js";
+import type { HostedHistory } from "./history.js";
 import type { AutoApply } from "./auto-apply.js";
 import type { ProjectRunner } from "./room.js";
 import { registerHostedTools } from "./tools.js";
@@ -40,6 +42,7 @@ export interface ConnectorAppDeps {
   withProject: ProjectRunner;
   compileService?: CompileService;
   readAsset?: HostedAssetReader;
+  history?: HostedHistory;
   /**
    * Where Auto mode keeps its checkpoints and activity trail. Absent → the
    * connector never applies a change itself.
@@ -114,9 +117,16 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
     inFlight++;
     const finish = metrics.begin();
     let succeeded = false;
-    const server = new McpServer({ name: "galley", version: "0.0.0" });
+    const server = new McpServer({ name: "galley", version: SERVER_VERSION });
     try {
+      const stillAuthorized = async () => {
+        if (token === null) return false;
+        const current = await deps.authenticate(token);
+        return current?.userId === who.userId && current.tokenId === who.tokenId;
+      };
       registerHostedTools(server, {
+        stillAuthorized,
+        ...(deps.history ? { history: deps.history } : {}),
         listProjects: () => deps.listProjects(who.userId),
         withProject: deps.withProject,
         ...(deps.readAsset ? { readAsset: deps.readAsset } : {}),
@@ -128,8 +138,7 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
               auto: {
                 ...deps.auto,
                 tokenId: who.tokenId,
-                stillAuthorized: async () =>
-                  (await deps.authenticate(token)) !== null,
+                stillAuthorized,
               },
             }
           : {}),

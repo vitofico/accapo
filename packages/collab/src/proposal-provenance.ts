@@ -38,7 +38,7 @@
  * is the one dependency; it exists in every supported browser and in Node 20+.
  */
 import type { EditBlock } from "@galley/shared";
-import type { FileProposalRecord, ProposalRecord } from "./proposal-mailbox.js";
+import type { FileProposalOp, FileProposalRecord, ProposalRecord } from "./proposal-mailbox.js";
 import { bytesToBase64Url, base64UrlToBytes } from "./control-mailbox.js";
 
 /**
@@ -74,6 +74,7 @@ export interface SignableBinaryAsset {
 
 /** One file operation in the signable view of a proposal (signed positionally). */
 export interface SignableOp {
+  expectedTarget?: FileProposalOp["expectedTarget"];
   kind: "create" | "edit" | "rename" | "delete" | "create-binary";
   path: string;
   /** The rename destination, or `null` for every non-rename op (always present). */
@@ -153,8 +154,11 @@ function scopeArray(s: ProposalScope): unknown[] {
 
 /** The full positional signing array — the exact ADR-0023 §1 shape. */
 function proposalArray(s: ProposalScope, p: SignableProposal): unknown[] {
+  const guarded = p.ops.some((o) => o.expectedTarget !== undefined);
   return [
-    VERSION,
+    // Keep v2 byte-for-byte for unaffected records. Old verifiers cannot
+    // authenticate a v3 move/delete while ignoring its target precondition.
+    guarded ? "galley.mcp.proposal.v3" : VERSION,
     scopeArray(s),
     ["record", p.id, "mcp", dec(p.createdAt), dec(p.seq)],
     ["request", p.request],
@@ -175,6 +179,10 @@ function proposalArray(s: ProposalScope, p: SignableProposal): unknown[] {
         o.binaryAsset == null
           ? null
           : [o.binaryAsset.hash, dec(o.binaryAsset.size), o.binaryAsset.mime],
+        ...(guarded ? [o.expectedTarget
+          ? [o.expectedTarget.kind, o.expectedTarget.fileId,
+              o.expectedTarget.kind === "binary" ? o.expectedTarget.hash : null]
+          : null] : []),
       ]),
     ],
   ];
@@ -376,6 +384,7 @@ export function fileToSignable(rec: FileSignableSource, seq: number): SignablePr
       kind: o.kind,
       path: o.path,
       newPath: o.newPath ?? null,
+      ...(o.expectedTarget ? { expectedTarget: o.expectedTarget } : {}),
       baseText: o.baseText,
       proposedText: o.proposedText,
       blocks: o.blocks.map((b) => ({ search: b.search, replace: b.replace })),
