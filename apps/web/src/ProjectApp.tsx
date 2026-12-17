@@ -435,6 +435,10 @@ import {
   type TreeMenuTarget,
 } from "./components/file-tree-menu.js";
 import { FileTreeMenu } from "./components/FileTreeMenu.js";
+import { useOrganizationMaintenance } from "./components/use-organization-maintenance.js";
+import { OrganizeWorkspace } from "./components/OrganizeWorkspace.js";
+import { organizationBackup } from "./organization-backup.js";
+import { acceptOrganization, captureOrganization, rehearseOrganization, type OrganizationUndo } from "./organization.js";
 import { projectThreadRange, submitComment } from "./comment-destination.js";
 import { CommentThreadCard } from "./components/CommentThreadCard.js";
 import { CommentCreateComposer } from "./components/CommentCreateComposer.js";
@@ -767,6 +771,7 @@ export function ProjectApp({
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
   const [newFilePath, setNewFilePath] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
+  const [organizing, setOrganizing] = useState(false);
   const { controller: treeEditor, edit: treeEdit } = useFileTreeController(() => !isViewer);
   const renamingId = treeEdit?.kind === "text" ? treeEdit.target : null;
   const renamingBinaryId = treeEdit?.kind === "binary" ? treeEdit.target : null;
@@ -4307,7 +4312,7 @@ export function ProjectApp({
     saveAutoSnapshotPolicy(policy);
   };
 
-  const [restoreUndo, setRestoreUndo] = useState<{ id: string; revision: string } | null>(null);
+  const [restoreUndo, setRestoreUndo] = useState<{ id: string; revision: string; undo?: OrganizationUndo["undo"] } | null>(null);
   const offerRestoreUndo = (id: string) => setRestoreUndo({ id, revision: project.revision() });
   const restoreInProgress = useRef(false);
   // Every restore first commits a complete local checkpoint. A changed live
@@ -5390,6 +5395,11 @@ export function ProjectApp({
       ? { ...baseProjectInput, binaryFiles: resolvedBinaryFiles }
       : baseProjectInput;
   }, [baseProjectInput, snapshot.binaryFiles, binaryTick]);
+  const maintenance = useOrganizationMaintenance(
+    canMutate ? (libraryProjectId ?? config.connectedProjectId) : undefined,
+    snapshot,
+    projectInput,
+  );
   const {
     ready,
     busy,
@@ -5849,6 +5859,14 @@ export function ProjectApp({
       ...(disabled && hint ? {unavailableReason:hint} : {}),
       ...(testId === "export-pdf" ? {shortcut:"Mod-e", setup:{label:"Open compile settings", run:()=>gotoSettings("compile")}} : {}),
     })),
+    {
+      id: "organize-workspace",
+      title: "Organize workspace…",
+      keywords: ["AI", "organize", "reorganize", "split", "sections", "rename", "folders"],
+      group: "Project",
+      available: () => canMutate,
+      run: () => setOrganizing(true),
+    },
     {
       id: "new-file",
       title: "New file…",
@@ -6616,6 +6634,10 @@ export function ProjectApp({
         : renderFileRow(node, depth),
     );
 
+  const organizationHint = maintenance.summary && (
+    <span className="organization-hint" aria-hidden="true" title={`Organize workspace · ${maintenance.summary}`} />
+  );
+
   const filesNode = (
     <div
       className={`project-files-pane${dropActive ? " is-drop-target" : ""}`}
@@ -6644,6 +6666,11 @@ export function ProjectApp({
       >
         {renderTreeNodes(fileTree, 0)}
       </ul>
+      {canMutate && <button type="button" className="authoring-secondary organize-open"
+        onClick={() => setOrganizing(true)}>
+        Organize workspace…
+        {maintenance.summary && <small>{maintenance.summary}</small>}
+      </button>}
       {/* B19-sharing-roles: a VIEWER sees the project structure but cannot create
           files — hide the new-file form (the handlers also fail closed). */}
       {!isViewer && (
@@ -8080,9 +8107,58 @@ export function ProjectApp({
           <button type="button" onClick={() => setBackupProblem(null)}>Cancel</button>
         </section>
       </div>}
+      {organizing && canMutate && <OrganizeWorkspace
+        capture={() => captureOrganization(project, binaryCacheRef.current)}
+        projectSnapshot={snapshot}
+        maintenance={maintenance}
+        revision={projectRevision}
+        model={model}
+        provider={activeProvider}
+        mode={compileMode}
+        close={() => setOrganizing(false)}
+        settings={() => gotoSettings("ai")}
+        onRehearse={(draft, signal) => rehearseOrganization(project, draft, signal)}
+        onBackup={async (draft, signal) => {
+          const guard = () => {
+            signal.throwIfAborted();
+            if (!canMutateRef.current || project.doc.guid !== draft.base.guid || project.revision() !== draft.revision)
+              throw new Error("The project or your access changed. Reopen Organize workspace to download a current copy.");
+          };
+          guard();
+          const bytes = await organizationBackup(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), signal);
+          guard();
+          downloadBytes(bytes, "before-organization.tar");
+        }}
+        onAccept={async (draft, signal, remember) => {
+          const undo = await acceptOrganization(project, draft, () => !signal.aborted && canMutateRef.current, async () => {
+            const tree = await captureCompleteVersion(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);
+            const saved = await new IdbVersionStore().createVersion(projectId, {
+              name: `Before organization ${new Date().toLocaleString()}`,
+              message: "Complete checkpoint before organizing the workspace",
+            }, tree);
+            return saved.id;
+          });
+          setHistoryEpoch(n => n + 1);
+          setRestoreUndo(undo);
+          if (remember && !maintenance.save(remember)) {
+            setNotice(errorNotice("Workspace organized, but this browser could not save the conventions."));
+          }
+        }}
+      />}
       {restoreUndo && <div className="durability-bar"><Notice severity="info" testId="restore-undo-notice"
-        message="Version restored. The complete manuscript from just before restore is saved in History."
-        action={{ label: "Undo restore", testId: "undo-version-restore", onClick: () => {
+        message={restoreUndo.undo ? "Workspace organized. The previous version is saved in History." : "Version restored. The complete manuscript from just before restore is saved in History."}
+        action={{ label: restoreUndo.undo ? "Undo organization" : "Undo restore", testId: "undo-version-restore", onClick: () => {
+          if (!canMutateRef.current) return;
+          if (restoreUndo.undo) {
+            try {
+              restoreUndo.undo(HUMAN);
+              setActiveFileId(project.mainFileId());
+            } catch (error) {
+              setNotice(errorNotice(error instanceof Error ? error.message : "Restore the saved checkpoint from History."));
+            }
+            setRestoreUndo(null);
+            return;
+          }
           if (project.revision() !== restoreUndo.revision) {
             setNotice(errorNotice("The project changed after restoration. Compare the saved checkpoint in History before restoring again."));
             setRestoreUndo(null);
@@ -8347,8 +8423,9 @@ export function ProjectApp({
           </button>
         ) : (
           <button className="pill-btn contents-toggle" type="button" data-testid="contents-toggle"
+            aria-description={maintenance.summary || undefined}
             aria-expanded={contentsOpen} aria-controls="workspace-dock" onClick={toggleContents}>
-            {ui("Contents")}
+            {ui("Contents")}{organizationHint}
           </button>
         )}
         {!narrow && insertTrigger}
@@ -8420,6 +8497,7 @@ export function ProjectApp({
                 type="button"
                 className="phone-contents-toggle"
                 data-testid="phone-contents"
+                aria-description={maintenance.summary || undefined}
                 aria-expanded={contentsOpen}
                 aria-controls="workspace-dock"
                 onClick={() => {
@@ -8429,7 +8507,7 @@ export function ProjectApp({
                   );
                 }}
               >
-                {ui("Contents")}
+                {ui("Contents")}{organizationHint}
               </button>
               <TabBar tabs={tabs} active={activeTab} onSelect={(tab) => {
                 if (dock) closePanel(dock);
