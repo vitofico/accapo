@@ -114,6 +114,8 @@ export function OrganizeWorkspace({
   model,
   provider,
   mode,
+  onRehearse,
+  onBackup,
   onAccept,
   close,
   settings,
@@ -125,6 +127,8 @@ export function OrganizeWorkspace({
   model: LanguageModelClient;
   provider: ProviderConfig | null;
   mode: CompileMode;
+  onRehearse: (draft: OrganizationDraft, signal: AbortSignal) => Promise<void>;
+  onBackup: (draft: OrganizationDraft, signal: AbortSignal) => Promise<void>;
   onAccept: (
     draft: OrganizationDraft,
     signal: AbortSignal,
@@ -236,9 +240,12 @@ export function OrganizeWorkspace({
 
   async function check(items: Row[], signal: AbortSignal) {
     if (!snapshot.base) return;
-    setProgress("Compiling both versions and comparing pages…");
+    setProgress("Checking source and assets and testing Undo…");
     setRoute("");
     const draft = prepareOrganization(snapshot.base, selected(items));
+    await onRehearse(draft, signal);
+    if (signal.aborted) return;
+    setProgress("Compiling both versions and comparing pages…");
     const pages = await verifyOrganization(
       snapshot.base.input,
       draft.input,
@@ -481,13 +488,54 @@ export function OrganizeWorkspace({
                 );
               })}
             </div>
-            {verified && (
+            {verified && !stale && (
               <>
                 <div className="organization-checked" role="status">
-                  Both versions compiled.{" "}
-                  {verified.pages === 1
-                    ? "The page matches."
-                    : `All ${verified.pages} pages match.`}
+                  <strong>Integrity checks passed</strong>
+                  <ul>
+                    <li>
+                      Reconstructed{" "}
+                      {verified.draft.base.input.files.length === 1
+                        ? "1 original text file"
+                        : `all ${verified.draft.base.input.files.length} original text files`}{" "}
+                      exactly.
+                    </li>
+                    <li>
+                      {verified.draft.input.binaryFiles?.length
+                        ? `Verified ${verified.draft.input.binaryFiles.length} ${verified.draft.input.binaryFiles.length === 1 ? "asset" : "assets"} by size and SHA-256.`
+                        : "No binary assets to check."}
+                    </li>
+                    <li>Tested Apply and Undo on a private copy.</li>
+                    <li>
+                      Both versions compiled.{" "}
+                      {verified.pages === 1
+                        ? "The page matches."
+                        : `All ${verified.pages} pages match.`}
+                    </li>
+                  </ul>
+                  <p>
+                    Apply saves a checkpoint in local History before changing
+                    any files.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void execute(async (signal) => {
+                        setProgress(
+                          "Preparing and checking the recovery copy…",
+                        );
+                        await onBackup(verified.draft, signal);
+                      })
+                    }
+                  >
+                    Download original workspace (.tar)
+                  </button>
+                  <p className="organization-note">
+                    Includes source, project settings and assets. Reimport
+                    creates a new project without comments, authorship or
+                    history.
+                  </p>
                 </div>
                 {snapshot.base && (
                   <details>
@@ -544,7 +592,7 @@ export function OrganizeWorkspace({
                 )}
                 <p className="organization-note">
                   Check references in unused files and any computed paths.
-                  Accapo saves a complete checkpoint in History before applying.
+                  Rewritten text is attributed to the agent.
                 </p>
               </>
             )}

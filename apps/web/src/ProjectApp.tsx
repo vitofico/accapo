@@ -437,7 +437,8 @@ import {
 import { FileTreeMenu } from "./components/FileTreeMenu.js";
 import { useOrganizationMaintenance } from "./components/use-organization-maintenance.js";
 import { OrganizeWorkspace } from "./components/OrganizeWorkspace.js";
-import { acceptOrganization, captureOrganization, type OrganizationUndo } from "./organization.js";
+import { organizationBackup } from "./organization-backup.js";
+import { acceptOrganization, captureOrganization, rehearseOrganization, type OrganizationUndo } from "./organization.js";
 import { projectThreadRange, submitComment } from "./comment-destination.js";
 import { CommentThreadCard } from "./components/CommentThreadCard.js";
 import { CommentCreateComposer } from "./components/CommentCreateComposer.js";
@@ -8116,6 +8117,18 @@ export function ProjectApp({
         mode={compileMode}
         close={() => setOrganizing(false)}
         settings={() => gotoSettings("ai")}
+        onRehearse={(draft, signal) => rehearseOrganization(project, draft, signal)}
+        onBackup={async (draft, signal) => {
+          const guard = () => {
+            signal.throwIfAborted();
+            if (!canMutateRef.current || project.doc.guid !== draft.base.guid || project.revision() !== draft.revision)
+              throw new Error("The project or your access changed. Reopen Organize workspace to download a current copy.");
+          };
+          guard();
+          const bytes = await organizationBackup(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), signal);
+          guard();
+          downloadBytes(bytes, "before-organization.tar");
+        }}
         onAccept={async (draft, signal, remember) => {
           const undo = await acceptOrganization(project, draft, () => !signal.aborted && canMutateRef.current, async () => {
             const tree = await captureCompleteVersion(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), commitAttribution().author);

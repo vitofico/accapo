@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
@@ -76,6 +77,25 @@ test("organization requires review even in Auto, rechecks custom paths and suppo
   );
   const apply = dialog.getByRole("button", { name: "Apply organization" });
   await expect(apply).toBeEnabled({ timeout: 60_000 });
+  await expect(dialog.getByText("Integrity checks passed")).toBeVisible();
+  await expect(dialog).toContainText(
+    "Reconstructed 1 original text file exactly.",
+  );
+  await expect(dialog).toContainText(
+    "Tested Apply and Undo on a private copy.",
+  );
+  const downloaded = page.waitForEvent("download");
+  await dialog
+    .getByRole("button", { name: /Download original workspace/ })
+    .click();
+  const backup = await downloaded;
+  expect(backup.suggestedFilename()).toBe("before-organization.tar");
+  const archive = await readFile(await backup.path(), "utf8");
+  expect(archive).toContain(
+    "= Findings\n" + "Sample ".repeat(36) + "PrivateTail",
+  );
+  expect(archive).not.toContain("sections/findings.typ");
+  expect(requests).toHaveLength(1);
   expect(requests[0]).toContain("Findings");
   expect(requests[0]).not.toContain("PrivateTail");
   await expect(editor).toContainText("PrivateTail");
@@ -201,6 +221,15 @@ test("ongoing checks detect duplicate uploads and propose local moves without a 
   await dialog.getByRole("button", { name: "Review 2 suggestions" }).click();
   const apply = dialog.getByRole("button", { name: "Apply organization" });
   await expect(apply).toBeEnabled({ timeout: 60_000 });
+  await expect(dialog).toContainText("Verified 2 assets by size and SHA-256.");
+  const downloaded = page.waitForEvent("download");
+  await dialog
+    .getByRole("button", { name: /Download original workspace/ })
+    .click();
+  const archive = await readFile(await (await downloaded).path());
+  expect(archive.includes(buffer)).toBe(true);
+  expect(archive.includes("My Figure.png")).toBe(true);
+  expect(archive.includes("Extra Copy.png")).toBe(true);
   await expect(dialog.getByLabel("Destination for /My Figure.png")).toHaveValue(
     "/illustrations/my_figure.png",
   );

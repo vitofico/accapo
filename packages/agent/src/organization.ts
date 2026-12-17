@@ -64,7 +64,7 @@ export function resolvePath(caller: string, value: string) {
   return "/" + parts.join("/");
 }
 
-function relativePath(caller: string, target: string) {
+export function relativePath(caller: string, target: string) {
   const dir = caller.split("/").slice(1, -1);
   const parts = target.slice(1).split("/");
   let common = 0;
@@ -113,14 +113,14 @@ function* pathCalls(source: string) {
   }
 }
 
-function repair(
+/** The only source spans organization can rewrite: quoted path literals.
+ * Keep the original spelling (e.g. "./x.typ") for exact reversal. */
+export function* organizationReferenceRepairs(
   source: string,
   before: string,
   after: string,
   moves: Map<string, string>,
 ) {
-  let result = "";
-  let cursor = 0;
   for (const { kind, next } of pathCalls(source)) {
     const literal = /\s*"([^"\\\r\n]+)"/y;
     literal.lastIndex = next;
@@ -142,7 +142,7 @@ function repair(
     const target = moves.get(old) ?? old;
     if (resolvePath(after, value) === target) continue;
     const path = value.startsWith("/") ? target : relativePath(after, target);
-    let replacement = JSON.stringify(path);
+    let alias = "";
     // A bare #import binds the old filename as a module identifier.
     if (kind === "import" && !/^[ \t]*(?:as\b|:)/.test(tail)) {
       const stem = (p: string) =>
@@ -151,11 +151,29 @@ function repair(
       if (name !== stem(target)) {
         if (!/^[\p{L}_][\p{L}\p{N}_-]*$/u.test(name))
           throw Error(`Cannot preserve the module name of ${old}.`);
-        replacement += " as " + name;
+        alias = " as " + name;
       }
     }
-    result += source.slice(cursor, end - value.length - 2) + replacement;
-    cursor = end;
+    yield { start: end - value.length - 2, value, path, alias };
+  }
+}
+
+function repair(
+  source: string,
+  before: string,
+  after: string,
+  moves: Map<string, string>,
+) {
+  let result = "";
+  let cursor = 0;
+  for (const { start, value, path, alias } of organizationReferenceRepairs(
+    source,
+    before,
+    after,
+    moves,
+  )) {
+    result += source.slice(cursor, start) + JSON.stringify(path) + alias;
+    cursor = start + value.length + 2;
   }
   return result + source.slice(cursor);
 }
@@ -176,13 +194,11 @@ export function isOrganizationDestination(to: string): boolean {
   );
 }
 
-/** Build an isolated compiler input. Keep original files in order so the caller
- * can associate moves with stable text and binary identities. No path is reused,
- * even when a different move would appear to vacate it. */
-export function organizeProject(
+/** Validate structural choices without constructing any file contents. */
+export function organizationPaths(
   input: ProjectInput,
   suggestion: OrganizationSuggestion,
-): ProjectInput {
+) {
   const paths = new Set<string>();
   const folders = new Set<string>();
   function claim(path: string) {
@@ -240,6 +256,17 @@ export function organizeProject(
     sections.set(from, selected);
   }
 
+  return { moves, sections, typst };
+}
+
+/** Build an isolated compiler input. Keep original files in order so the caller
+ * can associate moves with stable text and binary identities. No path is reused,
+ * even when a different move would appear to vacate it. */
+export function organizeProject(
+  input: ProjectInput,
+  suggestion: OrganizationSuggestion,
+): ProjectInput {
+  const { moves, sections, typst } = organizationPaths(input, suggestion);
   const created: ProjectFile[] = [];
   const files = input.files.map(({ path, text }) => {
     const dest = moves.get(path) ?? path;

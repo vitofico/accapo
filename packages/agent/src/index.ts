@@ -322,6 +322,7 @@ export type {
 export type { AgentProjectOp, ProjectDraftOptions } from "./project-draft.js";
 
 export { maintenanceSuggestions, conventionGroup } from "./organization-maintenance.js";
+export { verifyOrganizationSource } from "./organization-integrity.js";
 export { organizeProject, isOrganizationDestination, type OrganizationSuggestion } from "./organization.js";
 export {
   organizationContext,

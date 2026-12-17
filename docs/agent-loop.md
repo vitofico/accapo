@@ -210,7 +210,12 @@ for every file change, including in Auto mode.
    **Check changes** after editing the plan. This repeats the local
    transformation and compiler check without another model call. Compare the
    current and proposed file trees and expand each source change to inspect it.
-3. **Apply organization** saves a complete local checkpoint in History and
+3. For an independent copy, choose **Download original workspace (.tar)**.
+   Accapo reads the archive back through the normal importer and checks the
+   main path, all live text, project settings and asset bytes before download.
+   Reimport opens a new project with fresh IDs. Comments, authorship, deleted
+   files and history stay in the original project. Asset types may be inferred.
+4. **Apply organization** saves a complete local checkpoint in History and
    applies the reviewed batch together. **Undo organization** reverses the batch
    on the same file IDs while the revision is current. After another edit,
    compare the saved checkpoint in History. Reject or cancel to leave files alone.
@@ -269,6 +274,22 @@ destinations, unsafe names and recognized computed paths block the proposal.
 Review custom loaders, aliases and files outside the main document carefully.
 The scanner is lexical and the compile check only exercises the selected main.
 
+Before compiling, Accapo reconstructs every original file from the proposed
+text. The verifier consumes each generated include and repaired path at its
+expected offset, restores the original literal spelling and compares the
+entire result exactly. This covers inactive files, comments, whitespace,
+line endings and reserved settings. It shares the planner's lexical rules
+for recognizing paths. Every live asset must match its original size and
+SHA-256 digest, even if the document never uses it.
+
+Accapo also applies and undoes the batch on an isolated copy of the
+collaborative document. It checks the main file, paths, IDs, text, deletion
+flags and binary metadata in both directions. Undo moves newly extracted
+files to the trash. If a previously anchored comment loses its selected
+text, the check blocks the plan. Rewritten spans receive agent attribution.
+Undo restores the source text without recreating prior per-character
+authorship.
+
 Both complete snapshots, including assets, follow the configured compiler
 route. Server or Auto mode may send them to the configured compiler. The
 isolated check requires clean compilation, matching warning messages and
@@ -281,8 +302,11 @@ The review stays in memory. An edit and a rename of the same file can occur
 together, so the organizer validates text changes and renames separately
 against the existing file proposal bounds and resolves them together against
 the live snapshot. Permission and revision must still match after the
-checkpoint. The shared agent apply helper merges a single agent-attributed
-update. No proposal is sent to external agents or automatically accepted.
+checkpoint. History references assets in local storage by hash. Keep the
+downloaded archive for recovery outside this browser. Accapo repeats the
+source, asset and rehearsal checks before merging the verified forward
+update in one transaction. No proposal is sent to external agents or
+automatically accepted.
 
 ## Who can apply an edit
 

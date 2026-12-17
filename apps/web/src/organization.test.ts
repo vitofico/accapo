@@ -1,13 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { CollabProject } from "@galley/collab";
+import { CollabProject, createThread } from "@galley/collab";
 import {
   acceptOrganization,
   captureOrganization,
   prepareOrganization,
+  rehearseOrganization,
 } from "./organization.js";
 
 const author = { kind: "human", userId: "writer" } as const;
-const hash = "b".repeat(64);
+const hash = "c42522128b49193de8cd45d8f7589cd7e085e65f138640d57d4482e5f7189623";
 
 function fixture() {
   const project = new CollabProject();
@@ -78,6 +79,111 @@ describe("workspace organization acceptance", () => {
     );
     expect(project.toProjectInput()?.files).toEqual(input.input.files);
     expect(() => undo.undo(author)).toThrow(/changed/);
+  });
+
+  it("rehearses without a live update and ignores existing tombstones", async () => {
+    const { project, plan, bytes } = fixture();
+    project.delete(project.create("/old.typ", "Keep this", author), author);
+    const draft = prepareOrganization(
+      captureOrganization(project, new Map([[hash, bytes]])),
+      plan.suggestion,
+    );
+    const update = vi.fn();
+    project.doc.on("update", update);
+    await rehearseOrganization(project, draft, new AbortController().signal);
+    expect(update).not.toHaveBeenCalled();
+    expect(project.revision()).toBe(draft.revision);
+  });
+
+  it.each(["source", "asset", "apply", "undo"] as const)(
+    "blocks a damaged %s before any live update",
+    async (kind) => {
+      const { project, plan } = fixture();
+      const update = vi.fn();
+      project.doc.on("update", update);
+      const edit = plan.ops.find((op) => op.kind === "edit")!;
+      if (kind === "asset")
+        plan.input.binaryFiles![0]!.bytes = new Uint8Array([5, 7]);
+      if (kind === "source")
+        plan.input.files.find((file) =>
+          file.path.endsWith("methods.typ"),
+        )!.text += " ";
+      if (kind === "apply") edit.proposedText += " ";
+      if (kind === "undo") edit.baseText += " ";
+      await expect(
+        rehearseOrganization(project, plan, new AbortController().signal),
+      ).rejects.toThrow();
+      await expect(
+        acceptOrganization(
+          project,
+          plan,
+          () => true,
+          async () => "version",
+        ),
+      ).rejects.toThrow();
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/ghost.png", "/pic.png"])(
+    "rejects an extra asset at %s even when both compiler snapshots include it",
+    async (path) => {
+      const { project, plan } = fixture();
+      const extra = { path, bytes: Uint8Array.of(5, 6) };
+      plan.base.input.binaryFiles!.push(extra);
+      plan.input.binaryFiles!.push(extra);
+      await expect(
+        rehearseOrganization(project, plan, new AbortController().signal),
+      ).rejects.toThrow(/set of assets/);
+      expect(project.revision()).toBe(plan.revision);
+    },
+  );
+
+  it("rejects another document with the same revision", async () => {
+    const { plan } = fixture();
+    const { project } = fixture();
+    expect(project.revision()).toBe(plan.revision);
+    const checkpoint = vi.fn(async () => "version");
+    await expect(
+      acceptOrganization(project, plan, () => true, checkpoint),
+    ).rejects.toThrow(/changed/);
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it("blocks extraction that would strand a comment but allows a path-only move", async () => {
+    const { project, draft, bytes, plan } = fixture();
+    const ytext = project.fileText(draft)!;
+    const from = ytext.toString().indexOf("Some");
+    createThread(
+      project,
+      {
+        fileId: draft,
+        ytext,
+        from,
+        to: from + 4,
+        anchorText: "Some",
+        body: "Discuss",
+      },
+      author,
+    );
+    const base = captureOrganization(project, new Map([[hash, bytes]]));
+    const signal = new AbortController().signal;
+    await expect(
+      rehearseOrganization(
+        project,
+        prepareOrganization(base, plan.suggestion),
+        signal,
+      ),
+    ).rejects.toThrow(/comment/);
+    await rehearseOrganization(
+      project,
+      prepareOrganization(base, {
+        moves: [{ from: "/draft.typ", to: "/next.typ" }],
+        sections: [],
+      }),
+      signal,
+    );
+    expect(project.revision()).toBe(base.revision);
   });
 
   it("blocks missing assets and duplicate paths", () => {
