@@ -1,4 +1,6 @@
+import { createLocalServer } from "./local-server.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { unwrapClient } from "./test-contract.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Author, CheckResult, CompileInput } from "@galley/shared";
@@ -16,7 +18,6 @@ import {
 } from "@galley/collab";
 import {
   GALLEY_MCP_SERVER_VERSION,
-  createGalleyMcpServer,
   registerProjectTools,
   jsonResult,
   ROOM_PROJECT_ID,
@@ -36,11 +37,11 @@ const MCP: Author = { kind: "agent", runId: "mcp" };
 
 /** Drive a kernel server over a real (in-memory) MCP transport pair. */
 async function connectedClient(tools?: KernelTools) {
-  const server = createGalleyMcpServer(tools);
+  const server = createLocalServer(tools ? {mode:"room",...tools} : {mode:"unconfigured"});
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "galley-mcp-test", version: "0.0.0" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return client;
+  return unwrapClient(client);
 }
 
 /** A local project + the wrapped tool surface over its /main.typ. */
@@ -84,7 +85,7 @@ async function staticSurfaceClient(lookup: ProjectLookup) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "static-surface-test", version: "0.0.0" });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return client;
+  return unwrapClient(client);
 }
 
 describe("galley mcp kernel — static tool surface (ADR-0024 §2)", () => {
@@ -92,12 +93,19 @@ describe("galley mcp kernel — static tool surface (ADR-0024 §2)", () => {
     refusal: jsonResult({ status: "no_project_attached", message: "call open_project first" }),
   };
   const PER_PROJECT = [
+    "check_document",
     "compile",
+    "get_context",
+    "get_project",
+    "get_proposal",
+    "import_files",
+    "list_bibliography",
     "list_files",
-    "project_context",
-    "propose_edit",
-    "propose_files",
+    "preview_changes",
+    "propose_changes",
     "read_file",
+    "search_project",
+    "semantic_search",
   ];
 
   it("a per-project tool with NO project attached returns a structured no_project_attached (not a throw, not a missing tool)", async () => {
@@ -106,11 +114,12 @@ describe("galley mcp kernel — static tool surface (ADR-0024 §2)", () => {
     // The tools are REGISTERED even with no project — they never vanish.
     expect(tools.map((t) => t.name).sort()).toEqual(PER_PROJECT);
 
-    for (const name of ["list_files", "read_file", "project_context", "propose_edit", "propose_files"]) {
+    for (const name of ["check_document", "import_files", "search_project", "list_bibliography", "semantic_search", "preview_changes", "list_files", "read_file", "get_context", "propose_changes"]) {
       const args = name === "read_file" ? { path: "/x.typ" }
-        : name === "project_context" ? { query: "x" }
-        : name === "propose_edit" ? { path: "/x.typ", request: "x", edits: [{ search: "a", replace: "b" }] }
-        : name === "propose_files" ? { request: "x", ops: [{ kind: "create", path: "/n.typ", text: "y\n" }] }
+        : name === "import_files" ? { request: "x", files: [{ path: "/n.typ", text: "y" }] }
+        : name === "search_project" || name === "get_context" || name === "semantic_search" ? { query: "x" }
+        : name === "preview_changes" ? { proposalId: "test" }
+        : name === "propose_changes" ? { request: "x", ops: [{ kind: "create", path: "/n.typ", text: "y\n" }] }
         : {};
       const result = await client.callTool({ name, arguments: { project: "current", ...args } });
       expect(result.isError).toBeFalsy();
@@ -164,8 +173,8 @@ describe("galley mcp kernel — static tool surface (ADR-0024 §2)", () => {
     };
     const client = await staticSurfaceClient(() => attachment);
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; note: string };
     expect(payload.status).toBe("pending_review_unwatched");
@@ -203,11 +212,12 @@ describe("galley mcp kernel — readiness gate (serve before the file replicates
       whenReady: () => Promise.reject(new Error("/main.typ has not replicated from the project room yet")),
     });
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
     });
     expect(result.isError).toBe(true);
-    expect(firstText(result)).toMatch(/has not replicated/);
+    expect(firstText(result)).not.toContain("/main.typ");
+    expect(firstText(result)).toMatch(/project/i);
     expect(getPendingProposals(project)).toHaveLength(0);
   });
 });
@@ -216,39 +226,103 @@ describe("galley mcp kernel — unconfigured (no joined room)", () => {
   it("lists exactly the liveness tool — there is no document surface to serve", async () => {
     const client = await connectedClient();
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["galley_ping"]);
+    expect(tools.map((t) => t.name)).toEqual(["get_capabilities"]);
   });
 
-  it("answers galley_ping with pong + version (echo passthrough)", async () => {
+  it("answers get_capabilities with mode and version (echo passthrough)", async () => {
     const client = await connectedClient();
-    const result = await client.callTool({ name: "galley_ping", arguments: { echo: "hello" } });
-    expect(firstText(result)).toBe(`pong ${GALLEY_MCP_SERVER_VERSION} hello`);
+    const result = await client.callTool({ name: "get_capabilities", arguments: { echo: "hello" } });
+    expect(JSON.parse(firstText(result))).toMatchObject({
+      contractVersion: 2, mode: "unconfigured", version: GALLEY_MCP_SERVER_VERSION,
+      echo: "hello", tools: ["get_capabilities"],
+    });
   });
 });
 
 describe("galley mcp kernel — the three sacred tools over the wrapped surface", () => {
   it("room mode list_projects returns the current project and its main file", async () => {
-    const { surface } = projectFixture();
+    const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const result = await client.callTool({ name: "list_projects", arguments: {} });
     expect(result.isError).toBeFalsy();
     expect(ROOM_PROJECT_ID).toBe("current");
     expect(JSON.parse(firstText(result))).toEqual({
+      capabilities: { contractVersion: 2, mode: "room", compile: "unavailable", binaryUpload: "unavailable", historySourcesConfigured: [], pdfExport: "unavailable", imports: "manual_review", readLimits: surface.readLimits },
       projects: [{ projectId: ROOM_PROJECT_ID, mainFile: "/main.typ" }],
       truncated: false,
     });
+    project.delete(project.mainFileId()!, HUMAN);
+    const after = await client.callTool({ name: "list_projects", arguments: {} });
+    expect(JSON.parse(firstText(after)).projects[0].mainFile).toBeNull();
+  });
+
+  it("paginates files and context with the configured page size", async () => {
+    const { project } = projectFixture();
+    project.create("/notes.typ", "needle", HUMAN);
+    const surface = createToolSurface(project, "/main.typ", MCP, undefined, { readLimits: { maxListEntries: 1 } });
+    const client = await connectedClient({ surface });
+    for (const name of ["list_files", "get_context"]) {
+      const page = async (cursor?: string) => JSON.parse(firstText(await client.callTool({
+        name, arguments: { project: "current", query: "needle", cursor },
+      })));
+      const first = await page();
+      expect(first.nextCursor).toBe("1");
+      expect(first.truncationSummary).toContain("1-entry");
+      const second = await page(first.nextCursor);
+      expect(second.nextCursor).toBeUndefined();
+      expect((second.files ?? second.excerpts)[0].path).toBe("/notes.typ");
+    }
+    await client.close();
+  });
+
+  it("checks live inputs only and follows later review outcomes in both mailboxes", async () => {
+    const { project, surface } = projectFixture("body");
+    const seen: CompileInput[] = [];
+    const client = await connectedClient({ surface, compileService: {
+      check: async (input) => {
+        seen.push(input);
+        return { ok: true, diagnostics: [], pageCount: 1, durationMs: 1 };
+      },
+    } });
+    const call = async (name: string, args = {}) => JSON.parse(firstText(await client.callTool({
+      name, arguments: { project: "current", ...args },
+    })));
+    const single = await call("propose_changes", { request: "test", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "#bad(" }] }] });
+    const multi = await call("propose_changes", { request: "test", ops: [{ kind: "create", path: "/new.typ", text: "#bad(" }] });
+    const status = (proposalId: string) => call("get_proposal", { proposalId });
+    expect(await status(single.proposalId)).toMatchObject({ status: "pending" });
+    expect(await status(multi.proposalId)).toMatchObject({ status: "pending" });
+    expect(await call("compile")).toMatchObject({ target: "live", mainFile: "/main.typ", ok: true });
+    expect(seen).toMatchObject([{ files: [{ path: "/main.typ", text: "body" }] }]);
+    resolveProposal(project, single.proposalId, "rejected", HUMAN);
+    resolveFileProposal(project, multi.proposalId, "accepted", HUMAN);
+    expect(await status(single.proposalId)).toMatchObject({ status: "rejected" });
+    expect(await status(multi.proposalId)).toMatchObject({ status: "accepted" });
+    expect(await status("missing")).toMatchObject({ status: "unknown" });
+    project.createBinary("/logo.png", { type: "binary", hash: "a".repeat(64), size: 2, mime: "image/png" }, HUMAN);
+    expect(await call("compile")).toMatchObject({ status: "incomplete_inputs", message: expect.stringContaining("assets") });
+    project.create("/main.typ", "other", HUMAN);
+    expect(await call("compile")).toMatchObject({ status: "incomplete_inputs", message: expect.stringContaining("duplicate") });
+    expect(seen).toHaveLength(1);
+    await client.close();
   });
 
   it("room mode rejects an unknown project for every project tool", async () => {
     const { project, surface } = projectFixture();
-    const client = await connectedClient({ surface });
+    const client = await connectedClient({ surface, compileService: { check: async () => { throw new Error("unexpected compile"); } } });
     for (const call of [
+      { name: "get_project", arguments: {} },
+      { name: "check_document", arguments: {} },
+      { name: "list_bibliography", arguments: {} },
+      { name: "semantic_search", arguments: { query: "test" } },
+      { name: "preview_changes", arguments: { proposalId: "test" } },
       { name: "list_files", arguments: {} },
       { name: "read_file", arguments: { path: "/main.typ" } },
-      { name: "project_context", arguments: { query: "body" } },
+      { name: "get_context", arguments: { query: "body" } },
+      { name: "get_proposal", arguments: { proposalId: "test" } },
       { name: "compile", arguments: {} },
-      { name: "propose_edit", arguments: { path: "/main.typ", request: "x", edits: [{ search: "body", replace: "new" }] } },
-      { name: "propose_files", arguments: { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] } },
+      { name: "propose_changes", arguments: { request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "new" }] }] } },
+      { name: "propose_changes", arguments: { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] } },
     ]) {
       const result = await client.callTool({ ...call, arguments: { ...call.arguments, project: "unknown" } });
       expect(result.isError).toBe(true);
@@ -259,19 +333,25 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(surface.readFile("/main.typ")).toEqual({ ok: true, path: "/main.typ", text: "= Title\nbody\n" });
   });
 
-  it("lists ping + the three sacred tools + the #16.2a/#16.2b read-context tools when configured", async () => {
+  it("lists only supported room tools without a compiler or upload channel", async () => {
     const { surface } = projectFixture();
     const client = await connectedClient({ surface });
     const { tools } = await client.listTools();
+    expect(JSON.stringify(tools.find(t => t.name === "propose_changes")?.inputSchema)).not.toContain("create-binary");
     expect(tools.map((t) => t.name).sort()).toEqual([
-      "compile",
-      "galley_ping",
+      "check_document",
+      "get_capabilities",
+      "get_context",
+      "get_project",
+      "get_proposal",
+      "import_files",
+      "list_bibliography",
       "list_files",
       "list_projects",
-      "project_context",
-      "propose_edit",
-      "propose_files",
+      "propose_changes",
       "read_file",
+      "search_project",
+      "semantic_search",
     ]);
   });
 
@@ -292,17 +372,16 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(firstText(result)).toContain("/missing.typ");
   });
 
-  it("propose_edit publishes a pending proposal and NEVER mutates file text (the ADR-0020 pin)", async () => {
+  it("propose_changes publishes a pending proposal and NEVER mutates file text (the ADR-0020 pin)", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_edit",
+      name: "propose_changes",
       arguments: {
         project: "current",
-        path: "/main.typ",
         request: "Add a closing line",
-        edits: [{ search: "body\n", replace: "body\nThe end.\n" }],
+        ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nThe end.\n" }] }],
       },
     });
     expect(result.isError).toBeFalsy();
@@ -326,14 +405,14 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(record.request).toBe("Add a closing line");
   });
 
-  // --- propose_files: multi-file create + edit change set ---------------------
+  // --- propose_changes: multi-file create + edit change set ---------------------
 
-  it("propose_files publishes a multi-file pending proposal and NEVER mutates the project", async () => {
+  it("propose_changes publishes a multi-file pending proposal and NEVER mutates the project", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add an intro chapter",
@@ -371,12 +450,12 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(pending[0]!.ops[1]!.proposedText).toBe('= Title\nbody\n#include "chapters/intro.typ"\n');
   });
 
-  it("propose_edit refuses an unsafe path as invalid_path without publishing", async () => {
+  it("propose_changes refuses an unsafe path as invalid_path without publishing", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/../escape.typ", request: "x", edits: [{ search: "body", replace: "new" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/../escape.typ", edits: [{ search: "body", replace: "new" }] }] },
     });
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(firstText(result))).toEqual({
@@ -388,15 +467,15 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(surface.readFile("/main.typ")).toEqual({ ok: true, path: "/main.typ", text: "= Title\nbody\n" });
   });
 
-  it("propose_edit refuses a missing file with the buildTextOp payload", async () => {
+  it("propose_changes refuses a missing file with the buildTextOp payload", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const read = surface.readFile("/missing.typ");
     expect(read.ok).toBe(false);
     if (read.ok) throw new Error("missing file unexpectedly readable");
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/missing.typ", request: "x", edits: [{ search: "body", replace: "new" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/missing.typ", edits: [{ search: "body", replace: "new" }] }] },
     });
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(firstText(result))).toEqual({
@@ -407,12 +486,12 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingProposals(project)).toHaveLength(0);
   });
 
-  it("propose_files returns structured edit_failed (no proposal, no mutation) on a bad match", async () => {
+  it("propose_changes returns structured edit_failed (no proposal, no mutation) on a bad match", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -433,11 +512,11 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(project.snapshot().files.some((f) => f.path === "/new.typ")).toBe(false);
   });
 
-  it("propose_files rejects an unsafe path as structured data (nothing published)", async () => {
+  it("propose_changes rejects an unsafe path as structured data (nothing published)", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create", path: "/../escape.typ", text: "x\n" }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; path: string };
@@ -446,11 +525,11 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("propose_files rejects two ops on the same path as structured data", async () => {
+  it("propose_changes rejects two ops on the same path as structured data", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -465,13 +544,13 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("propose_files publishes rename + delete ops (file management) and never mutates the project", async () => {
+  it("propose_changes publishes rename + delete ops (file management) and never mutates the project", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     project.create("/old.typ", "scratch\n", MCP);
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Reorganize the project",
@@ -503,11 +582,11 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(pending[0]!.ops[0]).toMatchObject({ kind: "rename", path: "/main.typ", newPath: "/paper.typ" });
   });
 
-  it("propose_files rejects a rename to an unsafe destination as structured data (nothing published)", async () => {
+  it("propose_changes rejects a rename to an unsafe destination as structured data (nothing published)", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -519,7 +598,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("propose_files reports proposal_too_large when the aggregate proposed text breaches the cap", async () => {
+  it("propose_changes reports proposal_too_large when the aggregate proposed text breaches the cap", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     // Each create is under the per-op cap; together they exceed maxTotalProposedBytes.
@@ -534,7 +613,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       text: chunk,
     }));
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "huge", ops },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; message: string };
@@ -542,7 +621,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("propose_files rejects over-cap inputs at the protocol boundary (op count)", async () => {
+  it("propose_changes rejects over-cap inputs at the protocol boundary (op count)", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
     const ops = Array.from({ length: FILE_PROPOSAL_LIMITS.maxOps + 1 }, (_, i) => ({
@@ -551,7 +630,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       text: "x\n",
     }));
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops },
     });
     expect(result.isError).toBe(true);
@@ -559,13 +638,13 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("propose_edit returns structured edit failures (no proposal, no mutation) on a bad match", async () => {
+  it("propose_changes returns structured edit failures (no proposal, no mutation) on a bad match", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "no such text", replace: "y" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "no such text", replace: "y" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as {
       status: string;
@@ -585,7 +664,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
 
   // --- Size limits at the tool boundary (Security-Analyst finding 1) ---------
 
-  it("propose_edit rejects over-cap inputs at the protocol boundary (block count / block size / request length)", async () => {
+  it("propose_changes rejects over-cap inputs at the protocol boundary (block count / block size / request length)", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
@@ -596,30 +675,28 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       replace: `r${i}`,
     }));
     const overCount = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: tooManyBlocks },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: tooManyBlocks }] },
     });
     expect(overCount.isError).toBe(true);
     expect(firstText(overCount)).toContain("validation");
 
     const overBlockSize = await client.callTool({
-      name: "propose_edit",
+      name: "propose_changes",
       arguments: {
         project: "current",
-        path: "/main.typ",
         request: "x",
-        edits: [{ search: "y".repeat(PROPOSAL_LIMITS.maxBlockBytes + 1), replace: "z" }],
+        ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "y".repeat(PROPOSAL_LIMITS.maxBlockBytes + 1), replace: "z" }] }],
       },
     });
     expect(overBlockSize.isError).toBe(true);
 
     const overRequest = await client.callTool({
-      name: "propose_edit",
+      name: "propose_changes",
       arguments: {
         project: "current",
-        path: "/main.typ",
         request: "r".repeat(PROPOSAL_LIMITS.maxRequestChars + 1),
-        edits: [{ search: "body\n", replace: "body!\n" }],
+        ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }],
       },
     });
     expect(overRequest.isError).toBe(true);
@@ -631,7 +708,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     );
   });
 
-  it("propose_edit returns a structured proposal_too_large when the COMPUTED text would breach the cap (nothing published)", async () => {
+  it("propose_changes returns a structured proposal_too_large when the COMPUTED text would breach the cap (nothing published)", async () => {
     // A document already near the cap: in-cap blocks can still push the
     // proposed text over. The byte-exact gate must catch the computed result.
     const nearCap = "x".repeat(PROPOSAL_LIMITS.maxTextBytes - 10) + "\nEND\n";
@@ -639,12 +716,11 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_edit",
+      name: "propose_changes",
       arguments: {
         project: "current",
-        path: "/main.typ",
         request: "grow it",
-        edits: [{ search: "END\n", replace: `END\n${"y".repeat(1024)}\n` }],
+        ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "END\n", replace: `END\n${"y".repeat(1024)}\n` }] }],
       },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; message: string };
@@ -660,8 +736,8 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
 
     const longMiss = "M".repeat(10_000); // in-cap but huge; it will not match
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: longMiss, replace: "y" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: longMiss, replace: "y" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as {
       status: string;
@@ -672,14 +748,14 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(payload.failures[0]!.search).toMatch(/\[truncated\]$/);
   });
 
-  it("compile reports not_configured when no compile URL was given", async () => {
+  it("does not advertise a compiler without a configured service", async () => {
     const { surface } = projectFixture();
     const client = await connectedClient({ surface });
-    const result = await client.callTool({ name: "compile", arguments: { project: "current" } });
-    expect(result.isError).toBeFalsy();
-    const payload = JSON.parse(firstText(result)) as { status: string; message: string };
-    expect(payload.status).toBe("not_configured");
-    expect(payload.message).toContain("--compile-url");
+    const caps = JSON.parse(firstText(await client.callTool({ name: "get_capabilities", arguments: {} })));
+    expect(caps.compile).toBe("unavailable");
+    expect(caps.tools).toEqual((await client.listTools()).tools.map(t => t.name).sort());
+    expect(caps.tools).not.toContain("compile");
+    expect(caps.tools).not.toContain("preview_changes");
   });
 
   it("compile posts the project input to the injected service and relays diagnostics", async () => {
@@ -723,6 +799,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     const result = await client.callTool({ name: "list_files", arguments: { project: "current" } });
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(firstText(result))).toEqual({
+      mainFile: "/main.typ",
       files: [
         { path: "/main.typ", sizeBytes: 13, sizeExact: true, duplicate: false },
         { path: "/notes.typ", sizeBytes: 6, sizeExact: true, duplicate: false },
@@ -825,7 +902,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(text).toContain(JSON.stringify(hostile));
   });
 
-  it("propose_edit targets a non-main text file by path, publishing only a proposal", async () => {
+  it("propose_changes targets a non-main text file by path, publishing only a proposal", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     project.create("/notes.typ", "notes\n", HUMAN);
     const client = await connectedClient({ surface });
@@ -833,13 +910,12 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     // Read a sibling first, then aim the proposal at that file.
     await client.callTool({ name: "read_file", arguments: { project: "current", path: "/notes.typ" } });
     const result = await client.callTool({
-      name: "propose_edit",
+      name: "propose_changes",
       arguments: {
         project: "current",
-        path: "/notes.typ",
-        filePath: "/main.typ", // not part of the schema — must be ignored
+        filePath: "/main.typ",
         request: "x",
-        edits: [{ search: "notes\n", replace: "notes!\n" }],
+        ops: [{ kind: "edit", path: "/notes.typ", edits: [{ search: "notes\n", replace: "notes!\n" }] }],
       },
     });
     expect(result.isError).toBeFalsy();
@@ -870,7 +946,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
 
   // --- #16.2b retrieval-aware project context at the tool boundary -----------
 
-  it("project_context returns query-relevant excerpts with provenance as bounded JSON", async () => {
+  it("get_context returns query-relevant excerpts with provenance as bounded JSON", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     project.create(
       "/physics.typ",
@@ -879,7 +955,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     );
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "project_context",
+      name: "get_context",
       arguments: { project: "current", query: "quantum entanglement", budget: 256 },
     });
     expect(result.isError).toBeFalsy();
@@ -899,7 +975,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(payload.omitted).toBe(0);
   });
 
-  it("project_context rejects junk input at the zod boundary (missing/empty/over-long query; out-of-range or non-integer budget)", async () => {
+  it("get_context rejects junk input at the zod boundary (missing/empty/over-long query; out-of-range or non-integer budget)", async () => {
     const { surface } = projectFixture();
     const client = await connectedClient({ surface });
     for (const args of [
@@ -912,20 +988,20 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       { query: "ok", budget: 1.5 },
       { query: "ok", budget: "6000" },
     ]) {
-      const result = await client.callTool({ name: "project_context", arguments: { project: "current", ...args } });
+      const result = await client.callTool({ name: "get_context", arguments: { project: "current", ...args } });
       expect(result.isError).toBe(true);
       expect(firstText(result)).toContain("validation");
     }
   });
 
-  it("project_context echoes hostile skipped paths JSON-escaped (control chars never raw)", async () => {
+  it("get_context echoes hostile skipped paths JSON-escaped (control chars never raw)", async () => {
     const { project, surface } = projectFixture();
     const hostile = "/evil\n\r.typ";
     project.create(hostile, "a\n", HUMAN);
     project.create(hostile, "b\n", HUMAN); // duplicate-path → lands in `skipped`
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "project_context",
+      name: "get_context",
       arguments: { project: "current", query: "anything" },
     });
     expect(result.isError).toBeFalsy();
@@ -941,12 +1017,12 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     ]);
   });
 
-  it("project_context is read-only at the boundary — no mutation, no proposal", async () => {
+  it("get_context is read-only at the boundary — no mutation, no proposal", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     project.create("/notes.typ", "notes\n", HUMAN);
     const before = project.snapshot();
     const client = await connectedClient({ surface });
-    await client.callTool({ name: "project_context", arguments: { project: "current", query: "notes" } });
+    await client.callTool({ name: "get_context", arguments: { project: "current", query: "notes" } });
     expect(project.snapshot()).toEqual(before);
     expect(getPendingProposals(project)).toHaveLength(0);
   });
@@ -966,7 +1042,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     lastBrowserSeenMs: null,
   });
 
-  it("list_files / project_context / compile carry the liveness field when a provider is given", async () => {
+  it("list_files / get_context / compile carry the liveness field when a provider is given", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     project.create("/notes.typ", "notes\n", HUMAN);
     const fake = {
@@ -981,7 +1057,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
 
     for (const call of [
       { name: "list_files", arguments: { project: "current" } },
-      { name: "project_context", arguments: { project: "current", query: "notes" } },
+      { name: "get_context", arguments: { project: "current", query: "notes" } },
       { name: "compile", arguments: { project: "current" } },
     ]) {
       const result = await client.callTool(call);
@@ -1006,12 +1082,12 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(filePayload.liveness).toEqual(watched());
   });
 
-  it("propose_edit reports pending_review when a browser is attached, pending_review_unwatched when not", async () => {
+  it("propose_changes reports pending_review when a browser is attached, pending_review_unwatched when not", async () => {
     const a = projectFixture("= Title\nbody\n");
     const attached = await connectedClient({ surface: a.surface, liveness: watched });
     const r1 = await attached.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
     });
     const p1 = JSON.parse(firstText(r1)) as { status: string; liveness: unknown; note?: string };
     expect(p1.status).toBe("pending_review");
@@ -1021,8 +1097,8 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     const b = projectFixture("= Title\nbody\n");
     const lonely = await connectedClient({ surface: b.surface, liveness: unwatched });
     const r2 = await lonely.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
     });
     const p2 = JSON.parse(firstText(r2)) as { status: string; liveness: unknown; note: string };
     expect(p2.status).toBe("pending_review_unwatched");
@@ -1032,11 +1108,11 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingProposals(b.project)).toHaveLength(1);
   });
 
-  it("propose_files reports pending_review_unwatched (still published) when no browser is attached", async () => {
+  it("propose_changes reports pending_review_unwatched (still published) when no browser is attached", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface, liveness: unwatched });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create", path: "/new.typ", text: "ok\n" }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; note: string; liveness: unknown };
@@ -1046,18 +1122,18 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(getPendingFileProposals(project)).toHaveLength(1);
   });
 
-  it("galley_ping reports relay/browser status when a session is bound", async () => {
+  it("get_capabilities reports relay/browser status when a session is bound", async () => {
     const { surface } = projectFixture();
     const client = await connectedClient({ surface, liveness: watched });
-    const result = await client.callTool({ name: "galley_ping", arguments: {} });
+    const result = await client.callTool({ name: "get_capabilities", arguments: {} });
     const payload = JSON.parse(firstText(result)) as {
-      pong: boolean;
+      mode: string;
       version: string;
       relayConnected: boolean;
       browserAttached: boolean;
       humanPeers: number;
     };
-    expect(payload.pong).toBe(true);
+    expect(payload.mode).toBe("room");
     expect(payload.version).toBe(GALLEY_MCP_SERVER_VERSION);
     expect(payload.relayConnected).toBe(true);
     expect(payload.browserAttached).toBe(true);
@@ -1082,13 +1158,13 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
   // When no loopback compileService is configured, `compile` routes a
   // diagnostics-only compile through the paired browser's preview compiler.
 
-  it("compile keeps not_configured when neither loopback service nor browser seam is present", async () => {
+  it("does not serve compiler calls without a loopback service or browser seam", async () => {
     const { surface } = projectFixture();
     const client = await connectedClient({ surface });
-    const result = await client.callTool({ name: "compile", arguments: { project: "current" } });
-    expect(result.isError).toBeFalsy();
-    const payload = JSON.parse(firstText(result)) as { status: string };
-    expect(payload.status).toBe("not_configured");
+    for (const name of ["compile", "preview_changes"]) {
+      const result = await client.callTool({ name, arguments: { project: "current", proposalId: "test" } });
+      expect(result.isError).toBe(true);
+    }
   });
 
   it("compile routes through the browser seam when no loopback service is configured", async () => {
@@ -1102,6 +1178,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(JSON.parse(firstText(result))).toEqual({
       status: "ok",
       source: "browser",
+      target: "live",
       ok: true,
       pageCount: 3,
       diagnostics: [],
@@ -1218,8 +1295,8 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     };
 
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "Add a line", edits: [{ search: "body\n", replace: "body\nmore\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "Add a line", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nmore\n" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; filePath: string; message: string };
     expect(payload.status).toBe("applied");
@@ -1240,8 +1317,8 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     // No applier flips the status — the await must time out and say so honestly,
     // never claim a human-only manual gate.
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "Add a line", edits: [{ search: "body\n", replace: "body\nmore\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "Add a line", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nmore\n" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; message: string };
     expect(payload.status).toBe("pending_review");
@@ -1265,8 +1342,8 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     };
 
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "Add a line", edits: [{ search: "body\n", replace: "body\nmore\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "Add a line", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nmore\n" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; message: string };
     expect(payload.status).toBe("rejected");
@@ -1282,8 +1359,8 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     const client = await connectedClient({ surface });
 
     const result = await client.callTool({
-      name: "propose_edit",
-      arguments: { project: "current", path: "/main.typ", request: "Add a line", edits: [{ search: "body\n", replace: "body\nmore\n" }] },
+      name: "propose_changes",
+      arguments: { project: "current", request: "Add a line", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nmore\n" }] }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string; message: string };
     expect(payload.status).toBe("pending_review");
@@ -1291,7 +1368,7 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     expect(payload.message).not.toMatch(/750ms/); // the await path never ran
   });
 
-  it("propose_files honors the same disposition: signed + accepted → \"applied\" with ops", async () => {
+  it("propose_changes honors the same disposition: signed + accepted → \"applied\" with ops", async () => {
     const { project, surface } = signedFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
 
@@ -1303,7 +1380,7 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     };
 
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add an intro",
@@ -1322,11 +1399,11 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
     expect(getPendingFileProposals(project)).toHaveLength(0); // accepted
   });
 
-  it("propose_files UNSIGNED → immediate pending_review (manual-Accept wording, ops preserved)", async () => {
+  it("propose_changes UNSIGNED → immediate pending_review (manual-Accept wording, ops preserved)", async () => {
     const { surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add an intro",
@@ -1344,8 +1421,8 @@ describe("galley mcp kernel — honest propose_* disposition (F5)", () => {
   });
 });
 
-// --- A2: propose_files create-binary (upload-then-publish, fail-closed) ------
-describe("galley mcp kernel — propose_files create-binary (A2)", () => {
+// --- A2: propose_changes create-binary (upload-then-publish, fail-closed) ------
+describe("galley mcp kernel — propose_changes create-binary (A2)", () => {
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]); // PNG magic + body
   const PNG_B64 = PNG.toString("base64");
 
@@ -1376,7 +1453,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     const { project, tools, calls } = fixtureWithUploader();
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add a logo",
@@ -1406,15 +1483,14 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     expect(payload.ops.map((o) => o.kind)).toEqual(["create", "create-binary"]);
   });
 
-  it("a session with NO uploadBinary seam refuses a create-binary op (binary_unsupported), publishing nothing", async () => {
+  it("a session with NO uploadBinary seam refuses a create-binary op at the schema boundary, publishing nothing", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "Add a logo", ops: [{ kind: "create-binary", path: "/logo.png", bytes: PNG_B64 }] },
     });
-    const payload = JSON.parse(firstText(result)) as { status: string };
-    expect(payload.status).toBe("binary_unsupported");
+    expect(result.isError).toBe(true);
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
@@ -1426,7 +1502,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     };
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add a logo",
@@ -1451,7 +1527,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     };
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary", path: "/logo.png", bytes: "not!base64!!" }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1464,7 +1540,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     const { project, tools } = fixtureWithUploader();
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -1496,7 +1572,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     const client = await connectedClient(tools);
     const unsafePath = "/../escape.png"; // passes zod length, fails isSafeProjectPath → invalid_path
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -1537,7 +1613,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     const groups = Math.ceil(halfBytes / 3);
     const b64 = "A".repeat(groups * 4); // canonical, decodes to groups*3 bytes
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "two big images",
@@ -1573,7 +1649,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     const A = Buffer.from([1, 2, 3, 4]).toString("base64");
     const B = Buffer.from([5, 6, 7, 8]).toString("base64");
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "two images",
@@ -1610,7 +1686,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     };
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "img", ops: [{ kind: "create-binary", path: "/a.png", bytes: PNG_B64 }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1632,7 +1708,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
     // "QQ" canonical-pads to "QQ==" (decodes to one byte 0x41); the un-padded form
     // "QQ" is NOT canonical and must be rejected (length not a multiple of 4).
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary", path: "/a.png", bytes: "QQ" }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1642,7 +1718,7 @@ describe("galley mcp kernel — propose_files create-binary (A2)", () => {
   });
 });
 
-describe("galley mcp kernel — propose_files create-binary-path (F8, local-path import)", () => {
+describe("galley mcp kernel — propose_changes create-binary-path (F8, local-path import)", () => {
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]); // PNG magic + body
 
   // Track every temp file we create so afterEach can remove them (best-effort).
@@ -1680,7 +1756,7 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     await fsWriteFile(src, PNG);
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "Add a logo from disk",
@@ -1712,7 +1788,7 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     const { project, tools, calls } = fixtureWithUploader();
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary-path", path: "/logo.png", srcPath: "relative/logo.png" }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1726,7 +1802,7 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     const missing = tmpPath(".png"); // tracked but never created
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary-path", path: "/logo.png", srcPath: missing }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1739,13 +1815,36 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     const { project, tools, calls } = fixtureWithUploader();
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary-path", path: "/logo.png", srcPath: os.tmpdir() }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
     expect(payload.status).toBe("src_unreadable");
     expect(calls).toHaveLength(0);
     expect(getPendingFileProposals(project)).toHaveLength(0);
+  });
+
+  it("rejects paths over the aggregate budget before reading or uploading", async () => {
+    const { tools, calls, project } = fixtureWithUploader();
+    const srcPath = tmpPath();
+    const file = await fsOpen(srcPath, "w");
+    try {
+      await file.truncate(FILE_PROPOSAL_LIMITS.maxTotalBlobBytes);
+    } finally {
+      await file.close();
+    }
+    const client = await connectedClient(tools);
+    const result = await client.callTool({
+      name: "propose_changes",
+      arguments: { project: "current", request: "add assets", ops: [
+        { kind: "create-binary-path", path: "/big.png", srcPath },
+        { kind: "create-binary", path: "/other.png", bytes: PNG.toString("base64") },
+      ] },
+    });
+    expect(JSON.parse(firstText(result)).status).toBe("proposal_too_large");
+    expect(calls).toHaveLength(0);
+    expect(getPendingFileProposals(project)).toHaveLength(0);
+    await client.close();
   });
 
   it("rejects an OVER-CAP source file by its stat size (blob_too_large), uploading nothing", async () => {
@@ -1761,7 +1860,7 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     }
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary-path", path: "/big.bin", srcPath: big }] },
     });
     const payload = JSON.parse(firstText(result)) as { status: string };
@@ -1770,17 +1869,16 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
-  it("a session with NO uploadBinary seam refuses create-binary-path (binary_unsupported), publishing nothing", async () => {
+  it("a session with NO uploadBinary seam refuses create-binary-path at the schema boundary, publishing nothing", async () => {
     const { project, surface } = projectFixture("= Title\nbody\n");
     const src = tmpPath(".png");
     await fsWriteFile(src, PNG);
     const client = await connectedClient({ surface });
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: { project: "current", request: "x", ops: [{ kind: "create-binary-path", path: "/logo.png", srcPath: src }] },
     });
-    const payload = JSON.parse(firstText(result)) as { status: string };
-    expect(payload.status).toBe("binary_unsupported");
+    expect(result.isError).toBe(true);
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
 
@@ -1794,7 +1892,7 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     };
     const client = await connectedClient(tools);
     const result = await client.callTool({
-      name: "propose_files",
+      name: "propose_changes",
       arguments: {
         project: "current",
         request: "x",
@@ -1809,4 +1907,141 @@ describe("galley mcp kernel — propose_files create-binary-path (F8, local-path
     // Atomic: the text create did NOT get published either.
     expect(getPendingFileProposals(project)).toHaveLength(0);
   });
+});
+
+describe("literal search and reviewed imports", () => {
+  it("finds literal text across pages with the editor's Unicode offsets and bounded output", async () => {
+    const { project, surface } = projectFixture("İ😀\nM[A]TCH\n");
+    const query = "x".repeat(1000);
+    for (let i = 0; i < 12; i++)
+      project.create("/z" + i + ".typ", query.repeat(12), HUMAN);
+    const client = await connectedClient({ surface });
+    const search = async (query: string, cursor?: string) => {
+      const result = firstText(
+        await client.callTool({
+          name: "search_project",
+          arguments: { project: ROOM_PROJECT_ID, query, cursor },
+        }),
+      );
+      expect(result.length).toBeLessThanOrEqual(28000);
+      return JSON.parse(result);
+    };
+    expect((await search("m[a]tch")).files[0].matches[0]).toMatchObject({
+      line: 2,
+      from: 4,
+      to: 11,
+    });
+    let cursor: string | undefined;
+    const paths = new Set();
+    do {
+      const page = await search(query, cursor);
+      for (const file of page.files) {
+        expect(file.truncated).toBe(true);
+        expect(paths.has(file.path)).toBe(false);
+        paths.add(file.path);
+        expect(file.matches[0].snippet.length).toBeLessThanOrEqual(160);
+        expect(file.matches[0]).toMatchObject({
+          clipped: true,
+          from: 0,
+          to: 1000,
+        });
+      }
+      if (page.nextCursor)
+        expect(Number(page.nextCursor)).toBeGreaterThan(Number(cursor ?? 0));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(paths.size).toBe(12);
+    await client.close();
+  });
+
+  it("searches a complete listing in one bounded call when matches are sparse", async () => {
+    const { project, surface } = projectFixture("needle");
+    for (let i = 0; i < 120; i++) project.create("/a" + i + ".typ", "filler", HUMAN);
+    const client = await connectedClient({ surface });
+    const result = await client.callTool({
+      name: "search_project", arguments: { project: ROOM_PROJECT_ID, query: "needle" },
+    });
+    expect(JSON.parse(firstText(result))).toMatchObject({
+      scanned: 121, incomplete: false, files: [{ path: "/main.typ" }],
+    });
+    await client.close();
+  });
+
+  it("skips duplicate and oversized sources with an explicit incomplete result", async () => {
+    const { project } = projectFixture("secret");
+    project.create("/a.typ", "ok", HUMAN);
+    project.create("/a.typ", "ok", HUMAN);
+    const surface = createToolSurface(project, "/main.typ", MCP, undefined, {
+      readLimits: { maxFileBytes: 3 },
+    });
+    const client = await connectedClient({ surface });
+    const result = await client.callTool({
+      name: "search_project",
+      arguments: { project: ROOM_PROJECT_ID, query: "ok" },
+    });
+    expect(JSON.parse(firstText(result))).toMatchObject({
+      incomplete: true,
+      files: [],
+      skipped: 3,
+    });
+    await client.close();
+  });
+
+  it.each([projectFixture, signedFixture])(
+    "keeps all imported files together for human acceptance",
+    async (fixture) => {
+      const { project, surface } = fixture();
+      const before = project.snapshot();
+      const client = await connectedClient({ surface });
+      const run = async (files: unknown[]) =>
+        JSON.parse(
+          firstText(
+            await client.callTool({
+              name: "import_files",
+              arguments: { project: ROOM_PROJECT_ID, request: "Import", files },
+            }),
+          ),
+        );
+      const note = { path: "/note.txt", text: "raw\n" };
+      for (const [path, status] of [
+        ["/main.typ", "path_exists"],
+        ["/note.txt", "duplicate_path"],
+        ["/../bad", "invalid_path"],
+        ["/.galley/state", "invalid_path"],
+      ]) {
+        expect((await run([note, { path, text: "oops" }])).status).toBe(status);
+      }
+      expect((await run([{ ...note, format: "latex" }])).status).toBe(
+        "invalid_destination",
+      );
+      expect((await run([{ ...note, text: "é".repeat(263000) }])).status).toBe(
+        "import_too_large",
+      );
+      expect(getPendingFileProposals(project)).toHaveLength(0);
+      const result = await run([
+        note,
+        { path: "/paper.typ", format: "markdown", text: "# Paper" },
+        {
+          path: "/math.typ",
+          format: "latex",
+          text: "\\section{Math}\n\\unknowncommand{foo}",
+        },
+      ]);
+      expect(result).toMatchObject({
+        status: "pending_review",
+        reviewRequired: true,
+      });
+      expect(result.warningCount).toBeGreaterThan(0);
+      const records = getPendingFileProposals(project);
+      expect(records).toHaveLength(1);
+      expect(records[0]!.sig).toBeUndefined();
+      expect(records[0]!.ops.map((op) => op.proposedText)).toEqual([
+        "raw\n",
+        expect.stringContaining("= Paper"),
+        expect.stringContaining("Math"),
+      ]);
+      expect(project.snapshot()).toEqual(before);
+      await client.close();
+    },
+  );
 });

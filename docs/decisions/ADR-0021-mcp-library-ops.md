@@ -118,3 +118,13 @@ machine. We add a sibling op `create-binary-path { path, srcPath, mime? }`:
   (`main.ts`) and never bundled into the browser app, which has no FS and no
   equivalent. A new ADR is not warranted: this is an additive op under this
   ADR's library-ops + binary-asset umbrella.
+
+### Paired scratch checks
+
+The consent-gated `compile` request optionally carries `scratch` with draft
+operations or one pending proposal ID. These inputs travel through the
+control room within its existing 16 KiB request cap. The open project
+reconstructs the candidate against its own replica and checks it in a fresh
+local compiler worker. Results carry bounded diagnostics and an input digest.
+The kernel discards a mismatched or absent digest, including a live result
+from a browser predating this extension. No proposal is published.

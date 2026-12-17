@@ -22,7 +22,7 @@ import {
   applyAcceptedFileAsAgent,
   applyAcceptedFileSetAsAgent,
   findProposalTarget,
-  planFileProposalAccept,
+  planMailboxFileProposalAccept,
   resolveAccept,
 } from "@galley/agent-apply";
 import {
@@ -124,7 +124,7 @@ export function fileSetChange(
     ops: ops.length,
     bytes: ops.reduce((n, op) => n + utf8.encode(op.proposedText).length, 0),
     apply: (project) => {
-      const planned = planFileProposalAccept(project.snapshot(), ops);
+      const planned = planMailboxFileProposalAccept(project.snapshot(), ops);
       if (!planned.ok) return { ok: false, why: planned.reason };
       applyAcceptedFileSetAsAgent(project, planned.plan, RUN_ID);
       return { ok: true };
@@ -154,10 +154,10 @@ export function autoApply(
   project: CollabProject,
   change: AutoChange,
   stillAuto: () => Promise<boolean | null>,
+  expectedRevision?: string,
 ): Promise<AutoOutcome> {
   const now = auto.now ?? Date.now;
-  return auto.serialize(room, async (): Promise<AutoOutcome> => {
-    // 1. The kill switch.
+  const checkConsent = async (): Promise<Exclude<AutoOutcome, { kind: "applied" }> | null> => {
     if (!(await auto.stillAuthorized()))
       return {
         kind: "stopped",
@@ -173,6 +173,11 @@ export function autoApply(
           "Nothing was changed: this project is no longer connected to the hosted connector.",
       };
     if (!mode) return { kind: "review", why: "" };
+    return null;
+  };
+  return auto.serialize(room, async (): Promise<AutoOutcome> => {
+    const initial = await checkConsent();
+    if (initial) return initial;
 
     // 2. The volume cap, counted from the trail so it survives a restart.
     let recent: ConnectorActivityEntry[];
@@ -193,7 +198,11 @@ export function autoApply(
       };
 
     // 3. The way back.
-    const tree = materializeProject(project.snapshot());
+    const revision = project.revision();
+    if (expectedRevision !== undefined && revision !== expectedRevision)
+      return { kind: "stopped", status: "conflict", message: "Project changed after preview. Preview again before applying." };
+    const snapshot = project.snapshot();
+    const tree = materializeProject(snapshot);
     if (!tree.ok)
       return {
         kind: "review",
@@ -202,7 +211,7 @@ export function autoApply(
     const checkpoint: ConnectorCheckpoint = {
       version: 1,
       files: tree.result.files.map((f) => ({ path: f.path, text: f.text })),
-      binaryFiles: (project.snapshot().binaryFiles ?? [])
+      binaryFiles: (snapshot.binaryFiles ?? [])
         .filter((f) => !f.deleted)
         .map((f) => ({ path: f.path, hash: f.hash, size: f.size, mime: f.mime })),
     };
@@ -239,6 +248,32 @@ export function autoApply(
       auto.activity
         .append(room, { ...started, state, atMs: now() })
         .catch(() => {});
+
+    // Checkpoint and audit writes yield to collaborators and consent changes.
+    // No await between the revision check and mutation. A newer replica needs
+    // a fresh checkpoint even if the requested edit still matches.
+    try {
+      const stopped = await checkConsent();
+      if (stopped) {
+        await finish("failed");
+        return stopped;
+      }
+    } catch {
+      await finish("failed");
+      return {
+        kind: "stopped",
+        status: "failed",
+        message: "Nothing was changed. Access could not be confirmed.",
+      };
+    }
+    if (project.revision() !== revision) {
+      await finish("conflict");
+      return {
+        kind: "stopped",
+        status: "conflict",
+        message: "Nothing was changed. The project changed while saving the checkpoint. Read it again before retrying.",
+      };
+    }
 
     // 5. Apply, or nothing.
     let applied: ReturnType<AutoChange["apply"]>;

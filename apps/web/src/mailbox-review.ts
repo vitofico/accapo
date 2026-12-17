@@ -9,7 +9,7 @@ import {
   applyAcceptedFileAsAgent,
   applyAcceptedFileSetAsAgent,
   findProposalTarget,
-  planFileProposalAccept,
+  planMailboxFileProposalAccept,
   resolveAccept,
 } from "@galley/agent-apply";
 import type { CheckResult, ProjectInput } from "@galley/shared";
@@ -33,7 +33,7 @@ export async function checkMailboxReview(
           reason: "This proposal is no longer pending. Refresh the review.",
         };
       if ("ops" in record) {
-        const plan = planFileProposalAccept(scratch.snapshot(), record.ops);
+        const plan = planMailboxFileProposalAccept(scratch.snapshot(), record.ops);
         if (!plan.ok) return { status: "unchecked", reason: plan.reason };
         applyAcceptedFileSetAsAgent(scratch, plan.plan, "review-scratch");
       } else {

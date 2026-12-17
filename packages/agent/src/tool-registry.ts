@@ -798,7 +798,7 @@ async function* runReadFile(
  * be closed on EVERY field, the key included. Author/editor lists are elided to
  * `bibMaxAuthors` names (+"et al.") so one entry can't dominate the result.
  */
-function formatBibEntry(entry: CitationEntry): string {
+export function formatBibEntry(entry: CitationEntry): string {
   const cap = PROJECT_TOOL_CAPS.bibFieldMaxChars;
   const key = sanitizeEcho(entry.key.length > 0 ? entry.key : "ref", cap);
   const bits: string[] = [];

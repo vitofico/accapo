@@ -1,16 +1,10 @@
+import { editorialMarkers } from "@galley/agent";
+export { editorialMarkers };
 export type CheckStatus = "passed" | "failed" | "unavailable";
 export interface PreflightCheck {
   name: string;
   status: CheckStatus;
   detail: string;
-}
-export function editorialMarkers(text: string) {
-  let offset = 0, line = 1;
-  return Array.from(text.matchAll(/\b(?:TODO|FIXME|XXX|TBD)\b|\[\[[^\[\]]*\]\]/g), match => {
-    const from = match.index!;
-    while (offset < from) if (text[offset++] === "\n") line++;
-    return { text: match[0], from, line };
-  });
 }
 export function renderPreflight(input: {
   source: string;

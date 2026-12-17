@@ -43,17 +43,34 @@ describe("kernel tool surface — read + proposal-write ONLY", () => {
       "awaitProposalResolution",
       "compileInput",
       "filePath",
+      "getFileProposal",
       "getProposal",
+      "hasLivePath",
       "listFiles",
+      "mainPath",
+      "mutableTarget",
+      "previewSnapshot",
       "projectContext",
+      "proposalStatus",
       "publishFileProposal",
       "publishProposal",
       "readFile",
+      "readLimits",
+      "revision",
     ]);
     // Every capability is a read except the two proposal writes; none returns the project.
     for (const value of Object.values(surface)) {
       expect(value).not.toBeInstanceOf(CollabProject);
     }
+  });
+
+  it("a mutable preview snapshot stays detached from the live project", () => {
+    const { project, surface } = fixture();
+    const before = project.snapshot();
+    const scratch = surface.previewSnapshot()!;
+    scratch.files[0]!.text = "scratch only";
+    scratch.files.length = 0;
+    expect(project.snapshot()).toEqual(before);
   });
 
   it("readFile is a value copy — mutating the result cannot reach the doc", () => {
@@ -859,6 +876,30 @@ describe("kernel tool surface — retrieval-aware project context (projectContex
     const read = surface.readFile("/sneaky.typ");
     expect(read.ok).toBe(false);
     if (!read.ok) expect(read.error).toContain("read cap");
+  });
+
+  it("keeps a long top match ahead of a short unrelated file under a small budget", () => {
+    const { surface } = ctxFixture([
+      ["/a.typ", "unrelated"],
+      ["/b.typ", "needle " + "words ".repeat(100)],
+    ]);
+    const result = surface.projectContext("needle", 256);
+    expect(result).toMatchObject({
+      excerpts: [{ path: "/b.typ", truncated: true, text: expect.stringContaining("needle") }],
+    });
+  });
+
+  it("revisits a partially ranked later file with a fresh chunk budget", () => {
+    const { surface } = ctxFixture([
+      ["/a.typ", "= heading\nbody\n".repeat(1500)],
+      ["/b.typ", "= heading\nbody\n".repeat(1500) + "= needle\nfindthisword"],
+    ]);
+    const first = surface.projectContext("findthisword");
+    expect(first).toMatchObject({ chunksTruncated: true, nextCursor: "1" });
+    if (!first.ok) throw Error(first.error);
+    const second = surface.projectContext("findthisword", undefined, Number(first.nextCursor));
+    expect(second.ok && second.excerpts.some((e) => e.text.includes("findthisword"))).toBe(true);
+    expect(second).not.toHaveProperty("nextCursor");
   });
 
   it("caps chunk CREATION (not just retention) at maxContextChunks — a ~2 MiB heading storm is prefix-chunked and its tail provably never enters ranking", () => {

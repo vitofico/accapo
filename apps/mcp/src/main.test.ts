@@ -55,6 +55,55 @@ describe("galley-mcp bin", () => {
     }
   }, 30_000);
 
+  it("isolates an explicit room from saved pairing and resumes the same library afterwards", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "galley-presets-"));
+    const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
+    const saved = {
+      controlRoom: "share-0123456789abcdef0123456789abcdef",
+      responseKey: Buffer.alloc(32, 7).toString("base64url"),
+    };
+    const sync = `ws://127.0.0.1:${await deadPort()}`;
+    try {
+      await savePairing(saved, env);
+      for (const mode of ["room", "paired"] as const) {
+        const client = new Client({ name: "preset-test", version: "2" });
+        const room = mode === "room";
+        const transport = new StdioClientTransport({
+          command: process.execPath,
+          args: [BIN, "--sync", sync, "--max-list-entries", "5",
+            ...(room ? ["--room", "private-room", "--file", "/main.typ"] : [])],
+          env,
+          stderr: "pipe",
+        });
+        let log = "";
+        transport.stderr?.on("data", chunk => { log += chunk.toString(); });
+        try {
+          await client.connect(transport);
+          const result = await client.callTool({ name: "get_capabilities", arguments: {} });
+          const payload = JSON.parse((result.content as { text: string }[])[0]!.text);
+          expect(payload).toMatchObject({
+            ok: true, data: { mode, contractVersion: 2, readLimits: { maxListEntries: 5 } },
+          });
+          const names = (await client.listTools()).tools.map(t => t.name).sort();
+          expect(names).toEqual(payload.data.tools);
+          expect(names.includes("open_project")).toBe(!room);
+          if (room) {
+            const listed = await client.callTool({ name: "list_projects", arguments: {} });
+            expect(JSON.parse((listed.content as { text: string }[])[0]!.text).data.projects)
+              .toMatchObject([{ projectId: "current" }]);
+          }
+          for (const secret of [saved.controlRoom, saved.responseKey, "private-room"])
+            expect(log + JSON.stringify(payload)).not.toContain(secret);
+        } finally {
+          await client.close();
+        }
+      }
+      expect(await loadPairing(env)).toMatchObject(saved);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("pairs again with an explicit fresh code even when a previous pairing is stored", async () => {
     const dir = await mkdtemp(join(tmpdir(), "galley-repair-"));
     const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
@@ -140,14 +189,19 @@ describe("galley-mcp bin", () => {
       await client.connect(transport);
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([
-        "compile",
-        "galley_ping",
+        "check_document",
+        "get_capabilities",
+        "get_context",
+        "get_project",
+        "get_proposal",
+        "import_files",
+        "list_bibliography",
         "list_files",
         "list_projects",
-        "project_context",
-        "propose_edit",
-        "propose_files",
+        "propose_changes",
         "read_file",
+        "search_project",
+        "semantic_search",
       ]);
     } finally {
       await client.close();

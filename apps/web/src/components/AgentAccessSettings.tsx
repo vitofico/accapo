@@ -102,14 +102,15 @@ export function AgentAccessSettings() {
   return (
     <>
       <p className="settings-card-lead">
-        Let a local AI agent (via the Accapo MCP kernel) see your project
-        library — names and named versions, <strong>metadata only</strong>.
-        Reading a project&apos;s <strong>files</strong> requires a separate
-        per-project grant below; opening a project for live editing requires
-        your <strong>explicit per-request approval</strong>. It is{" "}
-        <strong>off by default</strong>, saved on this device until you revoke
-        it, including across browser restarts. Nothing is shared until you
-        enable it and paste the pairing command into your own kernel.
+        For one project, use <strong>Share</strong> in the editor and start
+        the local bridge with <code>--room</code> and <code>--file</code>.
+        No library pairing is needed.
+      </p>
+      <p className="settings-note">
+        Pair this browser to let a local agent list project names and named
+        versions. Reading files requires a grant for each project. Approve
+        access and review settings when the agent first requests a project.
+        Pairing is <strong>off by default</strong> and stays enabled until revoked.
       </p>
 
       {!state.enabled ? (
@@ -146,13 +147,14 @@ export function AgentAccessSettings() {
             data-testid="agent-access-active"
             role="status"
           >
-            Agent Access is enabled on this device until revoked. Paste this
-            into your local kernel — it carries a one-time pairing code (no
-            secret), so the kernel can pair itself without the response-signing
-            key ever touching your shell history:
+            Local pairing is enabled on this device until revoked. Keep this
+            browser open while the bridge is in use.
           </div>
           {state.pairingCommand !== null ? (
             <>
+              <p className="settings-note">
+                Run this command once on your computer. Keep the code private.
+              </p>
               <div className="settings-identity-row">
                 <input
                   type={revealed ? "text" : "password"}
@@ -186,8 +188,7 @@ export function AgentAccessSettings() {
                 data-testid="agent-access-pairing-ttl"
               >
                 The pairing code is one-time and{" "}
-                <strong>expires in 10 minutes</strong>. Once your kernel pairs,
-                it remembers the session — later runs need no re-paste.
+                <strong>expires in 10 minutes</strong>. After pairing, remove the code from your client configuration.
               </p>
               {/* The command above starts with `galley-mcp`, which is this repo's
                   bin (apps/mcp/bin/galley-mcp.mjs) and is NOT on a fresh machine's
@@ -220,6 +221,11 @@ export function AgentAccessSettings() {
               again for a fresh code.
             </p>
           )}
+          <p className="settings-note" data-testid="agent-access-resume">
+            For later launches, keep the same <code>--sync</code> address
+            and omit <code>--pairing-code</code> and its value. The bridge
+            resumes the pairing saved on that computer.
+          </p>
           <div className="settings-identity-row">
             <button
               type="button"

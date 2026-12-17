@@ -1,3 +1,5 @@
+import { createLocalServer } from "./local-server.js";
+import { unwrapClient } from "./test-contract.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,9 +14,7 @@ import {
   type DocHost,
   type WebSocketLike,
 } from "@galley/collab";
-import { createGalleyMcpServer } from "./server.js";
 import { joinControlRoom, verifyControlResponseSig } from "./control.js";
-import { registerControlTools } from "./control-tools.js";
 import { joinRoom, type KernelSession } from "./session.js";
 import { startFakeControlResponder, type FakeResponderOptions } from "./fake-control-responder.js";
 
@@ -98,8 +98,7 @@ async function controlClient(room: string, opts: { readyTimeoutMs?: number } = {
     { socketFactory: quietSocket },
   );
   const sessions: KernelSession[] = [];
-  const mcp = createGalleyMcpServer();
-  registerControlTools(mcp, {
+  const mcp = createLocalServer({mode:"paired",
     // Tests fail fast: every RPC gets a short deadline instead of the 10s default.
     rpc: (op, params, timeoutMs) => control.rpc(op, params, timeoutMs ?? 1500),
     configuredSyncUrl: syncUrl,
@@ -115,7 +114,7 @@ async function controlClient(room: string, opts: { readyTimeoutMs?: number } = {
     projectReadyTimeoutMs: opts.readyTimeoutMs ?? 4000,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "control-int-test", version: "0.0.0" });
+  const client = unwrapClient(new Client({ name: "control-int-test", version: "0.0.0" }));
   await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)]);
   const destroy = (): void => {
     for (const s of sessions) s.destroy();
@@ -140,6 +139,13 @@ describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", ()
       const result = await k.client.callTool({ name: "list_projects", arguments: {} });
       expect(result.isError).toBeFalsy();
       expect(JSON.parse(firstText(result))).toEqual({
+        capabilities: {
+          contractVersion: 2, mode: "paired", compile: "browser", binaryUpload: "requires_channel",
+          imports: "manual_review", historySourcesConfigured: ["browser"], pdfExport: "requires_channel",
+          readLimits: {
+            maxListEntries: expect.any(Number), maxFileBytes: expect.any(Number), defaultContextChars: expect.any(Number),
+          },
+        },
         projects: [
           { projectId: "proj-aaaa", name: "Paper A", lastModified: 1700000000000 },
           { projectId: "proj-bbbb", name: "Paper B" },
@@ -205,7 +211,7 @@ describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", ()
     const k = await controlClient(room);
     try {
       const out = await k.client.callTool({
-        name: "request_restore_version",
+        name: "request_restore",
         arguments: { project: "proj-aaaa", versionId: "ver-1" },
       });
       // The status reached the agent — NOT the generic "the responder refused" line.
@@ -291,7 +297,7 @@ describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", ()
     const k = await controlClient(room);
     try {
       const out = await k.client.callTool({
-        name: "request_restore_version",
+        name: "request_restore",
         arguments: { project: "proj-aaaa", versionId: "ver-1" },
       });
       expect(out.isError).toBe(true);
@@ -310,24 +316,27 @@ describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", ()
       // The complete tool list is registered before any project is open.
       const before = (await k.client.listTools()).tools.map((t) => t.name).sort();
       expect(before).toEqual([
+        "check_document",
         "compile",
         "create_project",
-        "export_compiled",
-        "galley_ping",
+        "export_document",
+        "get_capabilities",
+        "get_context",
+        "get_project",
+        "get_proposal",
+        "get_version",
+        "import_files",
         "list_bibliography",
         "list_files",
         "list_projects",
-        "list_version_files",
         "list_versions",
         "open_project",
-        "project_context",
-        "propose_edit",
-        "propose_files",
+        "preview_changes",
+        "propose_changes",
         "read_file",
-        "read_version_file",
-        "request_restore_version",
-        "save_artifact",
+        "request_restore",
         "search_project",
+        "semantic_search",
       ]);
       const missing = await k.client.callTool({ name: "compile", arguments: { project: "proj-aaaa" } });
       expect(missing.isError).toBeFalsy();

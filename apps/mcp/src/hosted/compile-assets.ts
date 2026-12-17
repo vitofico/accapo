@@ -28,15 +28,22 @@ export async function resolveHostedCompileInput(
   roomId: string,
   readAsset?: HostedAssetReader,
 ): Promise<HostedCompileInput> {
-  const input = project.toProjectInput();
+  const view = project.snapshot();
+  const input = project.toProjectInput(view);
   if (!input)
     return {
       ok: false,
       status: "incomplete_inputs",
-      missing: [{ path: "", reason: "No compile entrypoint" }],
+      missing: [{ path: "", reason: view.duplicatePaths.length ? "Duplicate project paths" : "No compile entrypoint" }],
     };
   const files =
-    project.snapshot().binaryFiles?.filter((file) => !file.deleted) ?? [];
+    view.binaryFiles?.filter((file) => !file.deleted) ?? [];
+  return resolveHostedAssets(input,files,roomId,readAsset);
+}
+
+export async function resolveHostedAssets(
+  input: ProjectInput, files: BinaryFileSnapshot[], roomId: string, readAsset?: HostedAssetReader,
+): Promise<HostedCompileInput> {
   let total = 0;
   for (const file of files) {
     if (
@@ -58,7 +65,7 @@ export async function resolveHostedCompileInput(
       status: "incomplete_inputs",
       missing: files.map((file) => ({
         path: file.path,
-        reason: "Hosted asset storage is not configured",
+        reason: "Asset storage is not configured",
       })),
     };
   const signal = AbortSignal.timeout(10_000),

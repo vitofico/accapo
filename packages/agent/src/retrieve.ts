@@ -18,6 +18,8 @@ export interface Retrieved {
 export interface SelectOptions {
   /** Char budget for the selected context (token proxy). Default 6000. */
   maxChars?: number;
+  /** Keep relevance order when the caller still needs to budget metadata. */
+  rankOrder?: boolean;
 }
 
 function tokenize(s: string): string[] {
@@ -132,7 +134,7 @@ export function selectContext(chunks: Chunk[], query: string, opts: SelectOption
     }
   }
   if (picked.length === 0 && ranked.length > 0) picked.push(ranked[0]!.chunk);
-  return picked.sort((a, b) => a.start - b.start);
+  return opts.rankOrder ? picked : picked.sort((a, b) => a.start - b.start);
 }
 
 /** Embedding provider (injected). Returns one vector per input text, same order. */

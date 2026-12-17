@@ -39,6 +39,7 @@ test("off by default: Agent Access shows no hosted connector", async ({
   await expect(page.getByTestId("agent-access-enable")).toBeVisible({
     timeout: 60_000,
   });
+  await expect(page.getByTestId("agent-access-routes")).toHaveCount(0);
   await expect(page.getByTestId("hosted-connector-projects")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Hosted connector" }),
@@ -77,6 +78,7 @@ test("enabled: a connected project can change review mode and be disconnected", 
   });
 
   await page.goto("/settings#agent-access");
+  await expect(page.getByTestId("agent-access-routes")).toContainText("remote client");
   // Both ways in are named, and the cost of this one is stated up front.
   await expect(page.getByRole("heading", { name: "Local bridge" })).toBeVisible(
     {

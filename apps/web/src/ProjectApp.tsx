@@ -1,3 +1,4 @@
+import { checkPairedScratch } from "./paired-scratch.js";
 import {ReadingTrail, useReadingMemory} from "./components/ReadingTrail.js";
 import {remember, reading} from "./portable-receipt.js";
 import {privacyStatement} from "@galley/agent";
@@ -1587,12 +1588,11 @@ export function ProjectApp({
     | null
   >(null);
   // F9/F5 compile channel: the latest closure that returns the OPEN project's
-  // CURRENT preview diagnostics (the live preview already compiled them — no fresh
-  // build). Held in a ref for the same declaration-order reason as exportCompiledRef
+  // current preview diagnostics or isolated scratch diagnostics. Held in a ref like exportCompiledRef
   // (it closes over `diagnostics`/`pageCount`/`ready` from useCompiler, declared far
   // below); the stable compile handler reads this ref at CALL time.
   const compileBrowserRef = useRef<
-    | ((projectId: string) => Promise<CompileDiagnostics | OpenProjectRefusal>)
+    | ((projectId: string, scratch?: unknown) => Promise<CompileDiagnostics | OpenProjectRefusal>)
     | null
   >(null);
 
@@ -3203,14 +3203,14 @@ export function ProjectApp({
     };
     const unregisterExport =
       manager.registerExportCompiledHandler(exportHandler);
-    // F9/F5 compile: a handler scoped to THIS open project that returns its CURRENT
-    // preview diagnostics (the live preview already compiled them — no fresh build).
+    // Compile is scoped to THIS open project, including isolated scratch checks.
     // Refuse a DIFFERENT project than the one open (scope safety, mirroring export),
     // and read the latest diagnostics closure via the ref at CALL time. A
     // joined/CONNECTED-boot session never owns the project to compile — the ref
     // closure fails closed on config.syncUrl.
     const compileHandler = async (
       requestedProjectId: string,
+      scratch?: unknown,
     ): Promise<CompileDiagnostics | OpenProjectRefusal | null> => {
       if (requestedProjectId !== projectId) {
         return { refused: "no project is open to compile for that id" };
@@ -3218,7 +3218,7 @@ export function ProjectApp({
       const run = compileBrowserRef.current;
       if (run === null)
         return { refused: "the document is not ready to compile yet" };
-      return run(requestedProjectId);
+      return run(requestedProjectId, scratch);
     };
     const unregisterCompile = manager.registerCompileHandler(compileHandler);
     // A2 expect_blob: a handler scoped to THIS open project that RESERVES inbound
@@ -3344,6 +3344,7 @@ export function ProjectApp({
           .snapshot()
           .files.filter((f) => !f.deleted && !isReservedProjectPath(f.path))
           .map((f) => ({
+            fileId: f.fileId,
             path: f.path.startsWith("/") ? f.path : `/${f.path}`,
             text: f.text,
           }));
@@ -5592,13 +5593,12 @@ export function ProjectApp({
 
   // F9/F5 compile channel: return the OPEN project's CURRENT preview diagnostics +
   // page count to a paired MCP agent (when its kernel has no loopback --compile-url).
-  // The live preview already compiled them — this triggers NO fresh build (scope
-  // tight). Held in a ref the stable compile handler reads at CALL time. The mount
+  // Only an explicit scratch request starts a fresh worker. The mount
   // has already consent-gated the request by projectId before this runs; here we
   // FAIL CLOSED on the prerequisites: a shared/joined session is VIEWING someone
   // else's project (it cannot offer it for compile), and an unready compiler has no
   // diagnostics yet.
-  compileBrowserRef.current = async (): Promise<
+  compileBrowserRef.current = async (_id, scratch): Promise<
     CompileDiagnostics | OpenProjectRefusal
   > => {
     if (config.syncUrl !== undefined) {
@@ -5606,6 +5606,11 @@ export function ProjectApp({
         refused:
           "this session is viewing a shared project — it cannot compile it for the agent",
       };
+    }
+    if (scratch !== undefined) {
+      return checkPairedScratch(project, scratch,
+        hash => blobStore?.get(hash) ?? Promise.resolve(undefined),
+        () => initCompiler("local"));
     }
     if (!ready) return { refused: "the document is not ready to compile yet" };
     if (packagesUnavailable) return { refused: packagesUnavailableReason ?? "Package compilation is unavailable for this document." };

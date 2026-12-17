@@ -672,6 +672,11 @@ export function SettingsApp() {
                   operator enabled it; without it this card is unchanged. */}
               {hostedConnectorEnabled() ? (
                 <>
+                  <p className="settings-card-lead" data-testid="agent-access-routes">
+                    Choose the local bridge for an agent on this computer. Choose
+                    the hosted connector for a remote client or access while
+                    Accapo is closed. Each connection has its own permissions.
+                  </p>
                   <h3 className="settings-subhead">Local bridge</h3>
                   <AgentAccessSettings />
                   <h3 className="settings-subhead">Hosted connector</h3>

@@ -1,3 +1,5 @@
+import { createLocalServer } from "./local-server.js";
+import { unwrapClient } from "./test-contract.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -12,7 +14,7 @@ import {
   resolveProposal,
   type WebSocketLike,
 } from "@galley/collab";
-import { createGalleyMcpServer, type KernelTools } from "./server.js";
+import { type KernelTools } from "./server.js";
 import { roomFingerprint } from "./config.js";
 import { READ_LIMITS } from "./surface.js";
 import { joinRoom, type KernelSession } from "./session.js";
@@ -75,7 +77,7 @@ function browserPeer(room: string) {
  * normal `human` author but advertises the honest `agentWorker: true` presence
  * marker — so the kernel's liveness count must NOT treat it as a watching human.
  * It creates no file of its own: a second peer creating /main.typ would make
- * two files share that path, which propose_edit refuses. It receives the
+ * two files share that path, which propose_changes refuses. It receives the
  * project from the peer that seeded the room.
  */
 function workerPeer(room: string) {
@@ -98,12 +100,30 @@ async function kernelClient(room: string, extra: Omit<KernelTools, "surface"> = 
     filePath: "/main.typ",
   });
   await session.whenFileReady();
-  const mcp = createGalleyMcpServer({ surface: session.surface, ...extra });
+  const mcp = createLocalServer({mode:"room",  surface: session.surface, ...extra });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "kernel-int-test", version: "0.0.0" });
+  const client = unwrapClient(new Client({ name: "kernel-int-test", version: "0.0.0" }));
   await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)]);
   return { session, client };
 }
+
+it("keeps the session ready after the original main path moves", async () => {
+  const room = "share-moved00000000000000000000000";
+  const browser = browserPeer(room);
+  const { session, client } = await kernelClient(room);
+  try {
+    browser.project.rename(browser.project.mainFileId()!, "/moved.typ", HUMAN);
+    await vi.waitFor(() => expect(session.surface.mainPath).toBe("/moved.typ"), settle);
+    await session.whenFileReady(100);
+    const result = await client.callTool({ name: "list_projects", arguments: {} });
+    expect(JSON.parse(firstText(result)).projects[0].mainFile).toBe("/moved.typ");
+  } finally {
+    await client.close();
+    session.destroy();
+    browser.connection.destroy();
+    browser.project.destroy();
+  }
+});
 
 function firstText(result: unknown): string {
   const content = (result as { content?: Array<{ type: string; text?: string }> }).content;
@@ -129,7 +149,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
     }
   });
 
-  it("propose_edit publishes to the mailbox, returns pending_review, and leaves the room's file text unchanged on BOTH peers", async () => {
+  it("propose_changes publishes to the mailbox, returns pending_review, and leaves the room's file text unchanged on BOTH peers", async () => {
     const room = "kernel-propose";
     const browser = browserPeer(room);
     let session: KernelSession | undefined;
@@ -138,12 +158,10 @@ describe("mcp kernel ⇄ real sync relay", () => {
       session = k.session;
 
       const result = await k.client.callTool({
-        name: "propose_edit",
+        name: "propose_changes",
         arguments: {
           project: "current",
-          path: "/main.typ",
-          request: "Add a closing line",
-          edits: [{ search: "body\n", replace: "body\nThe end.\n" }],
+          request: "Add a closing line", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body\nThe end.\n" }] }],
         },
       });
       const payload = JSON.parse(firstText(result)) as { status: string; proposalId: string };
@@ -203,6 +221,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
       // The kernel sees the whole live project, not just its target file.
       const listed = await k.client.callTool({ name: "list_files", arguments: { project: "current" } });
       expect(JSON.parse(firstText(listed))).toEqual({
+        mainFile: "/main.typ",
         files: [
           { path: "/main.typ", sizeBytes: 13, sizeExact: true, duplicate: false },
           { path: "/notes.typ", sizeBytes: 6, sizeExact: true, duplicate: false },
@@ -249,7 +268,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
     }
   });
 
-  it("project_context retrieves a relevant excerpt with path provenance over the replicated project — and a hostile oversized sibling is skipped within bounds (#16.2b)", async () => {
+  it("get_context retrieves a relevant excerpt with path provenance over the replicated project — and a hostile oversized sibling is skipped within bounds (#16.2b)", async () => {
     const room = "kernel-project-context";
     const browser = browserPeer(room);
     let session: KernelSession | undefined;
@@ -259,7 +278,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
 
       // A query about the sibling's topic surfaces ITS text, with provenance.
       const result = await k.client.callTool({
-        name: "project_context",
+        name: "get_context",
         arguments: { project: "current", query: "notes" },
       });
       expect(result.isError).toBeFalsy();
@@ -282,7 +301,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
       browser.project.create("/huge.typ", "x".repeat(READ_LIMITS.maxFileBytes + 1), HUMAN);
       await vi.waitFor(async () => {
         const again = await k.client.callTool({
-          name: "project_context",
+          name: "get_context",
           arguments: { project: "current", query: "notes" },
         });
         const p = JSON.parse(firstText(again)) as { skipped: { path: string; reason: string }[] };
@@ -292,7 +311,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
       // …and the response stays bounded: budget-limited excerpts + provenance,
       // never a dump of the oversized file.
       const after = await k.client.callTool({
-        name: "project_context",
+        name: "get_context",
         arguments: { project: "current", query: "notes" },
       });
       const text = firstText(after);
@@ -381,14 +400,14 @@ describe("mcp kernel ⇄ real sync relay", () => {
       const k = await kernelClient(room);
       session = k.session;
       // Build a server WITH the liveness provider (the production wiring).
-      const mcp = createGalleyMcpServer({
+      const mcp = createLocalServer({mode:"room",
         surface: session.surface,
         liveness: () => session!.liveness(),
       });
       const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
       const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
       const [ct, st] = InMemoryTransport.createLinkedPair();
-      const client = new Client({ name: "liveness-merge", version: "0.0.0" });
+      const client = unwrapClient(new Client({ name: "liveness-merge", version: "0.0.0" }));
       await Promise.all([mcp.connect(st), client.connect(ct)]);
 
       // While the seeder (a human) is present, list_files carries browserAttached:true.
@@ -407,8 +426,8 @@ describe("mcp kernel ⇄ real sync relay", () => {
       }, settle);
 
       const result = await client.callTool({
-        name: "propose_edit",
-        arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+        name: "propose_changes",
+        arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
       });
       const payload = JSON.parse(firstText(result)) as {
         status: string;
@@ -426,7 +445,7 @@ describe("mcp kernel ⇄ real sync relay", () => {
   it("a headless agent-worker peer does NOT flip browserAttached (F13: honest liveness)", async () => {
     // The room has ONLY a background agent-apply host attached (agentWorker:true),
     // no human watching. The kernel must report browserAttached:false and a
-    // propose_edit must still downgrade to pending_review_unwatched — a worker is
+    // propose_changes must still downgrade to pending_review_unwatched — a worker is
     // not a watcher, so it never silently suppresses the unwatched signal.
     const room = "kernel-liveness-worker";
     let session: KernelSession | undefined;
@@ -437,14 +456,14 @@ describe("mcp kernel ⇄ real sync relay", () => {
       const worker = workerPeer(room);
       const k = await kernelClient(room);
       session = k.session;
-      const mcp = createGalleyMcpServer({
+      const mcp = createLocalServer({mode:"room",
         surface: session.surface,
         liveness: () => session!.liveness(),
       });
       const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
       const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
       const [ct, st] = InMemoryTransport.createLinkedPair();
-      const client = new Client({ name: "liveness-worker", version: "0.0.0" });
+      const client = unwrapClient(new Client({ name: "liveness-worker", version: "0.0.0" }));
       await Promise.all([mcp.connect(st), client.connect(ct)]);
 
       // Drop the human seeder; ONLY the agentWorker peer remains in the room.
@@ -457,8 +476,8 @@ describe("mcp kernel ⇄ real sync relay", () => {
       }, settle);
 
       const result = await client.callTool({
-        name: "propose_edit",
-        arguments: { project: "current", path: "/main.typ", request: "x", edits: [{ search: "body\n", replace: "body!\n" }] },
+        name: "propose_changes",
+        arguments: { project: "current", request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body\n", replace: "body!\n" }] }] },
       });
       const payload = JSON.parse(firstText(result)) as {
         status: string;

@@ -67,6 +67,40 @@ function allStrings(value: unknown, acc: string[] = []): string[] {
   return acc;
 }
 
+describe("paged library metadata", () => {
+  it.each([199, 200, 201])("returns all %i projects and versions exactly once", async (length) => {
+    const rows = Array.from({ length }, (_, i) => ({
+      projectId: String(i), id: String(i), name: String(i), body: "private",
+    }));
+    const seams = honestSeams({ listProjects: async () => rows, listVersions: async () => rows });
+    for (const op of ["list_projects", "list_versions"]) {
+      const first = await answerControlRequest(req(op, { projectId: "proj-1", offset: 0 }), seams);
+      if (!first.ok) throw new Error(first.error);
+      const page = first.result as { items: { name: string }[]; nextOffset?: number };
+      expect(page.items).toHaveLength(Math.min(200, length));
+      expect(page.nextOffset).toBe(length > 200 ? 200 : undefined);
+      expect(JSON.stringify(page)).not.toContain("private");
+      if (page.nextOffset !== undefined) {
+        const last = await answerControlRequest(req(op, { projectId: "proj-1", offset: page.nextOffset }), seams);
+        expect(last).toMatchObject({ ok: true, result: { items: [{ name: "200" }] } });
+        if (last.ok) expect(last.result).not.toHaveProperty("nextOffset");
+      }
+    }
+  });
+
+  it("cuts the page before the byte cap and rejects invalid offsets", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ projectId: String(i), name: "全".repeat(500) }));
+    const seams = honestSeams({ listProjects: async () => rows });
+    const first = await answerControlRequest(req("list_projects", { offset: 0 }), seams);
+    if (!first.ok) throw new Error(first.error);
+    expect(new TextEncoder().encode(JSON.stringify(first.result)).length).toBeLessThan(256 * 1024);
+    expect((first.result as { nextOffset: number }).nextOffset).toBeLessThan(200);
+    for (const offset of [-1, 0.1, 201, "0"]) {
+      expect((await answerControlRequest(req("list_projects", { offset }), seams)).ok).toBe(false);
+    }
+  });
+});
+
 describe("answerControlRequest — list_projects", () => {
   it("maps the seam result to {projectId, name, lastModified?}", async () => {
     const res = await answerControlRequest(req("list_projects"), honestSeams());
@@ -261,6 +295,17 @@ describe("answerControlRequest — list_version_files (B4)", () => {
   it("missing projectId or versionId → ok:false (no seam call)", async () => {
     expect((await answerControlRequest(req("list_version_files", { versionId: "v1" }), honestSeams())).ok).toBe(false);
     expect((await answerControlRequest(req("list_version_files", { projectId: "proj-1" }), honestSeams())).ok).toBe(false);
+  });
+
+  it("continues past the first 200 files with metadata only", async () => {
+    const many = Array.from({length:201}, (_,i)=>({path:"/f"+i,text:"private"}));
+    const page = (offset:number) => answerControlRequest(
+      req("list_version_files", { projectId:"proj-1",versionId:"v1",offset }),
+      honestSeams({versionTree:async()=>many}),
+    );
+    expect(await page(0)).toMatchObject({ok:true,result:{nextOffset:200}});
+    expect(await page(200)).toMatchObject({ok:true,result:{items:[{path:"/f200",size:7}]}});
+    expect(await page(202)).toMatchObject({ok:false});
   });
 
   it("clamps to the version-file entry cap (200)", async () => {

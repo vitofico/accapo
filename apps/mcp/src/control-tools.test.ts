@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   projectRoomViolation,
   projectSyncUrlViolation,
@@ -13,7 +15,7 @@ import {
 import { COMPILE_PENDING_REFUSAL, type ControlRpcOutcome } from "./control.js";
 import type { KernelSession } from "./session.js";
 import { CollabProject } from "@galley/collab";
-import { createToolSurface } from "./surface.js";
+import { createToolSurface, READ_LIMITS } from "./surface.js";
 
 /**
  * The open_project handoff posture (#16.3a, ADR-0021), pinned pure: the
@@ -330,11 +332,11 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       responseKey: RESPONSE_KEY,
     });
     for (const [name, args] of [
-      ["project_context", { query: "body" }],
+      ["get_context", { query: "body" }],
       ["compile", {}],
-      ["propose_edit", { path: "/main.typ", request: "x", edits: [{ search: "body", replace: "new" }] }],
-      ["propose_files", { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] }],
-      ["export_compiled", {}],
+      ["propose_changes", { request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "new" }] }] }],
+      ["propose_changes", { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] }],
+      ["export_document", {}],
     ] as const) {
       const result = await t.call(name, { project: "proj-1", ...args });
       expect(result.isError).toBeFalsy();
@@ -365,12 +367,18 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
               syncUrl: "ws://localhost:1234", room: `share-${"a1".repeat(16)}`,
               projectId: "proj-1", mainFile: "/main.typ", grantId: "g0aBcDeF1234_-ZyXwVu",
             } }
-          : { ok: true, result: { text: "browser text", summary: "1 lines" } };
+          : op === "read_file"
+            ? { ok: true, result: { rawText: "browser text" } }
+            : { ok: true, result: { text: "browser text", summary: "1 lines" } };
       },
       configuredSyncUrl: CONFIGURED,
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
-      joinProject: () => fakeSession,
+      readLimits: { defaultContextChars: READ_LIMITS.minContextChars },
+      joinProject: (config) => {
+        expect(config.readLimits).toEqual({ defaultContextChars: READ_LIMITS.minContextChars });
+        return fakeSession;
+      },
     });
     const opened = await t.call("open_project", { project: "proj-1" });
     expect(opened.isError).toBeFalsy();
@@ -395,16 +403,16 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       expect(result.content[0]!.text).toBe("browser text");
     }
     expect(calls).toEqual([
-      { op: "list_files", params: { projectId: "proj-other" } },
-      { op: "read_file", params: { projectId: "proj-other", path: "/notes.typ" } },
+      { op: "list_files", params: { projectId: "proj-other", offset: 0, limit: READ_LIMITS.maxListEntries } },
+      { op: "read_file", params: { projectId: "proj-other", path: "/notes.typ", maxFileBytes: READ_LIMITS.maxFileBytes } },
     ]);
 
     for (const [name, args] of [
-      ["project_context", { query: "body" }],
+      ["get_context", { query: "body" }],
       ["compile", {}],
-      ["propose_edit", { path: "/main.typ", request: "x", edits: [{ search: "body", replace: "new" }] }],
-      ["propose_files", { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] }],
-      ["export_compiled", {}],
+      ["propose_changes", { request: "x", ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "new" }] }] }],
+      ["propose_changes", { request: "x", ops: [{ kind: "create", path: "/new.typ", text: "new" }] }],
+      ["export_document", {}],
     ] as const) {
       const result = await t.call(name, { project: "proj-other", ...args });
       expect(result.isError).toBeFalsy();
@@ -433,8 +441,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       "list_files",
       "read_file",
       "list_bibliography",
-      "list_version_files",
-      "read_version_file",
+      "get_version",
     ]) {
       expect(t.names()).toContain(name);
     }
@@ -470,7 +477,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(out.content[0]!.text).toMatch(/Settings → Agent Access/);
   });
 
-  it("read_file forwards {projectId, path} as the mailbox op params and re-emits the validated text", async () => {
+  it("read_file supplies the byte cap and refuses numbered previews even with default limits", async () => {
     const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
     const t = captureContentTools({
       rpc: okRpc(calls),
@@ -479,12 +486,22 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       responseKey: RESPONSE_KEY,
     });
     const result = await t.call("read_file", { project: "proj-1", path: "/main.typ" });
-    expect(calls).toEqual([{ op: "read_file", params: { projectId: "proj-1", path: "/main.typ" } }]);
-    expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toBe("1| hello from the project");
+    expect(calls).toEqual([{ op: "read_file", params: { projectId: "proj-1", path: "/main.typ", maxFileBytes: READ_LIMITS.maxFileBytes } }]);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("Update Accapo or open the project");
   });
 
-  it("list_version_files forwards {projectId, versionId} and re-emits the validated {files, truncated}", async () => {
+  it("refuses a version read with a cursor before contacting the browser", async () => {
+    const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
+    const t = captureContentTools({
+      rpc: okRpc(calls), configuredSyncUrl: CONFIGURED, controlRoom: CONTROL_ROOM, responseKey: RESPONSE_KEY,
+    });
+    const result = await t.call("get_version", { project: "proj-1", versionId: "v1", path: "/main.typ", cursor: "1" });
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("get_version list forwards {projectId, versionId} and re-emits the validated {files, truncated}", async () => {
     const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
     const rpc = async (op: string, params: Record<string, unknown>): Promise<ControlRpcOutcome> => {
       calls.push({ op, params });
@@ -506,9 +523,9 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const result = await t.call("list_version_files", { project: "proj-1", versionId: "v1" });
+    const result = await t.call("get_version", { project: "proj-1", versionId: "v1" });
     expect(calls).toEqual([
-      { op: "list_version_files", params: { projectId: "proj-1", versionId: "v1" } },
+      { op: "list_version_files", params: { projectId: "proj-1", versionId: "v1", offset: 0 } },
     ]);
     expect(result.isError).toBeUndefined();
     const json = JSON.parse(result.content[0]!.text) as {
@@ -524,7 +541,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(result.content[0]!.text).not.toContain("DROP ME");
   });
 
-  it("read_version_file forwards {projectId, versionId, path} and re-emits the validated text", async () => {
+  it("get_version with a path forwards {projectId, versionId, path} and re-emits the validated text", async () => {
     const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
     const rpc = async (op: string, params: Record<string, unknown>): Promise<ControlRpcOutcome> => {
       calls.push({ op, params });
@@ -536,7 +553,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const result = await t.call("read_version_file", {
+    const result = await t.call("get_version", {
       project: "proj-1",
       versionId: "v1",
       path: "/main.typ",
@@ -562,7 +579,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("read_version_file", {
+    const out = await t.call("get_version", {
       project: "proj-1",
       versionId: "v1",
       path: "/main.typ",
@@ -571,7 +588,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(out.content[0]!.text).toMatch(/Settings → Agent Access/);
   });
 
-  it("search_project forwards {projectId, query}; list_files forwards only {projectId}", async () => {
+  it("search_project forwards {projectId, query}; list_files requests the first bounded page", async () => {
     const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
     const t = captureContentTools({
       rpc: okRpc(calls),
@@ -583,7 +600,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     await t.call("list_files", { project: "proj-1" });
     expect(calls).toEqual([
       { op: "search_project", params: { projectId: "proj-1", query: "hello" } },
-      { op: "list_files", params: { projectId: "proj-1" } },
+      { op: "list_files", params: { projectId: "proj-1", offset: 0, limit: READ_LIMITS.maxListEntries } },
     ]);
   });
 
@@ -642,17 +659,17 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(out.content[0]!.text).toContain("invalid response");
   });
 
-  it("control mode registers request_restore_version alongside the metadata + content tools (B3)", () => {
+  it("control mode registers request_restore alongside the metadata + content tools (B3)", () => {
     const t = captureContentTools({
       rpc: okRpc(),
       configuredSyncUrl: CONFIGURED,
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    expect(t.names()).toContain("request_restore_version");
+    expect(t.names()).toContain("request_restore");
   });
 
-  it("request_restore_version forwards {projectId, versionId} and relays {status, proposalId} — NEVER mutates", async () => {
+  it("request_restore forwards {projectId, versionId} and relays {status, proposalId} — NEVER mutates", async () => {
     const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
     const rpc = async (op: string, params: Record<string, unknown>): Promise<ControlRpcOutcome> => {
       calls.push({ op, params });
@@ -664,7 +681,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("request_restore_version", { project: "proj-1", versionId: "v1" });
+    const out = await t.call("request_restore", { project: "proj-1", versionId: "v1" });
     // The kernel ONLY triggers the proposal — exactly one control RPC, no join/write.
     expect(calls).toEqual([
       { op: "request_restore_version", params: { projectId: "proj-1", versionId: "v1" } },
@@ -677,7 +694,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(out.content[0]!.text).not.toContain("drop");
   });
 
-  it("request_restore_version relays a no_changes status (no proposal minted)", async () => {
+  it("request_restore relays a no_changes status (no proposal minted)", async () => {
     const rpc = async (): Promise<ControlRpcOutcome> => ({ ok: true, result: { status: "no_changes" } });
     const t = captureContentTools({
       rpc,
@@ -685,13 +702,13 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("request_restore_version", { project: "proj-1", versionId: "v1" });
+    const out = await t.call("request_restore", { project: "proj-1", versionId: "v1" });
     expect(out.isError).toBeUndefined();
     const json = JSON.parse(out.content[0]!.text) as { status: string };
     expect(json.status).toBe("no_changes");
   });
 
-  it("request_restore_version consent-required surfaces the clean 'grant it in Settings' error", async () => {
+  it("request_restore consent-required surfaces the clean 'grant it in Settings' error", async () => {
     const rpc = async (): Promise<ControlRpcOutcome> => ({
       ok: false,
       error: "consent-required: file access for this project has not been granted",
@@ -702,7 +719,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("request_restore_version", { project: "proj-1", versionId: "v1" });
+    const out = await t.call("request_restore", { project: "proj-1", versionId: "v1" });
     expect(out.isError).toBe(true);
     expect(out.content[0]!.text).toMatch(/Settings → Agent Access/);
   });
@@ -715,7 +732,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     ["unknown_version", /no such version/i],
     ["too_large", /too large/i],
     ["conflict", /duplicate|ambiguous/i],
-  ])("request_restore_version relays the %s status (ok, not an error) with a helpful message", async (status, wantMsg) => {
+  ])("request_restore relays the %s status (ok, not an error) with a helpful message", async (status, wantMsg) => {
     const rpc = async (): Promise<ControlRpcOutcome> => ({ ok: true, result: { status } });
     const t = captureContentTools({
       rpc,
@@ -723,7 +740,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("request_restore_version", { project: "proj-1", versionId: "v1" });
+    const out = await t.call("request_restore", { project: "proj-1", versionId: "v1" });
     // NOT an error result — a structured status the agent can branch on.
     expect(out.isError).toBeUndefined();
     const json = JSON.parse(out.content[0]!.text) as { status: string; message: string };
@@ -738,7 +755,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     ["a missing status", { proposalId: "p" }],
     ["an ill-typed status", { status: 42 }],
     ["an unknown status", { status: "applied_directly" }],
-  ])("an invalid request_restore_version result (%s) is refused, never relayed", async (_n, result) => {
+  ])("an invalid request_restore result (%s) is refused, never relayed", async (_n, result) => {
     const rpc = async (): Promise<ControlRpcOutcome> => ({ ok: true, result });
     const t = captureContentTools({
       rpc,
@@ -746,7 +763,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       controlRoom: CONTROL_ROOM,
       responseKey: RESPONSE_KEY,
     });
-    const out = await t.call("request_restore_version", { project: "proj-1", versionId: "v1" });
+    const out = await t.call("request_restore", { project: "proj-1", versionId: "v1" });
     expect(out.isError).toBe(true);
     expect(out.content[0]!.text).toContain("invalid response");
   });
@@ -770,7 +787,7 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
       return { ok: false, error: "unexpected op" };
     };
     const fakeSession = {
-      surface: { filePath: "/main.typ" },
+      surface: { filePath: "/main.typ", mainPath: "/renamed.typ" },
       whenFileReady: async () => undefined,
       destroy: () => undefined,
     } as unknown as KernelSession;
@@ -788,14 +805,14 @@ describe("control-mode content tools — registration + dispatch (#1 slice 1)", 
     expect(t.removed).toEqual([]);
     expect(t.names().sort()).toEqual(before);
     expect(before).toEqual([
-      "compile", "create_project", "export_compiled", "list_bibliography", "list_files",
-      "list_projects", "list_version_files", "list_versions", "open_project", "project_context",
-      "propose_edit", "propose_files", "read_file", "read_version_file", "request_restore_version",
-      "save_artifact", "search_project",
+      "check_document", "compile", "create_project", "export_document", "get_context", "get_project",
+      "get_proposal", "get_version", "import_files", "list_bibliography", "list_files", "list_projects",
+      "list_versions", "open_project", "preview_changes", "propose_changes", "read_file", "request_restore",
+      "search_project", "semantic_search",
     ]);
     const reused = await t.call("open_project", { project: "proj-1" });
     expect(JSON.parse(reused.content[0]!.text)).toMatchObject({
-      status: "opened", projectId: "proj-1", mainFile: "/main.typ", reused: true,
+      status: "opened", projectId: "proj-1", mainFile: "/renamed.typ", reused: true,
     });
     expect(openCalls).toBe(1);
     const other = await t.call("open_project", { project: "proj-other" });
@@ -1098,15 +1115,15 @@ describe("buildBrowserCompiler (F9/F5)", () => {
 // ---------------------------------------------------------------------------
 
 import {
-  registerExportCompiledTool,
-  type ExportCompiledToolDeps,
+  registerExportDocumentTool,
+  type ExportDocumentToolDeps,
 } from "./control-tools.js";
 import type { KernelBlobSession } from "./blob-session.js";
 import type { ReceivedBlob } from "@galley/collab";
 
 /** A capture server scoped to the export tool only. */
-function captureExportTool(deps: ExportCompiledToolDeps): {
-  exportCompiled: () => Promise<{ content: { text: string }[]; isError?: boolean }>;
+function captureExportTool(deps: ExportDocumentToolDeps): {
+  exportCompiled: (args?: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }>;
 } {
   const tools = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
   const fakeServer = {
@@ -1114,10 +1131,10 @@ function captureExportTool(deps: ExportCompiledToolDeps): {
       tools.set(name, cb);
     },
   } as unknown as McpServer;
-  registerExportCompiledTool(fakeServer, deps);
+  registerExportDocumentTool(fakeServer, deps);
   return {
-    exportCompiled: () =>
-      tools.get("export_compiled")!({ project: "p" }) as Promise<{ content: { text: string }[]; isError?: boolean }>,
+    exportCompiled: (args = {}) =>
+      tools.get("export_document")!({ project: "p", ...args }) as Promise<{ content: { text: string }[]; isError?: boolean }>,
   };
 }
 
@@ -1136,7 +1153,7 @@ function fakeBlobSession(): KernelBlobSession & {
   const reserved = new Set<string>();
   const buffered = new Map<string, ReceivedBlob>(); // transferId → blob
   // F11: a real hash-keyed buffer so retainBlob / takeBlob / hasBlob behave like
-  // the production session (export_compiled now retains the artifact for save_artifact).
+  // the production session (export_compiled now retains the artifact for delivery=save).
   const hashBuffer = new Map<string, ReceivedBlob>(); // hash → blob
   const subs = new Set<(b: ReceivedBlob) => void>();
   let connected = false;
@@ -1234,7 +1251,7 @@ function fakeBlobSession(): KernelBlobSession & {
   };
 }
 
-describe("export_compiled (A1) — the kernel both-must-match handshake", () => {
+describe("export_document artifact (A1) — the kernel both-must-match handshake", () => {
   const MINT = "deadbeefdeadbeefdeadbeefdeadbeef";
   const HASH = "a".repeat(64);
 
@@ -1422,7 +1439,55 @@ describe("export_compiled (A1) — the kernel both-must-match handshake", () => 
     expect(blob.reservations()).toEqual([]);
   });
 
-  it("RETAINS the artifact in the hash-keyed buffer for save_artifact", async () => {
+  it("uses one SDK tool for verified artifact delivery and one-shot local saving", async () => {
+    const server = new McpServer({ name: "test", version: "1" });
+    const blob = fakeBlobSession();
+    const writes: string[] = [];
+    let requests = 0;
+    registerExportDocumentTool(server, {
+      blob: () => blob, mintTransferId: () => MINT,
+      rpc: async () => {
+        requests++;
+        blob.deliver({ bytes: new Uint8Array([1]), hash: HASH, size: 1, mime: "application/pdf", transferId: MINT });
+        return { ok: true, result: { transferId: MINT, hash: HASH, size: 1, mime: "application/pdf" } };
+      },
+      writeFile: async (path) => { writes.push(path); },
+    });
+    const client = new Client({ name: "test", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const call = (args = {}) => client.callTool({ name: "export_document", arguments: { project: "p", ...args } });
+    try {
+      expect((await client.listTools()).tools.map(t => t.name)).toEqual(["export_document"]);
+      expect((await call({ delivery: "embedded" })).isError).toBe(true);
+      expect((await call({ delivery: "save" })).isError).toBe(true);
+      expect((await call()).structuredContent).toMatchObject({ status: "exported", hash: HASH });
+      const save = { delivery: "save", hash: HASH, destPath: "out.pdf" };
+      expect((await call(save)).structuredContent).toMatchObject({ status: "saved" });
+      expect((await call(save)).isError).toBe(true);
+      expect(writes).toEqual(["out.pdf"]);
+      expect(requests).toBe(1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("does not claim success when a verified artifact cannot be held", async () => {
+    const blob = fakeBlobSession();
+    blob.retainBlob = () => false;
+    const { exportCompiled } = captureExportTool({
+      blob: () => blob, mintTransferId: () => MINT,
+      rpc: async () => {
+        blob.deliver({ bytes: new Uint8Array([1]), hash: HASH, size: 1, mime: "application/pdf", transferId: MINT });
+        return { ok: true, result: { transferId: MINT, hash: HASH, size: 1, mime: "application/pdf" } };
+      },
+    });
+    expect((await exportCompiled()).isError).toBe(true);
+    expect(blob.reservations()).toEqual([]);
+    expect(blob.bufferedIds()).toEqual([]);
+  });
+
+  it("RETAINS the artifact in the hash-keyed buffer for delivery=save", async () => {
     const blob = fakeBlobSession();
     const rpc = async (): Promise<ControlRpcOutcome> => {
       blob.deliver({ bytes: new Uint8Array([1, 2, 3]), hash: HASH, size: 3, mime: "application/pdf", transferId: MINT });
@@ -1432,46 +1497,39 @@ describe("export_compiled (A1) — the kernel both-must-match handshake", () => 
     const res = await exportCompiled();
     expect(res.isError).toBeFalsy();
     const out = JSON.parse(res.content[0]!.text);
-    expect(out.note).toMatch(/save_artifact/);
-    // The bytes are pinned in the hash-keyed buffer, ready for save_artifact.
+    expect(out.note).toMatch(/delivery='save'/);
+    // The bytes are pinned in the hash-keyed buffer, ready for delivery=save.
     expect(blob.hasBlob(HASH)).toBe(true);
     expect(blob.hashBufferedHashes()).toEqual([HASH]);
   });
 });
 
 // ---------------------------------------------------------------------------
-// save_artifact (F11) — write held artifact bytes to local disk.
+// delivery=save (F11) — write held artifact bytes to local disk.
 // ---------------------------------------------------------------------------
 
-import {
-  registerSaveArtifactTool,
-  type SaveArtifactToolDeps,
-  SAVE_ARTIFACT_MAX_PATH_CHARS,
-} from "./control-tools.js";
+import { SAVE_ARTIFACT_MAX_PATH_CHARS } from "./version-export.js";
 
-/** A capture server scoped to the save_artifact tool only. */
-function captureSaveArtifactTool(deps: SaveArtifactToolDeps): {
-  saveArtifact: (args: { hash: string; destPath: string }) => Promise<{
-    content: { text: string }[];
-    isError?: boolean;
-  }>;
-} {
-  const tools = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
-  const fakeServer = {
-    registerTool: (name: string, _schema: unknown, cb: (args: Record<string, unknown>) => Promise<unknown>) => {
-      tools.set(name, cb);
+function captureSaveArtifactTool(deps: {
+  blob: () => KernelBlobSession | undefined;
+  writeFile?: NonNullable<ExportDocumentToolDeps["writeFile"]>;
+}) {
+  const t = captureExportTool({
+    rpc: async () => { throw Error("Saving an existing artifact must not recompile"); },
+    blob: project => project === "p" && deps.blob() || {
+      refusal: { isError: true, content: [{ type: "text", text: "No attached project" }] },
     },
-  } as unknown as McpServer;
-  registerSaveArtifactTool(fakeServer, deps);
+    ...(deps.writeFile ? { writeFile: deps.writeFile } : {}),
+  });
   return {
-    saveArtifact: (args) =>
-      tools.get("save_artifact")!(args) as Promise<{ content: { text: string }[]; isError?: boolean }>,
+    saveArtifact: (args: { hash: string; destPath: string; project?: string; delivery?: string }) =>
+      t.exportCompiled({ delivery: "save", ...args }),
   };
 }
 
 /**
  * A fake KernelBlobSession with a REAL hash-keyed buffer (retainBlob/takeBlob/
- * hasBlob), mirroring the production session's hash path — enough for save_artifact
+ * hasBlob), mirroring the production session's hash path — enough for delivery=save
  * which only touches that path. The transfer/expect surface is inert here.
  */
 function fakeHashBlobSession(): KernelBlobSession & {
@@ -1508,7 +1566,7 @@ function fakeHashBlobSession(): KernelBlobSession & {
   return session as unknown as KernelBlobSession & { seed: (blob: ReceivedBlob) => void };
 }
 
-describe("save_artifact (F11) — write held artifact bytes to local disk", () => {
+describe("export_document save (F11) — write held artifact bytes to local disk", () => {
   const HASH = "c".repeat(64);
   const DEST = "/tmp/galley-export.pdf";
   const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF"
@@ -1534,7 +1592,7 @@ describe("save_artifact (F11) — write held artifact bytes to local disk", () =
     // The hold is CONSUMED — a second save with the same hash fails closed.
     const second = await saveArtifact({ hash: HASH, destPath: DEST });
     expect(second.isError).toBe(true);
-    expect(second.content[0]!.text).toMatch(/run export_compiled first/);
+    expect(second.content[0]!.text).toMatch(/Run export_document/);
   });
 
   it("FAILS CLOSED before a blob session is attached and never writes", async () => {
@@ -1545,8 +1603,7 @@ describe("save_artifact (F11) — write held artifact bytes to local disk", () =
     });
     const res = await saveArtifact({ hash: HASH, destPath: DEST });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toMatch(/no held artifact with that hash/);
-    expect(res.content[0]!.text).toMatch(/run export_compiled first/);
+    expect(res.content[0]!.text).toMatch(/No attached project/);
     expect(wrote).toBe(false);
   });
 
@@ -1560,7 +1617,7 @@ describe("save_artifact (F11) — write held artifact bytes to local disk", () =
 
     const res = await saveArtifact({ hash: HASH, destPath: DEST });
     expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toMatch(/run export_compiled first/);
+    expect(res.content[0]!.text).toMatch(/Run export_document/);
     expect(wrote).toBe(false);
   });
 
@@ -1588,7 +1645,96 @@ describe("save_artifact (F11) — write held artifact bytes to local disk", () =
     expect(captured.data).toEqual(BYTES);
   });
 
+  it("requires a matching project, explicit save delivery and a new PDF destination", async () => {
+    const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const folder = await mkdtemp(join(tmpdir(), "accapo-export-"));
+    try {
+      const blob = fakeHashBlobSession();
+      blob.seed(heldBlob());
+      const { saveArtifact } = captureSaveArtifactTool({ blob: () => blob });
+      const destPath = join(folder, "existing.pdf");
+      await writeFile(destPath, "keep");
+      for (const other of [{ project: "wrong" }, { delivery: "artifact" }, { destPath: join(folder, "out.txt") }, {}]) {
+        const response = await saveArtifact({ hash: HASH, destPath, ...other });
+        expect(response.isError).toBe(true);
+        expect(blob.hasBlob(HASH)).toBe(true);
+      }
+      expect(await readFile(destPath, "utf8")).toBe("keep");
+      const next = join(folder, "out.pdf");
+      expect((await saveArtifact({ hash: HASH, destPath: next })).isError).toBeFalsy();
+      expect(new Uint8Array(await readFile(next))).toEqual(BYTES);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it("exports SAVE_ARTIFACT_MAX_PATH_CHARS as a sane cap", () => {
     expect(SAVE_ARTIFACT_MAX_PATH_CHARS).toBe(4096);
+  });
+});
+
+describe("paired pages and configured read limits", () => {
+  function paired(rpc: ControlToolDeps["rpc"], readLimits?: ControlToolDeps["readLimits"]) {
+    return captureContentTools({
+      rpc, configuredSyncUrl: CONFIGURED, controlRoom: CONTROL_ROOM, responseKey: RESPONSE_KEY,
+      ...(readLimits ? { readLimits } : {}),
+    });
+  }
+
+  it.each(["list_projects", "list_versions"])("continues %s without repeating page one", async (op) => {
+    const t = paired(async (_, params) => {
+      const offset = params["offset"];
+      const row = { id: String(offset), projectId: String(offset), name: "row", private: true };
+      return { ok: true, result: { items: [row], ...(offset === 0 ? { nextOffset: 1 } : {}) } };
+    });
+    const first = await t.call(op, { project: "proj-1" });
+    expect(JSON.parse(first.content[0]!.text)).toMatchObject({ truncated: true, nextCursor: "1" });
+    expect(first.content[0]!.text).not.toContain("private");
+    const second = await t.call(op, { project: "proj-1", cursor: "1" });
+    expect(JSON.parse(second.content[0]!.text)).toMatchObject({
+      truncated: false, ...(op === "list_projects" ? { projects: [{ projectId: "1" }] } : { versions: [{ id: "1" }] }),
+    });
+  });
+
+  it("flags a full legacy page without inventing a continuation", async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ projectId: String(i), name: "p" }));
+    const t = paired(async () => ({ ok: true, result: rows }));
+    const first = JSON.parse((await t.call("list_projects", {})).content[0]!.text);
+    expect(first).toMatchObject({ truncated: true, note: expect.stringContaining("Update") });
+    expect(first).not.toHaveProperty("nextCursor");
+    expect((await t.call("list_projects", { cursor: "200" })).isError).toBe(true);
+  });
+
+  it("accepts exact UTF-8 reads and refuses over-budget or truncated responses", async () => {
+    const read = (result: unknown, maxFileBytes?: number) => paired(
+      async () => ({ ok: true, result }), maxFileBytes ? { maxFileBytes } : {},
+    ).call("read_file", { project: "p", path: "/main.typ" });
+    const exact = await read({ rawText: "éé" }, 4);
+    expect(exact.content[0]!.text).toBe("éé");
+    expect((await read({ rawText: "éé" }, 3)).isError).toBe(true);
+    expect((await read({ status: "file_too_large" })).isError).toBe(true);
+    expect((await read({ text: "1| hi" }, 10)).isError).toBe(true);
+    expect((await read({ text: "1| hi\n… (tool result truncated) …" })).isError).toBe(true);
+    expect((await read({ text: "1| hi\n… truncated: showing the first 24000 of 25000 characters …" })).isError).toBe(true);
+  });
+
+  it("validates browser continuation and applies lowered limits on granted reads", async () => {
+    const readLimits = { maxListEntries: 1, maxFileBytes: 3, defaultContextChars: READ_LIMITS.minContextChars };
+    const t = paired(async (op, params) => {
+      if (op === "list_projects") return { ok: true, result: { items: [] } };
+      if (op === "read_file") return { ok: true, result: { text: "éé" } };
+      expect(params["limit"]).toBe(1);
+      return { ok: true, result: { items: [{ path: "/main.typ" }], nextOffset: 1 } };
+    }, readLimits);
+    const info = await t.call("list_projects", {});
+    expect(JSON.parse(info.content[0]!.text).capabilities.readLimits).toEqual(readLimits);
+    const first = await t.call("list_files", { project: "p" });
+    expect(JSON.parse(first.content[0]!.text)).toEqual({ files: [{ path: "/main.typ" }], truncated: true, nextCursor: "1" });
+    expect((await t.call("list_files", { project: "p", cursor: "1" })).isError).toBe(true);
+    expect((await t.call("read_file", { project: "p", path: "/main.typ" })).isError).toBe(true);
+    const old = paired(okRpc(), readLimits);
+    expect((await old.call("list_files", { project: "p" })).isError).toBe(true);
   });
 });

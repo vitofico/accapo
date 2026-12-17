@@ -285,3 +285,13 @@ Unsigned/local callers retain their process-local tie-breaks. There is no wire
 format change, and no change to the browser's signature, scope, audit, rollback,
 volume, ownership, conflict or final-apply gates. The real stdio acceptance test
 now starts a second kernel while the same browser remains mounted.
+
+### Target-bound file operations
+
+When any operation carries an expected target, sign the positional array
+with version `galley.mcp.proposal.v3`. Append a final slot to every operation
+containing `[kind, fileId, binaryHashOrNull]` or null for an unguarded op.
+Text guards use the signed base text. Unaffected records retain v2.
+Mailbox acceptance refuses unguarded rename and delete operations, including
+manual review. Existing records remain readable so reviewers can reject
+them and request a fresh proposal.

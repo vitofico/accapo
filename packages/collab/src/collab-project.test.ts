@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as Y from "yjs";
 import type { Author } from "@galley/shared";
 import { isProjectInput } from "@galley/shared";
@@ -427,4 +427,59 @@ it("invalidates snapshot caches and restore guards for local/remote delete-only 
   const stable = project.revision(); Y.applyUpdate(project.doc, update);
   expect(project.revision()).toBe(stable);
   project.destroy(); remote.destroy();
+});
+
+describe("bounded live preview snapshots", () => {
+  const pointer = { type: "binary", hash: "a".repeat(64), size: 12, mime: "image/png" } as const;
+  function observeReads(body: Y.Text) {
+    const read = vi.fn(body.toString.bind(body));
+    body.toString = read;
+    return read;
+  }
+
+  it("preserves live snapshot ordering, duplicate paths and main across replicas without reading deleted text", () => {
+    const p = new CollabProject(new Y.Doc(), { newId: ids("f") });
+    p.create("z.typ", "main", human);
+    const dead = p.create("removed.typ", "deleted body", human);
+    p.delete(dead, human);
+    p.create("a.typ", "one", human);
+    p.create("a.typ", "two", human);
+    p.createBinary("z.typ", pointer, human);
+    p.createBinary("b.png", pointer, human);
+    p.deleteBinary(p.createBinary("a.png", pointer, human), human);
+    const full = p.snapshot();
+    const expected = {
+      ...full, files: full.files.filter(f => !f.deleted), binaryFiles: full.binaryFiles!.filter(f => !f.deleted),
+    };
+    const other = new CollabProject();
+    sync(p, other);
+    const spy = observeReads(p.fileText(dead)!);
+    expect(p.previewSnapshot()).toEqual(expected);
+    expect(other.previewSnapshot()).toEqual(expected);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("counts live text and binary files together before reading bodies", () => {
+    const p = new CollabProject();
+    const id = p.create("main.typ", "main", human);
+    for (let i = 0; i < 499; i++) p.createBinary(i + ".png", pointer, human);
+    expect(p.previewSnapshot()?.binaryFiles).toHaveLength(499);
+    const extra = p.createBinary("extra.png", pointer, human);
+    const spy = observeReads(p.fileText(id)!);
+    expect(p.previewSnapshot()).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+    p.deleteBinary(extra, human);
+    expect(p.previewSnapshot()).not.toBeNull();
+  });
+
+  it("charges canonical text and binary paths against the exact aggregate code-unit budget", () => {
+    const p = new CollabProject();
+    const id = p.create("a", "x".repeat(8 * 1024 * 1024 - 4), human);
+    const binary = p.createBinary("b", pointer, human);
+    expect(p.previewSnapshot()?.files[0]!.text.length).toBe(8 * 1024 * 1024 - 4);
+    const spy = observeReads(p.fileText(id)!);
+    p.renameBinary(binary, "bb", human);
+    expect(p.previewSnapshot()).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+  });
 });

@@ -171,8 +171,8 @@ test("propose_files: a rename + delete change set Accepts atomically (file moves
     const movedFrom = `/draft-${stamp}.typ`;
     const movedTo = `/chapters/final-${stamp}.typ`;
     const marker = `MOVED_BODY_${stamp}`;
-    peer.project.create(scratchPath, "throwaway\n", MCP_AUTHOR);
-    peer.project.create(movedFrom, `= Draft\n${marker}\n`, MCP_AUTHOR);
+    const scratchId = peer.project.create(scratchPath, "throwaway\n", MCP_AUTHOR);
+    const movedId = peer.project.create(movedFrom, `= Draft\n${marker}\n`, MCP_AUTHOR);
     await expect.poll(() => fileTextByPath(peer.project, movedFrom) ?? "", { timeout: 30_000 }).toContain(marker);
 
     const id = await publishFileProposal(
@@ -180,8 +180,16 @@ test("propose_files: a rename + delete change set Accepts atomically (file moves
       {
         request: "Reorganize the project",
         ops: [
-          { kind: "rename", path: movedFrom, newPath: movedTo, baseText: "", proposedText: "", blocks: [] },
-          { kind: "delete", path: scratchPath, baseText: "", proposedText: "", blocks: [] },
+          {
+            kind: "rename", path: movedFrom, newPath: movedTo,
+            expectedTarget: { kind: "text", fileId: movedId },
+            baseText: `= Draft\n${marker}\n`, proposedText: "", blocks: [],
+          },
+          {
+            kind: "delete", path: scratchPath,
+            expectedTarget: { kind: "text", fileId: scratchId },
+            baseText: "throwaway\n", proposedText: "", blocks: [],
+          },
         ],
       },
       MCP_AUTHOR,

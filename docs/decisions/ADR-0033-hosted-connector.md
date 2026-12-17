@@ -61,6 +61,10 @@ the draft publisher already do, performs the call, flushes and leaves. It never
 opens the relay's files: the store is single-writer and has no cross-process
 locks. Persistence and fan-out to open tabs stay the relay's job.
 
+A fresh, non-reconnecting connector replica asks for initial state once.
+It still answers the relay's sync step 1 and waits for step 2 before serving
+the tool. Browser peers and reconnects retain symmetric reconciliation.
+
 ### 3. Authority: a grant per project, a token per client
 
 - A **grant** belongs to one connected project and carries the review mode,
@@ -113,12 +117,35 @@ proposal signature is the server's own check of the token: a signature exists so
 a browser can trust a record written into a room any peer can write to, and here
 no browser is deciding.
 
-### 5. One tool list, the project as a parameter
+### 5. One capability-filtered catalog
 
-`list_projects` (connected projects only), `list_files`, `read_file`,
-`project_context`, `propose_edit`, `propose_files`, `compile`. The endpoint
-keeps no session, so every call names its project. The local bridge adopts the
-same names and shapes.
+Both adapters implement [MCP contract v2](../mcp-v2-migration.md).
+The hosted endpoint keeps no session. Every project operation names its
+project. The adapters share project operations and response handling.
+Configured services determine which tools appear at discovery. Browser
+approval and project grants are checked when the caller uses a tool.
+
+Scratch checks use a detached snapshot and the conflict-aware Accept planner.
+The connector reads existing assets from the authorized room only. A passing
+`previewId` is an optional input fingerprint. It cannot authorize Auto.
+Document checks and single-project semantic ranking run inside the connector
+with no new persistence or external provider calls.
+
+### 6. Server history, PDF delivery and reviewed imports
+
+A connected grant includes the room's retained history, even if the room began
+as a server copy. The connector reads relay checkpoints through its authorized
+history API and pre-Auto checkpoints from the activity store. Named browser
+versions stay local. History tools are read-only. Responses recheck the project
+connection and token after asynchronous work.
+
+Hosted export returns a bounded embedded PDF resource with its hash. It uses
+the configured compiler and existing asset checks. No filesystem destination
+or artifact URL is accepted. Paired export retains its local delivery model.
+
+Imports use a single unsigned, create-only proposal in all modes. The hosted
+writer omits the Auto change entirely. Markdown and LaTeX conversion uses
+the same offline converters as the browser.
 
 ## What does not change
 
@@ -142,9 +169,8 @@ same names and shapes.
 - **The server now stores documents** for connected projects, in plaintext, with
   their versions. The security model's "servers do not own state" becomes
   "servers hold a replica only of what a person connected".
-- **Text only at first.** The server compile cannot see binary files, so a
-  project with images compiles without them through the connector until hosted
-  blobs are wired in.
+- **Assets are bounded.** Hosted compile and PDF export require verified bytes
+  for live asset pointers. A missing asset blocks the build.
 - **Projects are still born in the browser.** The server has no project
   registry; `create_project` is not offered.
 - **Relay role enforcement becomes load-bearing.** The relay admits any member

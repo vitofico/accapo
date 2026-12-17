@@ -614,7 +614,7 @@ describe("BlobTransport — terminal authentication (rework rd3 §1)", () => {
     const hash = await sha256Hex(bytes);
     receiver.expect(hash, 4);
     const p = sender.send(bytes, hash, "x").done;
-    await flush();
+    await flush(p);
     await expect(p).resolves.toBeUndefined();
   });
 
@@ -713,7 +713,7 @@ describe("BlobTransport — terminal authentication (rework rd3 §1)", () => {
     const hash = await sha256Hex(bytes);
     receiver.expect(hash, 3);
     const p = sender.send(bytes, hash, "x").done;
-    await flush();
+    await flush(p);
     await expect(p).resolves.toBeUndefined();
   });
 });
@@ -784,7 +784,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
     const fake = new Uint8Array([1, 1, 1]);
     const fakeHash = await sha256Hex(fake);
     const h1 = forger.send(fake, fakeHash, "application/pdf", { transferId });
-    await flush();
+    await flush(h1.done);
     await h1.done;
     // The forged candidate WAS delivered (the kernel will discard it on the
     // descriptor mismatch) — but the reservation is STILL OPEN.
@@ -799,7 +799,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
     );
     const realHash = await sha256Hex(real);
     const h2 = forger.send(real, realHash, "application/pdf", { transferId });
-    await flush();
+    await flush(h2.done);
     await h2.done;
     expect(received).toHaveLength(2);
     expect(received[1]!.hash).toBe(realHash);
@@ -891,7 +891,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
     expect(before).toBe(bytes.length + 1024);
 
     const h = sender.send(bytes, hash, "application/pdf", { transferId });
-    await flush();
+    await flush(h.done);
     await h.done;
     expect(received).toHaveLength(1);
     // The hash-expectation is CONSUMED (count back to 0, its bytes freed); the
@@ -921,7 +921,7 @@ describe("BlobTransport — transferId reservations (A1 export channel)", () => 
       const bytes = new Uint8Array([i, i, i]);
       const hash = await sha256Hex(bytes);
       const h = sender.send(bytes, hash, "application/pdf", { transferId });
-      await flush();
+      await flush(h.done);
       await h.done;
       expect(receiver.outstandingBytes).toBe(2048); // only the reservation, every time
     }

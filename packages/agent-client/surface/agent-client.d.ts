@@ -99,7 +99,11 @@ export interface FileProposalOp {
   path: string;
   /** `rename` ONLY: the destination path the file moves to (safe, in-tree, ≠ `path`). */
   newPath?: string;
-  /** Text the edit blocks were computed against. create/rename/delete/create-binary carry "". */
+  /** Required to apply mailbox rename/delete. Older records remain readable. */
+  expectedTarget?:
+    | { kind: "text"; fileId: string }
+    | { kind: "binary"; fileId: string; hash: string };
+  /** Original text for edits and text rename/delete. Empty for other operations. */
   baseText: string;
   /** Full proposed text. `create`: the whole new file; `edit`: base + blocks applied; rename/delete/create-binary: "". */
   proposedText: string;

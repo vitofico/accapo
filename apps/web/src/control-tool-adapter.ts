@@ -35,7 +35,8 @@
  */
 
 import type { ControlRequest, ControlResponseInput } from "@galley/collab";
-import { TOOL_REGISTRY } from "@galley/agent";
+import { controlPage } from "./control-page.js";
+import { PROJECT_TOOL_CAPS, TOOL_REGISTRY } from "@galley/agent";
 import type { ToolRegistryEntry, ToolSeams } from "@galley/agent";
 
 /** An ok:false response carrying the request's correlation id. */
@@ -77,6 +78,34 @@ export async function answerReadonlyToolRequest(
     return refuse(id, `tool unavailable: ${op}`);
   }
   try {
+    // New kernels ask for the complete file. Measure the raw body before
+    // line numbering or registry truncation can change the observed size.
+    if (op === "read_file" && params["maxFileBytes"] !== undefined && seams.projectTools) {
+      const limit = params["maxFileBytes"];
+      const path = params["path"];
+      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 ||
+          typeof path !== "string" || !path)
+        return refuse(id, "Invalid file request");
+      const rawText = seams.projectTools.readFile(path);
+      if (rawText === null) return { id, ok: true, result: { status: "file_not_found" } };
+      if (rawText.length > PROJECT_TOOL_CAPS.readFileMaxChars || rawText.length > limit ||
+          new TextEncoder().encode(rawText).length > limit)
+        return { id, ok: true, result: { status: "file_too_large" } };
+      return { id, ok: true, result: { rawText } };
+    }
+    // A paged kernel needs exact paths, without parsing the registry's rendered
+    // list. This runs after the same grant and read-only seam checks.
+    if (op === "list_files" && params["offset"] !== undefined && seams.projectTools) {
+      const limit = params["limit"];
+      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1)
+        return refuse(id, "Invalid list limit");
+      const result = controlPage(
+        seams.projectTools.listFiles(), params["offset"],
+        Math.min(limit, PROJECT_TOOL_CAPS.listFilesMaxEntries),
+        ({ path }) => ({ path }), PROJECT_TOOL_CAPS.resultMaxChars,
+      );
+      return { id, ok: true, result };
+    }
     // Drain the run: events (e.g. compile diagnostics) have no mailbox channel
     // and are discarded — resultText already carries the model-facing rendering.
     const gen = entry.run(seams, params);

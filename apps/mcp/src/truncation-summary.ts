@@ -2,7 +2,7 @@
  * Truncation surfacing (D1) — pure helpers that turn the read tools' structured
  * truncation signals into ONE human-readable line for the tool result.
  *
- * `list_files` / `project_context` already report truncation as booleans +
+ * `list_files` / `get_context` already report truncation as booleans +
  * counts (surface.ts ListOutcome / ContextOutcome). Those are precise but the
  * agent has to reason over several flags to learn "I am NOT seeing everything".
  * A single sentence — appended only when something was actually cut — tells it
@@ -17,6 +17,7 @@ import type { ContextSkipReason } from "./surface.js";
 
 /** The list_files truncation signals the summary reads. */
 export interface ListTruncation {
+  maxListEntries?: number;
   /** Live files past the entry cap were cut off. */
   truncated: boolean;
   /** Live entries hidden because their forged path exceeded the cap. */
@@ -25,8 +26,9 @@ export interface ListTruncation {
   inexactSizes?: number;
 }
 
-/** The project_context truncation signals the summary reads. */
+/** The get_context truncation signals the summary reads. */
 export interface ContextTruncation {
+  maxListEntries?: number;
   omitted: number;
   filesTruncated: boolean;
   scanTruncated: boolean;
@@ -55,7 +57,7 @@ function plural(n: number, noun: string): string {
 export function summarizeListTruncation(t: ListTruncation): string | null {
   const clauses: string[] = [];
   if (t.truncated) {
-    clauses.push(`hit the ${READ_LIMITS.maxListEntries}-entry list cap (more files exist)`);
+    clauses.push(`hit the ${t.maxListEntries ?? READ_LIMITS.maxListEntries}-entry list cap (more files exist)`);
   }
   if (t.omitted > 0) {
     clauses.push(`${plural(t.omitted, "file")} omitted (path over the length cap)`);
@@ -75,14 +77,14 @@ const SKIP_LABEL: Record<ContextSkipReason, string> = {
 };
 
 /**
- * One-line summary of what `project_context` left out of its ranking/selection,
+ * One-line summary of what `get_context` left out of its ranking/selection,
  * or null when nothing was cut. Aggregates per-reason skip counts and the
  * scan/chunk/selection/file caps into a single sentence.
  */
 export function summarizeContextTruncation(t: ContextTruncation): string | null {
   const clauses: string[] = [];
   if (t.filesTruncated) {
-    clauses.push(`hit the ${READ_LIMITS.maxListEntries}-entry file cap (some files not considered)`);
+    clauses.push(`hit the ${t.maxListEntries ?? READ_LIMITS.maxListEntries}-entry file cap (some files not considered)`);
   }
   if (t.omitted > 0) {
     clauses.push(`${plural(t.omitted, "file")} omitted (path over the length cap)`);

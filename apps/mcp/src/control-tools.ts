@@ -1,10 +1,11 @@
+import { registerVersionReaders, versionIdArg, exportDocumentDefinition } from "./version-export.js";
+import { CONTROL_LIMITS } from "@galley/collab";
 /**
  * Control-mode tools (#16.3a, ADR-0021): `list_projects`, `list_versions`,
  * `open_project` — the kernel ASKS the browser over the control mailbox; the
- * browser is the sole authority and answers from its own stores. (No create
- * ops, no restore — ADR-0021 non-goals.) B4 ADDS two consent-gated READ-ONLY
- * version-file tools (`list_version_files`, `read_version_file`) so an agent can
- * see a file's contents at a past named version — still no restore/mutate.
+ * browser is the sole authority and answers from its own stores. The read-only
+ * get_version tool dispatches to either of the browser's version-file RPCs.
+ * request_restore asks for a reviewable proposal only.
  *
  * #1 slice 1 adds the consent-gated READ-ONLY content tools —
  * `search_project`, `list_files`, `read_file`, each taking an explicit
@@ -38,10 +39,11 @@
  */
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { CONTRACT_VERSION, type Capabilities, type ToolSink } from "./catalog.js";
+import { projectsSpec } from "./project-tools.js";
 import { z } from "zod";
 import { isSafeProjectPath } from "@galley/shared";
-import { TOOL_REGISTRY, escapeControlChars } from "@galley/agent";
+import { PROJECT_TOOL_CAPS, TOOL_REGISTRY, escapeControlChars } from "@galley/agent";
 import { sha256Hex, type ReceivedBlob, type ProposalSigner } from "@galley/collab";
 import type { CompileService } from "./compile-client.js";
 import { isLoopbackHost } from "./config.js";
@@ -50,6 +52,7 @@ import {
   OPEN_PROJECT_REQUIRED_REFUSAL,
   type ControlRpcOutcome,
 } from "./control.js";
+import { READ_LIMITS, utf8ByteLength, type ReadLimitOverrides } from "./surface.js";
 import { joinRoom, type KernelSession } from "./session.js";
 import type { KernelBlobSession } from "./blob-session.js";
 import {
@@ -104,8 +107,6 @@ export const CONTROL_TOOL_LIMITS = {
   maxToolTextChars: 60_000,
   /** Max characters of a content-tool `summary` line. */
   maxToolSummaryChars: 500,
-  /** Max characters of a search_project query forwarded to the responder. */
-  maxToolQueryChars: 1000,
 } as const;
 
 /**
@@ -118,9 +119,6 @@ export const EXPORT_COMPILED_MAX_BYTES = 32 * 1024 * 1024;
 export const EXPORT_COMPILED_TIMEOUT_MS = 30_000;
 /** The only artifact media type A1 produces. */
 const EXPORT_COMPILED_MIME = "application/pdf";
-
-/** Max characters of a save_artifact destPath the kernel accepts (F11). */
-export const SAVE_ARTIFACT_MAX_PATH_CHARS = 4096;
 
 /** A lowercase 64-hex sha256 — the descriptor's integrity anchor. */
 const HEX64_RE = /^[0-9a-f]{64}$/;
@@ -253,7 +251,35 @@ const projectEntrySchema = z
   // re-emits only the validated picks, never a passthrough of peer data.
   .passthrough();
 
-const projectListSchema = z.array(projectEntrySchema);
+/** Old browsers return only an array, even when they have silently cut it
+ * to 200 rows. A full legacy page cannot prove completeness. */
+function parsePage<T extends z.ZodType>(
+  value: unknown, entry: T, offset: number, limit: number, allowLegacy = false,
+) {
+  if (allowLegacy && Array.isArray(value) && offset === 0) {
+    const rows = z.array(entry).safeParse(value);
+    if (!rows.success) return null;
+    const truncated = rows.data.length >= limit;
+    return {
+      items: rows.data.slice(0, limit),
+      info: {
+        truncated,
+        ...(truncated ? { note: "This browser may have truncated the list. Update Accapo for pagination." } : {}),
+      },
+    };
+  }
+  const parsed = z.object({
+    items: z.array(entry).max(limit),
+    nextOffset: z.number().int().positive().max(999_999_999).optional(),
+  }).safeParse(value);
+  if (!parsed.success) return null;
+  const { items, nextOffset } = parsed.data;
+  if (nextOffset !== undefined && (!items.length || nextOffset !== offset + items.length)) return null;
+  return { items, info: {
+    truncated: nextOffset !== undefined,
+    ...(nextOffset !== undefined ? { nextCursor: String(nextOffset) } : {}),
+  } };
+}
 
 /**
  * The validated `create_project` control response (F1): the browser (the
@@ -278,7 +304,6 @@ const versionEntrySchema = z
   })
   .passthrough();
 
-const versionListSchema = z.array(versionEntrySchema);
 
 /** The open_project handoff payload (shape only — posture checks follow). */
 const openProjectSchema = z
@@ -399,8 +424,10 @@ export interface ControlToolDeps {
   reserveProposalSequence?: ProposalSigner["reserveSequence"];
   /** The compile seam for the per-project tools registered after open_project. */
   compileService?: CompileService;
+  readLimits?: ReadLimitOverrides;
   /** Injectable project-room join for tests; defaults to the REAL session machinery. */
   joinProject?: (config: {
+    readLimits?: ReadLimitOverrides;
     syncUrl: string;
     room: string;
     filePath: string;
@@ -438,8 +465,10 @@ const projectArg = z
   .max(CONTROL_TOOL_LIMITS.maxProjectIdChars)
   .describe("The projectId of the project, as returned by list_projects.");
 
-/** Deps for {@link registerExportCompiledTool} (A1) — the control RPC + the joined session. */
-export interface ExportCompiledToolDeps {
+/** Deps for {@link registerExportDocumentTool} (A1) — the control RPC + the joined session. */
+export interface ExportDocumentToolDeps {
+  /** Injected only in tests. Production exclusively creates a new local PDF. */
+  writeFile?: (path: string, data: Uint8Array) => Promise<void>;
   rpc(op: string, params: Record<string, unknown>, timeoutMs?: number): Promise<ControlRpcOutcome>;
   /**
    * The blob channel of the room this session joined for `project` (opt-in —
@@ -470,7 +499,7 @@ const expectBlobResultSchema = z.object({
 });
 
 /**
- * Build the binary-upload seam (A2) the per-project `propose_files` tool calls per
+ * Build the binary-upload seam (A2) the per-project `propose_changes` tool calls per
  * create-binary op. The kernel is the SENDER. Per blob:
  *   1. hash = sha256(bytes), size = bytes.length;
  *   2. ensure the blob channel is connected, then ASK the browser to RESERVE
@@ -482,7 +511,7 @@ const expectBlobResultSchema = z.object({
  *   3. `putBlob(bytes, mime)` — push the bytes; resolves ONLY on the browser's
  *      MAC-verified COMPLETE. A reject → `push_failed`; publish NOTHING.
  * Returns the content-addressed `{hash,size,mime}` pointer on success. Fail-closed
- * + structured: the propose_files handler turns a failure into a no-publish result.
+ * + structured: the propose_changes handler turns a failure into a no-publish result.
  */
 export function buildBinaryUploader(deps: BinaryUploaderDeps): NonNullable<KernelTools["uploadBinary"]> {
   return async (bytes, mime) => {
@@ -556,7 +585,7 @@ export function buildBinaryUploader(deps: BinaryUploaderDeps): NonNullable<Kerne
 export const BLOB_UPLOAD_MAX_BYTES = 64 * 1024 * 1024;
 
 /**
- * Build the binary-RELEASE seam (A2/C1b) the propose_files tool calls when an
+ * Build the binary-RELEASE seam (A2/C1b) the propose_changes tool calls when an
  * upload fails partway, or publish throws after bytes were uploaded. It sends a
  * best-effort `release_blob {projectId, hashes:[{hash,size}]}` control RPC so the
  * browser drops the earlier reservations (and their lease timers). Never throws;
@@ -586,6 +615,7 @@ export function buildBinaryReleaser(deps: {
  */
 const compileBrowserResultSchema = z
   .object({
+    scratchDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     ok: z.boolean(),
     pageCount: z.number().int().nonnegative().nullable(),
     diagnostics: z
@@ -627,15 +657,18 @@ export function buildBrowserCompiler(deps: {
   /** Pause between "still compiling" retries; a test seam. */
   pendingRetryMs?: number;
 }): NonNullable<KernelTools["compileBrowser"]> {
-  return async () => {
+  return async (scratch) => {
+    const params = {projectId:deps.projectId, ...(scratch && {scratch})};
+    if (scratch && Buffer.byteLength(JSON.stringify({op:"compile",params})) > CONTROL_LIMITS.maxRequestBytes)
+      return {code:"too_large", error:"Browser preview exceeds the 16 KiB control limit. Use a smaller draft or a configured compiler."};
     // The browser reports the build its preview ALREADY made and triggers none, so
     // right after an accepted change it answers "still compiling". Wait that out
     // here rather than hand every agent a retry loop; a preview that never
     // settles still surfaces the honest compile-pending line.
-    let outcome = await deps.rpc("compile", { projectId: deps.projectId });
+    let outcome = scratch ? await deps.rpc("compile",params,30_000) : await deps.rpc("compile",params);
     for (
       let attempt = 1;
-      !outcome.ok && outcome.error === COMPILE_PENDING_REFUSAL && attempt < COMPILE_PENDING_ATTEMPTS;
+      !scratch && !outcome.ok && outcome.error === COMPILE_PENDING_REFUSAL && attempt < COMPILE_PENDING_ATTEMPTS;
       attempt++
     ) {
       await new Promise((resolve) => setTimeout(resolve, deps.pendingRetryMs ?? COMPILE_PENDING_RETRY_MS));
@@ -645,6 +678,7 @@ export function buildBrowserCompiler(deps: {
     const parsed = compileBrowserResultSchema.safeParse(outcome.result);
     if (!parsed.success) return { error: "the browser returned an invalid compile result" };
     return {
+      ...(scratch && parsed.data.scratchDigest && {scratchDigest:parsed.data.scratchDigest}),
       ok: parsed.data.ok,
       pageCount: parsed.data.pageCount,
       // Bound the relayed set: a project (or hostile peer) may seed more than the
@@ -660,7 +694,7 @@ export function buildBrowserCompiler(deps: {
 }
 
 /**
- * Register the `export_compiled` tool (A1) for a joined session. The handshake:
+ * Register the `export_document` tool (A1) for a joined session. The handshake:
  *   1. MINT a fresh transferId, ensure the kernel blob channel is connected, and
  *      RESERVE inbound capacity (`expectTransfer`) BEFORE sending the RPC — the
  *      descriptor + bytes race on different sockets, so the reservation must exist
@@ -679,34 +713,30 @@ export function buildBrowserCompiler(deps: {
  * returns `{status:"exported", hash, size, mime}` (no inline bytes — A1 exposes
  * the metadata + a takeable handle).
  */
-export function registerExportCompiledTool(server: McpServer, deps: ExportCompiledToolDeps): void {
+export function registerExportDocumentTool(server: ToolSink, deps: ExportDocumentToolDeps): void {
   const maxBytes = deps.maxBytes ?? EXPORT_COMPILED_MAX_BYTES;
   const timeoutMs = deps.timeoutMs ?? EXPORT_COMPILED_TIMEOUT_MS;
   const mint = deps.mintTransferId ?? mintExportTransferId;
 
   server.registerTool(
-    "export_compiled",
-    {
-      title: "Export the compiled PDF",
-      description:
-        "Asks the browser to compile the OPEN project's document and return the resulting PDF to " +
-        "this kernel over the secure byte channel. Read-only — it never changes the document. " +
-        "Returns the artifact's { hash, size, mime } once the verified PDF has been received; the " +
-        "bytes are held by the kernel keyed by that hash and can be written to local disk with " +
-        "save_artifact { hash, destPath }. Requires the project to be open (open_project) and shared " +
-        "with Agent Access; fails closed (with a structured error) on a compile failure, a descriptor " +
-        "mismatch, or a timeout.",
-      inputSchema: { project: projectArg },
-    },
-    async ({ project }) => {
+    "export_document",
+    exportDocumentDefinition.paired,
+    async ({ project, delivery = "artifact", hash, destPath }) => {
       const blob = deps.blob(project);
       if ("refusal" in blob) return blob.refusal;
+      if (delivery === "save") {
+        if (!hash || !destPath || !/\.pdf$/i.test(destPath))
+          return errorResult("export_document: saving requires the returned hash and a new .pdf destPath.");
+        return saveHeldPdf(blob, hash, destPath, deps.writeFile);
+      }
+      if (delivery !== "artifact" || hash !== undefined || destPath !== undefined)
+        return errorResult("export_document: use delivery='save' with hash and destPath.");
       // MINT + RESERVE before the RPC (the bytes may arrive before the response).
       const transferId = mint();
       blob.connect(); // opt-in; idempotent
       if (!blob.expectTransfer(transferId, maxBytes)) {
         return errorResult(
-          "export_compiled: could not reserve buffer capacity for the export (the kernel blob " +
+          "export_document: could not reserve buffer capacity for the export (the kernel blob " +
             "buffer is full) — try again shortly",
         );
       }
@@ -729,11 +759,11 @@ export function registerExportCompiledTool(server: McpServer, deps: ExportCompil
           { projectId: project, transferId, maxBytes },
           timeoutMs,
         );
-        if (!outcome.ok) return fail(`export_compiled: ${outcome.error}`);
+        if (!outcome.ok) return fail(`export_document: ${outcome.error}`);
         const parsed = exportCompiledResultSchema.safeParse(outcome.result);
         if (!parsed.success) {
           return fail(
-            "export_compiled: the responder returned an invalid response (expected " +
+            "export_document: the responder returned an invalid response (expected " +
               "{transferId, hash, size, mime:'application/pdf'})",
           );
         }
@@ -742,7 +772,7 @@ export function registerExportCompiledTool(server: McpServer, deps: ExportCompil
         // (it would correlate the bytes with a different reservation).
         if (descriptor.transferId !== transferId) {
           return fail(
-            "export_compiled: the responder answered for a different transfer — refusing the export",
+            "export_document: the responder answered for a different transfer — refusing the export",
           );
         }
         // THE SECURITY CRUX + the candidate/promote LOOP (rd-A1 §2). Now the SIGNED
@@ -759,138 +789,73 @@ export function registerExportCompiledTool(server: McpServer, deps: ExportCompil
         const received = await blob.awaitMatchingCandidate(transferId, matches, remaining);
         if (received === undefined) {
           return fail(
-            "export_compiled: a compiled PDF matching the signed descriptor was not received " +
+            "export_document: a compiled PDF matching the signed descriptor was not received " +
               "within the deadline — the export did not complete",
           );
         }
-        // Success: TAKE the verified, descriptor-matching artifact (transferId-scoped,
-        // so concurrent same-hash exports never collide), RETAIN it in the hash-keyed
-        // buffer so save_artifact can later fetch it by hash, then withdraw the
-        // transferId reservation (net-neutral accounting — retainBlob charges one
-        // buffer slot, unexpectTransfer frees the >= blob.size transfer reservation).
-        // A1 does not inline the bytes in the MCP response.
+        // Promote the exact verified transfer. Release its reserved quota
+        // synchronously before charging the retained copy to avoid double counting.
         const artifact = blob.takeBlobByTransfer(transferId);
-        const retained = artifact !== undefined ? blob.retainBlob(artifact) : false;
         blob.unexpectTransfer(transferId);
+        if (!artifact || !matches(artifact) || !blob.retainBlob(artifact))
+          return errorResult("export_document: the verified PDF could not be retained. Export again.");
         return jsonResult({
           status: "exported",
           hash: received.hash,
           size: received.size,
           mime: descriptor.mime,
-          note: retained
-            ? "bytes held by the kernel — call save_artifact { hash, destPath } to write them to local disk"
-            : "artifact bytes already consumed",
+          note: "Use export_document with the same project, delivery='save', hash and a new .pdf destPath.",
         });
       } catch (err) {
-        return fail(`export_compiled: ${err instanceof Error ? err.message : String(err)}`);
+        return fail(`export_document: ${err instanceof Error ? err.message : String(err)}`);
       }
     },
   );
 }
 
-/** Deps for {@link registerSaveArtifactTool} (F11) — the joined session blob channel. */
-export interface SaveArtifactToolDeps {
-  /**
-   * The blob channel of the joined project room — holds exported PDFs keyed by
-   * hash. Undefined while no project is open: nothing can be held yet.
-   */
-  blob(): KernelBlobSession | undefined;
-  /** Injectable fs writer for tests; defaults to node:fs/promises writeFile. */
-  writeFile?: (path: string, data: Uint8Array) => Promise<void>;
+/** Consume the pin once. A failed exclusive create can be retried at a new path. */
+async function saveHeldPdf(
+  blob: KernelBlobSession,
+  hash: string,
+  destPath: string,
+  write: NonNullable<ExportDocumentToolDeps["writeFile"]> = (path, bytes) =>
+    writeFile(path, bytes, { flag: "wx", mode: 0o600 }),
+) {
+  const artifact = blob.takeBlob(hash);
+  if (!artifact)
+    return errorResult("export_document: no held artifact with that hash. Run export_document with delivery='artifact' first.");
+  try {
+    await write(destPath, artifact.bytes);
+    return jsonResult({ status: "saved", path: destPath, size: artifact.size });
+  } catch {
+    const held = blob.retainBlob(artifact);
+    return errorResult("export_document: could not write a new PDF. " +
+      (held ? "Retry with a new writable .pdf path." : "Export again before retrying."));
+  }
 }
 
-/**
- * Register the `save_artifact` tool (F11) for a joined session. It writes the
- * bytes of a previously exported artifact (the PDF held by export_compiled, keyed
- * by its sha256 hash) to a path on THIS kernel host's LOCAL filesystem.
- *
- * Retention/consume semantics (road-test note): export_compiled RETAINS the
- * verified PDF in the hash-keyed buffer; save_artifact CONSUMES that pin on the
- * first successful write (takeBlob removes it), so a second save of the same hash
- * fails closed and the agent must re-run export_compiled. A transient write failure
- * (e.g. a bad/unwritable destPath) RE-PINS the bytes so the only copy is not lost
- * and the agent can retry with a corrected path.
- *
- * Security posture (documented, MVP): destPath is NOT confined — the kernel will
- * write to any path its process can write. The bytes themselves are integrity-
- * verified (sha256 matched the signed descriptor at export time), but an agent
- * could overwrite arbitrary files the kernel can write. Path confinement (reject
- * traversal / confine to an output dir) is a follow-up if the operator wants it.
- * isSafeProjectPath is deliberately NOT used here (it validates CRDT project paths,
- * not host FS paths). Fails closed (structured error) on unknown/expired hash or an
- * unwritable destPath, mirroring export_compiled.
- */
-export function registerSaveArtifactTool(server: McpServer, deps: SaveArtifactToolDeps): void {
-  const write = deps.writeFile ?? ((p: string, d: Uint8Array) => writeFile(p, d));
-  server.registerTool(
-    "save_artifact",
-    {
-      title: "Save an exported artifact to local disk",
-      description:
-        "Writes the bytes of a previously exported artifact (the PDF returned by export_compiled, " +
-        "identified by its sha256 hash) to a path on THIS kernel host's local filesystem. The bytes " +
-        "must already be held by the kernel (run export_compiled first; the hold is consumed on the " +
-        "first successful save). Read-only with respect to the project — it never changes the " +
-        "document. Returns { status: \"saved\", path, size }. Fails closed with a structured error " +
-        "when the hash is unknown or expired (export_compiled was not run, or the buffer evicted/" +
-        "already-consumed it) or when destPath cannot be written.",
-      inputSchema: {
-        hash: z
-          .string()
-          .regex(HEX64_RE)
-          .describe("The sha256 hash returned by export_compiled (lowercase 64-hex)."),
-        destPath: z
-          .string()
-          .min(1)
-          .max(SAVE_ARTIFACT_MAX_PATH_CHARS)
-          .describe(
-            "An absolute or relative path on the kernel host to write the bytes to. " +
-              "Existing files are overwritten.",
-          ),
-      },
-    },
-    async ({ hash, destPath }) => {
-      const blob = deps.blob();
-      const artifact = blob?.takeBlob(hash);
-      if (artifact === undefined) {
-        return errorResult(
-          "save_artifact: no held artifact with that hash — run export_compiled first (the held " +
-            "bytes are consumed on the first successful save, and may expire if the buffer is reused)",
-        );
-      }
-      try {
-        await write(destPath, artifact.bytes);
-      } catch (err) {
-        // Re-PIN the bytes so a transient write failure (e.g. a bad path) does not
-        // silently discard the only copy — the agent can retry with a corrected
-        // destPath. Best-effort; if re-pin fails the bytes are gone but the error
-        // is still structured.
-        blob!.retainBlob(artifact);
-        return errorResult(
-          `save_artifact: could not write to the destination path (${
-            err instanceof Error ? err.message : String(err)
-          }) — the artifact is still held; retry with a writable path`,
-        );
-      }
-      return jsonResult({ status: "saved", path: destPath, size: artifact.size });
-    },
-  );
+export function pairedCapabilities(deps:ControlToolDeps) {
+  const readLimits = {
+    maxFileBytes: deps.readLimits?.maxFileBytes ?? READ_LIMITS.maxFileBytes,
+    maxListEntries: deps.readLimits?.maxListEntries ?? READ_LIMITS.maxListEntries,
+    defaultContextChars: deps.readLimits?.defaultContextChars ?? READ_LIMITS.defaultContextChars,
+  };
+
+  return {
+    mode:"paired",compile:deps.compileService?"loopback":"browser",binaryUpload:"requires_channel",
+    historySourcesConfigured:["browser"],pdfExport:"requires_channel",imports:"manual_review",readLimits,
+  } satisfies Capabilities;
 }
 
-/**
- * Register the three control tools on `server`. After the first successful
- * `open_project` this ALSO registers the existing per-project tools, bound to
- * the joined project room (the MCP SDK notifies clients of the change).
- */
-export function registerControlTools(server: McpServer, deps: ControlToolDeps): void {
-  const joinProject = deps.joinProject ?? joinRoom;
+export function registerControlTools(server: ToolSink, deps: ControlToolDeps, capabilities=pairedCapabilities(deps)): void {
+  const joinProject=deps.joinProject??joinRoom;
+  const {readLimits}=capabilities;
 
   /** The one project this session is bound to, once open_project succeeded. */
   let bound:
     | {
         projectId: string;
         room: string;
-        mainFile: string;
         session: KernelSession;
         attachment: ProjectAttachment;
       }
@@ -904,16 +869,40 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     projectId: string,
     params: Record<string, unknown>,
   ): Promise<ReturnType<typeof jsonResult>> => {
-    const outcome = await deps.rpc(tool, { projectId, ...params });
+    const offset = Number(params["offset"] ?? 0);
+    const outcome = await deps.rpc(tool, {
+      projectId, ...params,
+      ...(tool === "list_files" ? { offset, limit: readLimits.maxListEntries } : {}),
+      ...(tool === "read_file" ? { maxFileBytes: readLimits.maxFileBytes } : {}),
+    });
     if (!outcome.ok) {
       // The typed consent refusal → a clean "go grant it" message. Since
       // MEDIUM-3, `outcome.error` is ALWAYS kernel-local text (the rpc layer
       // classifies even VERIFIED, HMAC-authenticated responder refusals into
       // local strings), so nothing relayed here ever originated on the wire.
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
-        return errorResult(consentRequiredError(tool, projectId));
+        return errorResult(consentRequiredError(tool, projectId), "consent_required");
       }
       return errorResult(`${tool}: ${outcome.error}`);
+    }
+    if (tool === "list_files") {
+      const page = parsePage(outcome.result, z.object({
+        path: z.string().min(1).max(READ_LIMITS.maxPathChars),
+      }), offset, readLimits.maxListEntries);
+      if (page) return jsonResult({ files: page.items, ...page.info });
+      // Legacy text cannot be paged or reliably counted.
+      if (offset > 0 || deps.readLimits?.maxListEntries !== undefined)
+        return errorResult("list_files: this browser cannot supply a bounded page. Update Accapo.");
+    }
+    if (tool === "read_file") {
+      const raw = z.object({ rawText: z.string() }).safeParse(outcome.result);
+      const status = z.object({ status: z.enum(["file_too_large", "file_not_found"]) }).safeParse(outcome.result);
+      if (status.success && status.data.status === "file_not_found")
+        return errorResult("read_file: no file at this path");
+      if (status.success || (raw.success && (raw.data.rawText.length > PROJECT_TOOL_CAPS.readFileMaxChars ||
+          utf8ByteLength(raw.data.rawText) > readLimits.maxFileBytes)))
+        return errorResult("read_file: file exceeds the configured byte limit or browser character cap. Open the project for larger reads.");
+      if (raw.success) return textResult(raw.data.rawText);
     }
     const parsed = toolResultSchema.safeParse(outcome.result);
     if (!parsed.success) {
@@ -921,6 +910,12 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         `${tool}: the responder returned an invalid response (expected {text, summary?})`,
       );
     }
+    // Numbered previews cannot safely serve as exact search/replace input.
+    if (tool === "read_file")
+      return errorResult(
+        "read_file: this browser cannot supply exact source. Update Accapo or open the project.",
+        "browser_update_required",
+      );
     // Re-emit only the validated text — never a passthrough of peer data.
     return textResult(parsed.data.text);
   };
@@ -940,15 +935,22 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     const outcome = await deps.rpc(tool, { projectId, ...params });
     if (!outcome.ok) {
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
-        return errorResult(consentRequiredError(tool, projectId));
+        return errorResult(consentRequiredError("get_version", projectId), "consent_required");
       }
-      return errorResult(`${tool}: ${outcome.error}`);
+      return errorResult(`get_version: ${outcome.error}`);
     }
     if (tool === "list_version_files") {
+      const offset = Number(params["offset"]);
+      const page = parsePage(outcome.result, versionFileEntrySchema, offset, CONTROL_TOOL_LIMITS.maxVersionEntries);
+      if (page) return jsonResult({
+        files: page.items.map(f => ({ path: escapeControlChars(f.path), size: f.size })),
+        ...page.info,
+      });
+      if (offset) return errorResult("This browser cannot continue version files. Update Accapo.");
       const parsed = versionFilesResultSchema.safeParse(outcome.result);
       if (!parsed.success) {
         return errorResult(
-          "list_version_files: the responder returned an invalid response (expected " +
+          "get_version: the responder returned an invalid response (expected " +
             "{files: [{path, size}], truncated?})",
         );
       }
@@ -964,7 +966,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
     const parsed = versionFileTextSchema.safeParse(outcome.result);
     if (!parsed.success) {
       return errorResult(
-        "read_version_file: the responder returned an invalid response (expected {text})",
+        "get_version: the responder returned an invalid response (expected {text})",
       );
     }
     return textResult(parsed.data.text);
@@ -1000,14 +1002,14 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
       // Consent is the ONLY refusal path here (kept a refusal to avoid an
       // existence oracle); everything else is a structured ok:true status below.
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
-        return errorResult(consentRequiredError("request_restore_version", projectId));
+        return errorResult(consentRequiredError("request_restore", projectId), "consent_required");
       }
-      return errorResult(`request_restore_version: ${outcome.error}`);
+      return errorResult(`request_restore: ${outcome.error}`);
     }
     const parsed = restoreVersionResultSchema.safeParse(outcome.result);
     if (!parsed.success) {
       return errorResult(
-        "request_restore_version: the responder returned an invalid response (expected " +
+        "request_restore: the responder returned an invalid response (expected " +
           "{status:'restore_proposed'|'no_changes'|'not_open'|'unknown_version'|'too_large'|'conflict', proposalId?})",
       );
     }
@@ -1028,25 +1030,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   // Descriptions come from the shared registry specs (the same text the in-app
   // agent sees), plus the consent note. They answer through the browser for
   // ANY granted project, whether or not this session has one open. `list_files`
-  // and `read_file` are not here: they are project tools (registered below),
+  // `search_project` and `read_file` are not here: they are project tools (registered below),
   // which fall back to this same browser route for a project that is not open.
-
-  server.registerTool(
-    "search_project",
-    {
-      title: "Search a granted project's files",
-      description: registryDescription("search_project") + consentNote,
-      inputSchema: {
-        project: projectArg,
-        query: z
-          .string()
-          .min(1)
-          .max(CONTROL_TOOL_LIMITS.maxToolQueryChars)
-          .describe("The literal text to search for (taken verbatim, case-insensitive)."),
-      },
-    },
-    async ({ project, query }) => runContentTool("search_project", project, { query }),
-  );
 
   server.registerTool(
     "list_bibliography",
@@ -1062,51 +1047,32 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   // Read a past NAMED VERSION's files. Same per-project file-access grant as the
   // other content tools; metadata-shaped results (list) or one file's text (read),
   // bounded the same way and re-emitted as validated JSON. READ-ONLY — never a
-  // restore (that is a separate, later capability).
+  // restore, which uses the explicit review flow below.
 
-  const versionIdArg = z
-    .string()
-    .min(1)
-    .max(CONTROL_TOOL_LIMITS.maxProjectIdChars)
-    .describe("The version id as returned by list_versions (the `id` field).");
-
-  server.registerTool(
-    "list_version_files",
-    {
-      title: "List the files captured in a project's named version",
-      description:
-        "Asks the browser for the file paths (and their sizes, in characters) captured in ONE " +
-        "named version of a project — never the file contents. Use read_version_file to read a " +
-        "file's text at that version." +
-        consentNote,
-      inputSchema: { project: projectArg, versionId: versionIdArg },
+  registerVersionReaders(server, "paired", {
+    async list(projectId, offset) {
+      const outcome = await deps.rpc("list_versions", { projectId, offset });
+      if (!outcome.ok) return errorResult(`list_versions: ${outcome.error}`);
+      const page = parsePage(outcome.result, versionEntrySchema, offset, CONTROL_TOOL_LIMITS.maxVersionEntries, true);
+      if (!page) return errorResult("list_versions: the responder returned an invalid response or cannot continue this page");
+      const versions = page.items
+        .map((v) => ({
+          id: v.id,
+          // Author-controlled name/message: same control-char escape as above.
+          name: escapeControlChars(v.name),
+          ...(v.message !== undefined ? { message: escapeControlChars(v.message) } : {}),
+          ...(v.createdAt !== undefined ? { createdAt: v.createdAt } : {}),
+        }));
+      return jsonResult({
+        projectId,
+        versions,
+        ...page.info,
+      });
     },
-    async ({ project, versionId }) =>
-      runVersionFileTool("list_version_files", project, { versionId }),
-  );
-
-  server.registerTool(
-    "read_version_file",
-    {
-      title: "Read a file's contents at a named version",
-      description:
-        "Asks the browser for the TEXT of one file AS IT WAS in a named version of a project " +
-        "(read-only — this never restores or changes anything). Oversized or binary files are " +
-        "refused with a structured error rather than returned." +
-        consentNote,
-      inputSchema: {
-        project: projectArg,
-        versionId: versionIdArg,
-        path: z
-          .string()
-          .min(1)
-          .max(CONTROL_TOOL_LIMITS.maxMainFileChars)
-          .describe("The project path of the file to read (e.g. /main.typ)."),
-      },
-    },
-    async ({ project, versionId, path }) =>
-      runVersionFileTool("read_version_file", project, { versionId, path }),
-  );
+    get: (project, versionId, path, offset) => path === undefined
+      ? runVersionFileTool("list_version_files", project, { versionId, offset })
+      : runVersionFileTool("read_version_file", project, { versionId, path }),
+  });
 
   // --- The consent-gated RESTORE-REQUEST tool (B3) -------------------------
   // REQUEST restoring a project to a past named version. This is NEVER a direct
@@ -1117,7 +1083,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   // content tools.
 
   server.registerTool(
-    "request_restore_version",
+    "request_restore",
     {
       title: "Request restoring a project to a named version",
       description:
@@ -1163,43 +1129,26 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   );
   // A1 export channel: needs the open project's blob channel (the real ws join
   // always mints one; a sync-only test injection may not).
-  registerExportCompiledTool(server, {
+  registerExportDocumentTool(server, {
     rpc: deps.rpc,
     blob: (project) => {
       if (bound?.projectId !== project) return notOpen(project);
       return (
         bound.session.blob ?? {
-          refusal: errorResult("export_compiled: this session has no secure byte channel"),
+          refusal: errorResult("export_document: this session has no secure byte channel"),
         }
       );
     },
   });
-  // F11: save_artifact writes an export_compiled artifact (held by hash on the
-  // same blob channel) to the kernel host's local disk.
-  registerSaveArtifactTool(server, { blob: () => bound?.session.blob });
-
   server.registerTool(
-    "list_projects",
-    {
-      title: "List the Galley project library",
-      description:
-        "Asks the browser (the project-library authority) for its projects' METADATA: " +
-        "projectId, name, and optionally lastModified. Requires Galley open in a browser " +
-        "with Agent Access enabled; fails with a timeout otherwise. Read-only.",
-      inputSchema: {},
-    },
-    async () => {
-      const outcome = await deps.rpc("list_projects", {});
+    "list_projects",projectsSpec,
+    async ({ cursor }) => {
+      const offset = Number(cursor ?? 0);
+      const outcome = await deps.rpc("list_projects", { offset });
       if (!outcome.ok) return errorResult(`list_projects: ${outcome.error}`);
-      const parsed = projectListSchema.safeParse(outcome.result);
-      if (!parsed.success) {
-        return errorResult(
-          "list_projects: the responder returned an invalid response (expected an array of " +
-            "{projectId, name, lastModified?})",
-        );
-      }
-      const projects = parsed.data
-        .slice(0, CONTROL_TOOL_LIMITS.maxProjectEntries)
+      const page = parsePage(outcome.result, projectEntrySchema, offset, CONTROL_TOOL_LIMITS.maxProjectEntries, true);
+      if (!page) return errorResult("list_projects: the responder returned an invalid response or cannot continue this page");
+      const projects = page.items
         .map((p) => ({
           projectId: p.projectId,
           // Author-controlled name: escape control chars so a crafted name can't
@@ -1210,7 +1159,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         }));
       return jsonResult({
         projects,
-        truncated: parsed.data.length > projects.length,
+        ...page.info,
+        capabilities:{...capabilities,contractVersion:CONTRACT_VERSION},
       });
     },
   );
@@ -1260,43 +1210,6 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
   );
 
   server.registerTool(
-    "list_versions",
-    {
-      title: "List a project's named versions (metadata only)",
-      description:
-        "Asks the browser for one project's named-version METADATA (id, name, message, " +
-        "createdAt) — never file contents. Use list_version_files / read_version_file to read " +
-        "a file at a named version. Read-only.",
-      inputSchema: { project: projectArg },
-    },
-    async ({ project: projectId }) => {
-      const outcome = await deps.rpc("list_versions", { projectId });
-      if (!outcome.ok) return errorResult(`list_versions: ${outcome.error}`);
-      const parsed = versionListSchema.safeParse(outcome.result);
-      if (!parsed.success) {
-        return errorResult(
-          "list_versions: the responder returned an invalid response (expected an array of " +
-            "{id, name, message?, createdAt?})",
-        );
-      }
-      const versions = parsed.data
-        .slice(0, CONTROL_TOOL_LIMITS.maxVersionEntries)
-        .map((v) => ({
-          id: v.id,
-          // Author-controlled name/message: same control-char escape as above.
-          name: escapeControlChars(v.name),
-          ...(v.message !== undefined ? { message: escapeControlChars(v.message) } : {}),
-          ...(v.createdAt !== undefined ? { createdAt: v.createdAt } : {}),
-        }));
-      return jsonResult({
-        projectId,
-        versions,
-        truncated: parsed.data.length > versions.length,
-      });
-    },
-  );
-
-  server.registerTool(
     "open_project",
     {
       title: "Open a project (the browser shares it; this session joins it)",
@@ -1304,8 +1217,8 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         "Asks the browser to OPEN a project. The paired Galley tab shows the person one approval " +
         "dialog; if the project is not the one on screen, approving also switches the tab to it. " +
         "The browser then mints a fresh share room and this kernel joins it — after which the project " +
-        "tools (list_files, read_file, project_context, propose_edit, propose_files, compile, " +
-        "export_compiled) answer for that project. ONE project per kernel session: " +
+        "tools (list_files, read_file, get_context, propose_changes, compile, " +
+        "export_document) answer for that project. ONE project per kernel session: " +
         "reopening the same project reuses its approved access; restart the kernel to switch projects.",
       inputSchema: { project: projectArg },
     },
@@ -1315,7 +1228,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           return jsonResult({
             status: "opened",
             projectId,
-            mainFile: bound.mainFile,
+            mainFile: bound.attachment.surface.mainPath,
             reused: true,
             liveness: bound.session.liveness?.(),
             message: "this session is already attached to the approved project",
@@ -1394,6 +1307,7 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
         // session SIGNS every proposal it publishes (ADR-0023 §1). The browser
         // re-derives the same key from the same responseKey + scope to verify.
         const session = joinProject({
+          ...(deps.readLimits ? { readLimits: deps.readLimits } : {}),
           syncUrl: handoff.syncUrl.replace(/\/+$/, ""),
           room: handoff.room,
           filePath: mainFile,
@@ -1422,20 +1336,12 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
           // ADR-0024 §1: per-project results carry honest room-derived liveness.
           liveness: () => session.liveness(),
           ...(deps.compileService !== undefined ? { compileService: deps.compileService } : {}),
-          // F9/F5: when NO loopback compile service is configured, route `compile`
-          // through the BROWSER's live preview compiler over the control RPC. The
-          // loopback service ALWAYS wins when present (we wire ONLY one of the two);
-          // unlike export_compiled/uploadBinary this rides the control RPC, NOT the
-          // blob socket, so it is wired even on a sync-only join (open_project always
-          // has deps.rpc). server.ts consults this seam only when compileService is
-          // absent, so the two never both answer.
-          ...(deps.compileService === undefined
-            ? { compileBrowser: buildBrowserCompiler({ rpc: deps.rpc, projectId }) }
-            : {}),
+          // Live builds prefer loopback. Browser scratch checks can also resolve local assets.
+          compileBrowser: buildBrowserCompiler({ rpc: deps.rpc, projectId }),
           // A2 binary upload: wire the create-binary upload seam ONLY when this
           // join minted a blob channel (the real ws path always does; a sync-only
           // test injection may not). Both the control RPC (expect_blob) and the
-          // session blob channel (putBlob) are in scope here. Absent → propose_files
+          // session blob channel (putBlob) are in scope here. Absent → propose_changes
           // refuses create-binary ops with `binary_unsupported`.
           ...(session.blob !== undefined
             ? {
@@ -1450,14 +1356,14 @@ export function registerControlTools(server: McpServer, deps: ControlToolDeps): 
             : {}),
         };
         // From here on the project tools (registered once, above) answer for it.
-        bound = { projectId, room: handoff.room, mainFile, session, attachment };
+        bound = { projectId, room: handoff.room, session, attachment };
         return jsonResult({
           status: "opened",
           projectId,
           mainFile,
           message:
-            "project opened — list_files, read_file, project_context, propose_edit, propose_files, " +
-            "compile and export_compiled now answer for it; pass this projectId as `project`",
+            "project opened — list_files, read_file, get_context, propose_changes, " +
+            "compile and export_document now answer for it; pass this projectId as `project`",
         });
       } finally {
         opening = false;

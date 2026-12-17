@@ -291,8 +291,11 @@ export function joinRoom(
     blob = createKernelBlobSession(config.syncUrl, config.room, { ...blobTerminalOpts });
   }
 
+  // The initial path anchors replication only. After a successful join an
+  // accepted move/delete must not strand status queries on a vanished path.
+  let ready = false;
   const fileIsLive = (): boolean =>
-    project.snapshot().files.some((f) => !f.deleted && f.path === config.filePath);
+    ready ||= project.snapshot().files.some((f) => !f.deleted && f.path === config.filePath);
 
   // Bind a per-grant signer when the control handoff supplied the full scope +
   // the pairing secret (ADR-0023 §1). Any missing piece → no signer → unsigned

@@ -53,6 +53,23 @@ function seams(overrides: Partial<ToolSeams> = {}): ToolSeams {
 }
 
 describe("answerReadonlyToolRequest", () => {
+  it("returns whole raw files only within the UTF-8 and browser limits", async () => {
+    const read = (text: string, maxFileBytes: number) => answerReadonlyToolRequest(
+      request("read_file", { path: "/main.typ", maxFileBytes }),
+      seams({ projectTools: { ...fakeProjectTools(), readFile: () => text } }),
+    );
+    expect(await read("é\n", 3)).toMatchObject({ ok: true, result: { rawText: "é\n" } });
+    expect(await read("é\n", 2)).toMatchObject({ ok: true, result: { status: "file_too_large" } });
+    expect(await read("x".repeat(24001), 30000)).toMatchObject({ ok: true, result: { status: "file_too_large" } });
+  });
+
+  it("pages exact file paths for the paired kernel without returning file bodies", async () => {
+    const page = (offset: number) => answerReadonlyToolRequest(request("list_files", { offset, limit: 1 }), seams());
+    expect(await page(0)).toMatchObject({ ok: true, result: { items: [{ path: "/main.typ" }], nextOffset: 1 } });
+    expect(await page(1)).toEqual({ id: "req-list_files", ok: true, result: { items: [{ path: "/appendix.typ" }] } });
+    expect((await page(-1)).ok).toBe(false);
+  });
+
   it("answers read-only project ops in the control envelope", async () => {
     const list = await answerReadonlyToolRequest(request("list_files"), seams());
     expect(list.ok).toBe(true);

@@ -69,7 +69,7 @@ export function claimPath(seen: Set<string>, path: string): Refusal | null {
 }
 
 /**
- * The input schemas of the four text operations of `propose_files`, shared so
+ * The input schemas of the four text operations of `propose_changes`, shared so
  * both connections accept exactly the same shapes.
  */
 export const TEXT_OP_SCHEMAS = [
@@ -170,27 +170,28 @@ export function buildTextOp(
       },
     };
   }
-  if (op.kind === "rename") {
-    // The destination is caller-supplied too: same safety + uniqueness rules.
-    const refusal = claimPath(seen, op.newPath);
-    if (refusal !== null) return { refusal };
+  if (op.kind === "rename" || op.kind === "delete") {
+    if (op.kind === "rename") {
+      const refusal = claimPath(seen, op.newPath);
+      if (refusal !== null) return { refusal };
+    }
+    const target = surface.mutableTarget(op.path);
+    if (target === null) {
+      return {
+        refusal: {
+          status: "file_unreadable",
+          path: op.path,
+          message: "No proposal was published. The target must be a unique, readable live file within the size limit.",
+        },
+      };
+    }
     return {
       op: {
-        kind: "rename",
-        path: op.path,
-        newPath: op.newPath,
-        baseText: "",
-        proposedText: "",
-        blocks: [],
-      },
-    };
-  }
-  if (op.kind === "delete") {
-    return {
-      op: {
-        kind: "delete",
-        path: op.path,
-        baseText: "",
+        ...op,
+        expectedTarget: target.kind === "text"
+          ? { kind: "text", fileId: target.fileId }
+          : target,
+        baseText: target.kind === "text" ? target.text : "",
         proposedText: "",
         blocks: [],
       },

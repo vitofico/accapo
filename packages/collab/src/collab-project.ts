@@ -313,6 +313,18 @@ export class CollabProject {
     return typeof id === "string" ? id : null;
   }
 
+  /** Discovery must not flatten every Y.Text just to locate the entrypoint. */
+  projectMetadata(): { empty: boolean; mainPath: string | null } {
+    const id = this.mainFileId();
+    const meta = id === null ? undefined : this.fileMeta.get(id);
+    const path = meta?.get("path");
+    return {
+      empty: this.fileMeta.size === 0 && this.binaryMeta.size === 0,
+      mainPath: typeof path === "string" && meta?.get("deleted") !== true
+        ? canonicalizePath(path) : null,
+    };
+  }
+
   /** A file's flattened current state, or undefined if unknown. */
   getFile(fileId: string): ProjectFileSnapshot | undefined {
     const meta = this.fileMeta.get(fileId);
@@ -356,6 +368,48 @@ export class CollabProject {
       counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
     }
     return [...counts.entries()].filter(([, n]) => n > 1).map(([p]) => p).sort(cmp);
+  }
+
+  /** Scratch compilation needs the entire live tree or no snapshot at all.
+   * Check metadata and O(1) Y.Text lengths before flattening even one body.
+   * Keep snapshot() ordering so replicas compute identical preview digests. */
+  previewSnapshot(): ProjectSnapshot | null {
+    const texts: { fileId: string; path: string; body: Y.Text }[] = [];
+    const binaryFiles: BinaryFileSnapshot[] = [];
+    let remaining = 8 * 1024 * 1024; // UTF-16 code units, including canonical paths
+    const mainFileId = this.mainFileId();
+    if (mainFileId && mainFileId.length > 1024) return null;
+    for (const entries of [this.fileMeta, this.binaryMeta]) {
+      for (const [fileId, meta] of entries) {
+        if (!(meta instanceof Y.Map)) return null;
+        if (meta.get("deleted") === true) continue;
+        if (texts.length + binaryFiles.length >= 500 || fileId.length > 1024) return null;
+        const rawPath = meta.get("path");
+        if (typeof rawPath !== "string" || rawPath.length > remaining) return null;
+        const path = canonicalizePath(rawPath);
+        remaining -= path.length;
+        if (remaining < 0) return null;
+        if (entries === this.fileMeta) {
+          const body = this.fileTexts.get(fileId);
+          if (!(body instanceof Y.Text) || body.length > remaining) return null;
+          remaining -= body.length;
+          texts.push({ fileId, path, body });
+        } else {
+          const hash = meta.get("hash"), mime = meta.get("mime"), size = meta.get("size");
+          if (typeof hash !== "string" || hash.length > 1024 ||
+              typeof mime !== "string" || mime.length > 1024 || typeof size !== "number") return null;
+          binaryFiles.push({ fileId, path, hash, mime, size, deleted: false });
+        }
+      }
+    }
+    const files = texts.map(({ fileId, path, body }) => ({ fileId, path, text: body.toString(), deleted: false }));
+    for (const rows of [files, binaryFiles]) {
+      rows.sort((a, b) => cmp(a.path, b.path) || cmp(a.fileId, b.fileId));
+    }
+    return {
+      files, mainFileId, duplicatePaths: this.duplicates(files, binaryFiles),
+      ...(binaryFiles.length ? { binaryFiles } : {}),
+    };
   }
 
   /** A deterministic snapshot of the whole project. */

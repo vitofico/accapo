@@ -72,6 +72,7 @@ export function allProjectLabelNames(
 export function crossFileRefDiagnostics(
   files: Iterable<ProjectTextFile>,
   citeKeys: Iterable<string>,
+  limit = Infinity,
 ): Diagnostic[] {
   const projectFiles = Array.from(files, file => ({ file, index: indexFile(file) }));
   const labelUnion = new Set<string>();
@@ -88,6 +89,8 @@ export function crossFileRefDiagnostics(
     for (const ref of findBrokenRefs(index)) {
       if (labelUnion.has(ref.name)) continue; // resolves to a label in some file
       if (cites.has(ref.name)) continue; // a citation, not a broken cross-reference
+      // Bound the offset-to-line scans for callers returning a short report.
+      if (diagnostics.length >= limit) return diagnostics;
       diagnostics.push({
         severity: "warning",
         message: `unknown reference @${ref.name}`,

@@ -15,6 +15,7 @@ import {
   KeyedMutex,
   eraseDisconnectedConnectorState,
 } from "@galley/persistence";
+import { connectorHistory, relayHistory } from "./history.js";
 import { createHostedAssetReader } from "./compile-assets.js";
 import { createHttpCompileService } from "../compile-client.js";
 import type { ConnectorAppDeps } from "./app.js";
@@ -25,6 +26,7 @@ export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
   const tokens = new FsConnectorTokenStore(config.dataDir);
   const registry = new FsCapabilityRoomRegistry(config.dataDir);
   const accounts = new FsSessionStore(config.dataDir);
+  const auto = config.stateDir ? autoStore(config.stateDir) : undefined;
   return {
     authenticate: async (token) => {
       try {
@@ -44,17 +46,21 @@ export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
     ...(config.compileUrl !== undefined
       ? { compileService: createHttpCompileService(config.compileUrl) }
       : {}),
-    ...(config.stateDir !== undefined ? { auto: autoStore(config.stateDir) } : {}),
+    ...(auto ? { auto } : {}),
+    history: {
+      relay: relayHistory(config.syncUrl),
+      ...(auto ? { connector: connectorHistory(auto.checkpoints, auto.activity) } : {}),
+    },
   };
 }
 
-function autoStore(stateDir: string): NonNullable<ConnectorAppDeps["auto"]> {
+function autoStore(stateDir: string) {
   const locks = new KeyedMutex();
   return {
     checkpoints: new FsConnectorCheckpoints(stateDir),
     activity: new FsConnectorActivityLog(stateDir),
     serialize: (room, op) => locks.run(room, op),
-  };
+  } satisfies NonNullable<ConnectorAppDeps["auto"]>;
 }
 
 /**

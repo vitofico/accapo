@@ -354,18 +354,15 @@ export type ExportCompiledHandler = (
 ) => Promise<ExportedCompiled | OpenProjectRefusal | null>;
 
 /**
- * The live `compile` handler ProjectApp registers (F9/F5). It reads the OPEN
- * project's CURRENT preview diagnostics + pageCount (the live preview already
- * compiled them — no fresh build is triggered) and resolves
+ * ProjectApp's compile handler reads the open project's preview or checks
+ * an explicitly requested scratch input in an isolated worker and resolves
  * `{ok, pageCount, diagnostics}`, a structured `{refused}` (nothing open / not
  * ready / a shared session that cannot compile), or null (not the OPEN project).
  * DIAGNOSTICS ONLY — no PDF bytes (that is the export handler's blob-channel job).
  * At most ONE handler is live; the latest wins; read at CALL time like the export
  * handler (a project opened/closed after pairing is reflected without re-enabling).
  */
-export type CompileHandler = (
-  projectId: string,
-) => Promise<CompileDiagnostics | OpenProjectRefusal | null>;
+export type CompileHandler = CompileSeam;
 
 /**
  * The live `expect_blob` handler ProjectApp registers (A2). It RESERVES inbound
@@ -1210,10 +1207,11 @@ class ControlResponderMountManager implements ControlResponderManager {
    */
   private async callCompileHandler(
     projectId: string,
+    scratch?: unknown,
   ): Promise<CompileDiagnostics | OpenProjectRefusal | null> {
     const handler = this.compileHandler;
     if (handler === null) return { refused: NO_OPEN_HANDLER_REFUSAL };
-    return handler(projectId);
+    return handler(projectId, scratch);
   }
 
   /**
@@ -2040,10 +2038,13 @@ class ControlResponderMountManager implements ControlResponderManager {
       if (!isContentGranted(this.deps.sessionStore, projectId)) {
         return { id, ok: false, error: CONTENT_CONSENT_REQUIRED_ERROR };
       }
-      // The pure core validates the projectId + bounds the diagnostics; the handler
-      // (read at CALL time) reads the open project's live preview diagnostics.
-      const seam: CompileSeam = (pid) => this.callCompileHandler(pid);
-      return await answerCompileRequest(request, seam);
+      const registration = this.compileHandlerToken;
+      const response = await answerCompileRequest(request, (pid, scratch) => this.callCompileHandler(pid, scratch));
+      if (params["scratch"] !== undefined && (registration !== this.compileHandlerToken ||
+          !this.compileHandler || !isContentGranted(this.deps.sessionStore, projectId))) {
+        return { id, ok: false, error: CONTENT_CONSENT_REQUIRED_ERROR };
+      }
+      return response;
     } catch {
       // Fail-closed: a seam/handler failure is refused with a static string,
       // never surfaced (an underlying message could leak internals).

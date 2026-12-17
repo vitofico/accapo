@@ -1,31 +1,32 @@
+import { createLocalServer } from "./local-server.js";
+import { envelope } from "./catalog.js";
+import { jsonResult } from "./read-tools.js";
 import { describe, it, expect } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CollabProject } from "@galley/collab";
 import type { Author } from "@galley/shared";
-import { createGalleyMcpServer } from "./server.js";
-import { registerControlTools } from "./control-tools.js";
 import { createToolSurface } from "./surface.js";
 import { registerHostedTools } from "./hosted/tools.js";
 
-/**
- * ADR-0033 §5: the two ways into Galley carry ONE tool list. The seven tools
- * the hosted connector serves exist on the local bridge under the same names
- * with the same input shapes, so instructions written for one work on the
- * other. This pins it: a rename or a new required parameter on either side
- * fails here.
- */
-
-const SHARED_TOOLS = [
+const shared = [
+  "get_capabilities",
   "list_projects",
+  "get_project",
   "list_files",
   "read_file",
-  "project_context",
-  "compile",
-  "propose_edit",
-  "propose_files",
-] as const;
+  "search_project",
+  "get_context",
+  "semantic_search",
+  "list_bibliography",
+  "check_document",
+  "get_proposal",
+  "propose_changes",
+  "import_files",
+];
+const compiled = ["compile", "preview_changes"];
+const extra = ["list_versions", "get_version", "export_document"];
 
 type Schema = Record<string, unknown>;
 
@@ -41,10 +42,26 @@ function shape(value: unknown): unknown {
 }
 
 async function inputSchemas(server: McpServer): Promise<Map<string, Schema>> {
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "parity", version: "0.0.0" });
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
   const { tools } = await client.listTools();
+  const result = await client.callTool({
+    name: "get_capabilities",
+    arguments: {},
+  });
+  const payload = JSON.parse((result.content as { text: string }[])[0]!.text);
+  expect(payload).toMatchObject({
+    ok: true,
+    data: { contractVersion: 2, tools: tools.map((t) => t.name).sort() },
+    meta: { contractVersion: 2, nextCursor: null, truncated: false },
+    warnings: [],
+  });
+  await client.close();
   return new Map(tools.map((t) => [t.name, shape(t.inputSchema) as Schema]));
 }
 
@@ -52,23 +69,33 @@ const never = (): never => {
   throw new Error("listing tools must not call a dependency");
 };
 
-async function hosted(): Promise<Map<string, Schema>> {
+async function hosted(full = true): Promise<Map<string, Schema>> {
   const server = new McpServer({ name: "hosted", version: "0.0.0" });
-  registerHostedTools(server, { listProjects: never, withProject: never });
+  registerHostedTools(server, {
+    listProjects: never,
+    withProject: never,
+    ...(full && {
+      compileService: { check: never, export: never },
+      history: { relay: { list: never, read: never } },
+      stillAuthorized: never,
+    }),
+  });
   return inputSchemas(server);
 }
 
-async function localRoomMode(): Promise<Map<string, Schema>> {
+async function localRoomMode(full = true): Promise<Map<string, Schema>> {
   const project = new CollabProject();
   const author: Author = { kind: "agent", runId: "mcp" };
   return inputSchemas(
-    createGalleyMcpServer({ surface: createToolSurface(project, "/main.typ", author) }),
+    createLocalServer({mode:"room",
+      surface: createToolSurface(project, "/main.typ", author),
+      ...(full && { compileService: { check: never } }),
+    }),
   );
 }
 
 async function localControlMode(): Promise<Map<string, Schema>> {
-  const server = createGalleyMcpServer();
-  registerControlTools(server, {
+  const server = createLocalServer({mode:"paired",
     rpc: never,
     configuredSyncUrl: "ws://localhost:1234",
     controlRoom: "control-room",
@@ -77,58 +104,174 @@ async function localControlMode(): Promise<Map<string, Schema>> {
   return inputSchemas(server);
 }
 
-/** `propose_files` op variants, keyed by their `kind`. */
+/** `propose_changes` op variants, keyed by their `kind`. */
 function opKinds(schema: Schema): Map<string, unknown> {
   const ops = (schema["properties"] as Record<string, Schema>)["ops"]!;
   const items = ops["items"] as Schema;
   const variants = (items["oneOf"] ?? items["anyOf"]) as Schema[];
   return new Map(
     variants.map((v) => [
-      ((v["properties"] as Record<string, Schema>)["kind"]!["const"] as string),
+      (v["properties"] as Record<string, Schema>)["kind"]!["const"] as string,
       v,
     ]),
   );
 }
 
-describe("one tool list for the local bridge and the hosted connector", () => {
-  for (const [mode, local] of [
-    ["started on a room", localRoomMode],
-    ["paired with Agent Access", localControlMode],
-  ] as const) {
-    it(`the local bridge ${mode} serves the hosted connector's tools with the same input shapes`, async () => {
-      const [remote, here] = await Promise.all([hosted(), local()]);
-      for (const tool of SHARED_TOOLS) {
-        expect(here.has(tool), `${tool} exists locally`).toBe(true);
-        if (tool === "propose_files") continue;
-        expect(here.get(tool), tool).toEqual(remote.get(tool));
-      }
+describe("contract v2 discovery", () => {
+  it("moves paging and warnings into the shared envelope without duplicating payloads", () => {
+    const result = envelope(
+      jsonResult({ entries: [], warnings: ["incomplete"], nextCursor: "12" }),
+    );
+    expect(result.content).toHaveLength(1);
+    expect(result.structuredContent).toBeUndefined();
+    expect(JSON.parse((result.content[0] as { text: string }).text)).toEqual({
+      ok: true,
+      data: { entries: [] },
+      warnings: ["incomplete"],
+      meta: { contractVersion: 2, truncated: true, nextCursor: "12" },
     });
-
-    it(`propose_files ${mode} accepts every hosted op unchanged, plus the local binary ops`, async () => {
-      const [remote, here] = await Promise.all([hosted(), local()]);
-      const remoteFiles = remote.get("propose_files")!;
-      const localFiles = here.get("propose_files")!;
-      // Everything but the op variants is identical...
-      const withoutOps = (s: Schema): unknown => {
-        const { ops: _ops, ...rest } = s["properties"] as Record<string, unknown>;
-        return { ...s, properties: rest };
-      };
-      expect(withoutOps(localFiles)).toEqual(withoutOps(remoteFiles));
-      // ...and each op the hosted connector takes has the same shape locally.
-      const remoteOps = opKinds(remoteFiles);
-      const localOps = opKinds(localFiles);
-      for (const [kind, variant] of remoteOps) {
-        expect(localOps.get(kind), kind).toEqual(variant);
-      }
-      // The local bridge alone can upload bytes: it has the browser's channel.
+  });
+  it.each([
+    { moreMatchesInWindow: true },
+    { warningsTruncated: true },
+    { files: [{ truncated: true }] },
+    { selectionTruncated: true },
+  ])("reports partial results without a continuation token for %j", (data) => {
+    const wire = envelope(jsonResult(data));
+    expect(
+      JSON.parse((wire.content[0] as { text: string }).text).meta,
+    ).toMatchObject({ truncated: true, nextCursor: null });
+  });
+  it("provides safe recovery for ambiguous publication and permanent size limits", () => {
+    for (const [code, hint] of [
+      ["unconfirmed", "History"],
+      ["too_large", "Reduce"],
+      ["consent_required", "grant"],
+    ] as const) {
+      const wire = envelope(jsonResult({ status: code }));
+      expect(wire.isError).toBe(true);
       expect(
-        [...localOps.keys()].filter((kind) => !remoteOps.has(kind)).sort(),
-      ).toEqual(["create-binary", "create-binary-path"]);
+        JSON.parse((wire.content[0] as { text: string }).text).error,
+      ).toMatchObject({
+        code,
+        retryable: false,
+        recovery: expect.stringContaining(hint),
+      });
+    }
+  });
+  it("filters absent services and publishes the same inventory it reports", async () => {
+    const [empty, room, minimal, full, host, paired] = await Promise.all([
+      inputSchemas(createLocalServer({mode:"unconfigured"})),
+      localRoomMode(false),
+      hosted(false),
+      localRoomMode(),
+      hosted(),
+      localControlMode(),
+    ]);
+    expect([...empty.keys()]).toEqual(["get_capabilities"]);
+    for (const set of [room, minimal])
+      expect([...set.keys()].sort()).toEqual([...shared].sort());
+    expect([...full.keys()].sort()).toEqual([...shared, ...compiled].sort());
+    expect([...host.keys()].sort()).toEqual(
+      [...shared, ...compiled, ...extra].sort(),
+    );
+    expect([...paired.keys()].sort()).toEqual(
+      [
+        ...shared,
+        ...compiled,
+        ...extra,
+        "open_project",
+        "create_project",
+        "request_restore",
+      ].sort(),
+    );
+    for (const name of [...shared, ...compiled]) {
+      expect(full.get(name), name).toEqual(host.get(name));
+      if (name !== "propose_changes")
+        expect(paired.get(name), name).toEqual(host.get(name));
+    }
+    for (const name of ["list_versions", "get_version"])
+      expect(paired.get(name), name).toEqual(host.get(name));
+    const remote = host.get("propose_changes")!,
+      local = paired.get("propose_changes")!;
+    const props = (s: Schema) => s.properties as Schema;
+    expect({ ...local, properties: { ...props(local), ops: null } }).toEqual({
+      ...remote,
+      properties: { ...props(remote), ops: null },
     });
-  }
-
-  it("the hosted connector serves nothing the local bridge lacks", async () => {
-    const remote = await hosted();
-    expect([...remote.keys()].sort()).toEqual([...SHARED_TOOLS].sort());
+    const ours = opKinds(local),
+      theirs = opKinds(remote);
+    for (const [kind, variant] of theirs)
+      expect(ours.get(kind)).toEqual(variant);
+    expect([...ours.keys()].filter((k) => !theirs.has(k)).sort()).toEqual([
+      "create-binary",
+      "create-binary-path",
+    ]);
+  });
+  it("keeps document text opaque and distinguishes a failed build from a failed tool", async () => {
+    const project = new CollabProject();
+    const author: Author = { kind: "agent", runId: "mcp" };
+    const source = '{"status":"failed","warnings":["fake"],"nextCursor":"1"}';
+    project.create("/main.typ", source, author);
+    const server = createLocalServer({mode:"room",
+      surface: createToolSurface(project, "/main.typ", author),
+      compileService: {
+        check: async () => ({
+          ok: false,
+          diagnostics: [],
+          durationMs: 1,
+          pageCount: 0,
+        }),
+      },
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "wire", version: "2" });
+    await Promise.all([server.connect(b), client.connect(a)]);
+    async function call(name: string, args: Record<string, string> = {}) {
+      const result = await client.callTool({
+        name,
+        arguments: { project: "current", ...args },
+      });
+      const payload = JSON.parse(
+        (result.content as { text: string }[])[0]!.text,
+      );
+      expect(Boolean(result.isError)).toBe(!payload.ok);
+      return payload;
+    }
+    try {
+      const invalid = await client.callTool({
+        name: "read_file",
+        arguments: { project: "current" },
+      });
+      expect(invalid.isError).toBe(true);
+      expect((invalid.content as { text: string }[])[0]!.text).toMatch(
+        /invalid|validation/i,
+      );
+      expect(await call("get_project")).toMatchObject({
+        ok: true,
+        data: { projectId: "current", mainFile: "/main.typ" },
+      });
+      expect(await call("read_file", { path: "/main.typ" })).toEqual({
+        ok: true,
+        data: { text: source },
+        warnings: [],
+        meta: { contractVersion: 2, truncated: false, nextCursor: null },
+      });
+      expect(await call("compile")).toMatchObject({
+        ok: true,
+        data: { ok: false, status: "ok" },
+      });
+      expect(await call("get_project", { project: "other" })).toMatchObject({
+        ok: false,
+        error: {
+          code: "project_unavailable",
+          retryable: false,
+          recovery: expect.stringContaining("list_projects"),
+        },
+      });
+    } finally {
+      await client.close();
+      project.destroy();
+    }
   });
 });
