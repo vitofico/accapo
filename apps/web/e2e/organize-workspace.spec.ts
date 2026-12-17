@@ -3,7 +3,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 
-async function setup(page: Page, source: string) {
+async function setup(
+  page: Page,
+  source: string,
+  { recover = false, comment = false } = {},
+) {
   const requests: string[] = [];
   await page.addInitScript(() => {
     localStorage.setItem("galley.agentAcceptanceMode.organize", "auto");
@@ -21,7 +25,7 @@ async function setup(page: Page, source: string) {
   });
   await page.route("**/organizer/v1/chat/completions", (route) => {
     requests.push(route.request().postData()!);
-    const content = JSON.stringify({
+    const plan = JSON.stringify({
       moves: [],
       sections: [
         {
@@ -31,6 +35,16 @@ async function setup(page: Page, source: string) {
         },
       ],
     });
+    const content = !recover
+      ? plan
+      : requests.length === 1
+        ? '{"moves":[],"sections":[{"from":"main.typ","heading":"= Invented","to":"findings.typ"}]}'
+        : "Here is the plan.\n```json\n" +
+          plan
+            .replace("/main.typ", "./main.typ")
+            .replace("= Findings", "Findings")
+            .replace("/sections/", "sections/") +
+          "\n```";
     return route.fulfill({
       json: {
         id: "fixture",
@@ -57,6 +71,19 @@ async function setup(page: Page, source: string) {
   await expect(page.getByTestId("status")).toContainText("page(s)", {
     timeout: 60_000,
   });
+  if (comment) {
+    const dismiss = page.getByTestId("transient-storage-dismiss");
+    if (await dismiss.isVisible()) await dismiss.click();
+    await editor.getByText("Observation", { exact: true }).dblclick();
+    await page.getByTestId("comment-add").click();
+    await page
+      .getByTestId("comment-create-input")
+      .fill("Private reviewer note");
+    await page.getByTestId("comment-create-submit").click();
+    await expect(page.locator(".cm-comment-highlight")).toHaveText(
+      "Observation",
+    );
+  }
   await openFilesDock(page);
   const open = page.getByRole("button", { name: "Organize workspace…" });
   await open.click();
@@ -64,9 +91,89 @@ async function setup(page: Page, source: string) {
   const suggest = dialog.getByRole("button", { name: "Suggest organization" });
   await expect(suggest).toBeVisible();
   expect(requests).toHaveLength(0);
+  if (recover)
+    await dialog.getByLabel("Organization style").selectOption("academic");
   await suggest.click();
   return { requests, editor, dialog, open, suggest };
 }
+
+test("Show authorship distinguishes generated syntax from a commented passage after extraction and Undo", async ({
+  page,
+}) => {
+  const { dialog, requests, editor } = await setup(
+    page,
+    "Opening\n\n= Findings\n\nObservation",
+    { comment: true },
+  );
+  await dialog
+    .getByRole("button", { name: "Apply organization" })
+    .click({ timeout: 60000 });
+  expect(requests[0]).not.toContain("Private reviewer note");
+  await page.getByTestId("palette-button").click();
+  await page.locator('[data-command-id="show-authorship"]').click();
+  const generated = editor.locator('[data-author-kind="agent"]');
+  await expect(generated.first()).toBeVisible();
+  await expect(editor).toContainText("#include");
+  await openFilesDock(page);
+  await page
+    .locator('[data-testid="project-file"][data-path="/sections/findings.typ"]')
+    .click();
+  await expect(page.locator(".cm-comment-highlight")).toHaveText("Observation");
+  // A single-author file uses the legend without tinting every character.
+  const legend = page.getByRole("group", { name: "Authorship" });
+  await expect(legend).toContainText("Editor");
+  await expect(legend).not.toContainText("Agent");
+  await expect(generated).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo organization" }).click();
+  await expect(page.getByTestId("project-file")).toHaveCount(1);
+  await expect(editor).toContainText("Observation");
+  await expect(generated).toHaveCount(0);
+  await expect(page.locator(".cm-comment-highlight")).toHaveText("Observation");
+  await page.locator(".cm-comment-gutter-marker").click();
+  await expect(page.getByTestId("comment-thread-card")).toContainText(
+    "Private reviewer note",
+  );
+});
+
+test("an invalid academic plan gives a safe reason and a user-triggered retry with a private backup", async ({
+  page,
+}) => {
+  const { dialog, requests, editor } = await setup(
+    page,
+    "= Findings\nPrivate draft",
+    { recover: true },
+  );
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Section 1 does not match",
+  );
+  await expect(dialog).not.toContainText("Invented");
+  await expect(
+    dialog.getByRole("button", { name: "Use local suggestions" }),
+  ).toBeVisible();
+  expect(requests).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Retry AI plan" }).click();
+  await expect(dialog.getByText("Integrity checks passed")).toBeVisible({
+    timeout: 60000,
+  });
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toContain("at most five");
+  expect(requests[1]).not.toContain("Invented");
+  const checkbox = dialog.getByRole("checkbox", { name: /Include comments/ });
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  const download = page.waitForEvent("download");
+  await dialog
+    .getByRole("button", { name: /Download original workspace/ })
+    .click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("before-organization-with-history.tar");
+  expect(await readFile(await file.path(), "utf8")).toContain(
+    "accapo.collaboration/v1",
+  );
+  await dialog.getByRole("button", { name: "Reject" }).click();
+  await expect(editor).toContainText("Private draft");
+  expect(requests).toHaveLength(2);
+});
 
 test("organization requires review even in Auto, rechecks custom paths and supports Undo", async ({
   page,

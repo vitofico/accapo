@@ -285,5 +285,7 @@ export async function readProjectArchive(
     : await readProjectZip(input, { preserveTextBytes: true });
   await verifyBackupFiles(tree.files);
   const portableHistory = await readPortableHistory(tree.files);
+  if (portableHistory?.collaboration && !native)
+    throw new Error("Collaboration metadata requires a native .tar recovery archive.");
   return { ...prepareProjectImport(tree, native), ...(portableHistory ? { portableHistory } : {}) };
 }

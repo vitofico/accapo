@@ -89,7 +89,7 @@ import type {
 } from "@galley/shared";
 import { type CollabConfig } from "./collab-session.js";
 import { applyMinimalDiff } from "@galley/agent-apply";
-import { authorColor, authorKey, authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
+import { authorLegend, authorLabel, ANON_AUTHOR_LABEL } from "./attribution-style.js";
 import { ReadOnlyAgentGrant } from "./components/ReadOnlyAgentGrant.js";
 import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
@@ -6736,17 +6736,23 @@ export function ProjectApp({
     </div>
   );
   const authors = editorPreferences.showAuthorship && activeText
-    ? new Map(textAttributedRanges(project, activeText).flatMap(({author}) =>
-        author ? [[authorKey(author), author] as const] : []))
+    ? authorLegend(textAttributedRanges(project, activeText))
     : null;
-  const editorNode = activeText ? (
-    <>
+  // SplitPanes needs one grid item per pane, including when the legend is visible.
+  const editorNode = (
+    <div className="editor project-editor-pane" data-testid="editor" key="editor">
     {authors && <div className="author-legend" aria-label="Authorship" role="group">
       <strong>Authors</strong>
-      {Array.from(authors, ([key, author]) => <span key={key} style={{borderBottomColor:authorColor(author)}}>{authorLabel(author)}</span>)}
-      <button type="button" onClick={() => setEditorPreferences({showAuthorship:false})}>Hide authorship</button>
+      <div className="author-legend-names">
+        {Array.from(authors, ([key, { label, color }]) =>
+          <span key={key} style={{ borderBottomColor: color }}>{label}</span>)}
+      </div>
+      <button type="button" onClick={() => {
+        setEditorPreferences({ showAuthorship: false });
+        editorViewRef.current?.focus();
+      }}>Hide authorship</button>
     </div>}
-    <ProjectEditor
+    {activeText && <ProjectEditor
       lineWrap={editorPreferences.lineWrap}
       showAuthorship={!!editorPreferences.showAuthorship}
       key={activeFileId}
@@ -6779,10 +6785,8 @@ export function ProjectApp({
       completionSources={completionSources}
       placeholder={`Blank page. Try "= A heading", plain text, or $x^2$ math — the preview typesets as you type.`}
       readOnly={isViewer}
-    />
-    </>
-  ) : (
-    <div className="editor" data-testid="editor" key="editor" />
+    />}
+    </div>
   );
   const jumpFromProof=(pos:SourceLineCol&{filePath?:string})=>{
     if(!renderFresh)return;
@@ -8118,16 +8122,18 @@ export function ProjectApp({
         close={() => setOrganizing(false)}
         settings={() => gotoSettings("ai")}
         onRehearse={(draft, signal) => rehearseOrganization(project, draft, signal)}
-        onBackup={async (draft, signal) => {
+        onBackup={async (draft, signal, includeCollaboration) => {
           const guard = () => {
             signal.throwIfAborted();
             if (!canMutateRef.current || project.doc.guid !== draft.base.guid || project.revision() !== draft.revision)
               throw new Error("The project or your access changed. Reopen Organize workspace to download a current copy.");
           };
           guard();
-          const bytes = await organizationBackup(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), signal);
+          const include = includeCollaboration ? { project, versions: await localBackupHistory() } : undefined;
           guard();
-          downloadBytes(bytes, "before-organization.tar");
+          const bytes = await organizationBackup(project.snapshot(), hash => blobStore?.get(hash) ?? Promise.resolve(undefined), signal, include);
+          guard();
+          downloadBytes(bytes, includeCollaboration ? "before-organization-with-history.tar" : "before-organization.tar");
         }}
         onAccept={async (draft, signal, remember) => {
           const undo = await acceptOrganization(project, draft, () => !signal.aborted && canMutateRef.current, async () => {

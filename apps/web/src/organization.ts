@@ -4,22 +4,17 @@ import {
   verifyOrganizationSource,
   type OrganizationSuggestion,
 } from "@galley/agent";
-import {
-  applyAcceptedFileSetAsAgent,
-  applyMinimalDiff,
-  planFileProposalAccept,
-} from "@galley/agent-apply";
+import { planFileProposalAccept } from "@galley/agent-apply";
 import {
   authorOrigin,
   fileProposalSizeViolation,
   CollabProject,
-  getThreads,
   sha256Hex,
   type ProjectSnapshot,
   type FileProposalOp,
 } from "@galley/collab";
 import type { Author, ProjectInput } from "@galley/shared";
-import { projectThreadRange } from "./comment-destination.js";
+import { organizationCollaboration } from "./organization-collaboration.js";
 import { snapshotAgentInput } from "./agent-check-input.js";
 import {
   buildBinaryFilesInput,
@@ -245,39 +240,19 @@ function checkTree(
   if (assets.size) fail();
 }
 
-function anchoredText(project: CollabProject, snapshot: ProjectSnapshot) {
-  const result = new Map<string, string>();
-  const threads = getThreads(project);
-  if (!threads.length) return result;
-  const liveIds = new Map<string, number>();
-  snapshot.files.forEach((file, index) => {
-    if (!file.deleted) liveIds.set(file.fileId, index);
-  });
-  for (const thread of threads) {
-    const index = liveIds.get(thread.fileId);
-    if (index === undefined) continue;
-    const range = projectThreadRange(project, thread, liveIds);
-    if (range)
-      result.set(
-        thread.id,
-        snapshot.files[index]!.text.slice(range.from, range.to),
-      );
-  }
-  return result;
-}
-
 // Rehearse the same merge and Undo that the writer will use. Capture the
 // forward delta before reversing it, so Apply never has to regenerate it.
-function stageOrganization(
+async function stageOrganization(
   project: CollabProject,
   draft: OrganizationDraft,
   id: string,
+  guard: () => void,
 ) {
   const snapshot = project.snapshot();
   const before = project.toProjectInput(snapshot);
   if (!before)
     throw new Error("Resolve duplicate paths and select a main file first.");
-  verifyOrganizationSource(
+  const spans = verifyOrganizationSource(
     { ...before, binaryFiles: draft.base.input.binaryFiles ?? [] },
     draft.input,
     draft.suggestion,
@@ -289,29 +264,29 @@ function stageOrganization(
   const scratch = new CollabProject();
   try {
     scratch.applyUpdate(project.encodeState());
-    const anchors = anchoredText(scratch, snapshot);
-    const check = (undone: boolean) => {
-      const actual = scratch.snapshot();
-      checkTree(snapshot, actual, draft, undone);
-      const current = anchoredText(scratch, actual);
-      for (const [thread, text] of anchors)
-        if (current.get(thread) !== text)
-          throw new Error(
-            "A comment would lose its selected text. Exclude the change affecting that file and check again.",
-          );
-    };
-    applyAcceptedFileSetAsAgent(scratch, result.plan, `organize-${id}`);
-    check(false);
+    const apply = organizationCollaboration(
+      scratch,
+      snapshot,
+      spans,
+      result.plan,
+      { kind: "agent", runId: `organize-${id}` },
+      guard,
+    );
+    await apply(result.plan, false);
+    guard();
+    const changed = scratch.snapshot();
+    checkTree(snapshot, changed, draft, false);
     const update = Y.encodeStateAsUpdate(
       scratch.doc,
       Y.encodeStateVector(project.doc),
     );
-    organizationUndo(scratch, id, ops).undo({
-      kind: "human",
-      userId: "rehearsal",
-    });
-    check(true);
-    return { update, ops };
+    const vector = Y.encodeStateVector(scratch.doc);
+    const inverse = planFileProposalAccept(changed, inverseOperations(ops));
+    if (!inverse.ok) throw new Error(inverse.reason);
+    await apply(inverse.plan, true);
+    guard();
+    checkTree(snapshot, scratch.snapshot(), draft, true);
+    return { update, reverse: Y.encodeStateAsUpdate(scratch.doc, vector) };
   } finally {
     scratch.destroy();
   }
@@ -326,7 +301,10 @@ export async function rehearseOrganization(
   await checkAssets(project.snapshot(), draft, signal);
   signal.throwIfAborted();
   requireCurrent(project, draft);
-  stageOrganization(project, draft, "review");
+  await stageOrganization(project, draft, "review", () => {
+    signal.throwIfAborted();
+    requireCurrent(project, draft);
+  });
 }
 
 export async function acceptOrganization(
@@ -342,26 +320,35 @@ export async function acceptOrganization(
   guard();
   await checkAssets(project.snapshot(), draft);
   guard();
-  const { update, ops } = stageOrganization(project, draft, id);
+  const { update, reverse } = await stageOrganization(
+    project,
+    draft,
+    id,
+    guard,
+  );
   guard();
   project.applyUpdate(update);
-  return organizationUndo(project, id, ops);
+  const revision = project.revision();
+  return {
+    id,
+    revision,
+    undo(author) {
+      if (project.revision() !== revision)
+        throw new Error(
+          "The project changed. Compare the saved checkpoint in History before restoring again.",
+        );
+      Y.applyUpdate(project.doc, reverse, authorOrigin(author));
+    },
+  };
 }
 
-// Undo the exact transaction while its revision is current. Restoring a tree
-// by path would recreate moved files with different IDs and orphan comments.
-function organizationUndo(
-  project: CollabProject,
-  id: string,
-  ops: FileProposalOp[],
-): OrganizationUndo {
-  const revision = project.revision();
+function inverseOperations(ops: FileProposalOp[]): FileProposalOp[] {
   const moved = new Map(
     ops
       .filter((op) => op.kind === "rename")
       .map((op) => [op.path, op.newPath!]),
   );
-  const inverse = ops.map((op): FileProposalOp => {
+  return ops.map((op): FileProposalOp => {
     if (op.kind === "rename")
       return { ...op, path: op.newPath!, newPath: op.path };
     if (op.kind === "create")
@@ -373,30 +360,4 @@ function organizationUndo(
       proposedText: op.baseText,
     };
   });
-  return {
-    id,
-    revision,
-    undo(author) {
-      if (project.revision() !== revision)
-        throw new Error(
-          "The project changed. Compare the saved checkpoint in History before restoring again.",
-        );
-      const result = planFileProposalAccept(project.snapshot(), inverse);
-      if (!result.ok) throw new Error(result.reason);
-      const { edits, deletes, renames } = result.plan;
-      project.doc.transact(() => {
-        for (const edit of edits)
-          project.transactFile(
-            edit.fileId,
-            (text) => applyMinimalDiff(text, edit.source),
-            author,
-          );
-        for (const move of renames)
-          if (move.binary)
-            project.renameBinary(move.fileId, move.newPath, author);
-          else project.rename(move.fileId, move.newPath, author);
-        for (const file of deletes) project.delete(file.fileId, author);
-      }, authorOrigin(author));
-    },
-  };
 }

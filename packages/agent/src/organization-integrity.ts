@@ -8,9 +8,19 @@ import {
   type OrganizationSuggestion,
 } from "./organization.js";
 
+/** The half-open UTF-16 range [start, end) in "from" is preserved verbatim
+ * beginning at UTF-16 offset "offset" in "to". */
+export interface OrganizationSourceSpan {
+  from: string;
+  start: number;
+  end: number;
+  to: string;
+  offset: number;
+}
+
 /** Read candidate text once, in order. Only consume generated tokens at their
  * exact offsets: the same spelling can also occur in prose or a comment. */
-function reader(path: string, text: string) {
+function reader(path: string, text: string, spans: OrganizationSourceSpan[]) {
   let offset = 0;
   function read(length: number) {
     const start = offset;
@@ -29,9 +39,25 @@ function reader(path: string, text: string) {
     /** Rewrites aren't injective: "./x" and "dir/../x" may both become "y".
      * Recover only those literal spellings from the original. Every other
      * character, including whitespace, must come from the candidate. */
-    restore(original: string, from: string, moves: Map<string, string>) {
+    restore(
+      original: string,
+      from: string,
+      base: number,
+      moves: Map<string, string>,
+    ) {
       let result = "";
       let cursor = 0;
+      function retainUntil(end: number) {
+        if (end > cursor)
+          spans.push({
+            from,
+            start: base + cursor,
+            end: base + end,
+            to: path,
+            offset,
+          });
+        return read(end - cursor);
+      }
       for (const edit of organizationReferenceRepairs(
         original,
         from,
@@ -41,13 +67,13 @@ function reader(path: string, text: string) {
         const old = resolvePath(from, edit.value);
         if (!old || resolvePath(path, edit.path) !== (moves.get(old) ?? old))
           throw Error(`Invalid organization reference in ${path}.`);
-        result += read(edit.start - cursor);
+        result += retainUntil(edit.start);
         consume(JSON.stringify(edit.path) + edit.alias);
         const literal = '"' + edit.value + '"';
         result += literal;
         cursor = edit.start + literal.length;
       }
-      return result + read(original.length - cursor);
+      return result + retainUntil(original.length);
     },
     finish() {
       if (offset !== text.length)
@@ -58,12 +84,15 @@ function reader(path: string, text: string) {
 
 /** Reverse moves, section extraction and reference repairs on the actual
  * candidate. Every file must be consumed exactly once, including inactive
- * sources and reserved files. Asset contents are checked by the caller. */
+ * sources and reserved files. Asset contents are checked by the caller.
+ * Return nonempty retained spans in source file and offset order. Generated
+ * includes, rewritten path literals and inserted aliases have no mapping. */
 export function verifyOrganizationSource(
   before: ProjectInput,
   after: ProjectInput,
   suggestion: OrganizationSuggestion,
-): void {
+): OrganizationSourceSpan[] {
+  const spans: OrganizationSourceSpan[] = [];
   if (before.main !== after.main)
     throw Error("Organization changed the main file.");
   const { moves, sections, typst } = organizationPaths(before, suggestion);
@@ -96,10 +125,18 @@ export function verifyOrganizationSource(
       (!moves.size && !selected)
     ) {
       if (candidate !== text) throw Error(`Organization changed ${path}.`);
+      if (text.length)
+        spans.push({
+          from: path,
+          start: 0,
+          end: text.length,
+          to: dest,
+          offset: 0,
+        });
       continue;
     }
 
-    const parent = reader(dest, candidate);
+    const parent = reader(dest, candidate, spans);
     const rows = selected ? organizationHeadingRows(text) : [];
     let cursor = 0;
     let restored = "";
@@ -109,7 +146,12 @@ export function verifyOrganizationSource(
       if (!target) continue;
       const end = rows[index + 1]?.start ?? text.length;
       const section = text.slice(start, end);
-      restored += parent.restore(text.slice(cursor, start), path, moves);
+      restored += parent.restore(
+        text.slice(cursor, start),
+        path,
+        cursor,
+        moves,
+      );
       const include = relativePath(dest, target);
       if (resolvePath(dest, include) !== target)
         throw Error(`Invalid section include in ${dest}.`);
@@ -119,19 +161,20 @@ export function verifyOrganizationSource(
       );
 
       // Taking a section twice (an ambiguous heading) fails closed.
-      const child = reader(target, take(target));
-      restored += child.restore(section, path, moves);
+      const child = reader(target, take(target), spans);
+      restored += child.restore(section, path, start, moves);
       child.finish();
       extracted++;
       cursor = end;
     }
     if (selected && extracted !== selected.size)
       throw Error(`Missing organization section in ${path}.`);
-    restored += parent.restore(text.slice(cursor), path, moves);
+    restored += parent.restore(text.slice(cursor), path, cursor, moves);
     parent.finish();
     if (restored !== text)
       throw Error(`Organization could not reconstruct ${path} exactly.`);
   }
   if (files.size || binaries.size)
     throw Error("Unexpected files after organization.");
+  return spans;
 }

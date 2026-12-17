@@ -129,7 +129,13 @@ function ProjectReport({
         className="import-project-summary"
         data-testid="import-project-summary"
       >
-        {projectImport.portableHistory && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
+        {projectImport.portableHistory?.collaboration && (
+          <p data-testid="import-collaboration-summary">
+            Importing restores {projectImport.portableHistory.collaboration.threads.length} comment threads,
+            quoted text and authorship. Names and author IDs come from this archive and are unverified.
+          </p>
+        )}
+        {projectImport.portableHistory && projectImport.portableHistory.versions.length > 0 && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
         <strong>{kept.length}</strong> file(s) ready · {counts.converted}{" "}
         converted · {counts.passthrough} passed through · {counts.skipped}{" "}
         skipped · {report.assets.length} asset(s)

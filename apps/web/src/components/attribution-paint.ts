@@ -11,7 +11,7 @@
 import { Decoration, type DecorationSet } from "@codemirror/view";
 import { RangeSetBuilder } from "@codemirror/state";
 import type { AttributedRange } from "@galley/collab";
-import { authorColor, authorKey, authorLabel } from "../attribution-style.js";
+import { authorKey, authorLegend } from "../attribution-style.js";
 
 export function buildAttributionDecorations(
   ranges: AttributedRange[],
@@ -21,17 +21,16 @@ export function buildAttributionDecorations(
 
   // Only paint once authorship is informative — i.e. more than one distinct author
   // has touched the file. A single author (solo writing) is left untinted.
-  const distinct = new Set<string>();
-  for (const r of ranges) {
-    if (r.author !== undefined) distinct.add(authorKey(r.author));
-  }
-  if (distinct.size < 2) return builder.finish();
+  const legend = authorLegend(ranges);
+  if (legend.size < 2) return builder.finish();
 
   for (const r of ranges) {
     if (r.author === undefined) continue; // author not registered yet → no paint
     const from = Math.max(0, Math.min(r.from, docLength));
     const to = Math.max(0, Math.min(r.to, docLength));
     if (to <= from) continue;
+    const key = authorKey(r.author);
+    const { label, color } = legend.get(key)!;
     builder.add(
       from,
       to,
@@ -39,9 +38,9 @@ export function buildAttributionDecorations(
         class: "cm-attribution",
         attributes: {
           "data-author-kind": r.author.kind,
-          "data-author-id": authorKey(r.author),
-          title: authorLabel(r.author),
-          style: `--attr-color:${authorColor(r.author)}`,
+          "data-author-id": key,
+          title: label,
+          style: `--attr-color:${color}`,
         },
       }),
     );

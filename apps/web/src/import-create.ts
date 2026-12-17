@@ -1,5 +1,6 @@
 import { completeVersion } from "./complete-version.js";
 import { IdbVersionStore } from "./idb-version-store.js";
+import { restoreCollaboration } from "./portable-collaboration.js";
 import type { PortableHistory } from "./project-backup.js";
 import { authorOrigin, CollabProject, PORTABLE_WORKBENCH_PATH, registerAuthor } from "@galley/collab";
 import { createIndexeddbDraftStore, type DraftStoreFactory } from "./collab-session.js";
@@ -106,6 +107,8 @@ export async function persistReviewedProject(
         }
       }
     }, authorOrigin(author));
+    if (seed.portableHistory?.collaboration)
+      await restoreCollaboration(project, seed.portableHistory.collaboration);
     await draft.flush();
     const store = new IdbVersionStore();
     for (const version of seed.portableHistory?.versions ?? []) {

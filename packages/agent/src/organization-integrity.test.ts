@@ -72,8 +72,79 @@ const after: ProjectInput = {
 };
 
 describe("organization source integrity", () => {
-  it("reverses mixed moves, extractions and many-to-one reference spellings", () => {
-    verifyOrganizationSource(before, after, plan);
+  it("maps exact UTF-16 ranges around noncanonical paths, aliases and generated includes", () => {
+    const spans = verifyOrganizationSource(before, after, plan);
+    for (const { from, start, end, to, offset } of spans) {
+      const original = before.files.find((f) => f.path === from)!.text;
+      const candidate = after.files.find((f) => f.path === to)!.text;
+      expect(candidate.slice(offset, offset + end - start)).toBe(
+        original.slice(start, end),
+      );
+    }
+    // Both import paths resolve to the same file. Their different spellings
+    // and the new "as old" binding must leave gaps on the appropriate side.
+    const main = before.main;
+    const inactive = "/inactive.typ";
+    const settings = "/.galley/instructions";
+    expect(
+      spans.map(({ from, start, end, to, offset }) => [
+        from,
+        start,
+        end,
+        to,
+        offset,
+      ]),
+    ).toEqual([
+      [main, 0, 8, main, 0],
+      [main, 19, 28, main, 29],
+      [main, 44, 47, main, 52],
+      [chapter.from, 0, 30, chapter.to, 0],
+      [chapter.from, 30, 82, intro.to, 0],
+      [chapter.from, 93, 97, intro.to, 72],
+      [chapter.from, 97, 112, chapter.to, 57],
+      [chapter.from, 124, 127, chapter.to, 90],
+      [chapter.from, 127, 151, end.to, 0],
+      [inactive, 0, 8, inactive, 0],
+      [inactive, 17, 33, inactive, 22],
+      ["/notes.txt", 0, 3, "/notes.txt", 0],
+      [settings, 0, 7, settings, 0],
+    ]);
+  });
+
+  it("keeps repeated text attached to its own file and occurrence after moves", () => {
+    const repeated = "🧪\r\n";
+    const notes = { from: "/notes.txt", to: "/archive/notes.txt" };
+    const original: ProjectInput = {
+      kind: "project",
+      main: before.main,
+      files: [
+        { path: before.main, text: repeated },
+        { path: chapter.from, text: repeated + "= End\r\n" + repeated },
+        { path: notes.from, text: repeated },
+        { path: "/empty.typ", text: "" },
+      ],
+    };
+    const candidate: ProjectInput = {
+      ...original,
+      files: [
+        { path: end.to, text: "= End\r\n" + repeated },
+        { path: notes.to, text: repeated },
+        { path: chapter.to, text: repeated + '#include "../parts/b.typ"\r\n' },
+        { path: before.main, text: repeated },
+        { path: "/empty.typ", text: "" },
+      ],
+    };
+    expect(
+      verifyOrganizationSource(original, candidate, {
+        moves: [chapter, notes],
+        sections: [end],
+      }),
+    ).toEqual([
+      { from: before.main, start: 0, end: 4, to: before.main, offset: 0 },
+      { from: chapter.from, start: 0, end: 4, to: chapter.to, offset: 0 },
+      { from: chapter.from, start: 4, end: 15, to: end.to, offset: 0 },
+      { from: notes.from, start: 0, end: 4, to: notes.to, offset: 0 },
+    ]);
   });
 
   it.each([

@@ -22,6 +22,15 @@ describe("buildAttributionDecorations", () => {
     expect(buildAttributionDecorations(ranges, 12).size).toBe(2);
   });
 
+  it("uses the same numbered tooltip for every span by the same anonymous editor", () => {
+    const ranges = [range(0, 3, bob), range(3, 5, alice), range(5, 9, bob)];
+    const titles: string[] = [];
+    buildAttributionDecorations(ranges, 9).between(0, 9, (_from, _to, mark) => {
+      titles.push(mark.spec.attributes.title);
+    });
+    expect(titles).toEqual(["Editor 2", "Editor 1", "Editor 2"]);
+  });
+
   it("treats the agent as a distinct author (human + agent → painted)", () => {
     const ranges = [range(0, 5, alice), range(5, 12, agent)];
     expect(buildAttributionDecorations(ranges, 12).size).toBe(2);
