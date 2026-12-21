@@ -11,6 +11,7 @@
  * sign-in screen.
  */
 import { useCallback, useRef, useState } from "react";
+import { useProfilePhoto } from "../profile-photo.js";
 import { signOut, verifySignedOut, type AuthUser } from "../auth-gate.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./rail-and-pills.css";
@@ -55,6 +56,7 @@ export function AccountChip({
     }
   };
 
+  const photo = useProfilePhoto("account:" + user.userId);
   // The avatar glyph: the display name's first character (uppercased).
   const initial = (
     user.display.codePointAt(0) !== undefined
@@ -76,7 +78,7 @@ export function AccountChip({
         onClick={() => (open ? close("action") : setOpen(true))}
       >
         <span className="account-chip-avatar" aria-hidden="true">
-          {initial}
+          {photo ? <img src={photo} alt="" /> : initial}
         </span>
         <span className="account-chip-name">{user.display}</span>
       </button>

@@ -194,3 +194,10 @@
 .account-action-btn:hover {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
+
+.account-chip-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
