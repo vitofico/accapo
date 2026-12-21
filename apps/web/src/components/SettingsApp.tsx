@@ -60,6 +60,7 @@ import { AgentAccessSettings } from "./AgentAccessSettings.js";
 import { HostedConnectorSettings } from "./HostedConnectorSettings.js";
 import { hostedConnectorEnabled } from "../hosted-connector.js";
 import { AccountDataPanel } from "./AccountDataPanel.js";
+import { ProfilePhoto } from "./ProfilePhoto.js";
 import { AccountChip } from "./AccountChip.js";
 import { WhatsNewLink } from "./WhatsNewApp.js";
 import {
@@ -390,6 +391,7 @@ export function SettingsApp() {
               aria-label={sectionTitle("identity")}
             >
               <h2 className="settings-card-title">Identity</h2>
+              <ProfilePhoto name={authUser?.display ?? displayName} />
               <p className="settings-card-lead">
                 The name collaborators see — in presence, the share roster, and
                 per-file attribution.
