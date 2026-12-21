@@ -28,9 +28,7 @@ test("ergonomics surfaces are live: zoom, stats+outline jump, cost meter, find",
   const preview = page.getByTestId("preview");
   const overflowX = await preview.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflowX).toBeLessThanOrEqual(1);
-  // #19.3: the zoom controls are a floating BOTTOM-CENTER pill over the
-  // preview pane (it auto-fades when idle — see consolidation.spec.ts). Assert
-  // the new placement: horizontally centered in the pane, anchored at its foot.
+  // Zoom is centered in its own row immediately below the scrollable page.
   const barBox = await page.locator(".preview-zoom-bar").boundingBox();
   const paneBox = await preview.boundingBox();
   expect(barBox && paneBox).toBeTruthy();
@@ -38,8 +36,7 @@ test("ergonomics surfaces are live: zoom, stats+outline jump, cost meter, find",
     const barCenter = barBox.x + barBox.width / 2;
     const paneCenter = paneBox.x + paneBox.width / 2;
     expect(Math.abs(barCenter - paneCenter)).toBeLessThanOrEqual(24);
-    expect(barBox.y + barBox.height).toBeLessThanOrEqual(paneBox.y + paneBox.height + 1);
-    expect(barBox.y).toBeGreaterThan(paneBox.y + paneBox.height / 2);
+    expect(Math.abs(barBox.y - paneBox.y - paneBox.height)).toBeLessThanOrEqual(1);
   }
 
   await page.getByRole("button", { name: "Zoom in" }).click();

@@ -13,6 +13,7 @@
 import { useCallback, useRef, useState } from "react";
 import { signOut, verifySignedOut, type AuthUser } from "../auth-gate.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
+import "./rail-and-pills.css";
 import "./auth-gate.css";
 
 export function AccountChip({

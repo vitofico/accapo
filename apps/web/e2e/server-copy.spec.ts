@@ -473,6 +473,7 @@ test("a changed profile can recover a surviving project locally", async ({
   await context.unroute("**/auth/project-replicas");
   await page.goto("/");
   await expect(card(page, id)).toHaveCount(0);
+  await page.getByRole("button", { name: "Storage & recovery" }).click();
   await page
     .getByText("Recover projects from this browser", { exact: true })
     .click();

@@ -534,6 +534,7 @@ export function SettingsApp() {
                     aria-pressed={skin === option}
                     onClick={() => chooseSkin(option)}
                   >
+                    <span aria-hidden="true" className="palette-sample" data-palette={option} />
                     <span className="settings-theme-name">{name}</span>
                     <span className="settings-theme-desc">{description}</span>
                   </button>

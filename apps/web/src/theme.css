@@ -162,3 +162,9 @@
   :root[data-skin="press"] { --chrome: rgba(251, 248, 242, 0.86); }
   :root[data-skin="press"][data-theme="dark"] { --chrome: rgba(20, 23, 30, 0.88); }
 }
+
+/* Palette samples show each paper, ink and signature accent independently of the active skin. */
+.palette-sample[data-palette="golden-ochre"] { --sample-paper: #f6f1e7; --sample-ink: #292621; --sample-accent: #d5a13e; }
+.palette-sample[data-palette="studio"] { --sample-paper: #fff; --sample-ink: #1c140d; --sample-accent: #f0510e; }
+.palette-sample[data-palette="press"] { --sample-paper: #f4efe4; --sample-ink: #1b1a16; --sample-accent: #e8b04b; }
+.palette-sample[data-palette="aegean"] { --sample-paper: #faf7ef; --sample-ink: #25578a; --sample-accent: #a43f33; }

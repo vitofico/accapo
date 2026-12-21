@@ -125,13 +125,13 @@ test.describe("small surfaces", () => {
     });
     const stats = page.getByTestId("doc-stats");
     await expect(stats).toBeVisible();
+    await stats.locator("summary").click();
     for (const value of ["source", "selection", "rendered"]) {
       await stats.getByLabel("Word count scope").selectOption(value);
       expect(
         await stats.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
       ).toBe(true);
     }
-    await stats.locator("summary").click();
     await stats.getByLabel("Language-aware estimate").check();
     await expect(stats.locator("summary")).toHaveText("Language estimate");
   });

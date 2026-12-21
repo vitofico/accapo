@@ -1,7 +1,8 @@
-import { checkPairedScratch } from "./paired-scratch.js";
-import {ReadingTrail, useReadingMemory} from "./components/ReadingTrail.js";
+import { recordVisit } from "./library-desk.js";
+import {ReadingTrail, useReadingMemory, locateStop} from "./components/ReadingTrail.js";
 import {remember, reading} from "./portable-receipt.js";
 import {privacyStatement} from "@galley/agent";
+import { checkPairedScratch } from "./paired-scratch.js";
 import { checkMailboxReview } from "./mailbox-review.js";
 import { registerProjectRetirement } from "./project-session-retirement.js";
 import {commitMoves, planMoves, type FileMove, type MovePlan} from "./writing-paths.js";
@@ -1694,7 +1695,10 @@ export function ProjectApp({
       setActiveTab(activeTab === "agent" ? "editor" : "agent");
       return;
     }
-    if (paneHidden("sidebar")) revealAgentPanel();
+    if (paneHidden("sidebar")) {
+      if (contentsOpen && !contentsPinned && window.innerWidth < 1500) closeContents();
+      revealAgentPanel();
+    }
     else {
       if (agentMode) {
         setAgentMode(false);
@@ -1978,10 +1982,22 @@ export function ProjectApp({
   useEffect(() => {
     if (config.syncUrl) return;
     const passage = readProjectPassage(window.location.hash);
-    if (!passage) return;
+    const resume = window.location.hash === "#resume" && libraryProjectId ? reading(libraryProjectId) : null;
+    const stop = resume?.remember && resume.last;
+    if (!passage && !stop) return;
     let mounted = true;
     void session.whenReady.then(() => {
       if (!mounted) return;
+      if (stop) {
+        const offset = locateStop(project, stop);
+        if (offset !== null) {
+          setActiveTab("editor");
+          setActiveFileId(stop.fileId);
+          setPendingJumpOffset(offset);
+        }
+        return;
+      }
+      if (!passage) return;
       const file = project.snapshot().files.find((entry) => !entry.deleted && entry.path === passage.path);
       if (!file) return;
       setActiveTab("editor");
@@ -1989,7 +2005,7 @@ export function ProjectApp({
       setPendingJumpOffset(passage.offset);
     }).catch(() => undefined);
     return () => { mounted = false; };
-  }, [config.syncUrl, project, session]);
+  }, [config.syncUrl, project, session, libraryProjectId]);
 
   // Tier E #2: flush a pending cross-file search jump once the editor for the
   // newly-active file has mounted (it remounts on the file switch and re-sets
@@ -5448,6 +5464,7 @@ export function ProjectApp({
       timer = undefined;
     };
     void session.whenReady.then(() => {
+      if (!cancelled) recordVisit(libraryScope, libraryProjectId);
       if (!cancelled) unsubscribe = project.onLocalFilesChanged(() => {
         if (timer === undefined) timer = window.setTimeout(flush, 250);
       });
@@ -7123,9 +7140,7 @@ export function ProjectApp({
       </div>
       {!provider && (
         <p className="agent-provider-hint" data-testid="agent-provider-hint">
-          The agent drafts sections, edits the current file, and explains
-          compile errors — right here in your document. It’s currently answering
-          from a canned offline demo;{" "}
+          The agent drafts sections and edits text. This is a canned offline demo. To use AI,{" "}
           <button
             type="button"
             className="agent-provider-hint-link"
@@ -7133,8 +7148,7 @@ export function ProjectApp({
             onClick={() => gotoSettings("ai")}
           >
             connect a model
-          </button>{" "}
-          to put a real one in the loop.
+          </button>.
         </p>
       )}
       {/* C3: `notice` no longer renders here — it is promoted to a shell-root
@@ -7552,6 +7566,8 @@ export function ProjectApp({
     <div
       className="app shell-rail shell-workspace"
       data-workspace-view={workspaceView}
+      data-sidebar-open={!sidebarCollapsed && !narrow}
+      data-contents-pinned={contentsPinned}
       data-active-pane={narrow ? activeTab : undefined}
       {...(!narrow && focusMode ? { "data-focus": "true" } : {})}
       {...(!narrow && agentMode ? { "data-agent": "true" } : {})}
@@ -8008,7 +8024,9 @@ export function ProjectApp({
                   title={palette.title}
                   onClick={() => setPaletteOpen(true)}
                 >
-                  {palette.content}
+                  {showNudge && !showFirstRun && !narrow
+                    ? <span data-testid="palette-nudge">{palette.content}</span>
+                    : palette.content}
                 </button>
               );
             })()}
@@ -8449,7 +8467,7 @@ export function ProjectApp({
             </button>
           ))}
         </div>
-        {showFirstRun && !narrow ? (
+        {showFirstRun && !narrow && (
           <div
             className="nudge-pill first-run-pill"
             data-testid="first-run-chooser"
@@ -8475,18 +8493,6 @@ export function ProjectApp({
               ✕
             </button>
           </div>
-        ) : (
-          showNudge && !narrow && (
-            <button
-              type="button"
-              className="nudge-pill"
-              data-testid="palette-nudge"
-              title={ui("Open the command palette")}
-              onClick={() => setPaletteOpen(true)}
-            >
-              {ui("Press")} <kbd>{formatKeys("Mod-k", detectMac())}</kbd> — {ui("every action, one search away")}
-            </button>
-          )
         )}
         <span className="workspace-compile-cue" data-testid="workspace-compile-cue" role="status">
           {renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable

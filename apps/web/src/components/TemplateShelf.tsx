@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectInput } from "@galley/shared";
 import { initCompiler } from "../compiler-assets.js";
-import { createProjectWithBinaries } from "../import-create.js";
+import {
+  createProjectWithBinaries,
+  projectProfileGuard,
+} from "../import-create.js";
 import { shelf, shelfPath, templateCopy } from "../template-shelf.js";
 import { projectSearchKey } from "../ui-locale.js";
 import "./template-shelf.css";
 import { Preview } from "./Preview.js";
 
-export function SaveTemplate({ source }: { source: ProjectInput }) {
+export function SaveTemplate({
+  source,
+  initiallyOpen = false,
+}: {
+  source: ProjectInput;
+  initiallyOpen?: boolean;
+}) {
+  const [assertProfile] = useState(() => projectProfileGuard());
   const [name, setName] = useState("");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [picked, setPicked] = useState(() => new Set([source.main]));
   const [main, setMain] = useState<string>();
   const [message, setMessage] = useState("");
@@ -64,6 +74,7 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
   }
   return (
     <details
+      open={open}
       onToggle={(e) => {
         setOpen(e.currentTarget.open);
         if (!e.currentTarget.open) invalidate();
@@ -170,6 +181,12 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
                 type="button"
                 disabled={busy || !name.trim()}
                 onClick={async () => {
+                  try {
+                    assertProfile();
+                  } catch {
+                    setMessage("The current profile changed. Reopen Projects.");
+                    return;
+                  }
                   setBusy(true);
                   try {
                     await shelf("readwrite", (s) =>
@@ -194,6 +211,7 @@ export function SaveTemplate({ source }: { source: ProjectInput }) {
   );
 }
 export function TemplateShelf() {
+  const [assertProfile] = useState(() => projectProfileGuard());
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [names, list] = useState<string[]>([]);
@@ -246,6 +264,7 @@ export function TemplateShelf() {
               onClick={async () => {
                 setBusy(true);
                 try {
+                  assertProfile();
                   const seed: ProjectInput = await shelf("readonly", (s) =>
                     s.get(name),
                   );
@@ -258,6 +277,7 @@ export function TemplateShelf() {
                     ),
                     seed.files.find((f) => f.path === seed.main)!.text,
                   );
+                  assertProfile();
                   await createProjectWithBinaries(
                     {
                       kind: "blank",
@@ -267,6 +287,8 @@ export function TemplateShelf() {
                       demoHistory: false,
                     },
                     clean.binaryFiles ?? [],
+                    undefined,
+                    assertProfile,
                   );
                 } catch {
                   setMessage(
@@ -291,6 +313,7 @@ export function TemplateShelf() {
                 )
                   return;
                 try {
+                  assertProfile();
                   await shelf("readwrite", (s) => s.delete(name));
                   list((old) => old.filter((n) => n !== name));
                 } catch {

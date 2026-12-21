@@ -62,7 +62,18 @@
   --shadow-doc: 0 1px 3px rgba(45, 34, 22, 0.12), 0 16px 36px rgba(45, 34, 22, 0.13);
 
   --radius: 8px;
-  --radius-sm: 5px;
+  --radius-sm: 6px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --control-height: 32px;
+  --action-height: 40px;
+  --touch-height: 44px;
+  --ui-label: 0.8125rem;
+  --ui-body: 0.875rem;
+  --ui-heading: 1rem;
 
   /*
    * Rail & Islands chrome tokens (#19.5, spec §4). ALL floating chrome (pills,
@@ -553,6 +564,16 @@ button:disabled {
   transform: translateX(-0.5px);
   background: var(--line-strong);
   transition: background 120ms ease, width 120ms ease, box-shadow 120ms ease;
+}
+.pane-splitter-grip::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 1rem) auto auto 50%;
+  width: 3px;
+  height: 2rem;
+  transform: translateX(-50%);
+  background: var(--ink-faint);
+  border-radius: var(--radius-pill);
 }
 .pane-splitter:hover .pane-splitter-grip,
 .pane-splitter:focus-visible .pane-splitter-grip,

@@ -113,12 +113,7 @@ test("phone: a zoomed page pans to both edges, and Fit fills the pane", async ({
   const preview = page.getByTestId("preview");
   await expect(preview.locator("svg").first()).toBeVisible();
 
-  // Park the pointer on the pill so its idle fade cannot swallow a click (same
-  // reason as the Fit test in preview.spec.ts).
   const zoomIn = page.getByRole("button", { name: "Zoom in" });
-  const box = (await zoomIn.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 1);
   for (let i = 0; i < 4; i++) await zoomIn.click();
   await expect(page.getByTestId("preview-zoom-level")).toHaveText("200%");
 
@@ -149,4 +144,20 @@ test("phone: a zoomed page pans to both edges, and Fit fills the pane", async ({
     return { avail, page: el.querySelector("svg")!.getBoundingClientRect().width };
   });
   expect(Math.abs(fitted.page - fitted.avail)).toBeLessThanOrEqual(2);
+});
+
+test("automatic wrapping follows the viewport until explicitly changed", async ({ page }) => {
+  await page.goto("/settings#editor");
+  const wrap = page.getByTestId("editor-prefs-wrap");
+  await expect(wrap).toBeChecked();
+  await page.getByRole("button", { name: "Increase font size" }).click();
+  await page.reload();
+  await expect(wrap).toBeChecked();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(wrap).not.toBeChecked();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(wrap).toBeChecked();
+  await wrap.uncheck();
+  await page.reload();
+  await expect(wrap).not.toBeChecked();
 });

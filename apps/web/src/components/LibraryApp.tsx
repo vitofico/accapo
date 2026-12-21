@@ -1,6 +1,46 @@
-import {TemplateShelf} from "./TemplateShelf.js";
-import {reading, requestReviews} from "../portable-receipt.js";
-import { ui, uiLocale, projectCollator, projectSearchKey } from "../ui-locale.js";
+import { useResponsive } from "../use-responsive.js";
+import {
+  lazy,
+  Suspense,
+  Fragment,
+  useLayoutEffect,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  deskKey,
+  readDesk,
+  defaultDesk,
+  readCriteria,
+  standard,
+  assignCollection,
+  isShared,
+  belongs,
+  rangeSelection,
+  matchRemote,
+  type Desk,
+  type Criteria,
+} from "../library-desk.js";
+import { navigate, routeHref } from "../router.js";
+import { withBase } from "../base.js";
+import { LibraryNavigation, LibraryPalette } from "./LibraryNavigation.js";
+import {
+  DeskIcon,
+  DeskDialog,
+  RemoteCard,
+  LibraryFilters,
+} from "./DeskTools.js";
+import type { ProjectAction } from "./LibraryProjectAction.js";
+import { reading, requestReviews } from "../portable-receipt.js";
+import {
+  ui,
+  uiLocale,
+  projectCollator,
+  projectSearchKey,
+} from "../ui-locale.js";
 import { initialSampleId } from "../durable-seed.js";
 import {
   applyLibraryBulkAction,
@@ -8,11 +48,17 @@ import {
   type BulkProgress,
   type LibrarySavedView,
 } from "../library-bulk.js";
-import { hostedStorageEnabled } from "../blob-session.js";
-import {deletionIntent, pendingProjectDeletions, journalAvailable, recordDeletion, finishDeletion, finishRemoteDeletion, type DeletionIntent} from "../project-deletion.js";
-import {downloadBytes} from "../download.js";
+import {
+  deletionIntent,
+  pendingProjectDeletions,
+  journalAvailable,
+  recordDeletion,
+  finishDeletion,
+  finishRemoteDeletion,
+  type DeletionIntent,
+} from "../project-deletion.js";
+import { downloadBytes } from "../download.js";
 import { OfflinePreparation } from "./OfflinePreparation.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Project, ProjectId, ProjectStore, UserId } from "@galley/shared";
 import { ProjectImportPanel } from "./ProjectImportPanel.js";
 import { TemplatePicker } from "./TemplatePicker.js";
@@ -36,6 +82,18 @@ import {
 } from "../server-copy.js";
 import { SemanticSearchPanel } from "./SemanticSearchPanel.js";
 import "./library.css";
+import "./library-desk.css";
+
+const LibraryAssistant = lazy(() =>
+  import("./LibraryAssistant.js").then((m) => ({
+    default: m.LibraryAssistant,
+  })),
+);
+const LibraryProjectAction = lazy(() =>
+  import("./LibraryProjectAction.js").then((m) => ({
+    default: m.LibraryProjectAction,
+  })),
+);
 
 /**
  * Project library / dashboard shell (roadmap #12.3 + #12.4) — the "home" that
@@ -104,7 +162,7 @@ export type ServerCopyState =
  * null on success or to a sentence to show the person.
  */
 export interface LibraryServerCopies {
-  verifyRetainedServer?: (project:Project)=>Promise<boolean>;
+  verifyRetainedServer?: (project: Project) => Promise<boolean>;
   /** The account's replicas on the server; null until the server answered. */
   copies:
     | readonly {
@@ -209,7 +267,13 @@ export function formatProjectUpdatedLabel(
     return edited(relative.format(-Math.floor(seconds / 3600), "hour"));
   if (seconds < 2592000)
     return edited(relative.format(-Math.floor(seconds / 86400), "day"));
-  return edited(new Date(timestamp).toLocaleDateString(uiLocale, { month: "short", day: "numeric", year: "numeric" }));
+  return edited(
+    new Date(timestamp).toLocaleDateString(uiLocale, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }),
+  );
 }
 
 /** Filter inputs for the visible project list. */
@@ -264,7 +328,13 @@ function ProjectThumbnail({ id, scope }: { id: string; scope: string }) {
       if (url) URL.revokeObjectURL(url);
     };
   }, [id, scope]);
-  return src ? <img className="library-thumbnail" src={src} alt="" /> : null;
+  return src ? (
+    <img className="library-thumbnail" src={src} alt="" />
+  ) : (
+    <span className="desk-cover">
+      <DeskIcon icon="page" />
+    </span>
+  );
 }
 
 function withLocalEdits(list: Project[], scope: string | null): Project[] {
@@ -300,14 +370,126 @@ export function LibraryApp({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const createInProgress = useRef(false);
-  const [order, setOrder] = useState<ProjectOrder>("recent");
+  const key = deskKey(scope);
+  const [desk, setDesk] = useState<Desk>(() => {
+    try {
+      return readDesk(localStorage.getItem(key));
+    } catch {
+      return defaultDesk;
+    }
+  });
+  const [previous] = useState(() => {
+    try {
+      return readLibraryViews(sessionStorage.getItem(key + ".filters"))[0];
+    } catch {
+      return undefined;
+    }
+  });
+  const [criteria, setCriteria] = useState<Criteria>(() =>
+    readCriteria(previous?.criteria ?? standard),
+  );
+  useEffect(() => {
+    if (
+      criteria.section.startsWith("collection:") &&
+      !desk.collections.some((c) => "collection:" + c.name === criteria.section)
+    )
+      setCriteria({ ...criteria, section: "all" });
+  }, [criteria, desk.collections]);
+  const { section } = criteria;
+  const [drawer, setDrawer] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [storage, setStorage] = useState<Project | true | null>(null);
+  const [assistant, setAssistant] = useState<Project | null | undefined>();
+  const [operation, setOperation] = useState<{
+    project: Project;
+    action: ProjectAction;
+  }>();
+  const [collect, setCollect] = useState<Project[] | null>(null);
+  const [duplicatePicker, setDuplicatePicker] = useState(false);
+  const [collectionName, setCollectionName] = useState("");
+  const [undo, setUndo] = useState<string[]>([]);
+  const [selectMode, setSelectMode] = useState(false);
+  const [moreTags, setMoreTags] = useState(false);
+  const anchor = useRef<string | null>(null);
+  const creationRef = useRef<HTMLDetailsElement>(null);
+  const { narrow: compact } = useResponsive(700);
+  const viewsRef = useRef<HTMLDetailsElement>(null);
+  const filterRef = useRef<HTMLDetailsElement>(null);
+  const [filingError, setFilingError] = useState(false);
+  const titleClick = useRef<number>();
+  const longPress = useRef<number>();
+  const touched = useRef(false);
+  const [order, setOrder] = useState<ProjectOrder>(previous?.order ?? "recent");
   const [importing, setImporting] = useState(false);
-
-  // #12.4 organize controls.
   const searchRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
-  const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
+  const [query, setQuery] = useState(previous?.query ?? "");
+  const [activeTag, setActiveTag] = useState<string | null>(
+    previous?.tag ?? null,
+  );
+  const [showArchived, setShowArchived] = useState(
+    previous?.showArchived ?? false,
+  );
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        key + ".filters",
+        JSON.stringify([
+          {
+            name: "session",
+            query,
+            tag: activeTag,
+            showArchived,
+            order,
+            criteria,
+          },
+        ]),
+      );
+    } catch {
+      /* Still usable with session storage disabled. */
+    }
+  }, [key, query, activeTag, showArchived, order, criteria]);
+  useEffect(() => {
+    function refresh(e: StorageEvent) {
+      if (e.key === key || e.key === null) setDesk(readDesk(e.newValue));
+    }
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [key]);
+
+  function updateDesk(change: Partial<Desk>) {
+    const next = { ...desk, ...change };
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      if (change.collections) {
+        setNotice(
+          "Could not save this collection. Check browser storage and try again.",
+        );
+        return false;
+      }
+      setNotice(
+        "These library preferences will last only until you leave Projects.",
+      );
+    }
+    setDesk(next);
+    return true;
+  }
+  function togglePin(id: string) {
+    updateDesk({
+      pins: desk.pins.includes(id)
+        ? desk.pins.filter((item) => item !== id)
+        : [...desk.pins, id],
+    });
+  }
+  function clearFilters(next = section) {
+    setCriteria({ ...standard, section: next });
+    setQuery("");
+    setActiveTag(null);
+    setShowArchived(false);
+    setPickedView("");
+    setSelectMode(false);
+    setMoreTags(false);
+  }
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [bulkTag, setBulkTag] = useState("");
   const [bulkProgress, setBulkProgress] = useState<BulkProgress | null>(null);
@@ -325,7 +507,8 @@ export function LibraryApp({
   useEffect(() => {
     setSelection(new Set());
     setConfirmBulkArchive(false);
-  }, [query, activeTag, showArchived]);
+    anchor.current = null;
+  }, [query, activeTag, showArchived, criteria]);
 
   // Template picker — opens the TemplatePicker overlay; on pick, creates a new
   // project from the chosen template and navigates to it (never replaces anything;
@@ -334,9 +517,45 @@ export function LibraryApp({
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [menuProjectId, setMenuProjectId] = useState<ProjectId | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const trigger = menuRef.current;
+    const menu = popupRef.current;
+    if (!trigger || !menu) return;
+    const position = () => {
+      if (window.innerWidth <= 699) {
+        menu.style.removeProperty("top");
+        menu.style.removeProperty("right");
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      menu.style.right = Math.max(12, window.innerWidth - rect.right) + "px";
+      menu.style.top =
+        Math.max(
+          12,
+          Math.min(
+            rect.bottom + 4,
+            window.innerHeight - menu.offsetHeight - 12,
+          ),
+        ) + "px";
+    };
+    position();
+    menu
+      .querySelector<HTMLElement>("a,button[data-testid]")
+      ?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position);
+    };
+  }, [menuProjectId]);
   useEffect(() => {
     if (menuProjectId === null) return;
-    const closeOutside = (event: PointerEvent) => {
+    const closeOutside = (event: MouseEvent) => {
       if (!menuRef.current?.contains(event.target as Node))
         setMenuProjectId(null);
     };
@@ -348,44 +567,47 @@ export function LibraryApp({
         ?.focus();
       setMenuProjectId(null);
     };
-    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("click", closeOutside);
     document.addEventListener("keydown", escape);
     return () => {
-      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("click", closeOutside);
       document.removeEventListener("keydown", escape);
     };
   }, [menuProjectId]);
 
-  const handleTemplatePick = useCallback(async (template: ProjectTemplate) => {
-    if (template.id === EINSTEIN_TEMPLATE_ID) {
-      // Einstein: creates a NEW project with the 1905 demo history, then navigates.
-      await createProject(einsteinSeed(), {store, ownerId: userId});
-      return;
-    }
-    if (template.id === BLANK_TEMPLATE_ID) {
-      // Blank "Empty project": the catalog card carries no files (its main has
-      // nothing to point at), so seed the canonical blank starter (a single
-      // `/main.typ`) instead — otherwise the new project's main would dangle
-      // and the editor would never settle.
-      await createProject(blankSeed(), {store, ownerId: userId});
-      return;
-    }
-    const seed = {
-      kind: "blank" as const,
-      files: template.files,
-      mainPath: template.main,
-      demoHistory: false,
-      name: template.name,
-    };
-    if (template.id === JOURNAL_DEMO_ID) {
-      // An unavailable face can fall back to the built-in serif and leave the
-      // manuscript usable. The regular template path never fetches demo assets.
-      const fonts = await loadJournalDemoFonts().catch(() => []);
-      await createProjectWithBinaries(seed, fonts);
-    } else {
-      await createProject(seed, {store, ownerId: userId});
-    }
-  }, [store, userId]);
+  const handleTemplatePick = useCallback(
+    async (template: ProjectTemplate) => {
+      if (template.id === EINSTEIN_TEMPLATE_ID) {
+        // Einstein: creates a NEW project with the 1905 demo history, then navigates.
+        await createProject(einsteinSeed(), { store, ownerId: userId });
+        return;
+      }
+      if (template.id === BLANK_TEMPLATE_ID) {
+        // Blank "Empty project": the catalog card carries no files (its main has
+        // nothing to point at), so seed the canonical blank starter (a single
+        // `/main.typ`) instead — otherwise the new project's main would dangle
+        // and the editor would never settle.
+        await createProject(blankSeed(), { store, ownerId: userId });
+        return;
+      }
+      const seed = {
+        kind: "blank" as const,
+        files: template.files,
+        mainPath: template.main,
+        demoHistory: false,
+        name: template.name,
+      };
+      if (template.id === JOURNAL_DEMO_ID) {
+        // An unavailable face can fall back to the built-in serif and leave the
+        // manuscript usable. The regular template path never fetches demo assets.
+        const fonts = await loadJournalDemoFonts().catch(() => []);
+        await createProjectWithBinaries(seed, fonts);
+      } else {
+        await createProject(seed, { store, ownerId: userId });
+      }
+    },
+    [store, userId],
+  );
 
   // B11 rename — click-to-edit the project name on its card. `renamingId` is the
   // project currently in edit mode (null = none); `renameValue` is its draft.
@@ -453,7 +675,7 @@ export function LibraryApp({
   const [deleteServerToo, setDeleteServerToo] = useState(false);
   const [canJournal] = useState(journalAvailable);
   const [unverified, setUnverified] = useState(false);
-  const [confirmingLocal, setConfirmingLocal] = useState<string|null>(null);
+  const [confirmingLocal, setConfirmingLocal] = useState<string | null>(null);
   const [acceptLoss, setAcceptLoss] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmingDeleteId, setConfirmingDeleteId] =
@@ -471,41 +693,59 @@ export function LibraryApp({
             archived: true,
             updatedAt: Date.now(),
           });
-          setNotice(
-            "Moved to trash. Choose Show trash, then Restore to recover this project and its history.",
-          );
+          setNotice("Moved to trash.");
+          setUndo([id]);
         } else {
           await store.updateProject(id, {});
           const pending = deletionIntent(id);
           const remote = pending?.remote ?? deleteServerToo;
           let verified = false;
           if (!pending && !remote && serverCopies && !acceptLoss) {
-            verified = !!await serverCopies.verifyRetainedServer?.(project);
+            verified = !!(await serverCopies.verifyRetainedServer?.(project));
             if (!verified) {
               setUnverified(true);
-              setNotice("No complete server copy was verified. Back up this project first or explicitly confirm permanent loss.");
+              setNotice(
+                "No complete server copy was verified. Back up this project first or explicitly confirm permanent loss.",
+              );
               return;
             }
           }
           const intent: DeletionIntent = pending ?? {
-            remote, phase:"confirmed",
-            ...(remote ? {targets:{sharing:!!beforeDelete, replica:!!serverCopies, ...(user ? {account:user.userId} : {})}} : {}),
+            remote,
+            phase: "confirmed",
+            ...(remote
+              ? {
+                  targets: {
+                    sharing: !!beforeDelete,
+                    replica: !!serverCopies,
+                    ...(user ? { account: user.userId } : {}),
+                  },
+                }
+              : {}),
           };
-          if (!pending) recordDeletion(id,intent);
-          await finishRemoteDeletion(intent,id,user?.userId,beforeDelete,serverCopies?.erase);
+          if (!pending) recordDeletion(id, intent);
+          await finishRemoteDeletion(
+            intent,
+            id,
+            user?.userId,
+            beforeDelete,
+            serverCopies?.erase,
+          );
           serverCopies?.cancelUpload?.(id);
           if (pending?.phase !== "registry") {
-            recordDeletion(id,{...intent,phase:"local"});
+            recordDeletion(id, { ...intent, phase: "local" });
             await onDeleted?.(id);
-            recordDeletion(id,{...intent,phase:"registry"});
+            recordDeletion(id, { ...intent, phase: "registry" });
           }
           await store.deleteProject(id);
           rememberSearchDeviceOnly(id, false);
           finishDeletion(id);
+          setUndo((previous) => previous.filter((item) => item !== id));
           setNotice(
             remote
               ? "Project permanently deleted from this browser and its server copy, where enabled."
-              : verified ? "Local project removed. The server confirmed the retained copy."
+              : verified
+                ? "Local project removed. The server confirmed the retained copy."
                 : "Local project permanently deleted. No server copy was verified.",
           );
         }
@@ -538,7 +778,8 @@ export function LibraryApp({
   const runBulk = async (
     action: Parameters<typeof applyLibraryBulkAction>[2],
   ) => {
-    const targets = action.kind === "tag" ? checked : action.archived ? toTrash : toRestore;
+    const targets =
+      action.kind === "tag" ? checked : action.archived ? toTrash : toRestore;
     if (bulkBusy || hiddenCount || !targets.length) return;
     setBulkBusy(true);
     setBulkProgress(null);
@@ -547,7 +788,9 @@ export function LibraryApp({
     try {
       const result = await applyLibraryBulkAction(
         store,
-        targets.map(project => project.id).filter(id => !deletionIntent(id)),
+        targets
+          .map((project) => project.id)
+          .filter((id) => !deletionIntent(id)),
         action,
         setBulkProgress,
       );
@@ -566,12 +809,22 @@ export function LibraryApp({
       }
       setSelection(new Set(result.failures.map((f) => f.id)));
       setNotice(summary + failures + refreshWarning);
+      if (action.kind === "archive" && !action.archived) setUndo([]);
+      if (action.kind === "archive" && action.archived)
+        setUndo(
+          targets
+            .filter((p) => !result.failures.some((f) => f.id === p.id))
+            .map((p) => p.id),
+        );
+      setSelectMode(false);
     } finally {
       setBulkBusy(false);
     }
   };
   const [pickedView, setPickedView] = useState("");
-  const [previousViews, setPreviousViews] = useState<LibrarySavedView[] | null>(null);
+  const [previousViews, setPreviousViews] = useState<LibrarySavedView[] | null>(
+    null,
+  );
   const writeViews = (next: LibrarySavedView[], undo = false) => {
     try {
       localStorage.setItem(viewsKey, JSON.stringify(next));
@@ -579,14 +832,21 @@ export function LibraryApp({
       setSavedViews(next);
       setPickedView("");
       setViewName("");
-    } catch { setNotice("This browser could not save the view."); }
+    } catch {
+      setNotice("This browser could not save the view.");
+    }
   };
-  const currentView = savedViews.find(view => view.name === pickedView);
-  const viewChanged = currentView && (
-    currentView.query !== query || currentView.tag !== activeTag ||
-    currentView.showArchived !== showArchived || currentView.order !== order
-  );
+  const currentView = savedViews.find((view) => view.name === pickedView);
+  const viewChanged =
+    currentView &&
+    (JSON.stringify(readCriteria(currentView.criteria ?? standard)) !==
+      JSON.stringify(criteria) ||
+      currentView.query !== query ||
+      currentView.tag !== activeTag ||
+      currentView.showArchived !== showArchived ||
+      currentView.order !== order);
   const applyView = (view: LibrarySavedView) => {
+    setCriteria(readCriteria(view.criteria ?? standard));
     setQuery(view.query);
     setActiveTag(view.tag);
     setShowArchived(view.showArchived);
@@ -594,12 +854,21 @@ export function LibraryApp({
   };
   const saveView = (rename = false) => {
     const name = viewName.trim();
-    const previous = rename && savedViews.find(view => view.name === pickedView);
+    const previous =
+      rename && savedViews.find((view) => view.name === pickedView);
     if (!name || (rename && !previous)) return;
-    if (savedViews.some(view => view.name === name) && !window.confirm("Replace saved view “" + name + "”?")) return;
+    if (
+      savedViews.some((view) => view.name === name) &&
+      !window.confirm("Replace saved view “" + name + "”?")
+    )
+      return;
     writeViews([
-      ...savedViews.filter(v => v.name !== name && (!rename || v.name !== pickedView)),
-      previous ? {...previous, name} : { name, query, tag: activeTag, showArchived, order },
+      ...savedViews.filter(
+        (v) => v.name !== name && (!rename || v.name !== pickedView),
+      ),
+      previous
+        ? { ...previous, name }
+        : { name, query, tag: activeTag, showArchived, order, criteria },
     ]);
   };
 
@@ -607,8 +876,12 @@ export function LibraryApp({
     if (serverCopies === undefined || restoringId !== null) return;
     setNotice(null);
     setRestoringId(copy.projectId);
-    const result = await serverCopies.restore(copy)
-      .catch(() => ({status:"failed" as const, error:"Restore stopped. Check local storage and try again."}))
+    const result = await serverCopies
+      .restore(copy)
+      .catch(() => ({
+        status: "failed" as const,
+        error: "Restore stopped. Check local storage and try again.",
+      }))
       .finally(() => setRestoringId(null));
     if (result.status === "failed") setNotice(result.error);
     else if (result.status === "incomplete") {
@@ -621,13 +894,16 @@ export function LibraryApp({
 
   const handleSetLocalOnly = async (project: Project, localOnly: boolean) => {
     setNotice(null);
-    try { setNotice((await serverCopies?.setLocalOnly(project, localOnly)) ?? null); }
-    catch { setNotice("Could not verify the retained copy. Check storage and retry."); }
+    try {
+      setNotice((await serverCopies?.setLocalOnly(project, localOnly)) ?? null);
+    } catch {
+      setNotice("Could not verify the retained copy. Check storage and retry.");
+    }
   };
 
   // Projects the server holds and this browser does not. With server copies
   // they are restored here; a connector-only deployment opens them as a guest.
-  const elsewhere =
+  const allRemote =
     serverCopies !== undefined
       ? connectedElsewhere(serverCopies.copies ?? [], projects)
       : onOpenConnected !== undefined
@@ -673,6 +949,10 @@ export function LibraryApp({
   const handleSetArchived = useCallback(
     async (id: ProjectId, archived: boolean) => {
       await saveMetadata(id, { archived, updatedAt: Date.now() });
+      if (!archived) {
+        setUndo((items) => items.filter((item) => item !== id));
+        setNotice("Restored from trash.");
+      }
     },
     [saveMetadata],
   );
@@ -719,7 +999,7 @@ export function LibraryApp({
       const tags = project.tags ?? [];
       if (tags.includes(tag)) return;
       await saveMetadata(project.id, {
-        tagAction: {kind: "add", tag},
+        tagAction: { kind: "add", tag },
         updatedAt: Date.now(),
       });
     },
@@ -729,36 +1009,418 @@ export function LibraryApp({
   const handleRemoveTag = useCallback(
     async (project: Project, tag: string) => {
       await saveMetadata(project.id, {
-        tagAction: {kind: "remove", tag},
+        tagAction: { kind: "remove", tag },
         updatedAt: Date.now(),
       });
     },
     [saveMetadata],
   );
 
+  const inTrash = section === "trash";
+  const active = projects.filter((p) => !p.archived);
   const allTags = useMemo(() => collectTags(projects), [projects]);
-  const visible = useMemo(
-    () =>
-      sortProjects(
-        filterProjects(projects, { query, tag: activeTag, showArchived }),
-        order,
+  const pendingIds = new Set([
+    ...pendingProjectDeletions(),
+    ...deletionPending,
+  ]);
+  const visible = useMemo(() => {
+    const now = Date.now();
+    const rows = filterProjects(projects, {
+      query,
+      tag: activeTag,
+      showArchived: showArchived || inTrash,
+    }).filter((p) =>
+      belongs(
+        p,
+        criteria,
+        desk,
+        userId,
+        serverCopies?.states.get(p.id) ?? "local",
+        now,
       ),
-    [projects, query, activeTag, showArchived, order],
+    );
+    if (section === "recent" && order === "recent")
+      return rows.sort(
+        (a, b) => desk.opened.indexOf(a.id) - desk.opened.indexOf(b.id),
+      );
+    const list = sortProjects(rows, order);
+    return section === "all" && order === "recent"
+      ? list.sort(
+          (a, b) =>
+            Number(desk.pins.includes(b.id)) - Number(desk.pins.includes(a.id)),
+        )
+      : list;
+  }, [
+    projects,
+    query,
+    activeTag,
+    showArchived,
+    inTrash,
+    section,
+    criteria,
+    desk,
+    userId,
+    serverCopies?.states,
+    order,
+  ]);
+  const elsewhere = allRemote.filter((p) =>
+    matchRemote(p.name ?? p.projectId, criteria, query, activeTag),
   );
-  const trashCount = projects.filter(project => project.archived).length;
-  const available = projects.length - (showArchived ? 0 : trashCount);
-  const pendingIds = new Set(pendingProjectDeletions());
-  const eligible = visible.filter(project => !pendingIds.has(project.id));
-  const checked = eligible.filter(project => selection.has(project.id));
-  const toTrash = checked.filter(p => !p.archived);
-  const toRestore = checked.filter(p => p.archived);
+  // Server-only entries have no local edit clock. Keep them after dated rows,
+  // but sort titles across both sources when the reader chooses Name.
+  const entries = [
+    ...visible.map((project) => ({ name: project.name, project })),
+    ...elsewhere.map((remote) => ({
+      name: remote.name ?? remote.projectId,
+      remote,
+    })),
+  ];
+  if (order === "name")
+    entries.sort((a, b) => projectCollator.compare(a.name, b.name));
+  const trashCount = projects.length - active.length;
+  const available = inTrash
+    ? trashCount
+    : projects.length - (showArchived ? 0 : trashCount) + allRemote.length;
+  const total = visible.length + elsewhere.length;
+  const hasPins =
+    section === "all" &&
+    order === "recent" &&
+    visible.some((p) => desk.pins.includes(p.id));
+  const eligible = visible.filter(
+    (project) => !pendingIds.has(project.id) && project.ownerId === userId,
+  );
+  const checked = eligible.filter((project) => selection.has(project.id));
+  const toTrash = checked.filter((p) => !p.archived);
+  const toRestore = checked.filter((p) => p.archived);
   const hiddenCount = selection.size - checked.length;
-  const filtering = query.trim().length > 0 || activeTag !== null;
-  const searchView = useMemo(() => user ? visible.filter(project =>
-    project.ownerId === userId && !project.ownerGroupId &&
-    localEditTime(project.id, "account:" + user.userId) > 0 &&
-    !isSearchDeviceOnly(project.id)
-  ) : [], [visible, user?.userId, userId]);
+  const filtering =
+    !!query.trim() ||
+    !!activeTag ||
+    criteria.ownership !== "any" ||
+    criteria.storage !== "any" ||
+    criteria.days !== 0;
+  const searchView = useMemo(
+    () =>
+      user
+        ? visible.filter(
+            (p) =>
+              p.ownerId === userId &&
+              !p.ownerGroupId &&
+              localEditTime(p.id, "account:" + user.userId) > 0 &&
+              !isSearchDeviceOnly(p.id),
+          )
+        : [],
+    [visible, user?.userId, userId],
+  );
+  useEffect(() => {
+    if (menuProjectId && !visible.some((p) => p.id === menuProjectId))
+      setMenuProjectId(null);
+  }, [visible, menuProjectId]);
+  const recent = desk.opened
+    .map((id) => active.find((p) => p.id === id))
+    .filter((p): p is Project => !!p && !pendingIds.has(p.id));
+  const counts: Record<string, number> = {
+    all: active.length + allRemote.length,
+    pinned: active.filter((p) => desk.pins.includes(p.id)).length,
+    recent: recent.length,
+    trash: trashCount,
+    ...Object.fromEntries(
+      desk.collections.map((c) => [
+        "collection:" + c.name,
+        active.filter((p) => c.ids.includes(p.id)).length,
+      ]),
+    ),
+  };
+  const shared = active.filter((p) => isShared(p, userId)).length;
+  if (shared || user) counts.shared = shared;
+  const heading = section.startsWith("collection:")
+    ? section.slice(11)
+    : section === "trash"
+      ? ui("Trash")
+      : section === "recent"
+        ? ui("Recent")
+        : section === "pinned"
+          ? ui("Pinned")
+          : section === "shared"
+            ? ui("Shared with me")
+            : ui("Projects");
+  function manageCollection(
+    name: string,
+    action: "create" | "rename" | "remove" | "drop",
+    data?: string,
+  ) {
+    const current = "collection:" + name;
+    if (action === "drop") {
+      if (!data || pendingIds.has(data) || !active.some((p) => p.id === data))
+        return;
+      if (
+        !updateDesk({
+          collections: assignCollection(desk.collections, name, [data]),
+        })
+      )
+        return;
+      setNotice("Added to " + name + ".");
+    } else if (action === "create") {
+      if (
+        !updateDesk({
+          collections: assignCollection(desk.collections, name, []),
+        })
+      )
+        return;
+      setDrawer(false);
+      clearFilters(current);
+    } else {
+      const next = action === "rename" && data ? "collection:" + data : "all";
+      const changed = desk.collections.flatMap((c) =>
+        c.name !== name
+          ? [c]
+          : action === "rename" && data
+            ? [{ ...c, name: data }]
+            : [],
+      );
+      if (!updateDesk({ collections: changed })) return;
+      if (section === current) clearFilters(next);
+      if (savedViews.some((v) => v.criteria?.section === current)) {
+        writeViews(
+          savedViews.map((v) =>
+            v.criteria?.section === current
+              ? { ...v, criteria: { ...v.criteria, section: next } }
+              : v,
+          ),
+        );
+      }
+    }
+  }
+  function showCollections(rows: Project[]) {
+    closeCardMenu();
+    setFilingError(false);
+    setCollectionName("");
+    setCollect(rows);
+  }
+  function fileProjects(name: string, rows: Project[], remove = false) {
+    if (
+      !updateDesk({
+        collections: assignCollection(
+          desk.collections,
+          name,
+          rows.map((p) => p.id),
+          remove,
+        ),
+      })
+    ) {
+      setFilingError(true);
+      return false;
+    }
+    setNotice((remove ? "Removed from " : "Added to ") + name + ".");
+    setCollect(null);
+    setSelection(new Set());
+    setSelectMode(false);
+    return true;
+  }
+  function select(id: string, include: boolean, range = false) {
+    setConfirmBulkArchive(false);
+    const start = range ? anchor.current : null;
+    setSelection((previous) =>
+      rangeSelection(eligible, start, id, include, previous),
+    );
+    anchor.current = id;
+  }
+  async function undoTrash() {
+    setBulkBusy(true);
+    try {
+      const current = await store.listProjectsForUser(userId);
+      const ids = current
+        .filter(
+          (p) =>
+            p.ownerId === userId &&
+            p.archived &&
+            undo.includes(p.id) &&
+            !deletionIntent(p.id),
+        )
+        .map((p) => p.id);
+      const result = await applyLibraryBulkAction(store, ids, {
+        kind: "archive",
+        archived: false,
+      });
+      setUndo(result.failures.map((f) => f.id));
+      setNotice(
+        result.failures.length
+          ? "Some projects could not be restored."
+          : "Restored " + ids.length + " from trash.",
+      );
+      await reload();
+    } catch {
+      setNotice("Could not restore the projects. Check Trash.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+  function closeCardMenu() {
+    menuRef.current
+      ?.querySelector<HTMLButtonElement>("[data-testid=project-menu]")
+      ?.focus({ preventScroll: true });
+    setMenuProjectId(null);
+  }
+  const runProject = (project: Project, action: ProjectAction) => {
+    closeCardMenu();
+    setOperation({ project, action });
+  };
+  function showViews() {
+    const node = viewsRef.current;
+    if (node) {
+      node.open = true;
+      node.querySelector("select")?.focus();
+    }
+  }
+  function chooseView(name: string) {
+    const view = savedViews.find((item) => item.name === name);
+    if (view) {
+      setPickedView(name);
+      setViewName(name);
+      applyView(view);
+    }
+  }
+  const canCreateCopy = active.filter(
+    (p) => !isShared(p, userId) && !pendingIds.has(p.id),
+  );
+  const creation = [
+    { label: "From template…", run: () => setTemplatesOpen(true) },
+    { label: "Import project…", run: () => setImporting(true) },
+    ...(canCreateCopy.length
+      ? [
+          {
+            label: "From existing project…",
+            run: () => setDuplicatePicker(true),
+          },
+        ]
+      : []),
+    { label: "Describe a project…", run: () => setAssistant(null) },
+  ];
+  const commands = [
+    { label: ui("New project"), run: () => void handleCreate() },
+    ...creation,
+    {
+      label: ui("Search projects"),
+      shortcut: "/",
+      run: () => searchRef.current?.focus(),
+    },
+    ...(user && window.__GALLEY_CONFIG__?.managedProvider
+      ? [
+          {
+            label: "Search passages",
+            run: () =>
+              document
+                .querySelector<HTMLButtonElement>(".library-passages")
+                ?.click(),
+          },
+        ]
+      : []),
+    {
+      label: desk.gallery ? "List view" : "Gallery view",
+      run: () => updateDesk({ gallery: !desk.gallery }),
+    },
+    { label: "Saved views", run: showViews },
+    { label: "Pinned projects", run: () => clearFilters("pinned") },
+    { label: "Trash", run: () => clearFilters("trash") },
+    { label: "Storage & recovery", run: () => setStorage(true) },
+    ...(onOpenSettings ? [{ label: ui("Settings"), run: onOpenSettings }] : []),
+  ];
+  useEffect(() => {
+    function dismiss(event: Event) {
+      for (const element of [creationRef.current, filterRef.current]) {
+        if (element?.open && !element.contains(event.target as Node))
+          element.open = false;
+      }
+    }
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector("dialog[open],[aria-modal=true]") ||
+        palette ||
+        templatesOpen ||
+        importing
+      )
+        return;
+      if (event.key === "Escape") {
+        for (const ref of [creationRef, filterRef, viewsRef])
+          if (ref.current?.open) {
+            ref.current.open = false;
+            ref.current.querySelector("summary")?.focus();
+            return;
+          }
+        if (!bulkBusy) {
+          setSelection(new Set());
+          setSelectMode(false);
+          setConfirmBulkArchive(false);
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setMenuProjectId(null);
+        setPalette(true);
+        return;
+      }
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        (event.target as HTMLElement)?.closest?.(
+          "input,textarea,select,[contenteditable=true]",
+        )
+      )
+        return;
+      if (event.key === "/") {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+    }
+    document.addEventListener("keydown", shortcut);
+    document.addEventListener("pointerdown", dismiss);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+      document.removeEventListener("pointerdown", dismiss);
+      window.clearTimeout(longPress.current);
+      window.clearTimeout(titleClick.current);
+    };
+  }, [palette, templatesOpen, importing, bulkBusy]);
+  const layoutSwitch = (
+    <div className="desk-switch">
+      <button
+        type="button"
+        title={ui("List view")}
+        aria-label={ui("List view")}
+        aria-pressed={!desk.gallery}
+        onClick={() => updateDesk({ gallery: false })}
+      >
+        <DeskIcon icon="list" />
+      </button>
+      <button
+        type="button"
+        title={ui("Gallery view")}
+        aria-label={ui("Gallery view")}
+        aria-pressed={desk.gallery}
+        onClick={() => updateDesk({ gallery: true })}
+      >
+        <DeskIcon icon="gallery" />
+      </button>
+    </div>
+  );
+  const orderPicker = (
+    <label className="library-order">
+      {ui("Sort by")}{" "}
+      <select
+        value={order}
+        onChange={(event) =>
+          setOrder(event.target.value === "name" ? "name" : "recent")
+        }
+      >
+        <option value="recent">{ui("Recently edited")}</option>
+        <option value="name">{ui("Name (A–Z)")}</option>
+      </select>
+    </label>
+  );
 
   return (
     <section
@@ -767,8 +1429,36 @@ export function LibraryApp({
       aria-label={ui("Project library")}
     >
       <div className="library-topbar">
-        <div className="brand product-wordmark library-brand">Accapo</div>
+        <div className="desk-brand">
+          <button
+            type="button"
+            className="desk-nav-toggle"
+            data-collapsed={desk.collapsed}
+            aria-label="Open navigation"
+            onClick={() =>
+              window.matchMedia("(max-width: 899px)").matches
+                ? setDrawer(true)
+                : updateDesk({ collapsed: false })
+            }
+          >
+            <DeskIcon icon="menu" />
+          </button>
+          <div className="brand product-wordmark library-brand">Accapo</div>
+        </div>
         <div className="library-topbar-actions">
+          <button
+            type="button"
+            title={ui("Search projects or commands")}
+            className="desk-command"
+            aria-label={ui("Search projects or commands")}
+            onClick={() => setPalette(true)}
+          >
+            <DeskIcon icon="command" />
+            <span>{ui("Commands")}</span>
+            <kbd>
+              {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}
+            </kbd>
+          </button>
           <button
             type="button"
             className="library-back"
@@ -810,756 +1500,1831 @@ export function LibraryApp({
           )}
         </div>
       </div>
-      <header className="library-header">
-        <div className="library-header-text">
-          {!canJournal && <p role="status">Browser storage is restricted. Permanent deletion is unavailable. Choose Recover projects from this browser to find and back up your documents.</p>}
-          <h1 className="library-title">{ui("Projects")}</h1>
+      <div className="desk-frame">
+        <LibraryNavigation
+          section={section}
+          onSection={clearFilters}
+          counts={counts}
+          collections={desk.collections.map((c) => c.name)}
+          onCollection={manageCollection}
+          savedViews={savedViews.map((v) => v.name)}
+          onView={chooseView}
+          onManageViews={showViews}
+          onStorage={() => setStorage(true)}
+          collapsed={desk.collapsed}
+          onCollapse={() => updateDesk({ collapsed: true })}
+          drawer={drawer}
+          onCloseDrawer={() => setDrawer(false)}
+        />
+        <main
+          className="desk-main"
+          data-layout={desk.gallery ? "gallery" : "list"}
+          data-selecting={!!selection.size || selectMode}
+        >
+          <header className="desk-heading">
+            <h1 className="library-title">
+              <bdi>{heading}</bdi> {!loading && <span>{total}</span>}
+            </h1>
+            <div className="desk-create">
+              <button
+                type="button"
+                className="library-action"
+                data-testid="library-new-from-template"
+                onClick={() => setTemplatesOpen(true)}
+              >
+                <DeskIcon icon="template" />
+                {ui("Templates")}
+              </button>
+              <button
+                type="button"
+                className="library-action"
+                data-testid="library-import-project"
+                onClick={() => setImporting(true)}
+                aria-label={ui("Import project")}
+              >
+                <DeskIcon icon="import" />
+                {ui("Import")}
+              </button>
+              <div className="desk-split">
+                <button
+                  type="button"
+                  className="library-action library-action-primary"
+                  data-testid="library-new-project"
+                  disabled={busy}
+                  onClick={() => void handleCreate()}
+                >
+                  <DeskIcon icon="plus" />
+                  {ui("New project")}
+                </button>
+                <details ref={creationRef}>
+                  <summary role="button" aria-label="More creation options">
+                    <DeskIcon icon="down" />
+                  </summary>
+                  <div className="desk-popup">
+                    {creation.map((c) => (
+                      <button
+                        type="button"
+                        key={c.label}
+                        onClick={() => {
+                          if (creationRef.current) {
+                            creationRef.current.open = false;
+                            creationRef.current
+                              .querySelector("summary")
+                              ?.focus();
+                          }
+                          c.run();
+                        }}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              </div>
+            </div>
+          </header>
+          {!canJournal && (
+            <p role="status">
+              Browser storage is restricted. Permanent deletion is unavailable.
+              Use Storage &amp; recovery to back up your documents.
+            </p>
+          )}
           {serverCopies === undefined && (
             <p className="library-subtitle" data-testid="library-local-only">
-              {ui("These projects live only in this browser. Export a copy before clearing its data.")}
-            </p>
-          )}
-          {!user && !serverCopies && <OfflinePreparation/>}
-        </div>
-      </header>
-      {recovery && (
-        <details
-          onToggle={(event) => {
-            if (event.currentTarget.open)
-              void recovery
-                .list()
-                .then(setRecoverable)
-                .catch(() =>
-                  setNotice("Could not read the local project registry."),
-                );
-          }}
-        >
-          <summary>{ui("Recover projects from this browser")}</summary>
-          <p>
-            Choose a project from an earlier local profile to add it to this
-            library. Recovered projects stay in this browser until you enable a
-            server copy.
-          </p>
-          {recoverable?.length === 0 && <p>No other local projects found.</p>}
-          {recoverable?.map((project) => <div key={project.id}>
-            {!canJournal && <button type="button" onClick={()=>void import("../account-device-data.js")
-              .then(({exportDeviceProject})=>exportDeviceProject(project))
-              .then(bytes=>downloadBytes(bytes,"project-with-history.tar"))
-              .catch(()=>setNotice("Could not read all the project files. Restore browser access and retry."))}>Back up {project.name}</button>}
-            <button
-              type="button"
-              disabled={(!canJournal && !!serverCopies) || !!deletionIntent(project.id)}
-              onClick={async () => {
-                try {
-                  await recovery.recover(project);
-                  await reload();
-                  setRecoverable(await recovery.list());
-                } catch {
-                  setNotice(
-                    "Could not recover the project. Its stored document is still in this browser.",
-                  );
-                }
-              }}
-            >
-              Recover {project.name}
-            </button>
-          </div>)}
-        </details>
-      )}
-      <TemplateShelf/>
-      <div className="library-controls" data-testid="library-controls">
-        <button
-          type="button"
-          className="library-action library-action-primary"
-          data-testid="library-new-project"
-          disabled={busy}
-          onClick={() => void handleCreate()}
-        >
-          <span aria-hidden="true">＋</span> {ui("New project")}
-        </button>
-        <button
-          type="button"
-          className="library-action"
-          data-testid="library-new-from-template"
-          onClick={() => setTemplatesOpen(true)}
-        >
-          {ui("Templates")}
-        </button>
-        <button
-          type="button"
-          className="library-action"
-          data-testid="library-import-project"
-          onClick={() => setImporting(true)}
-        >
-          <svg
-            viewBox="0 0 20 20"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            aria-hidden="true"
-          >
-            <path d="M5 2h7l3 3v13H5Z M11 2v4h4 M8 9h4 M8 12h4" />
-          </svg>{" "}
-          {ui("Import project")}
-        </button>
-        <div className="library-find">
-          <label className="library-search-wrap">
-            <svg
-              viewBox="0 0 20 20"
-              width="17"
-              height="17"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <circle cx="8.5" cy="8.5" r="5.5" />
-              <path d="m13 13 4 4" />
-            </svg>
-            <input
-              ref={searchRef}
-              onKeyDown={event => {
-                if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  setQuery("");
-                }
-              }}
-              className="library-search"
-              data-testid="library-search"
-              type="search"
-              value={query}
-              placeholder={ui("Search projects")}
-              aria-label={ui("Search projects")}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          {user && window.__GALLEY_CONFIG__?.managedProvider && (
-            <SemanticSearchPanel
-              key={user.userId}
-              accountId={user.userId}
-              view={searchView}
-              getProjects={async (signal) => {
-                const owned = (await store.listProjectsForUser(userId)).filter(
-                  (project) =>
-                    project.ownerId === userId &&
-                    !project.ownerGroupId &&
-                    localEditTime(project.id, "account:" + user.userId) > 0 &&
-                    !isSearchDeviceOnly(project.id),
-                );
-                signal.throwIfAborted();
-                const accountLocalOnly = serverCopies
-                  ? await listAccountLocalOnlyForSearch(user.userId, signal)
-                  : undefined;
-                const eligible = owned.filter(
-                  (project) =>
-                    !accountLocalOnly?.has(project.id) &&
-                    !isSearchDeviceOnly(project.id),
-                );
-                return sortProjects(
-                  filterProjects(eligible, {
-                    query: "",
-                    tag: activeTag,
-                    showArchived,
-                  }),
-                  order,
-                );
-              }}
-            />
-          )}
-        </div>
-      </div>
-      <div className="library-secondary-controls">
-        <label className="library-order">
-          {ui("Sort by")}{" "}
-          <select
-            value={order}
-            onChange={(event) =>
-              setOrder(event.target.value === "name" ? "name" : "recent")
-            }
-          >
-            <option value="recent">{ui("Recently edited")}</option>
-            <option value="name">{ui("Name (A–Z)")}</option>
-          </select>
-        </label>
-        <details className="library-views"><summary>{ui("Views")}</summary>
-        <div className="library-saved-views">
-          <label>
-            Saved view{" "}
-            <select
-              aria-label={ui("Saved view")}
-              value={pickedView}
-              onChange={(event) => {
-                setPickedView(event.target.value);
-                const view = savedViews.find(
-                  (v) => v.name === event.target.value,
-                );
-                if (view) applyView(view);
-              }}
-            >
-              <option value="">Choose a view</option>
-              {savedViews.map((view) => (
-                <option key={view.name}>{view.name}</option>
-              ))}
-            </select>
-          </label>
-          <input
-            aria-label={ui("New view name")}
-            value={viewName}
-            onChange={(event) => setViewName(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) saveView();
-            }}
-            placeholder="Name this view"
-          />
-          {viewName && !viewName.trim() && <small role="status">Use a name with at least one visible character.</small>}
-          <button type="button" disabled={!viewName.trim()} onClick={() => saveView()}>
-            Save view
-          </button>
-          {pickedView && <>
-            <button type="button" disabled={!viewName.trim() || viewName.trim() === pickedView} onClick={() => saveView(true)}>Rename view</button>
-            <button type="button" onClick={() => writeViews(savedViews.filter(v => v.name !== pickedView))}>Remove view</button>
-          </>}
-          {previousViews && <button type="button" onClick={() => writeViews(previousViews, true)}>Undo view change</button>}
-        </div></details>
-        <label className="library-archived-toggle">
-          <input
-            type="checkbox"
-            data-testid="show-archived"
-            checked={showArchived}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />{" "}
-          {ui("Show trash")} ({trashCount})
-        </label>
-      </div>
-      {showArchived && !loading && <small>{trashCount
-        ? "Trash is shown alongside active projects. Restore a document to return it to Projects."
-        : "Trash is empty. Only active projects are shown."}</small>}
-      {currentView && <div className="library-filter-feedback">
-        <small>
-          <bdi>{currentView.name}</bdi>{viewChanged && " (modified)"} · {currentView.query && <>“<bdi>{currentView.query}</bdi>” · </>}
-          {currentView.tag && <>#<bdi>{currentView.tag}</bdi> · </>}
-          {currentView.showArchived ? "Including trash" : "Active only"} · {ui(currentView.order === "name" ? "Name (A–Z)" : "Recently edited")}
-        </small>
-        {viewChanged && <button type="button" onClick={() => applyView(currentView)}>Reapply saved view</button>}
-      </div>}
-      {filtering && <div className="library-filter-feedback">
-        {!loading && <small role="status">{visible.length} / {available} {ui("Projects")}</small>}
-        {query && <button type="button" onClick={() => { setQuery(""); searchRef.current?.focus(); }}>
-          {uiLocale === "it" ? "Azzera ricerca" : "Clear search"}
-        </button>}
-        {activeTag && <button type="button" onClick={() => { setActiveTag(null); setPickedView(""); }}>× <bdi>{activeTag}</bdi></button>}
-        <button type="button" onClick={() => { setQuery(""); setActiveTag(null); setPickedView(""); }}>{ui("Clear filters")}</button>
-      </div>}
-      {allTags.length > 0 && (
-        <div
-          className="library-tag-filter"
-          data-testid="tag-filter"
-          role="group"
-          aria-label="Filter by tag"
-        >
-          {allTags.map((tag) => (
-            <button
-              key={tag}
-              className="library-tag-chip"
-              data-testid="tag-filter-chip"
-              data-tag={tag}
-              data-active={activeTag === tag ? "true" : undefined}
-              type="button"
-              aria-pressed={activeTag === tag}
-              style={{ "--tag-color": tagColor(tag) } as React.CSSProperties}
-              onClick={() => setActiveTag(activeTag === tag ? null : tag)}
-            >
-              {tag}
-            </button>
-          ))}
-        </div>
-      )}
-      {loading ? (
-        <div className="library-loading" data-testid="library-loading">
-          {ui("Loading projects…")}
-        </div>
-      ) : (
-        <>
-          {notice !== null && (
-            <p
-              className="library-empty"
-              role="alert"
-              data-testid="library-notice"
-            >
-              {notice}
-            </p>
-          )}
-          {elsewhere.length > 0 && (
-            <section
-              className="library-connected"
-              data-testid="library-connected"
-              aria-labelledby="library-connected-title"
-            >
-              <h2
-                className="library-connected-title"
-                id="library-connected-title"
-              >
-                On the server
-              </h2>
-              <p className="library-connected-hint">
-                {serverCopies !== undefined
-                  ? hostedStorageEnabled()
-                    ? "Open a project to restore its text, images and fonts in this browser."
-                    : "Projects this server keeps for your account that this browser does not hold. Opening one restores its text here; images and fonts are not in the server copy."
-                  : "Projects you connected from another device. They open from their server copy, to read and to review changes."}
-              </p>
-              <div className="library-grid">
-                {elsewhere.map((c) => (
-                  <article
-                    key={c.projectId}
-                    className="library-card"
-                    data-testid="connected-project-card"
-                    data-project-id={c.projectId}
-                  >
-
-                <div className="library-card-body">
-                      <div className="library-card-copy">
-                        <h3 className="library-card-name">
-                          {c.name ?? c.projectId}
-                        </h3>
-                        <p className="library-card-meta">
-                          {restoringId === c.projectId
-                            ? "Restoring…"
-                            : "Not on this device"}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      className="library-card-open"
-                      data-testid="open-connected-project"
-                      type="button"
-                      aria-label={`Open ${c.name ?? c.projectId}`}
-                      disabled={restoringId !== null}
-                      onClick={() =>
-                        serverCopies !== undefined
-                          ? void handleRestore(c)
-                          : onOpenConnected?.(c.projectId)
-                      }
-                    />
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-          {projects.length === 0 ? (
-            <p className="library-empty" data-testid="library-empty">
-              Your next document starts here. Choose a template or create a
-              blank project.
-            </p>
-          ) : visible.length === 0 ? (
-            <p className="library-empty" data-testid="library-no-matches">
-              {filtering
-                ? "No projects match your search."
-                : "No active projects."}
-              {!showArchived && trashCount > 0 && (
-                <button type="button" onClick={() => setShowArchived(true)}>Include trash in results</button>
+              {ui(
+                "These projects live only in this browser. Export a copy before clearing its data.",
               )}
             </p>
-          ) : null}
-          {!bulkBusy && selection.size === 0 && eligible.length > 1 && (
+          )}
+          {!user && !serverCopies && <OfflinePreparation />}
+          <div className="desk-search" data-testid="library-controls">
+            <div className="library-find">
+              <label className="library-search-wrap">
+                <svg
+                  viewBox="0 0 20 20"
+                  width="17"
+                  height="17"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <circle cx="8.5" cy="8.5" r="5.5" />
+                  <path d="m13 13 4 4" />
+                </svg>
+                <input
+                  ref={searchRef}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Escape" &&
+                      query &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      event.preventDefault();
+                      setQuery("");
+                    }
+                  }}
+                  className="library-search"
+                  data-testid="library-search"
+                  type="search"
+                  value={query}
+                  placeholder={ui("Search projects")}
+                  aria-label={ui("Search projects")}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              {user && window.__GALLEY_CONFIG__?.managedProvider && (
+                <SemanticSearchPanel
+                  key={user.userId}
+                  accountId={user.userId}
+                  view={searchView}
+                  getProjects={async (signal) => {
+                    const owned = (
+                      await store.listProjectsForUser(userId)
+                    ).filter(
+                      (project) =>
+                        project.ownerId === userId &&
+                        !project.ownerGroupId &&
+                        localEditTime(project.id, "account:" + user.userId) >
+                          0 &&
+                        !isSearchDeviceOnly(project.id),
+                    );
+                    signal.throwIfAborted();
+                    const accountLocalOnly = serverCopies
+                      ? await listAccountLocalOnlyForSearch(user.userId, signal)
+                      : undefined;
+                    const eligible = owned.filter(
+                      (project) =>
+                        !accountLocalOnly?.has(project.id) &&
+                        !isSearchDeviceOnly(project.id),
+                    );
+                    return sortProjects(
+                      filterProjects(eligible, {
+                        query: "",
+                        tag: activeTag,
+                        showArchived: showArchived || inTrash,
+                      }),
+                      order,
+                    );
+                  }}
+                />
+              )}
+            </div>
+            <LibraryFilters
+              {...{
+                criteria,
+                setCriteria,
+                activeTag,
+                setActiveTag,
+                allTags,
+                filterRef,
+                showViews,
+              }}
+              hasServer={!!serverCopies || allRemote.length > 0}
+            />
+            {!compact && layoutSwitch}
+          </div>
+          <div className="desk-controls">
+            {!compact && orderPicker}
+            <details ref={viewsRef} className="library-views">
+              <summary>{ui("Views")}</summary>
+              {compact && <div className="desk-view-options">{orderPicker}{layoutSwitch}</div>}
+              <div className="library-saved-views">
+                <label>
+                  Saved view{" "}
+                  <select
+                    aria-label={ui("Saved view")}
+                    value={pickedView}
+                    onChange={(event) => {
+                      setPickedView(event.target.value);
+                      const view = savedViews.find(
+                        (v) => v.name === event.target.value,
+                      );
+                      if (view) applyView(view);
+                    }}
+                  >
+                    <option value="">Choose a view</option>
+                    {savedViews.map((view) => (
+                      <option key={view.name}>{view.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <input
+                  aria-label={ui("New view name")}
+                  value={viewName}
+                  onChange={(event) => setViewName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                      saveView();
+                  }}
+                  placeholder="Name this view"
+                />
+                {viewName && !viewName.trim() && (
+                  <small role="status">
+                    Use a name with at least one visible character.
+                  </small>
+                )}
+                <button
+                  type="button"
+                  disabled={!viewName.trim()}
+                  onClick={() => saveView()}
+                >
+                  Save view
+                </button>
+                {pickedView && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={
+                        !viewName.trim() || viewName.trim() === pickedView
+                      }
+                      onClick={() => saveView(true)}
+                    >
+                      Rename view
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        writeViews(
+                          savedViews.filter((v) => v.name !== pickedView),
+                        )
+                      }
+                    >
+                      Remove view
+                    </button>
+                  </>
+                )}
+                {previousViews && (
+                  <button
+                    type="button"
+                    onClick={() => writeViews(previousViews, true)}
+                  >
+                    Undo view change
+                  </button>
+                )}
+              </div>
+            </details>
+            {!inTrash &&
+              ((trashCount > 0 && (filtering || !!undo.length)) ||
+                showArchived) && (
+                <label className="library-archived-toggle">
+                  <input
+                    type="checkbox"
+                    data-testid="show-archived"
+                    checked={showArchived}
+                    onChange={(e) => setShowArchived(e.target.checked)}
+                  />{" "}
+                  Include trash ({trashCount})
+                </label>
+              )}
+            {eligible.length > 0 && !selection.size && (
+              <button
+                type="button"
+                className="desk-tool"
+                aria-pressed={selectMode}
+                onClick={() => setSelectMode(!selectMode)}
+              >
+                <DeskIcon icon="select" />
+                {selectMode ? "Done" : ui("Select")}
+              </button>
+            )}
+            {selectMode && !bulkBusy && selection.size === 0 && eligible.length > 1 && (
+              <button
+                type="button"
+                className="desk-all"
+                aria-label={`Select all ${eligible.length} shown`}
+                onClick={() => setSelection(new Set(eligible.map((p) => p.id)))}
+              >
+                Select all
+              </button>
+            )}
+          </div>
+          {section === "all" &&
+            !filtering &&
+            !showArchived &&
+            recent.length > 0 && (
+              <details
+                className="desk-continue"
+                open={!desk.hideRecent}
+                onToggle={(e) => {
+                  if (e.currentTarget.open === desk.hideRecent)
+                    updateDesk({ hideRecent: !e.currentTarget.open });
+                }}
+              >
+                <summary>{ui("Continue working")}</summary>
+                <div>
+                  {recent.slice(0, 3).map((p) => {
+                    const saved = reading(p.id);
+                    return (
+                      <button
+                        type="button"
+                        key={p.id}
+                        onClick={() => {
+                          if (saved.remember && saved.last)
+                            navigate(
+                              routeHref({ kind: "project", id: p.id }) +
+                                "#resume",
+                            );
+                          else onOpen(p.id);
+                        }}
+                      >
+                        {scope && <ProjectThumbnail id={p.id} scope={scope} />}
+                        <span>
+                          <bdi>{p.name}</bdi>
+                          <small>
+                            {saved.remember && saved.last
+                              ? "Resume writing"
+                              : p.updatedAt
+                                ? formatProjectUpdatedLabel(p.updatedAt)
+                                : "Open project"}
+                          </small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            )}
+          {currentView && (
             <div className="library-filter-feedback">
-              <button type="button" onClick={() => setSelection(new Set(eligible.map(p => p.id)))}>
-                Select all {eligible.length} shown
+              <small>
+                <bdi>{currentView.name}</bdi>
+                {viewChanged && " (modified)"} ·{" "}
+                {currentView.query && (
+                  <>
+                    “<bdi>{currentView.query}</bdi>” ·{" "}
+                  </>
+                )}
+                {currentView.tag && (
+                  <>
+                    #<bdi>{currentView.tag}</bdi> ·{" "}
+                  </>
+                )}
+                {currentView.showArchived ? "Including trash" : "Active only"} ·{" "}
+                {ui(
+                  currentView.order === "name"
+                    ? "Name (A–Z)"
+                    : "Recently edited",
+                )}
+              </small>
+              {viewChanged && (
+                <button type="button" onClick={() => applyView(currentView)}>
+                  Reapply saved view
+                </button>
+              )}
+            </div>
+          )}
+          {filtering && (
+            <div className="library-filter-feedback">
+              {!loading && (
+                <small role="status">
+                  {total} / {available} {ui("Projects")}
+                </small>
+              )}
+              {criteria.days !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCriteria({ ...criteria, days: 0 })}
+                >
+                  Past {criteria.days} days ×
+                </button>
+              )}
+              {criteria.storage !== "any" && (
+                <button
+                  type="button"
+                  onClick={() => setCriteria({ ...criteria, storage: "any" })}
+                >
+                  Storage · {criteria.storage} ×
+                </button>
+              )}
+              {criteria.ownership !== "any" && (
+                <button
+                  type="button"
+                  onClick={() => setCriteria({ ...criteria, ownership: "any" })}
+                >
+                  {criteria.ownership} ×
+                </button>
+              )}
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    searchRef.current?.focus();
+                  }}
+                >
+                  {uiLocale === "it" ? "Azzera ricerca" : "Clear search"}
+                </button>
+              )}
+              {activeTag && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTag(null);
+                    setPickedView("");
+                  }}
+                >
+                  × <bdi>{activeTag}</bdi>
+                </button>
+              )}
+              <button type="button" onClick={() => clearFilters()}>
+                {ui("Clear filters")}
               </button>
             </div>
           )}
-          {(selection.size > 0 || bulkBusy) && <div
-            className="library-bulk"
-            role="group"
-            aria-label="Organize selected projects"
-          >
-            <button
-              type="button"
-              disabled={bulkBusy || checked.length === eligible.length}
-              onClick={() => { setConfirmBulkArchive(false); setSelection(new Set(eligible.map(p => p.id))); }}
+          {allTags.length > 0 && (
+            <div
+              className="library-tag-filter"
+              data-testid="tag-filter"
+              role="group"
+              aria-label="Filter by tag"
             >
-              Select all {eligible.length} shown
-            </button>
-            <button type="button" disabled={bulkBusy || !eligible.length} onClick={() => {
-              setConfirmBulkArchive(false);
-              setSelection(new Set(eligible.filter(p => !selection.has(p.id)).map(p => p.id)));
-            }}>
-              Invert selection
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy || selection.size === 0}
-              onClick={() => { setConfirmBulkArchive(false); setSelection(new Set()); }}
-            >
-              Clear selection
-            </button>
-            <span role="status">
-              {selection.size} selected
-              {!!toRestore.length && !!toTrash.length && ` · ${toTrash.length} active, ${toRestore.length} in trash`}
-              {!!hiddenCount && !bulkBusy && " · Some projects became unavailable. Select again."}
-              {bulkBusy && bulkProgress
-                ? ` · ${bulkProgress.completed}/${bulkProgress.total} processed · ${bulkProgress.failures.length} failed`
-                : ""}
-            </span>
-            <input
-              aria-label="Tag selected projects"
-              placeholder="Tag selected"
-              disabled={bulkBusy}
-              value={bulkTag}
-              onChange={(event) => setBulkTag(event.target.value)}
-            />
-            {bulkTag && !bulkTag.trim() && <small role="status">A tag cannot contain only spaces.</small>}
-            {bulkTag && <button type="button" disabled={bulkBusy} onClick={() => setBulkTag("")}>Clear tag</button>}
-            <button
-              type="button"
-              disabled={bulkBusy || !!hiddenCount || !selection.size || !bulkTag.trim()}
-              onClick={() => void runBulk({ kind: "tag", tag: bulkTag })}
-            >
-              Add tag
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy || !!hiddenCount || !toTrash.length}
-              onClick={() => setConfirmBulkArchive(true)}
-            >
-              Move selected to trash
-            </button>
-            {toRestore.length > 0 && <button
-              type="button"
-              disabled={bulkBusy || !!hiddenCount}
-              onClick={() => void runBulk({ kind: "archive", archived: false })}
-            >
-              Restore selected
-            </button>}
-            {confirmBulkArchive && !hiddenCount && toTrash.length > 0 && (
-              <div role="group" aria-label="Confirm selected trash">
-                <p>
-                  Move {toTrash.length} selected {toTrash.length === 1 ? "project" : "projects"} to recoverable trash:{" "}
-                  {toTrash.map((p) => p.name).join(", ")}. Documents and history are kept until permanent
-                  deletion.
-                </p>
+              {(moreTags ? allTags : allTags.slice(0, 5)).map((tag) => (
                 <button
+                  key={tag}
+                  className="library-tag-chip"
+                  data-testid="tag-filter-chip"
+                  data-tag={tag}
+                  data-active={activeTag === tag ? "true" : undefined}
                   type="button"
-                  onClick={() =>
-                    void runBulk({ kind: "archive", archived: true })
+                  aria-pressed={activeTag === tag}
+                  style={
+                    { "--tag-color": tagColor(tag) } as React.CSSProperties
                   }
+                  onClick={() => setActiveTag(activeTag === tag ? null : tag)}
                 >
-                  Confirm move to trash
+                  {tag}
                 </button>
+              ))}
+              {allTags.length > 5 && (
                 <button
                   type="button"
-                  onClick={() => setConfirmBulkArchive(false)}
+                  className="desk-tool"
+                  onClick={() => setMoreTags(!moreTags)}
                 >
-                  Cancel
+                  {moreTags
+                    ? "Fewer tags"
+                    : "+" + (allTags.length - 5) + " tags"}
                 </button>
-              </div>
-            )}
-          </div>}
-          <div className="library-grid" data-testid="library-grid">
-            {visible.map((project) => (
-              <article
-                key={project.id}
-                className={`library-card${project.archived === true ? " library-card-archived" : ""}`}
-                data-testid="project-card"
-                data-project-id={project.id}
-                data-archived={project.archived === true ? "true" : undefined}
-              >
-                <label className="library-card-selection">
-                  <input
-                    type="checkbox"
-                    aria-label={`${ui("Select")} ${project.name}`}
-                    data-testid="select-project"
-                    checked={selection.has(project.id)}
-                    disabled={bulkBusy || pendingIds.has(project.id)}
-                    onChange={(event) => {
-                      setConfirmBulkArchive(false);
-                      const checked = event.target.checked;
-                      setSelection((previous) => {
-                        const next = new Set(previous);
-                        if (checked) next.add(project.id);
-                        else next.delete(project.id);
-                        return next;
-                      });
+              )}
+            </div>
+          )}
+          {loading ? (
+            <div className="library-loading" data-testid="library-loading">
+              {ui("Loading projects…")}
+            </div>
+          ) : (
+            <>
+              {notice !== null && (
+                <p
+                  className="library-empty"
+                  role="alert"
+                  data-testid="library-notice"
+                >
+                  {notice}
+                  {undo.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => void undoTrash()}
+                    >
+                      Undo move to trash
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Dismiss notice"
+                    onClick={() => {
+                      setNotice(null);
+                      setUndo([]);
                     }}
-                  />{" "}
-                  {ui("Select")}
-                </label>
-
-                {!project.archived && <ReviewCue id={project.id} open={() => onOpen(project.id)} />}
-                <div className="library-card-body">
-                  {scope && <ProjectThumbnail id={project.id} scope={scope} />}
-                  <div className="library-card-copy">
-                    {renamingId === project.id ? (
-                      <input
-                        className="library-card-name-input"
-                        data-testid="rename-project-input"
-                        type="text"
-                        autoFocus
-                        value={renameValue}
-                        aria-label={`${ui("Rename")} ${project.name}`}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={() => void commitRename(project)}
-                        onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing) return;
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void commitRename(project);
-                          } else if (e.key === "Escape") {
-                            e.preventDefault();
-                            cancelRename();
-                          }
-                        }}
-                      />
-                    ) : (
-                      <h2 className="library-card-name"><bdi>{project.name}</bdi></h2>
-                    )}
-                    <p className="library-card-meta">
-                      {sampleId === project.id && <strong className="library-sample">{ui("Sample")} · {ui("Open example")} · </strong>}
-                      {project.updatedAt !== undefined &&
-                      Number.isFinite(new Date(project.updatedAt).getTime()) ? (
-                        <time
-                          dateTime={new Date(project.updatedAt).toISOString()}
-                          title={new Date(project.updatedAt).toLocaleString(uiLocale)}
-                        >
-                          {formatProjectUpdatedLabel(project.updatedAt)}
-                        </time>
-                      ) : (
-                        "Typst project"
-                      )}
-                      {project.archived === true ? " · In trash" : ""}
-                      {serverCopies?.copies != null && (
-                        <span
-                          data-testid="server-copy-state"
-                          data-state={
-                            serverCopies.states.get(project.id) ?? "local"
-                          }
-                        >
-                          {" · "}
-                          {
-                            SERVER_COPY_LABELS[
-                              serverCopies.states.get(project.id) ?? "local"
-                            ]
-                          }
-                        </span>
-                      )}
-                    </p>
-                    {(project.tags ?? []).length > 0 && (
-                      <div
-                        className="library-card-tags"
-                        data-testid="project-tags"
+                  >
+                    ×
+                  </button>
+                </p>
+              )}
+              {total === 0 &&
+                (projects.length === 0 &&
+                !allRemote.length &&
+                !filtering &&
+                section === "all" ? (
+                  <p className="library-empty" data-testid="library-empty">
+                    Your next document starts here. Choose a template or create
+                    a blank project.
+                  </p>
+                ) : (
+                  <div
+                    className="library-empty"
+                    data-testid="library-no-matches"
+                  >
+                    {filtering
+                      ? "No projects match your search."
+                      : inTrash
+                        ? "Trash is empty."
+                        : section === "pinned"
+                          ? "Pin a project to keep it here."
+                          : section === "recent"
+                            ? "Projects you open in this browser will appear here."
+                            : section.startsWith("collection:")
+                              ? "Drag a project here from All projects, or use Add to collection in a project menu."
+                              : "No projects in this view."}
+                    {!inTrash && !showArchived && trashCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowArchived(true)}
                       >
-                        {project.tags!.map((tag) => (
-                          <span
-                            key={tag}
-                            className="library-card-tag"
-                            data-testid="project-tag"
-                            data-tag={tag}
-                            style={
-                              {
-                                "--tag-color": tagColor(tag),
-                              } as React.CSSProperties
-                            }
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
+                        Include trash in results
+                      </button>
+                    )}
+                    {section !== "all" && (
+                      <button type="button" onClick={() => clearFilters("all")}>
+                        Show all projects
+                      </button>
                     )}
                   </div>
-                </div>
-                {!deletionIntent(project.id) && renamingId !== project.id && confirmingLocal !== project.id &&
-                  confirmingDeleteId !== project.id && (
-                    <button
-                      className="library-card-open"
-                      data-testid="open-project"
-                      type="button"
-                      aria-label={`${ui(sampleId === project.id ? "Open example" : "Open")} ${project.name}`}
-                      onClick={() => onOpen(project.id)}
-                    />
-                  )}
+                ))}
+              {(selection.size > 0 || bulkBusy) && (
                 <div
-                  className="library-card-menu-wrap"
-                  ref={menuProjectId === project.id ? menuRef : undefined}
+                  className="library-bulk"
+                  role="group"
+                  aria-label="Organize selected projects"
                 >
                   <button
                     type="button"
-                    className="library-card-menu-trigger"
-                    data-testid="project-menu"
-                    disabled={confirmingDeleteId === project.id || confirmingLocal === project.id}
-                    aria-label={`${ui("Actions for")} ${project.name}`}
-                    aria-expanded={menuProjectId === project.id}
-                    aria-controls={`project-actions-${project.id}`}
-                    onClick={() =>
-                      setMenuProjectId(
-                        menuProjectId === project.id ? null : project.id,
-                      )
-                    }
+                    disabled={bulkBusy || checked.length === eligible.length}
+                    onClick={() => {
+                      setConfirmBulkArchive(false);
+                      setSelection(new Set(eligible.map((p) => p.id)));
+                    }}
                   >
-                    ⋮
+                    Select all {eligible.length} shown
                   </button>
-                  {menuProjectId === project.id && (
-                    <div
-                      className="library-card-menu"
-                      id={`project-actions-${project.id}`}
-                      role="group"
-                      aria-label={`${ui("Actions for")} ${project.name}`}
-                    >
-                      <button
-                        type="button"
-                        data-testid="rename-project"
-                        onClick={() => {
-                          setMenuProjectId(null);
-                          beginRename(project);
-                        }}
-                      >
-                        Rename
-                      </button>
-                      {project.archived && !deletionIntent(project.id) && <button
-                        type="button" data-testid="archive-project"
-                        aria-label={`Restore ${project.name}`}
-                        onClick={() => { setMenuProjectId(null); void handleSetArchived(project.id, false); }}
-                      >Restore</button>}
-                      {serverCopies !== undefined && !deletionIntent(project.id) &&
-                        serverCopies.copies?.find(
-                          (c) => c.projectId === project.id,
-                        )?.kind !== "connector" && (
-                          <button
-                            type="button"
-                            data-testid="toggle-server-copy"
-                            onClick={() => {
-                              setMenuProjectId(null);
-                              if (serverCopies.isLocalOnly(project.id)) void handleSetLocalOnly(project,false);
-                              else setConfirmingLocal(project.id);
-                            }}
-                          >
-                            {serverCopies.isLocalOnly(project.id)
-                              ? "Keep a copy on this server"
-                              : "Keep only in this browser"}
-                          </button>
-                        )}
-                      <details className="library-tag-editor">
-                        <summary data-testid="edit-tags">Edit tags</summary>
-                        {(project.tags ?? []).map((tag) => (
-                          <button
-                            key={tag}
-                            type="button"
-                            data-testid="remove-tag"
-                            aria-label={`Remove tag ${tag} from ${project.name}`}
-                            onClick={() => void handleRemoveTag(project, tag)}
-                          >
-                            {tag} <span aria-hidden="true">×</span>
-                          </button>
-                        ))}
-                        <AddTagForm project={project} onAdd={handleAddTag} />
-                      </details>
-                      <button
-                        type="button"
-                        className="library-card-delete"
-                        data-testid="delete-project"
-                        aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
-                        onClick={() => {
-                          setMenuProjectId(null);
-                          setDeleteServerToo(deletionIntent(project.id)?.remote ?? false);
-                          setUnverified(false);
-                          setAcceptLoss(false);
-                          setConfirmingDeleteId(project.id);
-                        }}
-                      >
-                        {project.archived
-                          ? "Delete permanently"
-                          : "Move to trash"}
-                      </button>
-                    </div>
+                  <button
+                    type="button"
+                    disabled={bulkBusy || !eligible.length}
+                    onClick={() => {
+                      setConfirmBulkArchive(false);
+                      setSelection(
+                        new Set(
+                          eligible
+                            .filter((p) => !selection.has(p.id))
+                            .map((p) => p.id),
+                        ),
+                      );
+                    }}
+                  >
+                    Invert selection
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy || selection.size === 0}
+                    onClick={() => {
+                      setConfirmBulkArchive(false);
+                      setSelection(new Set());
+                    }}
+                  >
+                    Clear selection
+                  </button>
+                  <span role="status">
+                    {selection.size} selected
+                    {!!toRestore.length &&
+                      !!toTrash.length &&
+                      ` · ${toTrash.length} active, ${toRestore.length} in trash`}
+                    {!!hiddenCount &&
+                      !bulkBusy &&
+                      " · Some projects became unavailable. Select again."}
+                    {bulkBusy && bulkProgress
+                      ? ` · ${bulkProgress.completed}/${bulkProgress.total} processed · ${bulkProgress.failures.length} failed`
+                      : ""}
+                  </span>
+                  <input
+                    aria-label="Tag selected projects"
+                    placeholder="Tag selected"
+                    disabled={bulkBusy}
+                    value={bulkTag}
+                    onChange={(event) => setBulkTag(event.target.value)}
+                  />
+                  {bulkTag && !bulkTag.trim() && (
+                    <small role="status">
+                      A tag cannot contain only spaces.
+                    </small>
                   )}
-                </div>
-                {confirmingLocal === project.id && !deletionIntent(project.id) && (
-                  <div className="library-card-confirm" role="group" aria-label="Remove the server copy" onKeyDown={e=>{if(e.key==="Escape") setConfirmingLocal(null);}}>
-                    <span>Finish editing on other devices and back up first. This removes the server copy after checking this browser. Changes on another device during the switch may be lost.</span>
-                    <button className="library-card-delete-cancel" autoFocus type="button" onClick={()=>setConfirmingLocal(null)}>Cancel</button>
-                    <button className="library-card-delete-confirm" type="button" data-testid="confirm-keep-local" onClick={()=>{
-                      setConfirmingLocal(null);
-                      void handleSetLocalOnly(project,true);
-                    }}>Verify and remove server copy</button>
-                  </div>
-                )}
-                {confirmingDeleteId === project.id && (
-                  <div
-                    className="library-card-confirm"
-                    data-testid="delete-confirm"
-                    role="group"
-                    aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}?`}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.preventDefault();
-                        cancelDelete();
+                  {bulkTag && (
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={() => setBulkTag("")}
+                    >
+                      Clear tag
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      bulkBusy ||
+                      !!hiddenCount ||
+                      !selection.size ||
+                      !bulkTag.trim()
+                    }
+                    onClick={() => void runBulk({ kind: "tag", tag: bulkTag })}
+                  >
+                    Add tag
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy || !!hiddenCount || !toTrash.length}
+                    onClick={() => setConfirmBulkArchive(true)}
+                  >
+                    Move selected to trash
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkBusy || !!hiddenCount}
+                    onClick={() => showCollections(checked)}
+                  >
+                    Collection…
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      bulkBusy ||
+                      !!hiddenCount ||
+                      checked.some((p) => isShared(p, userId) || p.archived)
+                    }
+                    onClick={async () => {
+                      setBulkBusy(true);
+                      try {
+                        const mod =
+                          await import("../library-project-action.js");
+                        await mod.exportLibraryProjects(checked);
+                        setNotice(
+                          checked.length > 1
+                            ? "Backup downloaded. Extract the archive and import individual project TARs from the projects folder."
+                            : "Backup downloaded.",
+                        );
+                        setSelection(new Set());
+                        setSelectMode(false);
+                      } catch (error) {
+                        setNotice(
+                          error instanceof Error
+                            ? error.message
+                            : "Could not export projects.",
+                        );
+                      } finally {
+                        setBulkBusy(false);
                       }
                     }}
                   >
-                    <span className="library-card-confirm-text">
-                      {project.archived
-                        ? `Permanently remove “${project.name}”, including this browser’s document, assets and saved history? This cannot be undone.`
-                        : `Move “${project.name}” to recoverable trash? Its document and history will be kept.`}
-                    </span>
-                    {project.archived && (serverCopies || beforeDelete) && (
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={deleteServerToo}
-                          disabled={!!deletionIntent(project.id) || deletingId !== null}
-                          onChange={(event) =>
-                            setDeleteServerToo(event.target.checked)
-                          }
-                        />
-                        Also revoke sharing and delete the server copy if present. Leave unchecked to remove this browser’s copy only.
-                      </label>
-                    )}
-                    {project.archived && !deletionIntent(project.id) && <>
-                      <button type="button" onClick={()=>void import("../account-device-data.js")
-                        .then(({exportDeviceProject})=>exportDeviceProject(project))
-                        .then(bytes=>downloadBytes(bytes,"project-with-history.tar"))
-                        .catch(()=>setNotice("Could not prepare a complete backup. Open the document to check missing files."))}>Back up files and device-only history</button>
-                      {unverified && !deleteServerToo && <label><input type="checkbox" checked={acceptLoss} onChange={event=>setAcceptLoss(event.target.checked)}/>This may be the only copy. Permanently delete it anyway.</label>}
-                    </>}
-                    {(deletionPending.includes(project.id) || deletionIntent(project.id)) && (
-                      <p role="status">
-                        Local cleanup is pending. Close other tabs with this
-                        project and retry permanent deletion.
+                    Export
+                  </button>
+                  {toRestore.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkBusy || !!hiddenCount}
+                      onClick={() =>
+                        void runBulk({ kind: "archive", archived: false })
+                      }
+                    >
+                      Restore selected
+                    </button>
+                  )}
+                  {confirmBulkArchive && !hiddenCount && toTrash.length > 0 && (
+                    <div role="group" aria-label="Confirm selected trash">
+                      <p>
+                        Move {toTrash.length} selected{" "}
+                        {toTrash.length === 1 ? "project" : "projects"} to
+                        recoverable trash:{" "}
+                        {toTrash.map((p) => p.name).join(", ")}. Documents and
+                        history are kept until permanent deletion.
                       </p>
-                    )}
-                    <div className="library-card-confirm-buttons">
                       <button
-                        className="library-card-delete-confirm"
-                        data-testid="delete-project-confirm"
                         type="button"
-                        disabled={deletingId !== null || (!!project.archived && !canJournal)}
-                        aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
-                        onClick={() => void handleDelete(project.id)}
+                        onClick={() =>
+                          void runBulk({ kind: "archive", archived: true })
+                        }
                       >
-                        {deletingId === project.id
-                          ? (project.archived ? "Deleting…" : "Moving to trash…")
-                          : project.archived
-                            ? "Delete permanently"
-                            : "Move to trash"}
+                        Confirm move to trash
                       </button>
                       <button
-                        className="library-card-delete-cancel"
-                        data-testid="delete-project-cancel"
                         type="button"
-                        autoFocus
-                        aria-label="Cancel"
-                        onClick={cancelDelete}
+                        onClick={() => setConfirmBulkArchive(false)}
                       >
                         Cancel
                       </button>
                     </div>
-                  </div>
-                )}
-              </article>
-            ))}
-          </div>
-        </>
+                  )}
+                </div>
+              )}
+              <div className="library-grid" data-testid="library-grid">
+                {entries.map((entry, index) => {
+                  if ("remote" in entry) {
+                    const c = entry.remote;
+                    return (
+                      <RemoteCard
+                        key={c.projectId}
+                        c={c}
+                        restoringId={restoringId}
+                        serverCopy={!!serverCopies}
+                        open={() =>
+                          serverCopies
+                            ? void handleRestore(c)
+                            : onOpenConnected?.(c.projectId)
+                        }
+                      />
+                    );
+                  }
+                  const project = entry.project;
+                  const owned = project.ownerId === userId;
+                  const canManage = owned && !pendingIds.has(project.id);
+                  const personal =
+                    canManage && !project.archived && !project.ownerGroupId;
+                  const pinned = desk.pins.includes(project.id);
+                  const canAsk =
+                    personal &&
+                    !isSearchDeviceOnly(project.id) &&
+                    (!user || searchView.includes(project));
+                  const state = serverCopies?.states.get(project.id) ?? "local";
+
+                  const openMenu = () => setMenuProjectId(project.id);
+                  return (
+                    <Fragment key={project.id}>
+                      {hasPins &&
+                        (index === 0 ||
+                          desk.pins.includes(visible[index - 1]!.id) !==
+                            pinned) && (
+                          <h2 className="desk-row-label">
+                            {pinned ? "Pinned" : "All other projects"}
+                          </h2>
+                        )}
+                      <article
+                        key={project.id}
+                        className={`library-card${project.archived === true ? " library-card-archived" : ""}`}
+                        data-testid="project-card"
+                        data-selected={selection.has(project.id) || undefined}
+                        data-menu={menuProjectId === project.id || undefined}
+                        draggable={
+                          !project.archived && !renamingId && !menuProjectId
+                        }
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = "copy";
+                          e.dataTransfer.setData(
+                            "application/x-accapo-project",
+                            project.id,
+                          );
+                        }}
+                        onContextMenu={(e) => {
+                          if (touched.current) {
+                            e.preventDefault();
+                            return;
+                          }
+                          if (
+                            renamingId ||
+                            confirmingLocal ||
+                            confirmingDeleteId
+                          )
+                            return;
+                          e.preventDefault();
+                          openMenu();
+                        }}
+                        data-project-id={project.id}
+                        data-archived={
+                          project.archived === true ? "true" : undefined
+                        }
+                      >
+                        {owned && (
+                          <label className="library-card-selection">
+                            <input
+                              type="checkbox"
+                              aria-label={`${ui("Select")} ${project.name}`}
+                              data-testid="select-project"
+                              checked={selection.has(project.id)}
+                              disabled={bulkBusy || pendingIds.has(project.id)}
+                              onChange={(event) =>
+                                select(
+                                  project.id,
+                                  event.target.checked,
+                                  (event.nativeEvent as MouseEvent).shiftKey,
+                                )
+                              }
+                            />
+                          </label>
+                        )}
+                        {!project.archived && (
+                          <ReviewCue
+                            id={project.id}
+                            open={() => onOpen(project.id)}
+                          />
+                        )}
+                        <div className="library-card-body">
+                          {scope && (
+                            <ProjectThumbnail id={project.id} scope={scope} />
+                          )}
+                          <div className="library-card-copy">
+                            {renamingId === project.id ? (
+                              <input
+                                className="library-card-name-input"
+                                data-testid="rename-project-input"
+                                type="text"
+                                autoFocus
+                                value={renameValue}
+                                aria-label={`${ui("Rename")} ${project.name}`}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onBlur={() => void commitRename(project)}
+                                onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing) return;
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    void commitRename(project);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    cancelRename();
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <h2 className="library-card-name">
+                                <bdi
+                                  className="desk-title"
+                                  onClick={(e) => {
+                                    window.clearTimeout(titleClick.current);
+                                    if (
+                                      (selectMode ||
+                                        selection.size ||
+                                        e.shiftKey) &&
+                                      canManage
+                                    ) {
+                                      if (!bulkBusy)
+                                        select(
+                                          project.id,
+                                          !selection.has(project.id),
+                                          e.shiftKey,
+                                        );
+                                      return;
+                                    }
+                                    if (
+                                      !pendingIds.has(project.id) &&
+                                      !confirmingDeleteId &&
+                                      !confirmingLocal
+                                    )
+                                      titleClick.current = window.setTimeout(
+                                        () => onOpen(project.id),
+                                        245,
+                                      );
+                                  }}
+                                  onDoubleClick={() => {
+                                    window.clearTimeout(titleClick.current);
+                                    if (
+                                      canManage &&
+                                      !selection.size &&
+                                      !selectMode
+                                    )
+                                      beginRename(project);
+                                  }}
+                                >
+                                  {project.name}
+                                </bdi>
+                              </h2>
+                            )}
+                            <p className="library-card-meta">
+                              {sampleId === project.id && (
+                                <strong className="library-sample">
+                                  {ui("Sample")}
+                                </strong>
+                              )}
+                              {project.updatedAt !== undefined &&
+                              Number.isFinite(
+                                new Date(project.updatedAt).getTime(),
+                              ) ? (
+                                <time
+                                  dateTime={new Date(
+                                    project.updatedAt,
+                                  ).toISOString()}
+                                  title={new Date(
+                                    project.updatedAt,
+                                  ).toLocaleString(uiLocale)}
+                                >
+                                  {formatProjectUpdatedLabel(project.updatedAt)}
+                                </time>
+                              ) : (
+                                "Typst project"
+                              )}
+                              {project.archived === true ? " · In trash" : ""}
+                              {serverCopies?.copies != null && (
+                                <button
+                                  type="button"
+                                  data-testid="server-copy-state"
+                                  className="desk-sync"
+                                  data-state={state}
+                                  onClick={() => setStorage(project)}
+                                >
+                                  <DeskIcon
+                                    icon={
+                                      state === "server"
+                                        ? "check"
+                                        : state === "local"
+                                          ? "device"
+                                          : state === "uploading"
+                                            ? "uploading"
+                                            : "warn"
+                                    }
+                                  />
+                                  {SERVER_COPY_LABELS[state]}
+                                </button>
+                              )}
+                            </p>
+                            {(project.tags ?? []).length > 0 && (
+                              <div
+                                className="library-card-tags"
+                                data-testid="project-tags"
+                              >
+                                {project.tags!.slice(0, 3).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="library-card-tag"
+                                    data-testid="project-tag"
+                                    data-tag={tag}
+                                    style={
+                                      {
+                                        "--tag-color": tagColor(tag),
+                                      } as React.CSSProperties
+                                    }
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                                {project.tags!.length > 3 && (
+                                  <span className="library-card-tag">
+                                    +{project.tags!.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {!deletionIntent(project.id) &&
+                          renamingId !== project.id &&
+                          confirmingLocal !== project.id &&
+                          confirmingDeleteId !== project.id && (
+                            <button
+                              className="library-card-open"
+                              data-testid="open-project"
+                              type="button"
+                              aria-label={`${ui(sampleId === project.id ? "Open example" : "Open")} ${project.name}`}
+                              onPointerDown={(event) => {
+                                touched.current = false;
+                                if (
+                                  event.pointerType === "touch" &&
+                                  canManage &&
+                                  !bulkBusy
+                                )
+                                  longPress.current = window.setTimeout(() => {
+                                    touched.current = true;
+                                    select(
+                                      project.id,
+                                      !selection.has(project.id),
+                                    );
+                                  }, 500);
+                              }}
+                              onPointerCancel={() =>
+                                window.clearTimeout(longPress.current)
+                              }
+                              onPointerUp={() =>
+                                window.clearTimeout(longPress.current)
+                              }
+                              onPointerLeave={() =>
+                                window.clearTimeout(longPress.current)
+                              }
+                              onKeyDown={(event) => {
+                                if (!canManage || bulkBusy) return;
+                                if (event.key === "F2") {
+                                  event.preventDefault();
+                                  beginRename(project);
+                                }
+                                if (event.key === " ") {
+                                  event.preventDefault();
+                                  select(
+                                    project.id,
+                                    !selection.has(project.id),
+                                    event.shiftKey,
+                                  );
+                                }
+                              }}
+                              onClick={(e) => {
+                                if (touched.current) {
+                                  touched.current = false;
+                                  return;
+                                }
+                                if (
+                                  canManage &&
+                                  (selectMode || selection.size || e.shiftKey)
+                                ) {
+                                  if (!bulkBusy)
+                                    select(
+                                      project.id,
+                                      !selection.has(project.id),
+                                      e.shiftKey,
+                                    );
+                                } else onOpen(project.id);
+                              }}
+                            />
+                          )}
+                        <div
+                          className="library-card-menu-wrap"
+                          ref={
+                            menuProjectId === project.id ? menuRef : undefined
+                          }
+                        >
+                          {!project.archived && !pendingIds.has(project.id) && (
+                            <button
+                              type="button"
+                              className="desk-pin"
+                              aria-label={
+                                (pinned ? "Unpin " : "Pin ") + project.name
+                              }
+                              title={pinned ? "Unpin" : "Pin"}
+                              aria-pressed={pinned}
+                              onClick={() => togglePin(project.id)}
+                            >
+                              <DeskIcon icon="pin" filled={pinned} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="library-card-menu-trigger"
+                            data-testid="project-menu"
+                            disabled={
+                              confirmingDeleteId === project.id ||
+                              confirmingLocal === project.id
+                            }
+                            aria-label={`${ui("Actions for")} ${project.name}`}
+                            aria-expanded={menuProjectId === project.id}
+                            aria-controls={`project-actions-${project.id}`}
+                            onClick={() =>
+                              setMenuProjectId(
+                                menuProjectId === project.id
+                                  ? null
+                                  : project.id,
+                              )
+                            }
+                          >
+                            ⋮
+                          </button>
+                          {menuProjectId === project.id && (
+                            <>
+                              <div
+                                className="desk-scrim"
+                                onClick={closeCardMenu}
+                              />
+                              <div
+                                ref={popupRef}
+                                onKeyDown={(event) => {
+                                  if (
+                                    event.key !== "Tab" ||
+                                    window.innerWidth > 699
+                                  )
+                                    return;
+                                  const items = Array.from(
+                                    event.currentTarget.querySelectorAll<HTMLElement>(
+                                      "a,button:not(:disabled),input,summary",
+                                    ),
+                                  ).filter(
+                                    (item) => item.getClientRects().length,
+                                  );
+                                  const next = event.shiftKey
+                                    ? items.at(-1)
+                                    : items[0];
+                                  if (
+                                    event.target ===
+                                    (event.shiftKey ? items[0] : items.at(-1))
+                                  ) {
+                                    event.preventDefault();
+                                    next?.focus();
+                                  }
+                                }}
+                                className="library-card-menu"
+                                id={`project-actions-${project.id}`}
+                                role="group"
+                                aria-label={`${ui("Actions for")} ${project.name}`}
+                              >
+                                <div className="desk-sheet-title">
+                                  <bdi>{project.name}</bdi>
+                                  <button
+                                    type="button"
+                                    aria-label="Close project actions"
+                                    onClick={closeCardMenu}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                                {!pendingIds.has(project.id) && (
+                                  <>
+                                    <a
+                                      href={withBase(
+                                        routeHref({
+                                          kind: "project",
+                                          id: project.id,
+                                        }),
+                                      )}
+                                      target="_blank"
+                                      rel="noopener"
+                                      onClick={() => setMenuProjectId(null)}
+                                    >
+                                      Open in new tab
+                                    </a>
+                                    {!project.archived && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          togglePin(project.id);
+                                          setMenuProjectId(null);
+                                        }}
+                                      >
+                                        {pinned ? "Unpin" : "Pin project"}
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    data-testid="rename-project"
+                                    onClick={() => {
+                                      setMenuProjectId(null);
+                                      beginRename(project);
+                                    }}
+                                  >
+                                    Rename <kbd>F2</kbd>
+                                  </button>
+                                )}
+                                {personal && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "duplicate")
+                                      }
+                                    >
+                                      Duplicate…
+                                    </button>
+                                    <hr />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "share")
+                                      }
+                                    >
+                                      Share…
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "export")
+                                      }
+                                    >
+                                      Export…
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "template")
+                                      }
+                                    >
+                                      Save as template…
+                                    </button>
+                                    <hr />
+                                    {canAsk && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          closeCardMenu();
+                                          setAssistant(project);
+                                        }}
+                                      >
+                                        Summarize &amp; organize…
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {!pendingIds.has(project.id) &&
+                                  !project.archived && (
+                                    <button
+                                      type="button"
+                                      onClick={() => showCollections([project])}
+                                    >
+                                      Add to collection…
+                                    </button>
+                                  )}
+                                {canManage &&
+                                  project.archived &&
+                                  !deletionIntent(project.id) && (
+                                    <button
+                                      type="button"
+                                      data-testid="archive-project"
+                                      aria-label={`Restore ${project.name}`}
+                                      onClick={() => {
+                                        setMenuProjectId(null);
+                                        void handleSetArchived(
+                                          project.id,
+                                          false,
+                                        );
+                                      }}
+                                    >
+                                      Restore
+                                    </button>
+                                  )}
+                                {canManage && (
+                                  <details className="library-tag-editor">
+                                    <summary data-testid="edit-tags">
+                                      Edit tags
+                                    </summary>
+                                    {(project.tags ?? []).map((tag) => (
+                                      <button
+                                        key={tag}
+                                        type="button"
+                                        data-testid="remove-tag"
+                                        aria-label={`Remove tag ${tag} from ${project.name}`}
+                                        onClick={() =>
+                                          void handleRemoveTag(project, tag)
+                                        }
+                                      >
+                                        {tag} <span aria-hidden="true">×</span>
+                                      </button>
+                                    ))}
+                                    <AddTagForm
+                                      project={project}
+                                      onAdd={handleAddTag}
+                                    />
+                                  </details>
+                                )}
+                                {personal && (
+                                  <>
+                                    <hr />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "history")
+                                      }
+                                    >
+                                      Version history
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        runProject(project, "details")
+                                      }
+                                    >
+                                      Project details
+                                    </button>
+                                  </>
+                                )}
+                                {owned &&
+                                  serverCopies !== undefined &&
+                                  !deletionIntent(project.id) &&
+                                  serverCopies.copies?.find(
+                                    (c) => c.projectId === project.id,
+                                  )?.kind !== "connector" && (
+                                    <button
+                                      type="button"
+                                      data-testid="toggle-server-copy"
+                                      onClick={() => {
+                                        setMenuProjectId(null);
+                                        if (
+                                          serverCopies.isLocalOnly(project.id)
+                                        )
+                                          void handleSetLocalOnly(
+                                            project,
+                                            false,
+                                          );
+                                        else setConfirmingLocal(project.id);
+                                      }}
+                                    >
+                                      {serverCopies.isLocalOnly(project.id)
+                                        ? "Keep a copy on this server"
+                                        : "Keep only in this browser"}
+                                    </button>
+                                  )}
+                                {owned && (
+                                  <button
+                                    type="button"
+                                    className="library-card-delete"
+                                    data-testid="delete-project"
+                                    aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
+                                    onClick={() => {
+                                      setMenuProjectId(null);
+                                      setDeleteServerToo(
+                                        deletionIntent(project.id)?.remote ??
+                                          false,
+                                      );
+                                      setUnverified(false);
+                                      setAcceptLoss(false);
+                                      setConfirmingDeleteId(project.id);
+                                    }}
+                                  >
+                                    {project.archived
+                                      ? "Delete permanently"
+                                      : "Move to trash"}
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                        {confirmingLocal === project.id &&
+                          !deletionIntent(project.id) && (
+                            <div
+                              className="library-card-confirm"
+                              role="group"
+                              aria-label="Remove the server copy"
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape")
+                                  setConfirmingLocal(null);
+                              }}
+                            >
+                              <span>
+                                Finish editing on other devices and back up
+                                first. This removes the server copy after
+                                checking this browser. Changes on another device
+                                during the switch may be lost.
+                              </span>
+                              <button
+                                className="library-card-delete-cancel"
+                                autoFocus
+                                type="button"
+                                onClick={() => setConfirmingLocal(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                className="library-card-delete-confirm"
+                                type="button"
+                                data-testid="confirm-keep-local"
+                                onClick={() => {
+                                  setConfirmingLocal(null);
+                                  void handleSetLocalOnly(project, true);
+                                }}
+                              >
+                                Verify and remove server copy
+                              </button>
+                            </div>
+                          )}
+                        {confirmingDeleteId === project.id && (
+                          <div
+                            className="library-card-confirm"
+                            data-testid="delete-confirm"
+                            role="group"
+                            aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}?`}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                e.preventDefault();
+                                cancelDelete();
+                              }
+                            }}
+                          >
+                            <span className="library-card-confirm-text">
+                              {project.archived
+                                ? `Permanently remove “${project.name}”, including this browser’s document, assets and saved history? This cannot be undone.`
+                                : `Move “${project.name}” to recoverable trash? Its document and history will be kept.`}
+                            </span>
+                            {project.archived &&
+                              (serverCopies || beforeDelete) && (
+                                <label>
+                                  <input
+                                    type="checkbox"
+                                    checked={deleteServerToo}
+                                    disabled={
+                                      !!deletionIntent(project.id) ||
+                                      deletingId !== null
+                                    }
+                                    onChange={(event) =>
+                                      setDeleteServerToo(event.target.checked)
+                                    }
+                                  />
+                                  Also revoke sharing and delete the server copy
+                                  if present. Leave unchecked to remove this
+                                  browser’s copy only.
+                                </label>
+                              )}
+                            {project.archived &&
+                              !deletionIntent(project.id) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void import("../account-device-data.js")
+                                        .then(({ exportDeviceProject }) =>
+                                          exportDeviceProject(project),
+                                        )
+                                        .then((bytes) =>
+                                          downloadBytes(
+                                            bytes,
+                                            "project-with-history.tar",
+                                          ),
+                                        )
+                                        .catch(() =>
+                                          setNotice(
+                                            "Could not prepare a complete backup. Open the document to check missing files.",
+                                          ),
+                                        )
+                                    }
+                                  >
+                                    Back up files and device-only history
+                                  </button>
+                                  {unverified && !deleteServerToo && (
+                                    <label>
+                                      <input
+                                        type="checkbox"
+                                        checked={acceptLoss}
+                                        onChange={(event) =>
+                                          setAcceptLoss(event.target.checked)
+                                        }
+                                      />
+                                      This may be the only copy. Permanently
+                                      delete it anyway.
+                                    </label>
+                                  )}
+                                </>
+                              )}
+                            {(deletionPending.includes(project.id) ||
+                              deletionIntent(project.id)) && (
+                              <p role="status">
+                                Local cleanup is pending. Close other tabs with
+                                this project and retry permanent deletion.
+                              </p>
+                            )}
+                            <div className="library-card-confirm-buttons">
+                              <button
+                                className="library-card-delete-confirm"
+                                data-testid="delete-project-confirm"
+                                type="button"
+                                disabled={
+                                  deletingId !== null ||
+                                  (!!project.archived && !canJournal)
+                                }
+                                aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
+                                onClick={() => void handleDelete(project.id)}
+                              >
+                                {deletingId === project.id
+                                  ? project.archived
+                                    ? "Deleting…"
+                                    : "Moving to trash…"
+                                  : project.archived
+                                    ? "Delete permanently"
+                                    : "Move to trash"}
+                              </button>
+                              <button
+                                className="library-card-delete-cancel"
+                                data-testid="delete-project-cancel"
+                                type="button"
+                                autoFocus
+                                aria-label="Cancel"
+                                onClick={cancelDelete}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    </Fragment>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+      {palette && (
+        <LibraryPalette
+          commands={commands}
+          projects={[
+            ...active
+              .filter((p) => !pendingIds.has(p.id))
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                run: () => onOpen(p.id),
+              })),
+            ...allRemote.map((p) => ({
+              id: p.projectId,
+              name: (p.name ?? p.projectId) + " · Not on this device",
+              run: () =>
+                serverCopies
+                  ? void handleRestore(p)
+                  : onOpenConnected?.(p.projectId),
+            })),
+          ]}
+          onClose={() => setPalette(false)}
+        />
+      )}
+      {collect && (
+        <DeskDialog
+          title="Organize in collections"
+          close={() => setCollect(null)}
+        >
+          {filingError && (
+            <p role="alert">
+              Could not save this collection. Check browser storage and retry.
+            </p>
+          )}
+          <p>
+            {collect.length === 1 ? (
+              <bdi>{collect[0]?.name}</bdi>
+            ) : (
+              collect.length + " selected projects"
+            )}{" "}
+            · Saved in this browser
+          </p>
+          {desk.collections.map((c) => {
+            const included = collect.every((p) => c.ids.includes(p.id));
+            return (
+              <button
+                className="desk-choice"
+                type="button"
+                key={c.name}
+                onClick={() => fileProjects(c.name, collect, included)}
+              >
+                <bdi>{c.name}</bdi>
+                <span>{included ? "Remove" : "Add"}</span>
+              </button>
+            );
+          })}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (collectionName.trim()) fileProjects(collectionName, collect);
+            }}
+          >
+            <label>
+              New collection
+              <input
+                value={collectionName}
+                maxLength={60}
+                onChange={(e) => setCollectionName(e.target.value)}
+              />
+            </label>
+            <button
+              type="submit"
+              className="library-action library-action-primary"
+              disabled={!collectionName.trim()}
+            >
+              Add
+            </button>
+          </form>
+        </DeskDialog>
+      )}
+      {duplicatePicker && (
+        <DeskDialog
+          title="Choose a project to duplicate"
+          close={() => setDuplicatePicker(false)}
+        >
+          {canCreateCopy.map((p) => (
+            <button
+              type="button"
+              className="desk-choice"
+              key={p.id}
+              onClick={() => {
+                setDuplicatePicker(false);
+                runProject(p, "duplicate");
+              }}
+            >
+              {p.name}
+            </button>
+          ))}
+        </DeskDialog>
+      )}
+      {operation && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <LibraryProjectAction
+            key={operation.project.id + operation.action}
+            {...operation}
+            userId={userId}
+            onClose={() => setOperation(undefined)}
+            onOpen={onOpen}
+          />
+        </Suspense>
+      )}
+      {assistant !== undefined && (
+        <Suspense fallback={<p role="status">Opening…</p>}>
+          <LibraryAssistant
+            key={assistant?.id ?? "new"}
+            project={assistant}
+            userId={userId}
+            onClose={() => setAssistant(undefined)}
+            collections={desk.collections.map((c) => c.name)}
+            onCollect={async (name) => {
+              if (assistant && !fileProjects(name, [assistant])) {
+                const { AssistantError } =
+                  await import("../library-assistant.js");
+                throw new AssistantError(
+                  "Could not save this collection. Check browser storage and try again.",
+                );
+              }
+            }}
+            onTag={async (tags) => {
+              if (!assistant) return;
+              const helper: typeof import("../library-assistant.js") =
+                await import("../library-assistant.js");
+              let applied = 0;
+              try {
+                for (const tag of tags) {
+                  helper.assertAssistantProfile(userId, scope);
+                  await store.updateProject(assistant.id, {
+                    tagAction: { kind: "add", tag },
+                    updatedAt: Date.now(),
+                  });
+                  applied++;
+                }
+              } catch {
+                throw new helper.AssistantError(
+                  "Saved " +
+                    applied +
+                    " of " +
+                    tags.length +
+                    " tags. Check storage and retry to finish.",
+                );
+              } finally {
+                await reload().catch(() =>
+                  setNotice("Reload to see the latest tags."),
+                );
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {storage && (
+        <DeskDialog title="Storage & recovery" close={() => setStorage(null)}>
+          {storage === true ? (
+            <>
+              <p>
+                Export a backup from a project’s menu. Use Import for a single
+                project backup. For a bulk backup, extract the archive and
+                import each TAR in the projects folder. Visit Trash to restore
+                removed projects.
+              </p>
+              <div className="desk-button-row">
+                <button
+                  type="button"
+                  className="library-action"
+                  onClick={() => {
+                    setStorage(null);
+                    setImporting(true);
+                  }}
+                >
+                  Import backup
+                </button>
+                <button
+                  type="button"
+                  className="library-action"
+                  onClick={() => {
+                    setStorage(null);
+                    clearFilters("trash");
+                  }}
+                >
+                  Trash ({trashCount})
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h3>{storage.name}</h3>
+              <p>
+                {
+                  SERVER_COPY_LABELS[
+                    serverCopies?.states.get(storage.id) ?? "local"
+                  ]
+                }
+                .{" "}
+                {serverCopies?.states.get(storage.id) === "assets"
+                  ? "Open this project to retry missing assets."
+                  : "Export a backup to keep an independent copy."}
+              </p>
+              {!isShared(storage, userId) && !pendingIds.has(storage.id) && (
+                <button
+                  type="button"
+                  className="library-action"
+                  onClick={() => {
+                    setStorage(null);
+                    runProject(storage, "export");
+                  }}
+                >
+                  Export backup
+                </button>
+              )}
+            </>
+          )}
+          {storage !== true &&
+            storage.ownerId === userId &&
+            serverCopies &&
+            !pendingIds.has(storage.id) &&
+            serverCopies.copies?.find((c) => c.projectId === storage.id)
+              ?.kind !== "connector" && (
+              <button
+                type="button"
+                className="desk-choice"
+                onClick={() => {
+                  setStorage(null);
+                  if (serverCopies.isLocalOnly(storage.id))
+                    void handleSetLocalOnly(storage, false);
+                  else setConfirmingLocal(storage.id);
+                }}
+              >
+                {serverCopies.isLocalOnly(storage.id)
+                  ? "Keep a copy on this server"
+                  : "Keep only in this browser"}
+              </button>
+            )}
+          {storage === true && serverCopies && (
+            <div>
+              {active
+                .filter((p) =>
+                  ["assets", "unconfirmed"].includes(
+                    serverCopies.states.get(p.id) ?? "",
+                  ),
+                )
+                .map((p) => (
+                  <button
+                    type="button"
+                    key={p.id}
+                    className="desk-choice"
+                    onClick={() => onOpen(p.id)}
+                  >
+                    {p.name} ·{" "}
+                    {SERVER_COPY_LABELS[serverCopies.states.get(p.id)!]}
+                  </button>
+                ))}
+            </div>
+          )}
+          {storage === true && recovery && (
+            <details
+              onToggle={(event) => {
+                if (event.currentTarget.open)
+                  void recovery
+                    .list()
+                    .then(setRecoverable)
+                    .catch(() =>
+                      setNotice("Could not read the local project registry."),
+                    );
+              }}
+            >
+              <summary>{ui("Recover projects from this browser")}</summary>
+              <p>
+                Choose a project from an earlier local profile to add it to this
+                library. Recovered projects stay in this browser until you
+                enable a server copy.
+              </p>
+              {recoverable?.length === 0 && (
+                <p>No other local projects found.</p>
+              )}
+              {recoverable?.map((project) => (
+                <div key={project.id}>
+                  {!canJournal && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void import("../account-device-data.js")
+                          .then(({ exportDeviceProject }) =>
+                            exportDeviceProject(project),
+                          )
+                          .then((bytes) =>
+                            downloadBytes(bytes, "project-with-history.tar"),
+                          )
+                          .catch(() =>
+                            setNotice(
+                              "Could not read all the project files. Restore browser access and retry.",
+                            ),
+                          )
+                      }
+                    >
+                      Back up {project.name}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      (!canJournal && !!serverCopies) ||
+                      !!deletionIntent(project.id)
+                    }
+                    onClick={async () => {
+                      try {
+                        await recovery.recover(project);
+                        await reload();
+                        setRecoverable(await recovery.list());
+                        setStorage(null);
+                        clearFilters("all");
+                      } catch {
+                        setNotice(
+                          "Could not recover the project. Its stored document is still in this browser.",
+                        );
+                      }
+                    }}
+                  >
+                    Recover {project.name}
+                  </button>
+                </div>
+              ))}
+            </details>
+          )}
+        </DeskDialog>
       )}
       <ProjectImportPanel
         open={importing}
@@ -1608,9 +3373,17 @@ function AddTagForm({
   );
 }
 
-function ReviewCue({id, open}: {id: string; open: () => void}) {
+function ReviewCue({ id, open }: { id: string; open: () => void }) {
   const [saved] = useState(() => reading(id).tasks);
-  return saved && saved.open > 0 ? <button type="button" onClick={() => {requestReviews(id); open();}}>
-    {saved.open} open comments at last visit · Check
-  </button> : null;
+  return saved && saved.open > 0 ? (
+    <button
+      type="button"
+      onClick={() => {
+        requestReviews(id);
+        open();
+      }}
+    >
+      {saved.open} open comments at last visit · Check
+    </button>
+  ) : null;
 }

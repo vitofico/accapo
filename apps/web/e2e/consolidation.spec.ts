@@ -120,32 +120,18 @@ test("unified status chip: details + the compiler toggle live in its popover; Es
   await expect(chip).toBeFocused();
 });
 
-test("zoom pill: auto-fades when idle, wakes on pointer movement, never fades while focused", async ({
-  page,
-}) => {
+test("docked zoom stays outside the page and works from the keyboard", async ({ page }) => {
   await gotoEditor(page);
   await settle(page);
-
-  const pill = page.locator(".preview-zoom-bar");
-  await expect(pill).toHaveCount(1);
-
-  // Idle (~1.5s without preview pointer/scroll activity) → it fades out and
-  // stops intercepting pointer events (rubric R7: chrome never occludes).
-  await expect(pill).toHaveAttribute("data-idle", "true", { timeout: 10_000 });
-  await expect(pill).toHaveCSS("pointer-events", "none");
-
-  // Pointer movement over the preview wakes it (synchronously).
-  const paneBox = await page.getByTestId("preview").boundingBox();
-  if (!paneBox) throw new Error("no preview box");
-  await page.mouse.move(paneBox.x + paneBox.width / 2, paneBox.y + paneBox.height / 2);
-  await page.mouse.move(paneBox.x + paneBox.width / 2 + 8, paneBox.y + paneBox.height / 2);
-  await expect(pill).not.toHaveAttribute("data-idle", "true");
-
-  // Keyboard: focus suspends the fade — the pill never disappears under a
-  // keyboard user (revealed chrome is never hover-only).
-  await pill.getByRole("button", { name: "Zoom in" }).focus();
-  await page.waitForTimeout(2200);
-  await expect(pill).not.toHaveAttribute("data-idle", "true");
+  const bar = page.getByRole("toolbar", { name: "Preview zoom" });
+  await expect(bar).toBeVisible();
+  const proof = await page.getByTestId("preview").boundingBox();
+  const controls = await bar.boundingBox();
+  if (!proof || !controls) throw new Error("Missing proof or zoom controls");
+  expect(controls.y).toBeGreaterThanOrEqual(proof.y + proof.height - 1);
+  await expect(page.getByRole("button", { name: "Next page", exact: true })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Zoom in" }).press("Enter");
+  await expect(page.getByTestId("preview-zoom-level")).toHaveText("125%");
 });
 
 test("file-row ops reveal on row hover AND on keyboard focus (never hover-only)", async ({

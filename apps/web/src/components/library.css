@@ -33,9 +33,6 @@
   align-items: center;
   gap: 0.5rem;
 }
-.library-header {
-  padding-top: 0.25rem;
-}
 .library-title {
   margin: 0 0 0.2rem;
   font: 600 clamp(1.8rem, 3vw, 2.25rem)/1.15 var(--font-display);
@@ -45,18 +42,6 @@
   margin: 0;
   color: var(--ink-soft);
   font: 1rem/1.5 var(--font-display);
-}
-.library-header-text {
-  width: fit-content;
-  max-width: 100%;
-}
-.library-controls {
-  display: grid;
-  grid-template-columns: auto auto auto minmax(9rem, 1fr);
-  gap: 0.85rem;
-  width: 100%;
-  max-width: 72rem;
-  align-items: center;
 }
 .library-action,
 .library-back {
@@ -144,15 +129,6 @@
 }
 .library input.library-search:focus {
   outline: 0;
-}
-.library-secondary-controls {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  max-width: 72rem;
-  width: 100%;
-  margin-top: -0.7rem;
 }
 .library-archived-toggle {
   display: inline-flex;
@@ -313,12 +289,6 @@
   padding-top: 0.6rem;
   border-top: 1px solid var(--line);
 }
-.library-menu-label {
-  display: block;
-  padding: 0 0.6rem 0.3rem;
-  color: var(--secondary, var(--ink-soft));
-  font-size: 0.7rem;
-}
 .library-card-addtag {
   margin: 0.3rem 0 0;
 }
@@ -416,24 +386,6 @@
   border-color: var(--err);
   color: #fff;
 }
-.library-connected {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  width: 100%;
-  max-width: 72rem;
-}
-.library-connected-title {
-  margin: 0;
-  color: var(--ink);
-  font: 500 1.05rem/1.3 var(--font-display);
-}
-.library-connected-hint {
-  margin: 0 0 0.25rem;
-  color: var(--ink-soft);
-  font-size: 0.8rem;
-  line-height: 1.5;
-}
 .library-loading,
 .library-empty {
   max-width: 72rem;
@@ -450,15 +402,6 @@
   outline: 2px solid var(--accent-deep);
   outline-offset: 2px;
 }
-@media (max-width: 860px) {
-  .library-controls {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.6rem;
-  }
-  .library-find {
-    grid-column: 1/-1;
-  }
-}
 @media (max-width: 640px) {
   .library {
     gap: 1rem;
@@ -469,9 +412,6 @@
     white-space: normal;
     gap: 0.2rem;
     font-size: 0.8rem;
-  }
-  .library-secondary-controls {
-    flex-wrap: wrap;
   }
   .library-grid {
     grid-template-columns: 1fr;

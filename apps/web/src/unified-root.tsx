@@ -246,21 +246,24 @@ function ResolveBookmark({id, explicit}: {id:string; explicit:boolean}) {
     });
     return () => {active = false;};
   }, [id, ready, pending, attempt]);
+  // Take the one-shot template only after this route commits. A discarded
+  // StrictMode render must never consume the files intended for the editor.
+  const [seed, setSeed] = useState<ResolvedSeed>();
+  const consumed = useRef(false);
+  useEffect(() => {
+    if (!ready || pending || error || consumed.current) return;
+    consumed.current = true;
+    setSeed(resolveBootSeed(id));
+  }, [ready, pending, error, id]);
   if (pending || error) return <main className="authoring-panel" role="alert">
     <p>{pending ? "Deletion is pending. Resume cleanup in Projects." : error}</p>
     {!pending && <button onClick={()=>retry(n=>n+1)}>Retry</button>}
     <button onClick={()=>navigate("/library")}>Projects</button>
   </main>;
-  return ready ? <UnifiedProject projectId={id}/> : <p role="status">Opening your saved project…</p>;
+  return ready && seed ? <UnifiedProject projectId={id} seed={seed}/> : <p role="status">Opening your saved project…</p>;
 }
 
-function UnifiedProject({ projectId }: { projectId: string }) {
-  // Resolve+consume the boot seed ONCE, alongside the id (consume-once map, so it
-  // must not run twice under StrictMode). The session reads these as defaults.
-  const seedRef = useRef<ResolvedSeed | undefined>(undefined);
-  if (seedRef.current === undefined) seedRef.current = resolveBootSeed(projectId);
-  const seed = seedRef.current;
-
+function UnifiedProject({ projectId, seed }: { projectId: string; seed: ResolvedSeed }) {
   const [projectName, setProjectName] = useState<string | undefined>(undefined);
 
   // A persistent LOCAL project: project mode on, keyed by the stable id; no sync

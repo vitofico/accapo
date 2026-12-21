@@ -54,7 +54,7 @@
   pointer-events: none;
   background: url(/paper-strata.webp) right top / min(78vw, 68rem) auto
     no-repeat;
-  opacity: var(--print-art-opacity);
+  opacity: calc(var(--print-art-opacity) * 0.72);
   filter: var(--print-art-filter);
   mix-blend-mode: var(--print-art-blend);
 }
@@ -75,7 +75,7 @@
   position: absolute;
   inset: 0;
   background: url(/paper-strata.webp) right center / cover no-repeat;
-  opacity: var(--print-art-opacity);
+  opacity: calc(var(--print-art-opacity) * 0.72);
   filter: var(--print-art-filter);
   mix-blend-mode: var(--print-art-blend);
 }

@@ -6,6 +6,8 @@ import { authorOrigin, CollabProject, PORTABLE_WORKBENCH_PATH, registerAuthor } 
 import { createIndexeddbDraftStore, type DraftStoreFactory } from "./collab-session.js";
 import { mintProjectId } from "./create-library-project.js";
 import { localProjectDbName } from "./project-db-name.js";
+import { libraryOwnerScope } from "./library-activity.js";
+import { loadLocalProfile } from "./local-profile.js";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { toSafeProjectFiles } from "./components/import-project.js";
 import {
@@ -125,10 +127,20 @@ export async function persistReviewedProject(
   }
 }
 
+/** Bind a reviewed local copy to both the account and browser profile. */
+export function projectProfileGuard(userId = loadLocalProfile().userId) {
+  const scope = libraryOwnerScope();
+  return () => {
+    if (!scope || scope !== libraryOwnerScope() || userId !== loadLocalProfile().userId)
+      throw Error("The current profile changed. Reopen Projects.");
+  };
+}
+
 export async function createProjectWithBinaries(
   seed: CreateProjectSeed,
   binaries: ImportedBinary[],
   prepare?: (id:string)=>void,
+  beforeRegister?: () => void,
 ): Promise<void> {
   const id = mintProjectId();
   prepare?.(id);
@@ -138,5 +150,7 @@ export async function createProjectWithBinaries(
   } finally {
     await backend.close();
   }
+  // Staging files can outlast the browser profile that approved the copy.
+  beforeRegister?.();
   await createProject(seed, { newId: () => id });
 }

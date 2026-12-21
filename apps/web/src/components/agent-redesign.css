@@ -395,3 +395,56 @@
   background: color-mix(in srgb, var(--warn, #8a5a0a) 8%, var(--paper-raised, #ffffff));
   color: var(--warn, #8a5a0a);
 }
+
+.sidebar .agent-provider-hint {
+  font-size: var(--ui-label);
+  line-height: 1.45;
+  margin-block: var(--space-1);
+}
+.sidebar .agent-access-mode {
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.sidebar .agent-access-mode-choice {
+  flex: none;
+}
+.sidebar .agent-access-mode-btn {
+  min-height: var(--control-height);
+}
+.agent-context-controls > summary {
+  padding-block: var(--space-2);
+  font-size: var(--ui-label);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.agent .agent-input textarea {
+  padding: var(--space-3);
+  font-size: var(--ui-body);
+  line-height: 1.5;
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+}
+.agent-input [data-testid="agent-send"] {
+  align-self: flex-end;
+  min-height: var(--action-height);
+  min-width: 6rem;
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 819.98px) {
+  /* Destination stays beside Send so it remains visible at decision time. */
+  .tabbed .agent-input {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  .tabbed .agent-input > :is(textarea, .composer-tools, .galley-stop) {
+    grid-column: 1 / -1;
+  }
+  .tabbed .agent-input [data-testid="agent-send"] { grid-column: 2; }
+  .tabbed .agent .agent-input textarea { padding: var(--space-2); }
+  .tabbed .agent-context-controls > summary { padding-block: var(--space-1); }
+  .tabbed .agent-input .composer-tools .composer-key-hint { display: none; }
+  .tabbed .agent-transcript { min-height: 13rem; }
+}

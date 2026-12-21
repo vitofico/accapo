@@ -27,6 +27,8 @@ import "./command-palette.css";
 export interface CommandPaletteProps {
   commands: readonly Command[];
   history?: ReturnType<typeof import("../commands/use-command-history.js").useCommandHistory>;
+  inputLabel?: string;
+  placeholder?: string;
   onPractice?: () => void;
   open: boolean;
   onClose: () => void;
@@ -78,7 +80,7 @@ export function executePaletteCommand(
   return true;
 }
 
-export function CommandPalette({ commands, open, onClose, onPractice, history }: CommandPaletteProps) {
+export function CommandPalette({ commands, open, onClose, onPractice, history, inputLabel, placeholder }: CommandPaletteProps) {
   const [invited, setInvited] = useState(() => {
     try { return localStorage.getItem("galley.practice.dismissed") !== "1"; }
     catch { return true; }
@@ -171,8 +173,8 @@ export function CommandPalette({ commands, open, onClose, onPractice, history }:
           {...(flat.length > 0
             ? { "aria-activedescendant": `cmd-palette-opt-${selectedIndex}` }
             : {})}
-          aria-label={ui("Search commands")}
-          placeholder={ui("Type a command or file name…")}
+          aria-label={inputLabel ?? ui("Search commands")}
+          placeholder={placeholder ?? ui("Type a command or file name…")}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -182,6 +184,9 @@ export function CommandPalette({ commands, open, onClose, onPractice, history }:
           }}
           onKeyDown={onKeyDown}
         />
+        {inputLabel && (
+          <button type="button" className="cmd-palette-close" aria-label={ui("Close")} onClick={onClose}>×</button>
+        )}
         {!query && <nav className="command-groups" aria-label="Browse commands">
           {groups.map(({group,items}) => <button type="button" key={group} onClick={() => {
             const index = flat.indexOf(items[0]!);
@@ -196,10 +201,10 @@ export function CommandPalette({ commands, open, onClose, onPractice, history }:
           </button>
           <button type="button" onClick={dismissInvitation} aria-label={ui("Dismiss practice invitation")}>×</button>
         </div>}
-        <div className="cmd-palette-body" id="cmd-palette-options" role="listbox" aria-label={ui("Commands")}>
+        <div className="cmd-palette-body" id="cmd-palette-options" role="listbox" aria-label={inputLabel ?? ui("Commands")}>
           {flat.length === 0 ? (
             <div className="cmd-palette-empty" data-testid="command-palette-empty">
-              {ui("No matching commands")}
+              {inputLabel ? ui("No results") : ui("No matching commands")}
             </div>
           ) : (
             groups.map(({ group, items }) => (

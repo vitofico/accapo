@@ -46,6 +46,7 @@ export async function applyLibraryBulkAction(
   return progress;
 }
 export interface LibrarySavedView {
+  criteria?: import("./library-desk.js").Criteria;
   name: string;
   query: string;
   tag: string | null;

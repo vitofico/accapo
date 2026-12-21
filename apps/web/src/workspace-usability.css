@@ -24,7 +24,7 @@
     .doc-count-scope,
     .authoring-lesson
   )
-  :is(button:not([class]), select, textarea, input:not([type="checkbox"])),
+  :is(button:is(:not([class]), .reader-toggle), select, textarea, input:not([type="checkbox"])),
 .library-views summary,
 .file-touch-menu,
 .doc-count-help summary {
@@ -60,7 +60,7 @@
     .doc-statusbar,
     .authoring-lesson
   )
-  :is(summary, button:not([class]):enabled):hover {
+  :is(summary, button:is(:not([class]), .reader-toggle):enabled):hover {
   background: var(--accent-soft);
 }
 :is(
@@ -351,4 +351,93 @@
   :is(.library, .template-panel, .doc-statusbar, .authoring-lesson) :disabled {
     color: GrayText;
   }
+}
+
+/* Shared control geometry. Compound buttons keep their own joined corners. */
+.shell-workspace :is(.pill-btn, .pill-icon-btn:not(.pill-kbd), .workspace-view-switch button),
+.preview-host .preview-page-nav :is(button, input),
+.proposal-review-workspace :is(.proposal-change-navigation, .proposal-review-toolbar) :is(button, select),
+.template-panel .template-footer button {
+  min-height: var(--control-height);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: var(--ui-label);
+  font-variant-numeric: tabular-nums;
+}
+.shell-workspace .pill-icon-btn {
+  min-width: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.shell-workspace .actions-pill,
+.shell-workspace .workspace-view-switch {
+  gap: var(--space-1);
+}
+.library .library-action,
+.template-panel .template-footer button,
+.proposal-review-workspace .diff-actions button {
+  min-height: var(--action-height);
+  font-size: var(--ui-body);
+}
+:is(.shell-workspace, .settings-page, .library, .template-panel)
+  :is(button, summary, select, input, textarea, a):focus-visible:not(:where(.settings-theme-option)) {
+  outline: 2px solid var(--accent-deep);
+  outline-offset: 2px;
+}
+.shell-workspace .workspace-view-switch button:hover:not([aria-pressed="true"]) {
+  background: var(--paper-hi);
+  color: var(--ink);
+}
+@media (forced-colors: active) {
+  button:is([aria-pressed="true"], [aria-selected="true"]) {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (max-width: 819.98px) {
+  .shell-workspace .cm-lineNumbers .cm-gutterElement {
+    min-width: 2ch;
+    padding-inline: var(--space-1);
+  }
+  .shell-workspace .preview-host :is(.preview-page-nav button, .preview-page-nav input, .preview-zoom-btn),
+  .shell-workspace .proposal-review-toolbar :is(button, select),
+  .shell-workspace .agent-input [data-testid="agent-send"],
+  .template-panel :is(.template-close, .template-footer button) {
+    min-height: var(--touch-height);
+    min-width: var(--touch-height);
+  }
+  .shell-workspace .preview-host .preview-zoom-bar { gap: 0; padding: 0; }
+  .shell-workspace .preview-zoom-btn { padding-inline: var(--space-1); }
+  .template-panel .template-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0;
+    padding: var(--space-2) var(--space-3);
+  }
+  .template-panel .template-close { grid-area: 1 / 2; }
+  .template-panel .template-package-jump { margin: 0; justify-self: start; padding-inline: 0; }
+  .template-panel .template-jump { flex-basis: auto; }
+  .template-panel .template-filters { padding-block: var(--space-1); gap: var(--space-1); }
+  .template-panel .template-filters :is(input, select) { min-height: var(--touch-height); }
+  .template-panel .template-grid { padding-inline: var(--space-3); gap: var(--space-2); }
+}
+.zoom-short { display: none; }
+@media (max-width: 370px) {
+  .template-backdrop .template-panel .template-grid { grid-template-columns: minmax(0, 1fr); }
+  .zoom-whole { display: none; }
+  .preview-zoom-btn .zoom-short { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.shell-workspace, .template-panel, .library, .settings-page) :is(button, summary, input) {
+    transition: none;
+  }
+}
+
+@media (max-width: 819.98px) {
+  .shell-workspace .cm-gutter.cm-comment-gutter:not(:has(.cm-comment-gutter-marker)),
+  .shell-workspace .cm-gutter.cm-diagnostic-gutter:not(:has(.cm-diagnostic-gutter-error, .cm-diagnostic-gutter-warning)) {
+    width: 0;
+  }
+
 }

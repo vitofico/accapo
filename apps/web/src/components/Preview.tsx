@@ -2,9 +2,7 @@
  * Live preview pane. Renders the SVG produced by the compiler. The SVG is
  * compiler output (our own typst render), injected as markup.
  *
- * The zoom controls live in a floating bottom-center `ZoomPill` (#19.3) that
- * auto-fades when idle; it sits OUTSIDE the scroll container (in the
- * `.preview-host` wrapper) so it floats over the page regardless of scroll.
+ * Zoom controls occupy a separate row below the scroll container.
  * Zoom sizes the page (a real width, see preview-zoom.css) and is persisted to
  * localStorage. At the default 100% the page carries no zoom rule, so the
  * rendered DOM/visual is byte-for-byte identical to the un-zoomed pane — the
@@ -540,35 +538,37 @@ export function Preview({
       {svg && pages.length > 0 && <form className="preview-page-nav" aria-label="Page navigation" onSubmit={event => {
         event.preventDefault(); if (!invalidPage) jumpToPage(Number(pageDraft ?? currentPage));
       }}>
-        <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
-        <label>Page <input
-          type="number"
-          min="1"
-          max={pages.length}
-          aria-label="Jump to page"
-          required
-          aria-invalid={invalidPage}
-          inputMode="numeric"
-          onClick={event => event.currentTarget.select()}
-          value={pageDraft ?? String(currentPage)}
-          onFocus={event => setPageDraft(event.currentTarget.value)}
-          onBlur={event => {
-            if (!(event.relatedTarget as HTMLElement | null)?.closest("[data-page-go]")) {
-              setPageDraft(null);
-            }
-          }}
-          onKeyDown={event => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              setPageDraft(null);
-            }
-          }}
-          onChange={event => setPageDraft(event.target.value)}
-        /></label>
-        <span>of {pages.length}</span>
-        {invalidPage && <span role="status">Enter a whole page from 1 to {pages.length}.</span>}
-        <button type="submit" data-page-go="" onMouseDown={event => event.preventDefault()} onBlur={() => setPageDraft(null)}>Go</button>
-        <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
+        {pages.length > 1 && <>
+          <button type="button" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => jumpToPage(currentPage - 1)}>←</button>
+          <label>Page <input
+            type="number"
+            min="1"
+            max={pages.length}
+            aria-label="Jump to page"
+            required
+            aria-invalid={invalidPage}
+            inputMode="numeric"
+            onClick={event => event.currentTarget.select()}
+            value={pageDraft ?? String(currentPage)}
+            onFocus={event => setPageDraft(event.currentTarget.value)}
+            onBlur={event => {
+              if (!(event.relatedTarget as HTMLElement | null)?.closest("[data-page-go]")) {
+                setPageDraft(null);
+              }
+            }}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setPageDraft(null);
+              }
+            }}
+            onChange={event => setPageDraft(event.target.value)}
+          /></label>
+          <span>of {pages.length}</span>
+          {invalidPage && <span role="status">Enter a whole page from 1 to {pages.length}.</span>}
+          <button type="submit" data-page-go="" onMouseDown={event => event.preventDefault()} onBlur={() => setPageDraft(null)}>Go</button>
+          <button type="button" aria-label="Next page" disabled={currentPage >= pages.length} onClick={() => jumpToPage(currentPage + 1)}>→</button>
+        </>}
         <button className="reader-toggle" type="button" aria-pressed={reader} onClick={() => {
           setReader(value => !value);
           readingAnchor.current = { page: currentPage - 1, fraction: 0 };
@@ -664,7 +664,6 @@ export function Preview({
           onFit={() => { setZoomMode("fit-width"); zoomModeRef.current = "fit-width"; fitWidth(); }}
           onFitPage={() => { setZoomMode("fit-page"); zoomModeRef.current = "fit-page"; fitWidth(); }}
           onActualSize={() => { setZoomMode("manual"); setZoom(ZOOM_DEFAULT); }}
-          hostRef={previewRef}
         />
       )}
     </div>

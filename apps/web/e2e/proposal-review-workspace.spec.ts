@@ -86,9 +86,15 @@ test("pending proposal stays reachable outside Agent; review renders Current and
   await expect(review).toHaveCount(0);
   await expect(entry).toBeFocused();
   await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
+  await openAgentPanel(page);
+  await page.getByTestId("contents-toggle").click();
+  const contents = page.getByTestId("contents-drawer");
+  await expect(contents).toBeVisible();
   await openProposalReview(page);
+  await expect(contents).toBeHidden();
   await expect(page.getByTestId("accept")).toBeEnabled({ timeout: 60_000 });
   await page.getByTestId("reject").click();
+  await expect(contents).toBeVisible();
   await expect(review).toHaveCount(0);
   await expect(entry).toHaveCount(0);
   await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
@@ -114,6 +120,7 @@ test("phone tab switching keeps a pending proposal available for dedicated revie
   await expect(review.getByTestId("proposal-review-proposed")).toBeVisible();
   await expect(page.getByTestId("accept")).toBeEnabled({ timeout: 60_000 });
   await expect(review.getByTestId("proposal-review-preview")).toBeVisible();
+  await expect(review.locator(".proposal-excerpt")).toContainText("Demo Section");
   await review.getByTestId("proposal-review-source").click();
   await expect(
     review.getByRole("complementary", {
