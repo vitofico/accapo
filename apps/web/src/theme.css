@@ -68,64 +68,25 @@
   --chrome: #1c1e22; --chrome-opaque: #1c1e22; --chrome-border: rgba(255, 255, 255, 0.12);
 }
 
-/* Press retains its original parchment and gold. */
+/* Plum Press keeps the saved Press identifier. */
 :root[data-skin="press"] {
-  color-scheme: light;
-  --paper: #f4efe4; --paper-raised: #fbf8f2; --paper-sunk: #eae3d4; --paper-hi: #ffffff;
-  --preview-gutter: #ddd5c4;
-  --ink: #1b1a16; --ink-soft: #5c574c; --ink-faint: #706a5e;
-  --line: #e4ddce; --line-strong: #d4ccba;
-  --brand: #e8b04b; --accent: #e8b04b; --accent-deep: #8a5a12; --accent-soft: #f6ead0;
-  --on-accent: #1b1a16;
-  --shadow-1: 0 1px 2px rgba(60, 45, 20, 0.05), 0 2px 6px rgba(60, 45, 20, 0.05);
-  --shadow-2: 0 2px 5px rgba(60, 45, 20, 0.06), 0 12px 30px rgba(60, 45, 20, 0.09);
-  --shadow-doc: 0 1px 3px rgba(60, 45, 20, 0.12), 0 16px 36px rgba(60, 45, 20, 0.14);
-  --chrome: #fbf8f2; --chrome-opaque: #fbf8f2; --chrome-border: rgba(40, 30, 15, 0.12);
+  --paper: #f3edf8; --paper-raised: #fdfaff; --paper-sunk: #e9e0f0; --paper-hi: #ffffff;
+  --preview-gutter: #dcd0e5;
+  --ink: #2d2036; --ink-soft: #56475f; --ink-faint: #685872;
+  --line: #ded3e6; --line-strong: #c9b8d5;
+  --brand: #853b91; --accent: #773183; --accent-deep: #60236d; --accent-soft: #ebd8f2;
+  --on-accent: #ffffff;
+  --chrome: #fdfaff; --chrome-opaque: #fdfaff; --chrome-border: rgba(45, 32, 54, 0.14);
 }
 
-/* SKIN: Press — DARK (deep navy-black press bed). Inherits the shared dark
-   --syn-* / --agent* / --ok/--warn/--err from the default-dark block above. */
 :root[data-skin="press"][data-theme="dark"] {
-  /* Native controls render dark (checkboxes/scrollbars stop reading as cold white). */
-  color-scheme: dark;
-  /* Surfaces — deep navy-black press bed. */
-  --paper: #0d0f14;
-  --paper-raised: #12151c;
-  --paper-sunk: #090b0f;
-  --paper-hi: #1a1e27;
-  --preview-gutter: #050608;
-
-  /* Foreground ink — warm off-white down to faint. */
-  --ink: #ece7dc;
-  --ink-soft: #a8a496;
-  --ink-faint: #9e9b91; /* AA for normal-size hints, including glass over document paper */
-
-  /* Hairlines on the dark press ground. */
-  --line: #262b37;
-  --line-strong: #333b4b;
-
-  /* Press gold, same hue on the dark ground; on-accent is dark for legibility. */
-  --brand: #e8b04b;
-  --accent: #e8b04b;
-  --accent-deep: #c9912f;
-  --accent-soft: #2a2316;
-  --on-accent: #0d0f14;
-
-  /* Shadows read as deeper against the dark press ground. */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.45);
-  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.45), 0 8px 22px rgba(0, 0, 0, 0.5);
-  /* The rendered page is the one luminous object on the press bed — a deep
-     drop plus a soft warm glow so the paper reads as lit, not pasted. */
-  --shadow-doc:
-    0 1px 3px rgba(0, 0, 0, 0.55),
-    0 16px 36px rgba(0, 0, 0, 0.6),
-    0 0 32px rgba(236, 228, 214, 0.07),
-    0 0 88px rgba(236, 228, 214, 0.05);
-
-  /* Chrome — a dark step lifted from the bed. */
-  --chrome: #14171e;
-  --chrome-opaque: #14171e;
-  --chrome-border: rgba(255, 255, 255, 0.12);
+  --paper: #241a2d; --paper-raised: #1c1424; --paper-sunk: #160f1d; --paper-hi: #33243f;
+  --preview-gutter: #100b16;
+  --ink: #f6edf9; --ink-soft: #d7c5df; --ink-faint: #bdaac9;
+  --line: #40314c; --line-strong: #594368;
+  --brand: #dfa6f2; --accent: #dfa6f2; --accent-deep: #efcaff; --accent-soft: #482852;
+  --on-accent: #24132d;
+  --chrome: #2e2139; --chrome-opaque: #2e2139; --chrome-border: rgba(246, 237, 249, 0.14);
 }
 
 /* Aegean keeps the editor slightly darker than the surrounding navy for syntax contrast. */
@@ -159,12 +120,12 @@
   :root[data-skin="studio"][data-theme="dark"] { --chrome: rgba(28, 30, 34, 0.88); }
   :root[data-skin="aegean"] { --chrome: rgba(255, 252, 246, 0.9); }
   :root[data-skin="aegean"][data-theme="dark"] { --chrome: rgba(28, 58, 83, 0.94); }
-  :root[data-skin="press"] { --chrome: rgba(251, 248, 242, 0.86); }
-  :root[data-skin="press"][data-theme="dark"] { --chrome: rgba(20, 23, 30, 0.88); }
+  :root[data-skin="press"] { --chrome: rgba(253, 250, 255, 0.9); }
+  :root[data-skin="press"][data-theme="dark"] { --chrome: rgba(46, 33, 57, 0.92); }
 }
 
 /* Palette samples show each paper, ink and signature accent independently of the active skin. */
 .palette-sample[data-palette="golden-ochre"] { --sample-paper: #f6f1e7; --sample-ink: #292621; --sample-accent: #d5a13e; }
 .palette-sample[data-palette="studio"] { --sample-paper: #fff; --sample-ink: #1c140d; --sample-accent: #f0510e; }
-.palette-sample[data-palette="press"] { --sample-paper: #f4efe4; --sample-ink: #1b1a16; --sample-accent: #e8b04b; }
+.palette-sample[data-palette="press"] { --sample-paper: #f3edf8; --sample-ink: #2d2036; --sample-accent: #853b91; }
 .palette-sample[data-palette="aegean"] { --sample-paper: #faf7ef; --sample-ink: #25578a; --sample-accent: #a43f33; }

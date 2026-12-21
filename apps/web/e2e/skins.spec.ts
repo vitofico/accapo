@@ -3,16 +3,17 @@ import { gotoEditor, suppressCoachOverlay } from "./app-helpers.js";
 
 test.use({ colorScheme: "light" });
 
-test("fresh installs offer Golden Ochre, Studio, Press and Aegean, with Golden Ochre active", async ({ page }) => {
+test("fresh installs offer Studio, Golden Ochre, Plum Press and Aegean, with Studio active", async ({ page }) => {
   await page.goto("/library");
-  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(246, 241, 231)");
+  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.goto("/settings#appearance");
   const choices = page.getByRole("group", { name: "Colour palette" });
   await expect(choices.getByRole("button")).toHaveCount(4);
-  await expect(page.getByTestId("settings-skin-golden-ochre")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("settings-skin-studio")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("settings-skin-golden-ochre")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("settings-skin-press")).toContainText("Plum Press");
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 241, 231)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
 });
 
 test("Aegean keeps blue controls and terracotta labels across a mode change and reload", async ({ page }) => {
@@ -56,7 +57,7 @@ test("Studio and mode selections persist across the settings, library and editor
   await expect.poll(() => page.evaluate(() => localStorage.getItem("galley.skin"))).toBe("golden-ochre");
 });
 
-test("previously saved Press keeps its original palette and stored mode", async ({ page }) => {
+test("saved Press opens Plum Press in the stored mode", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("galley.skin", "press");
     localStorage.setItem("galley.theme", "light");
@@ -67,13 +68,13 @@ test("previously saved Press keeps its original palette and stored mode", async 
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-theme-light")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveAttribute("data-skin", "press");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(244, 239, 228)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(243, 237, 248)");
 
   await page.goto("/library");
-  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(244, 239, 228)");
+  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(243, 237, 248)");
 });
 
-test("choosing Press keeps its original dark palette alongside a separate background", async ({ page }) => {
+test("Plum Press persists in dark mode alongside a separate background", async ({ page }) => {
   await page.goto("/settings#appearance");
   await page.getByTestId("settings-skin-press").click();
   await page.getByTestId("settings-background-plain").click();
@@ -81,7 +82,7 @@ test("choosing Press keeps its original dark palette alongside a separate backgr
   await page.reload();
   await expect(page.getByTestId("settings-skin-press")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("settings-background-plain")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(13, 15, 20)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(36, 26, 45)");
   expect(await page.evaluate(() => localStorage.getItem("galley.skin"))).toBe("press");
 });
 
@@ -89,7 +90,7 @@ test("keyboard focus and the active check mark identify different options", asyn
   await page.goto("/settings#appearance");
   for (const [activeId, nextId] of [
     ["settings-background-paper-layers", "settings-background-plain"],
-    ["settings-skin-golden-ochre", "settings-skin-studio"],
+    ["settings-skin-studio", "settings-skin-golden-ochre"],
     ["settings-theme-light", "settings-theme-dark"],
   ] as const) {
     const active = page.getByTestId(activeId);
@@ -139,7 +140,7 @@ test("applied settings survive route changes when storage reads work and writes 
   ])).toEqual(["artwork", "studio", "light"]);
 
   await page.getByTestId("settings-back").click();
-  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(13, 15, 20)");
+  await expect(page.getByTestId("library")).toHaveCSS("background-color", "rgb(36, 26, 45)");
   await page.getByTestId("library-new-project").click();
   await expect(page.getByTestId("editor")).toBeVisible();
   const root = page.locator("html");

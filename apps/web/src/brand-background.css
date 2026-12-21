@@ -13,7 +13,7 @@
   --print-art-opacity: 0.55;
 }
 :root[data-skin="press"] {
-  --print-art-filter: hue-rotate(24deg) saturate(0.7);
+  --print-art-filter: hue-rotate(275deg) saturate(0.65);
 }
 :root[data-theme="dark"] {
   --print-art-opacity: 0.3;
