@@ -19,14 +19,14 @@ function fakeStorage() {
 }
 
 describe("resolveInitialSkin", () => {
-  it("defaults to Golden Ochre when nothing is stored", () => {
-    expect(resolveInitialSkin({ stored: null })).toBe("golden-ochre");
+  it("defaults to Studio when nothing is stored", () => {
+    expect(resolveInitialSkin({ stored: null })).toBe("studio");
   });
   it.each(["golden-ochre", "studio", "press", "aegean"])("honors saved %s", (stored) => {
     expect(resolveInitialSkin({ stored })).toBe(stored);
   });
-  it("falls back to Golden Ochre on an invalid stored value", () => {
-    expect(resolveInitialSkin({ stored: "neon" })).toBe("golden-ochre");
+  it("falls back to Studio on an invalid stored value", () => {
+    expect(resolveInitialSkin({ stored: "neon" })).toBe("studio");
   });
 });
 

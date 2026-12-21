@@ -1,5 +1,13 @@
 # ADR-0028 — Workspace palettes and modes
 
+## 2026-12-21 amendment — Plum Press
+
+Plum Press replaces the gold and parchment colours of Press to distinguish it
+from Golden Ochre. It uses plum on lavender in light mode and lilac on deep
+plum in dark mode. Saved `press` selections use the new colours automatically.
+Studio is the default for missing or invalid preferences. The bare root still
+represents an explicit Golden Ochre selection after startup.
+
 ## 2026-12-12 amendment — Aegean
 
 Aegean uses the stored skin `aegean`. Actions, focus and selected controls

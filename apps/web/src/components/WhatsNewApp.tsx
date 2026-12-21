@@ -58,9 +58,9 @@ const [latestUpdate, ...earlierUpdates]: [Update, ...Update[]] = [
   },
   {
     id: "press-palette-and-appearance-selection",
-    title: "The Press palette returns",
+    title: "Plum Press in Appearance",
     description:
-      "Press brings parchment and gold to light mode and deep navy to dark mode. A check mark now shows your active background, palette and mode in Appearance, even when keyboard focus moves to another choice.",
+      "Plum Press pairs lavender paper with plum controls in light mode and deep plum with lilac controls in dark mode. A check mark now shows your active background, palette and mode in Appearance, even when keyboard focus moves to another choice.",
     action: { label: "Open Appearance", section: "appearance" },
   },
   {

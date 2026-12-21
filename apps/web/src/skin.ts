@@ -1,6 +1,6 @@
 /**
  * Skin controller — the palette-identity axis, orthogonal to theme.ts's mode.
- * Golden Ochre uses the bare :root. Studio, Press and Aegean
+ * Golden Ochre uses the bare :root. Studio, Plum Press and Aegean
  * use an explicit data-skin attribute. Importing the controller has no side effects.
  */
 export type Skin = "golden-ochre" | "studio" | "press" | "aegean";
@@ -19,7 +19,7 @@ interface SkinRoot {
 }
 
 const DATA_ATTR = "data-skin";
-const DEFAULT_SKIN: Skin = "golden-ochre";
+const DEFAULT_SKIN: Skin = "studio";
 
 function isSkin(value: unknown): value is Skin {
   return value === "golden-ochre" || value === "studio" || value === "press" || value === "aegean";
@@ -39,7 +39,7 @@ function defaultRoot(): SkinRoot {
 
 export function applySkin(skin: Skin, root?: HTMLElement): void {
   const target: SkinRoot = root ?? defaultRoot();
-  if (skin === DEFAULT_SKIN) target.removeAttribute(DATA_ATTR);
+  if (skin === "golden-ochre") target.removeAttribute(DATA_ATTR);
   else target.setAttribute(DATA_ATTR, skin);
 }
 
