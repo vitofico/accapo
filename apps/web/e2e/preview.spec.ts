@@ -52,36 +52,12 @@ test("preview 'fit' follows a pane resize (B16)", async ({ page }) => {
 
   const zoomLevel = page.getByTestId("preview-zoom-level");
 
-  // Read the current "NNN%" as a number (the readout stays in the DOM even when
-  // the floating pill is idle/faded).
   const readZoom = async () => {
     const txt = (await zoomLevel.textContent())?.trim() ?? "";
     return Number.parseInt(txt.replace("%", ""), 10);
   };
 
-  // Wake the floating zoom pill and PARK the pointer on it before clicking.
-  //
-  // The pill fades after ZOOM_PILL_IDLE_MS (1.5s) to `data-idle="true"`, which is
-  // `opacity:0; pointer-events:none`. A single wake-then-click races that timer:
-  // Playwright hit-tests for actionability BEFORE it moves the mouse, so once the
-  // pill sleeps the click waits for an element that only a pointermove could wake —
-  // and no move is coming. Chromium won the race; WebKit is slower and deadlocked
-  // for the full 90s timeout (CX-3).
-  //
-  // Parking the pointer ON the pill removes the race entirely rather than widening
-  // it: `sleep()` suspends the fade while the pill matches `:hover`, so it stays
-  // awake for as long as the click takes, at any browser speed.
-  //   move 1 — while asleep the pill is not hit-testable, so this lands on the
-  //            scroll host BENEATH it (the pill is a sibling of the host, not a
-  //            child), firing the host `pointermove` that clears `data-idle`.
-  //   move 2 — now that the pill is hit-testable, this re-runs hit-testing so
-  //            `:hover` actually matches; that is what suspends the fade.
   const fitButton = page.getByRole("button", { name: "Fit width" });
-  const fitBox = await fitButton.boundingBox();
-  const fitX = fitBox!.x + fitBox!.width / 2;
-  const fitY = fitBox!.y + fitBox!.height / 2;
-  await page.mouse.move(fitX, fitY);
-  await page.mouse.move(fitX, fitY + 1);
   await fitButton.click();
 
   // The fitted zoom is now keyed to the CURRENT preview width.

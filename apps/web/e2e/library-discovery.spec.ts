@@ -21,6 +21,7 @@ test("saved criteria can be reapplied and changed selections need a new trash co
   await expect(search).toHaveValue("apr");
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(search).toBeFocused();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
   await page.getByRole("button", { name: "Select all 2 shown" }).click();
   await page.getByRole("button", { name: "Move selected to trash" }).click();
   const confirm = page.getByRole("group", { name: "Confirm selected trash" });
@@ -37,6 +38,7 @@ test("saved criteria can be reapplied and changed selections need a new trash co
   await confirm.getByRole("button", { name: "Confirm move to trash" }).click();
   await expect(page.getByTestId("library-notice")).toContainText("1 of 1");
   await page.getByTestId("show-archived").check();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
   await page.getByRole("button", { name: "Select all 2 shown" }).click();
   await page.getByRole("button", { name: "Move selected to trash" }).click();
   await expect(confirm).toContainText("May");

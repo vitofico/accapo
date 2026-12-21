@@ -54,15 +54,18 @@ export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, se
 
   return (
     <div className="doc-statusbar" data-testid="doc-stats" aria-label="Document statistics">
-      <label className="doc-count-scope">Count <select aria-label="Word count scope" value={scope} title={rule}
-        onChange={event => setScope(event.target.value as typeof scope)}>
-        <option value="source">Active source</option><option value="selection">Selection</option>
-        {renderedSvg !== undefined && <option value="rendered">Rendered project{renderFresh ? "" : " (stale)"}</option>}
-      </select></label>
-      <span className="sr-only">{rule}</span>
       {scope === "rendered" && !renderFresh && <span className="doc-count-stale" role="status">Stale count</span>}
       <details className="doc-count-help">
-        <summary>{languageAware ? "Language estimate" : "Count method"}</summary>
+        <summary>{languageAware ? "Language estimate" : scope === "source" ? "Count options" : scope === "selection" ? "Selection" : "Rendered project"}</summary>
+        <label className="doc-count-scope">
+          Count
+          <select aria-label="Word count scope" value={scope} title={rule}
+            onChange={event => setScope(event.target.value as typeof scope)}>
+            <option value="source">Active source</option>
+            <option value="selection">Selection</option>
+            {renderedSvg !== undefined && <option value="rendered">Rendered project{renderFresh ? "" : " (stale)"}</option>}
+          </select>
+        </label>
         <p>{rule}</p>
         {typeof Intl.Segmenter === "function" ? (
           <label><input type="checkbox" checked={languageAware} onChange={(event) => setLanguageAware(event.target.checked)} />

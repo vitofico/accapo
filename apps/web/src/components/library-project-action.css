@@ -1,0 +1,114 @@
+.library-project-action {
+  box-sizing: border-box;
+  width: min(94vw, 33rem);
+  max-width: 100vw;
+  max-height: min(90dvh, var(--visible-height, 90dvh));
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  color: var(--ink);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-2);
+  font: 0.94rem/1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.library-project-action::backdrop {
+  background: rgb(10 20 34 / 0.38);
+}
+.library-project-action :is(header, footer) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.library-project-action header {
+  justify-content: space-between;
+  margin-bottom: 1.15rem;
+}
+.library-project-action h2 {
+  font-size: 1.15rem;
+  margin: 0;
+}
+.library-project-action :is(small, p, dt, header bdi) {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+.library-project-action footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 1.2rem;
+}
+.library-project-action label > :is(input:not([type]), textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5rem;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  font-size: 1rem;
+}
+.library-project-action :is(details > button, .library-action-close) {
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  font: inherit;
+  background: var(--paper);
+  color: var(--ink);
+}
+.library-project-action button.library-action-close {
+  padding: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  font-size: 1.3rem;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+}
+.library-project-action button.library-action-close:hover {
+  background: var(--accent-soft);
+}
+.library-project-action :is(ul, ol) {
+  list-style: none;
+  padding: 0;
+}
+.library-project-action li {
+  border-top: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+.library-project-action dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.45rem 1rem;
+}
+.library-project-action dd {
+  margin: 0;
+}
+.library-project-action details > label {
+  display: block;
+  margin-block: 0.6rem;
+}
+.library-project-action details {
+  min-width: 0;
+}
+.library-project-action .preview-host {
+  height: min(28rem, 55dvh);
+  margin-block: 0.8rem;
+}
+.library-project-action details > button:enabled {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.library-project-action button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.library-project-action [role="alert"] {
+  color: var(--ink);
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 0.65rem;
+}

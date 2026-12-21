@@ -344,13 +344,15 @@ export function ProposalReview({
             data-source-first={fallback}
           >
             <div className="proposal-review-toolbar">
-              <div role="group" aria-label="Changed passage navigation" className="proposal-change-navigation">
+              {changes.length <= 1 ? (
+                <span className="proposal-location">Line {passages[side].line}</span>
+              ) : <div role="group" aria-label="Changed passage navigation" className="proposal-change-navigation">
                 <button type="button" aria-label="Previous change" disabled={changeIndex <= 0} onClick={() => setChangeIndex(value => value - 1)}>←</button>
                 <label>Change <select aria-label="Visit changed passage" value={changeIndex} onChange={event => setChangeIndex(Number(event.target.value))}>
                   {changes.map((change, index) => <option key={change.id} value={index}>{index + 1} of {changes.length} · line {change[side].line}</option>)}
                 </select></label>
                 <button type="button" aria-label="Next change" disabled={changeIndex >= changes.length - 1} onClick={() => setChangeIndex(value => value + 1)}>→</button>
-              </div>
+              </div>}
               <div
                 role="group"
                 aria-label="Review version"
@@ -397,6 +399,12 @@ export function ProposalReview({
               className="proposal-review-canvas"
               aria-label={`${side === "current" ? "Current" : "Proposed"} rendered document`}
             >
+              {location && passages[side].lines.length > 0 && (
+                <div className="proposal-excerpt" tabIndex={0} aria-label="Changed source excerpt">
+                  <strong>{side === "current" ? "Current" : "Proposed"} · line {passages[side].line}</strong>
+                  <pre>{passages[side].lines.join("\n").trim()}</pre>
+                </div>
+              )}
               {compareLayout ? <div className="proposal-layout-comparison" data-selected={side}>
                 {([["Current", current], ["Proposed", proposed]] as const).map(([label, state]) => {
                   const version = label === "Current" ? "current" : "proposed";

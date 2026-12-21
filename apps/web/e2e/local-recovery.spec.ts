@@ -52,6 +52,7 @@ test("restricted preferences do not block access to IndexedDB projects", async (
   );
   await page.reload();
   await expect(page.getByText(/Browser storage is restricted/)).toBeVisible();
+  await page.getByRole("button", { name: "Storage & recovery" }).click();
   await page
     .getByText("Recover projects from this browser", { exact: true })
     .click();

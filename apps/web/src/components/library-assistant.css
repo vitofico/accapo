@@ -1,0 +1,102 @@
+.library-assistant {
+  width: min(94vw, 37rem);
+  max-width: 100vw;
+  max-height: 90dvh;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: 0.94rem/1.5 var(--font-ui);
+  border: 1px solid var(--line);
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-2);
+}
+.library-assistant[open],
+.library-assistant article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.library-assistant::backdrop {
+  background: rgb(10 20 34 / 0.38);
+}
+.library-assistant :is(header, footer, fieldset) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.library-assistant header {
+  justify-content: space-between;
+}
+.library-assistant header h2 {
+  flex: 1;
+  font-size: 1.12rem;
+}
+.library-assistant header button {
+  padding: 0;
+  min-width: 2.5rem;
+  border-color: transparent;
+  color: var(--ink-soft);
+  background: transparent;
+  font-size: 1.25rem;
+}
+.library-assistant :is(h2, h3, p) {
+  margin: 0;
+}
+.library-assistant :is(label, legend, h3) {
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+.library-assistant fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.library-assistant fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.4rem 0.65rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  font-weight: 400;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.library-assistant :is(input:not([type="checkbox"]), textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.6rem;
+  background: var(--paper);
+  color: var(--ink);
+  resize: vertical;
+  font: 400 1rem/1.5 var(--font-ui);
+}
+.library-assistant :is(small, .assistant-disclosure, .agent-destination) {
+  margin: 0;
+  color: var(--ink-soft);
+  font: 0.82rem/1.5 var(--font-ui);
+}
+.library-assistant small {
+  margin-top: -0.6rem;
+}
+.library-assistant .assistant-disclosure {
+  border-top: 1px solid var(--line);
+  padding-top: 0.9rem;
+}
+.library-assistant footer {
+  justify-content: flex-end;
+}
+.library-assistant button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

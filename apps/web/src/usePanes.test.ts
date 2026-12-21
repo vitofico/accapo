@@ -179,7 +179,7 @@ describe("rail layout (#19.2 — Rail & Islands shell)", () => {
     // The preview (center) is weighted wider than the editor by default so a page
     // renders legibly out of the box (see usePanes DEFAULTS.rail). The agent
     // (sidebar) share is unchanged; the extra preview width comes from the editor.
-    expect(defaultState("rail").sizes).toEqual({ editor: 0.62, center: 1.5, sidebar: 0.92 });
+    expect(defaultState("rail").sizes).toEqual({ editor: 0.88, center: 1.24, sidebar: 0.92 });
     const s = defaultState("rail");
     expect(Object.keys(gridVars("rail", s.sizes, s.collapsed))).toEqual([
       "--col-editor",

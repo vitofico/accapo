@@ -415,3 +415,13 @@
   color: var(--ink);
   border-color: var(--accent);
 }
+
+.palette-sample {
+  display: block;
+  width: 5rem;
+  height: 1.1rem;
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--sample-paper) 40%, var(--sample-ink) 40% 70%, var(--sample-accent) 70%);
+}

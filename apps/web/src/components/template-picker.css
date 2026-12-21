@@ -18,7 +18,7 @@
 
 /* #19.5: same floating-chrome card language as the other overlays. */
 .template-panel {
-  width: min(46rem, 100%);
+  width: min(58rem, 100%);
   display: flex;
   flex-direction: column;
   background: var(--chrome, #ffffff);
@@ -208,7 +208,7 @@
 .template-proof .preview-host, .universe-template-setup .preview-host { height: 28rem; max-height: 55dvh; flex: none; }
 .template-proof .preview-page-nav { display: none; }
 .template-panel { max-height: calc(100dvh - 5rem); overflow: auto; }
-.template-footer { position: sticky; bottom: 0; background: var(--chrome); z-index: 1; }
+.template-footer { position: sticky; bottom: 0; background: var(--chrome-opaque); z-index: 1; }
 .template-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .template-filters > :is(button, small) {
@@ -218,4 +218,38 @@
 .template-filters select {
   min-width: 0;
   max-width: 100%;
+}
+
+.template-panel .template-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+.template-panel .template-card {
+  min-width: 0;
+  background: var(--paper-raised);
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+.template-panel .template-card[data-selected="true"] { background: var(--accent-soft); }
+.template-cover {
+  display: grid;
+  place-items: center;
+  background: var(--paper-sunk);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+}
+.template-cover img, .template-cover:empty::before {
+  content: "";
+  background: white;
+  height: clamp(7rem, 16vh, 12rem);
+  aspect-ratio: 1 / 1.414;
+  object-fit: contain;
+  box-shadow: var(--shadow-1);
+}
+.template-card-name-row { overflow-wrap: anywhere; }
+.template-panel .template-personalize > p { line-height: 1.5; }
+.template-panel .template-footer { box-shadow: 0 -1px var(--line); }
+@media (max-width: 680px) {
+  .template-panel .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

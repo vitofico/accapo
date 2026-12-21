@@ -18,6 +18,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { endpointDestination } from "@galley/agent";
+import { currentRoute } from "../router.js";
 import type { Presence } from "@galley/collab";
 import {
   configuredSyncUrlOverride,
@@ -128,6 +129,19 @@ export function SharePopover({
   onSetDisplayName,
 }: SharePopoverProps) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    // The Projects command opens only the controls. Creating a link remains
+    // an explicit editor action. Consume the intent on this history entry.
+    const route = currentRoute();
+    const state = window.history.state;
+    if (route.kind !== "project" || state?.accapoShareProject !== route.id)
+      return;
+    const { accapoShareProject: _, ...rest } = state;
+    window.history.replaceState(rest, "");
+    triggerRef.current?.focus();
+    setOpen(true);
+  }, []);
   // The identity-row draft (host only). Seeded from the saved name; a ref tracks
   // the last seed so reopening the popover with an externally-changed name
   // refreshes the field without clobbering an in-progress edit.
@@ -139,7 +153,6 @@ export function SharePopover({
   }
   const [nameSaved, setNameSaved] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
   // M5: when a copy fails, focus the link input (its onFocus selects it) so the
   // user can ⌘C manually instead of getting no feedback at all.
   const linkInputRef = useRef<HTMLInputElement | null>(null);

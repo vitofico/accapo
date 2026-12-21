@@ -33,7 +33,7 @@ export const DEFAULTS: Record<Layout, Record<string, number>> = {
   // page (and its text) into a cramped pane (the reported "text is super small").
   // The extra width is taken from the EDITOR only — the agent/diff `sidebar`
   // keeps its original 0.92/3.04 share so its proposal-review layout is unchanged.
-  rail: { editor: 0.62, center: 1.5, sidebar: 0.92 },
+  rail: { editor: 0.88, center: 1.24, sidebar: 0.92 },
 };
 
 /** Which columns can be collapsed (a focused-writing view), per layout. */

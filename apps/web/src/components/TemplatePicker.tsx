@@ -1,3 +1,4 @@
+import { TemplateShelf } from "./TemplateShelf.js";
 import { ui, uiLocale, projectSearchKey, templateDescription } from "../ui-locale.js";
 import { useEffect, useRef, useState } from "react";
 import { withBase } from "../base.js";
@@ -9,6 +10,12 @@ import { TemplateProof } from "./TemplateProof.js";
 import { UniverseTemplateSetup } from "./UniverseTemplateSetup.js";
 import { personalizeTemplate, templateCategory, templatePaper } from "./template-preview.js";
 import "./template-picker.css";
+
+// First pages rendered from the bundled defaults. The selected proof below
+// compiles live, including any title, author or outline edits.
+const covers = import.meta.glob<string>("../templates/covers/*.webp", {
+  eager: true, import: "default",
+});
 
 /** Short, scannable badge label for package-backed templates. */
 export const REQUIRES_PACKAGES_BADGE = "Universe packages";
@@ -177,6 +184,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
           </button>
         </header>
 
+        <TemplateShelf />
         <div className="template-filters">
           <label>{ui("Find a template")}<input
             ref={searchRef}
@@ -242,6 +250,11 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                 onClick={() => setSelectedId(t.id)}
                 onDoubleClick={() => { if (active && personalized) void submit(personalized); }}
               >
+                {PROJECT_TEMPLATES.includes(t) && (
+                  <span className="template-cover" aria-hidden="true">
+                    {t.files.length > 0 && <img alt="" src={covers[`../templates/covers/${t.id}.webp`]} />}
+                  </span>
+                )}
                 <span className="template-card-name-row">
                   <span className="template-card-name">{ui(t.name)}</span>
                   {needsPackages && (
@@ -255,7 +268,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
                     </span>
                   )}
                 </span>
-                <span className="template-card-desc">{templateDescription(t)}</span>
+                <span className="sr-only">{templateDescription(t)}</span>
                 <span className="template-card-meta">{fileCountLabel(t)} · {ui(templatePaper(t))}</span>
               </button>
             );
@@ -282,6 +295,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
               {uiLocale === "it" ? "Ripristina modello" : "Reset customization"}
             </button>}
           <p>{ui("These fields update supported title blocks and PDF metadata. Inspect the proof to see the result.")}</p></>}
+          <p className="template-card-desc">{templateDescription(personalized)}</p>
           <TemplateProof template={personalized} />
         </div>}
         <div className="template-intro">
@@ -305,8 +319,9 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
         <footer className="template-footer" aria-busy={creating}>
           {failed && <p role="alert">{ui("Could not create this project. Check available browser storage and try again.")}</p>}
           {selected && <button type="button" className="template-secondary template-jump" disabled={creating}
+            aria-label={ui("Preview and customize") + " · " + ui(selected.name)}
             onClick={() => { proofRef.current?.focus(); proofRef.current?.scrollIntoView({block:"start"}); }}>
-            {ui("Preview and customize")} · {ui(selected.name)}
+            {uiLocale === "it" ? "Anteprima" : "Preview"}
           </button>}
           <button
             type="button"

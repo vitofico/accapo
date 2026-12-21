@@ -248,7 +248,7 @@ export function AgentComposer(props: {
             }}>Hide suggestions</button>}
             {request && !request.trim() ? <span role="status">Type more than spaces to send.</span>
               : suggestionCount ? <span>{selectedSuggestion + 1}/{suggestionCount} · PgUp/PgDn first/last · Esc dismiss</span>
-              : <span>Shift+Enter for a new line</span>}
+              : <span className="composer-key-hint">Shift+Enter for a new line</span>}
           </div>
         )}
         {provider !== undefined && (

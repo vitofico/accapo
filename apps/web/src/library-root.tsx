@@ -371,7 +371,10 @@ export function LibraryRoot() {
     let cancelled = false;
     void (async () => {
       try {
-        await seedEinsteinDemoOnce(store, userId);
+        // StrictMode cleans up its probe effect before the first microtask.
+        // Skip that cancelled mount before it can register a second sample.
+        await Promise.resolve();
+        if (!cancelled) await seedEinsteinDemoOnce(store, userId);
       } catch {
         /* best-effort — the Projects page still works without the demo */
       } finally {

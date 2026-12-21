@@ -74,24 +74,31 @@ function normalize(raw: unknown): EditorPrefs {
  * returns a fresh object (never a shared reference to the defaults).
  */
 export function loadPrefs(): EditorPrefs {
-  if (!hasStorage()) return { ...DEFAULT_PREFS };
+  return loadEditorPreferenceState().prefs;
+}
+
+/** Missing wrap choice follows the viewport. Explicit false must survive reloads. */
+export function loadEditorPreferenceState() {
+  let raw: unknown;
   try {
-    const stored = globalThis.localStorage.getItem(EDITOR_PREFS_KEY);
-    if (stored == null) return { ...DEFAULT_PREFS };
-    return normalize(JSON.parse(stored));
+    const stored = globalThis.localStorage?.getItem(EDITOR_PREFS_KEY);
+    if (stored) raw = JSON.parse(stored);
   } catch {
-    return { ...DEFAULT_PREFS };
+    // Missing or malformed preferences use the responsive defaults.
   }
+  const automaticWrap = !raw || typeof raw !== "object" ||
+    !("lineWrap" in raw) || typeof raw.lineWrap !== "boolean";
+  return { prefs: normalize(raw), automaticWrap };
 }
 
 /**
  * Persist prefs. No-op (never throws) when storage is unavailable or write
  * fails (quota, private mode, etc.).
  */
-export function savePrefs(prefs: EditorPrefs): void {
+export function savePrefs(prefs: EditorPrefs, automaticWrap = false): void {
   if (!hasStorage()) return;
   try {
-    globalThis.localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(prefs));
+    globalThis.localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(automaticWrap ? { ...prefs, lineWrap: undefined } : prefs));
   } catch {
     // Best-effort: a failed persist must not break the editor.
   }
