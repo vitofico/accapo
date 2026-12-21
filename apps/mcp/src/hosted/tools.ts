@@ -1,3 +1,4 @@
+import { registerCreation } from "./create-project.js";
 import { createCatalog, CONTRACT_VERSION, type Capabilities } from "../catalog.js";
 import { projectParam, projectsSpec, registerProjectReads } from "../project-tools.js";
 import { registerHostedHistory, type HostedHistory } from "./history.js";
@@ -55,6 +56,7 @@ import { ProjectUnavailableError, type ProjectRunner } from "./room.js";
 export const CONNECTOR_AUTHOR: Author = { kind: "agent", runId: "connector" };
 
 export interface HostedToolDeps {
+  createProject?: (name: string) => Promise<string>;
   history?: HostedHistory;
   stillAuthorized?: () => Promise<boolean>;
   /** The caller's connected projects, read fresh on every call. */
@@ -83,13 +85,19 @@ export function registerHostedTools(
   deps: HostedToolDeps,
 ): void {
   const { maxFileBytes, maxListEntries, defaultContextChars } = READ_LIMITS;
+  const create = deps.createProject;
+  const authorized = deps.stillAuthorized;
   const capabilities:Capabilities = {
+    ...(create && authorized && deps.auto ? { projectCreation: "auto" as const } : {}),
     mode:"hosted", compile:deps.compileService?"server":"unavailable", binaryUpload:"unavailable",
     historySourcesConfigured:deps.stillAuthorized ? Object.keys(deps.history ?? {}) : [],
     pdfExport:deps.compileService?.export && deps.stillAuthorized ? "embedded_resource" : "unavailable",
     imports:"manual_review",readLimits:{maxFileBytes,maxListEntries,defaultContextChars},
   };
   const server=createCatalog(sdk,capabilities);
+  if (create && authorized && deps.auto) {
+    registerCreation(server, create, deps.auto, deps.listProjects, deps.withProject);
+  }
   /**
    * Run one read against a named project. Every refusal is a one-line result
    * that echoes nothing the caller sent and nothing about the room.

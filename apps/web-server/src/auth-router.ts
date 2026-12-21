@@ -11,6 +11,7 @@
  * no token/secret ever logged.
  */
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { OwnedProjectLimitError, foldConnectorActivity } from "@galley/persistence";
 import type { Context } from "hono";
 import {
@@ -45,6 +46,7 @@ import {
   setProjectReplicaKind,
   setProjectCopyPreference,
   setProjectReplicaName,
+  verifyConnectorToken,
   createConnectorToken,
   listConnectorTokens,
   revokeConnectorToken,
@@ -108,6 +110,7 @@ export interface AuthRouterDeps {
      */
     hostedConnector?: {
       tokens: ConnectorTokenStore;
+      projectCreation?: true;
       history?: ConnectorHistoryReader;
     };
   };
@@ -589,6 +592,38 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     const tokens = deps.capabilityRooms.hostedConnector?.tokens;
     const history = deps.capabilityRooms.hostedConnector?.history;
     if (tokens !== undefined) {
+      const canCreate = history !== undefined &&
+        deps.capabilityRooms.hostedConnector?.projectCreation === true;
+      // Bearer-only. The web service retains sole ownership of the registry.
+      // Neither project IDs, room IDs nor review modes come from the client.
+      if (canCreate) {
+        app.post("/connector/projects", bodyLimit({ maxSize: 1024 }), async (c) => {
+          c.header("cache-control", "no-store");
+          const token = c.req.header("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+          const who = await verifyConnectorToken(tokens, token, now());
+          if (!who?.createProjects) return c.json({ ok: false }, 403);
+          const body: unknown = await c.req.json().catch(() => null);
+          if (!body || typeof body !== "object" || !("name" in body) ||
+              typeof body.name !== "string" || Object.keys(body).length !== 1)
+            return c.json({ ok: false }, 400);
+          const projectId = "proj-" + crypto.randomUUID();
+          try {
+            const result = await registerCapabilityRoom(store, {
+              userId: who.userId, nowMs: now(), sessionExpiresAtMs: now(),
+              allowConnector: true, createdByTokenId: who.tokenId,
+              body: {
+                roomId: "share-" + randomToken(), projectId, projectName: body.name.trim(),
+                kind: "connector", reviewMode: "auto",
+              },
+            });
+            if (!result.body.ok) return c.json({ ok: false }, result.status);
+            return c.json({ projectId }, 201);
+          } catch (error) {
+            if (error instanceof OwnedProjectLimitError) return c.json({ ok: false }, 403);
+            throw error;
+          }
+        });
+      }
       app.get("/connector/projects", async (c) => {
         c.header("cache-control", "no-store");
         const session = await sessionOf(c);
@@ -598,6 +633,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
           projects: await listConnectedProjects(store, session.userId, now()),
           // Whether Auto really applies here, so the page can word it honestly.
           appliesChanges: history !== undefined,
+          ...(canCreate ? { projectCreation: true } : {}),
         });
       });
 
@@ -673,6 +709,9 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       app.post("/connector/tokens", async (c) => {
         const post = await readJsonPost(c);
         if ("refusal" in post) return post.refusal;
+        if (!canCreate && post.body && typeof post.body === "object" &&
+            "createProjects" in post.body && post.body.createProjects === true)
+          return c.json({ ok: false, code: "invalid" }, 400);
         const result = await createConnectorToken(tokens, {
           body: post.body,
           userId: post.session.userId,
@@ -715,6 +754,10 @@ export function createOriginBoundAuthRouter(
     config: { ...deps.config, redirectUri: alias.alternate.origin + "/auth/callback" },
   }));
   return new Hono().all("*", (c) => {
+    // A service-to-service creation call has no cookies, redirects or OIDC
+    // callbacks and reaches web by its internal service hostname.
+    if (c.req.method === "POST" && c.req.path === "/auth/connector/projects")
+      return primary.fetch(c.req.raw);
     const host = new URL(c.req.url).host;
     if (host === alias.primary.host) return primary.fetch(c.req.raw);
     if (host === alias.alternate.host) return alternate.fetch(c.req.raw);

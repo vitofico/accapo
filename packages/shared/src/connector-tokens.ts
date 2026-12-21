@@ -30,6 +30,8 @@ export function isConnectorTokenHash(value: unknown): value is string {
 /** One stored token. The token itself is never in it. */
 export interface ConnectorTokenRecord {
   version: 1;
+  /** Explicit consent to create new connected projects in Auto mode. */
+  createProjects?: true;
   tokenId: string;
   /** Hex SHA-256 of the token. */
   hash: string;
@@ -52,6 +54,7 @@ export function isActiveConnectorToken(
 ): boolean {
   return (
     record.version === 1 &&
+    (record.createProjects === undefined || record.createProjects === true) &&
     isConnectorTokenId(record.tokenId) &&
     isConnectorTokenHash(record.hash) &&
     typeof record.createdBy === "string" &&

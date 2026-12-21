@@ -135,18 +135,19 @@ function parseConnected(value: unknown): ConnectedProject | null {
 export async function listConnectedProjects(
   fetchImpl: CapabilityFetch = defaultFetch(),
 ): Promise<
-  ConnectorResult<{ projects: ConnectedProject[]; appliesChanges: boolean }>
+  ConnectorResult<{ projects: ConnectedProject[]; appliesChanges: boolean; projectCreation?: true }>
 > {
   const res = await call("/auth/connector/projects", undefined, fetchImpl);
   if (!res.ok) return res;
   const body = res.json as
-    | { projects?: unknown; appliesChanges?: unknown }
+    | { projects?: unknown; appliesChanges?: unknown; projectCreation?: unknown }
     | undefined;
   if (!Array.isArray(body?.projects)) return { ok: false, error: ERROR_GENERIC };
   return {
     ok: true,
     projects: body.projects.flatMap((row) => parseConnected(row) ?? []),
     appliesChanges: body.appliesChanges === true,
+    ...(body.projectCreation === true ? { projectCreation: true } : {}),
   };
 }
 
@@ -353,6 +354,7 @@ export async function disconnectProject(
 
 /** A token as listed: everything but the secret, which is shown once at creation. */
 export interface ConnectorToken {
+  createProjects?: true;
   tokenId: string;
   name: string;
   createdAtMs: number;
@@ -361,7 +363,7 @@ export interface ConnectorToken {
 
 function parseToken(value: unknown): ConnectorToken | null {
   if (typeof value !== "object" || value === null) return null;
-  const { tokenId, name, createdAtMs, expiresAtMs } = value as Record<
+  const { tokenId, name, createdAtMs, expiresAtMs, createProjects } = value as Record<
     string,
     unknown
   >;
@@ -369,7 +371,7 @@ function parseToken(value: unknown): ConnectorToken | null {
     typeof name === "string" &&
     typeof createdAtMs === "number" &&
     typeof expiresAtMs === "number"
-    ? { tokenId, name, createdAtMs, expiresAtMs }
+    ? { tokenId, name, createdAtMs, expiresAtMs, ...(createProjects === true ? { createProjects: true as const } : {}) }
     : null;
 }
 
@@ -392,10 +394,11 @@ export async function createConnectorToken(
   name: string,
   expiresInDays: number,
   fetchImpl: CapabilityFetch = defaultFetch(),
+  createProjects = false,
 ): Promise<ConnectorResult<{ secret: string; token: ConnectorToken }>> {
   const res = await call(
     "/auth/connector/tokens",
-    { name, expiresInDays },
+    { name, expiresInDays, ...(createProjects ? { createProjects } : {}) },
     fetchImpl,
   );
   if (!res.ok) return res;

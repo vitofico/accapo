@@ -8,7 +8,7 @@
 #   - a volume of its own (galley-connector-state), READ-WRITE: the checkpoints
 #     and activity trail of changes it applies to a project in Auto mode. Web
 #     mounts the same volume read-only to show them to the project's owner.
-# It reaches nothing else: no egress beyond those two Services and DNS.
+# It reaches nothing else: no egress beyond those Services and web and DNS.
 #
 # The credential is a per-client access token, sent as a bearer header or as
 # part of the URL path (/mcp/<token>) for chat clients that cannot send a
@@ -75,6 +75,7 @@ spec:
             - { name: PORT, value: "8790" }
             - { name: GALLEY_DATA_DIR, value: "/var/lib/galley/projects" }
             # In-cluster addresses: never a client-supplied URL.
+            - { name: GALLEY_CONNECTOR_WEB_URL, value: "http://galley-web" }
             - { name: GALLEY_CONNECTOR_SYNC_URL, value: "ws://galley-sync" }
             # Remove this line if you do not deploy the compile component; the
             # `compile` tool then reports not_configured.
@@ -155,6 +156,11 @@ spec:
   egress:
     - to:
         - podSelector:
+            matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: web }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - to:
+        - podSelector:
             matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: sync }
       ports:
         - { protocol: TCP, port: 1234 }
@@ -164,7 +170,23 @@ spec:
       ports:
         - { protocol: TCP, port: 3001 }
 ---
-# ...and those two accept it (the base denies all ingress by default).
+# Allow the connector to request new projects from the registry owner.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-connector-to-web
+  namespace: galley
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: web }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: connector }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

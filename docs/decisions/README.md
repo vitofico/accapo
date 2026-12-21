@@ -47,6 +47,7 @@ Format: lightweight [MADR](https://adr.github.io/madr/)-style. Status is one of
 | [0034](ADR-0034-connected-project-second-device.md) | A connected project opens on its owner's other devices                                      | Accepted                                               |
 | [0035](ADR-0035-server-copy-by-default.md)       | A signed-in person's projects are kept on the server by default                                | Accepted; supersedes clauses of 0033 and 0034          |
 | [0036](ADR-0036-review-state-and-contract-ownership.md) | Review state, package boundaries and local workbench exports                           | Accepted                                               |
+| [0037](ADR-0037-hosted-project-creation.md) | Create projects through hosted MCP | Accepted, amends 0033 |
 
 ## Adding an ADR
 

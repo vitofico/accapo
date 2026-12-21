@@ -29,6 +29,7 @@ import {
   type WebSocketLike,
 } from "@galley/collab";
 import {
+  InMemoryCrdtStore,
   FsCapabilityRoomRegistry,
   FsConnectorActivityLog,
   FsConnectorCheckpoints,
@@ -44,7 +45,7 @@ import type {
 import { createConnectorApp, type ConnectorAppDeps } from "./app.js";
 import { createProjectRunner, ProjectUnavailableError } from "./room.js";
 import { MAX_PENDING_PROPOSALS } from "./tools.js";
-import { buildConnectorDeps, createStateSweep } from "./wiring.js";
+import { buildConnectorDeps, createStateSweep, projectCreator } from "./wiring.js";
 
 interface SyncHandle {
   port: number;
@@ -294,6 +295,72 @@ describe("the token is the only way in", () => {
 });
 
 describe("reading a connected project with no tab open", () => {
+  it("creates and edits two durable projects across sessions with no browser peer", async () => {
+    const { startSyncServer } = await import(SYNC_SERVER_SPECIFIER);
+    const durable = await startSyncServer(0, { crdtStore: new InMemoryCrdtStore() });
+    const issued = await createConnectorToken(new FsConnectorTokenStore(dataDir), {
+      userId: "writer", nowMs: Date.now(), body: { name: "Desktop", createProjects: true },
+    });
+    if (issued.status !== 200) throw new Error("Missing test token");
+    const { token } = issued.body;
+    const stateDir = join(dataDir, "create-state");
+    const hosted = buildConnectorDeps({ port: 0, dataDir, stateDir, syncUrl: "ws://127.0.0.1:" + durable.port });
+    let offline = true;
+    const server = createConnectorApp({
+      ...hosted,
+      withProject: async (room, fn) => {
+        if (offline) throw new ProjectUnavailableError();
+        return hosted.withProject(room, fn);
+      },
+      createProject: projectCreator("http://web", async (url, init) => {
+        expect(url).toBe("http://web/auth/connector/projects");
+        expect(init?.redirect).toBe("error");
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + token);
+        const { name } = JSON.parse(String(init?.body));
+        const projectId = "proj-" + crypto.randomUUID();
+        await connectRoom("share-" + crypto.randomUUID(), projectId, "writer",
+          { reviewMode: "auto", projectName: name, createdByTokenId: issued.body.tokenId });
+        return Response.json({ projectId }, { status: 201 });
+      }),
+    });
+    const legacy = await client(server, aliceToken);
+    expect((await legacy.listTools()).tools.map(t => t.name)).not.toContain("create_project");
+    await legacy.close();
+    const c = await client(server, token);
+    try {
+      expect((await c.listTools()).tools.map(t => t.name)).toContain("create_project");
+      for (const name of ["First", "Second"]) {
+        let created = await call(c, "create_project", { name });
+        if (offline) {
+          expect(created.isError).toBe(true);
+          const [{ projectId: resumeProjectId }] = JSON.parse((await call(c, "list_projects")).text).projects;
+          expect(created.text).toContain(resumeProjectId);
+          offline = false;
+          created = await call(c, "create_project", { name, resumeProjectId });
+        }
+        expect(created.isError, created.text).toBe(false);
+        const { projectId: project } = JSON.parse(created.text);
+        const change = await call(c, "propose_changes", {
+          project, request: "Set title",
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "Untitled", replace: name }] }],
+        });
+        expect(JSON.parse(change.text).status).toBe("applied");
+        const retried = await call(c, "create_project", { name, resumeProjectId: project });
+        expect(JSON.parse(retried.text).projectId).toBe(project);
+        const wrong = await call(c, "create_project", { name: "Different", resumeProjectId: project });
+        expect(wrong.isError).toBe(true);
+      }
+      const next = await client(server, token);
+      try {
+        const { projects } = JSON.parse((await call(next, "list_projects")).text);
+        expect(projects).toHaveLength(2);
+        for (const { projectId: project, name } of projects) {
+          expect((await call(next, "read_file", { project, path: "/main.typ" })).text).toContain("= " + name);
+        }
+      } finally { await next.close(); }
+    } finally { await c.close(); await durable.close(); }
+  });
+
   it("lists the caller's connected projects, without their rooms", async () => {
     const c = await client(createConnectorApp(deps), aliceToken);
     const { text } = await call(c, "list_projects");

@@ -321,7 +321,7 @@ project is what creates the copy:
 - Limits: 32 connected projects per person, one room per project.
 - **Access tokens** are created in the same Settings card, one per AI client.
   A token (`gly_…`) acts as the person who created it, on every project they
-  have connected and on nothing else. It is shown once, at creation; the server
+  have connected. A separate opt-in lets that token create Auto projects. It is shown once, at creation; the server
   stores only its SHA-256 fingerprint, under
   `$GALLEY_DATA_DIR/connector-tokens/`, so a leaked data volume or backup does
   not yield usable tokens. A token lasts 90 days by default (30 or 365 on
@@ -344,16 +344,25 @@ feature, in containers that cannot check each other:
 ```
 # web
 GALLEY_HOSTED_CONNECTOR=1
+GALLEY_CONNECTOR_PROJECT_CREATION=1  # optional, requires Auto
 # sync (a volume mounted at the persist dir)
 GALLEY_SYNC_PERSIST_DIR=/var/lib/galley/crdt
 GALLEY_SYNC_PERSIST_ROOMS=connector
 # connector (the web service's data volume, mounted read-only)
 GALLEY_DATA_DIR=/var/lib/galley/projects
 GALLEY_CONNECTOR_SYNC_URL=ws://galley-sync
+GALLEY_CONNECTOR_WEB_URL=http://galley-web  # for project creation only
 GALLEY_CONNECTOR_COMPILE_URL=http://galley-compile   # optional
 # connector + web, for Auto mode: a volume the connector writes and web reads
 GALLEY_CONNECTOR_STATE_DIR=/var/lib/galley/connector
 ```
+
+For [project creation](decisions/ADR-0037-hosted-project-creation.md), enable both
+creation settings together. Use a trusted web service origin. The connector
+forwards the bearer credential to `POST /auth/connector/projects`, so protect
+this network path and exclude credentials from logs. The Kubernetes connector
+component enables both settings. A person must still opt in when issuing a new
+token. Removing these settings leaves existing connected projects available.
 
 Route `/mcp` on the web app's own host to the connector (the Settings page
 shows `https://<your host>/mcp` as the address). On Kubernetes the

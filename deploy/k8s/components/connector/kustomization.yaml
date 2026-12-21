@@ -35,6 +35,8 @@ patches:
             containers:
               - name: web
                 env:
+                  - name: GALLEY_CONNECTOR_PROJECT_CREATION
+                    value: "1"
                   - name: GALLEY_HOSTED_CONNECTOR
                     value: "1"
                   # States that the relay persists rooms; web does not mount it.

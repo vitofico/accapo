@@ -102,6 +102,8 @@ export interface CapabilityRoomRecord {
   viewerForRoomId?: string;
   /** Connector rooms only: the grant's review mode. Absent reads as `"ask"`. */
   reviewMode?: ConnectorReviewMode;
+  /** Public ID of the hosted token that requested a brand new project. */
+  createdByTokenId?: string;
   /**
    * Connector and copy rooms: the project's name when the room was registered,
    * so a browser that does not hold the project (and the connector) can tell
