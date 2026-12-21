@@ -148,6 +148,8 @@ export interface RegisterCapabilityRoomInput {
    * Unset → a `connector` registration is `invalid`, like any unknown kind.
    */
   allowConnector?: boolean;
+  /** Trusted server input only, never parsed from the registration body. */
+  createdByTokenId?: string;
   /**
    * Whether this deployment keeps server copies (ADR-0035). Unset → a `copy`
    * registration is `invalid`, like any unknown kind.
@@ -673,6 +675,8 @@ export async function registerCapabilityRoom(
         ...(registration ? { managedShare: true as const } : {}),
         ...(projectId !== undefined ? { projectId } : {}),
         ...(reviewMode !== undefined ? { reviewMode } : {}),
+        ...(kind === "connector" && input.createdByTokenId
+          ? { createdByTokenId: input.createdByTokenId } : {}),
         ...(projectName !== undefined ? { projectName } : {}),
         ...(kind === "control"
           ? { expiresAtMs: input.sessionExpiresAtMs }
@@ -1032,6 +1036,7 @@ export interface ConnectedProject {
   name?: string;
   reviewMode: ConnectorReviewMode;
   connectedAtMs: number;
+  createdByTokenId?: string;
 }
 
 /** The projects `userId` currently has connected to the hosted connector. */
@@ -1055,6 +1060,7 @@ export async function listConnectedProjects(
       ...(isProjectName(r.projectName) ? { name: r.projectName } : {}),
       reviewMode: isReviewMode(r.reviewMode) ? r.reviewMode : "ask",
       connectedAtMs: r.createdAtMs,
+      ...(r.createdByTokenId ? { createdByTokenId: r.createdByTokenId } : {}),
     });
   }
   // Oldest first; two connected in the same millisecond keep a fixed order

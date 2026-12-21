@@ -37,7 +37,8 @@ export interface ConnectorAppDeps {
   /** Resolve a well-formed token to its owner, or null. Must not throw. */
   authenticate: (
     token: string,
-  ) => Promise<{ userId: string; tokenId: string } | null>;
+  ) => Promise<{ userId: string; tokenId: string; createProjects?: true } | null>;
+  createProject?: (token: string, name: string) => Promise<string>;
   listProjects: (userId: string) => Promise<ConnectedProject[]>;
   withProject: ProjectRunner;
   compileService?: CompileService;
@@ -128,6 +129,8 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
         stillAuthorized,
         ...(deps.history ? { history: deps.history } : {}),
         listProjects: () => deps.listProjects(who.userId),
+        ...(who.createProjects && token && deps.auto && deps.createProject
+          ? { createProject: deps.createProject.bind(null, token) } : {}),
         withProject: deps.withProject,
         ...(deps.readAsset ? { readAsset: deps.readAsset } : {}),
         ...(deps.compileService !== undefined

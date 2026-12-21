@@ -41,6 +41,7 @@ export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
     },
     listProjects: (userId) =>
       listConnectedProjects(registry, userId, Date.now()),
+    ...(config.webUrl ? { createProject: projectCreator(config.webUrl) } : {}),
     withProject: createProjectRunner(config.syncUrl),
     readAsset: createHostedAssetReader(config.syncUrl),
     ...(config.compileUrl !== undefined
@@ -51,6 +52,24 @@ export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
       relay: relayHistory(config.syncUrl),
       ...(auto ? { connector: connectorHistory(auto.checkpoints, auto.activity) } : {}),
     },
+  };
+}
+
+// Only the configured web service may allocate a grant. Never follow a
+// redirect with a client credential or relay an upstream error body.
+export function projectCreator(webUrl: string, send = fetch) {
+  return async (token: string, name: string): Promise<string> => {
+    const response = await send(webUrl + "/auth/connector/projects", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (response.status !== 201) throw new Error("Project registration failed");
+    const result: unknown = await response.json();
+    if (!result || typeof result !== "object" || !("projectId" in result) ||
+        typeof result.projectId !== "string" || !/^proj-[a-f0-9-]{36}$/.test(result.projectId))
+      throw new Error("Invalid registration response");
+    return result.projectId;
   };
 }
 

@@ -31,6 +31,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A token as its owner may see it after creation: everything but the secret. */
 export interface ConnectorTokenInfo {
+  createProjects?: true;
   tokenId: string;
   name: string;
   createdAtMs: number;
@@ -64,6 +65,7 @@ export async function hashConnectorToken(token: string): Promise<string> {
 
 const info = (r: ConnectorTokenRecord): ConnectorTokenInfo => ({
   tokenId: r.tokenId,
+  ...(r.createProjects === true ? { createProjects: true } : {}),
   name: r.name,
   createdAtMs: r.createdAtMs,
   expiresAtMs: r.expiresAtMs,
@@ -114,9 +116,10 @@ export async function createConnectorToken(
     body: { ok: false, code: "invalid" },
   } as const;
   if (typeof input.body !== "object" || input.body === null) return invalid;
-  const { name, expiresInDays = CONNECTOR_TOKEN_LIFETIMES_DAYS[0] } =
+  const { name, createProjects, expiresInDays = CONNECTOR_TOKEN_LIFETIMES_DAYS[0] } =
     input.body as Record<string, unknown>;
   if (
+    (createProjects !== undefined && typeof createProjects !== "boolean") ||
     typeof name !== "string" ||
     name.trim().length === 0 ||
     name.length > MAX_TOKEN_NAME_LENGTH ||
@@ -131,6 +134,7 @@ export async function createConnectorToken(
   const token = CONNECTOR_TOKEN_PREFIX + randomToken(input.random);
   const record: ConnectorTokenRecord = {
     version: 1,
+    ...(createProjects === true ? { createProjects: true } : {}),
     tokenId: randomToken(input.random, 12),
     hash: await hashConnectorToken(token),
     createdBy: input.userId,
@@ -169,11 +173,15 @@ export async function verifyConnectorToken(
   store: ConnectorTokenStore,
   token: unknown,
   nowMs: number,
-): Promise<{ userId: string; tokenId: string } | null> {
+): Promise<{ userId: string; tokenId: string; createProjects?: true } | null> {
   if (!isConnectorToken(token)) return null;
   const hash = await hashConnectorToken(token);
   const record = await store.get(hash);
   if (record === null || record.hash !== hash) return null;
   if (!isActiveConnectorToken(record, nowMs)) return null;
-  return { userId: record.createdBy, tokenId: record.tokenId };
+  return {
+    userId: record.createdBy,
+    tokenId: record.tokenId,
+    ...(record.createProjects === true ? { createProjects: true } : {}),
+  };
 }

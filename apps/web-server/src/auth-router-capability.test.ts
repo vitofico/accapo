@@ -63,6 +63,7 @@ async function setup(
   history?: ConnectorHistoryReader,
   serverCopy = false,
   managedSharing = false,
+  creation = false,
 ) {
   const sessionStore = new InMemorySessionStore(
     () => `sid${Math.random().toString(36).slice(2)}`,
@@ -87,6 +88,7 @@ async function setup(
               ? {
                   hostedConnector: {
                     tokens,
+                    ...(creation ? { projectCreation: true as const } : {}),
                     ...(history ? { history } : {}),
                   },
                 }
@@ -573,6 +575,43 @@ describe("what the connector applied (ADR-0033 §4)", () => {
 });
 
 describe("connector tokens (ADR-0033 §3)", () => {
+  it("only lets explicitly authorized tokens create fresh Auto grants", async () => {
+    const history = {
+      activity: { read: async () => [] },
+      checkpoints: { list: async () => [], read: async () => null },
+    };
+    const { app, store, sid } = await setup(true, true, history, false, false, true);
+    const cookie = cookieFor(sid);
+    const issue = async (createProjects: unknown) => post(app, "/connector/tokens", {
+      cookie, body: JSON.stringify({ name: "Desktop", createProjects }),
+    });
+    const create = (token: string, body: object = { name: "Book" }) =>
+      post(app, "/connector/projects", { origin: null, body: JSON.stringify(body),
+        headers: { authorization: "Bearer " + token } });
+    expect((await issue("yes")).status).toBe(400);
+    const legacy = await (await issue(false)).json() as { token: string };
+    expect((await create(legacy.token)).status).toBe(403);
+    const grant = await (await issue(true)).json() as { token: string; tokenId: string; createProjects: boolean };
+    expect(grant.createProjects).toBe(true);
+    expect((await create(grant.token, { name: "Book", projectId: "existing" })).status).toBe(400);
+    expect((await create(grant.token, { name: "   " })).status).toBe(400);
+    const response = await create(grant.token);
+    expect(response.status).toBe(201);
+    const result = await response.json() as { projectId: string };
+    expect(result).toEqual({ projectId: expect.stringMatching(/^proj-/) });
+    expect(await store.list()).toEqual([expect.objectContaining({
+      projectId: result.projectId, projectName: "Book", createdBy: "alice",
+      kind: "connector", reviewMode: "auto",
+    })]);
+    await post(app, "/connector/tokens/" + grant.tokenId + "/revoke", { cookie });
+    expect((await create(grant.token)).status).toBe(403);
+    expect(await store.list()).toHaveLength(1);
+    const disabled = await setup(true, true);
+    expect((await post(disabled.app, "/connector/tokens", {
+      cookie: cookieFor(disabled.sid), body: JSON.stringify({ name: "Desktop", createProjects: true }),
+    })).status).toBe(400);
+  });
+
   const get = (app: Hono, cookie?: string) =>
     Promise.resolve(
       app.request("/connector/tokens", { headers: cookie ? { cookie } : {} }),

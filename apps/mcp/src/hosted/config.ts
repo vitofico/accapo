@@ -28,6 +28,7 @@ export interface HostedConfig {
   dataDir: string;
   syncUrl: string;
   compileUrl?: string;
+  webUrl?: string;
   stateDir?: string;
 }
 
@@ -85,7 +86,11 @@ export function parseHostedConfig(env: Env): HostedConfig {
       "GALLEY_CONNECTOR_STATE_DIR must not be GALLEY_DATA_DIR. The connector only reads the data volume; its own checkpoints and activity trail need a separate, writable one.",
     );
 
+  const webRaw = env["GALLEY_CONNECTOR_WEB_URL"]?.trim();
+  const webUrl = webRaw ? serviceUrl("GALLEY_CONNECTOR_WEB_URL", webRaw, ["http:", "https:"]) : undefined;
+  if (webUrl && !stateDir) throw new Error("GALLEY_CONNECTOR_WEB_URL requires GALLEY_CONNECTOR_STATE_DIR");
   return {
+    ...(webUrl ? { webUrl } : {}),
     port,
     dataDir,
     syncUrl,

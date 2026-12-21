@@ -300,6 +300,8 @@ async function buildAuthRouter(): Promise<Hono | null> {
               ? {
                   hostedConnector: {
                     tokens: new FsConnectorTokenStore(dataDir),
+                    ...(process.env.GALLEY_CONNECTOR_PROJECT_CREATION === "1"
+                      ? { projectCreation: true as const } : {}),
                     ...(connectorStateDir
                       ? {
                           history: {

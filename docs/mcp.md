@@ -29,7 +29,7 @@ stops an agent from silently editing your work.
 
 [Contract v2](mcp-v2-migration.md) defines 21 tools. Paired mode advertises all 21.
 Room mode offers 13, plus `compile` and `preview_changes` with a compiler.
-Hosted mode offers 13 to 18 depending on compiler, history and PDF services.
+Hosted mode offers 13 to 19 depending on permissions, compiler, history and PDF services.
 Only paired sessions with a working byte channel can upload assets in
 `propose_changes`. Each project tool takes a `project` from `list_projects`.
 
@@ -43,7 +43,7 @@ Only paired sessions with a working byte channel can upload assets in
 | What the client presents | A room id you mint, or a one-time pairing code and then a key kept on your machine | An access token you create in Settings: shown once, expiring, revocable |
 | Which projects it reaches | The one you scope it to or approve with `open_project`, one per run. Files of other projects you granted can still be read | Every project you connected |
 | Extra workflows | Pairing adds library access, project creation, browser versions, reviewed restore, PDF export and saving artifacts locally | Inspect retained server checkpoints and export a PDF to an MCP client |
-| Limits | Direct rooms have no history or PDF delivery | No browser library, named local saves, restore, project creation, binary upload or local filesystem access |
+| Limits | Direct rooms have no history or PDF delivery | No browser library, named local saves, restore, binary upload or local filesystem access |
 | Needs from the deployment | Nothing beyond the relay | Sign-in, and an operator who enabled it ([`self-host.md`](self-host.md#hosted-connector-connected-projects)) |
 | How to undo an applied change | The checkpoint taken before it, in History | The server's checkpoint taken before it, in the project's History |
 
@@ -62,11 +62,37 @@ Before clearing browser data, check the project’s current server confirmation 
 follow the [device transfer walkthrough](device-transfer.md). The operator can
 read server copies. [Storage configuration](self-host.md) describes the prerequisites.
 
-To set up the **hosted connector**,
-connect a project and create a token in **Settings → Agent Access → Hosted
-connector**, which also shows the address to give your chat app, and choose
-**Ask** or **Auto** per project there. The reasoning is in
-[ADR-0033](decisions/ADR-0033-hosted-connector.md).
+### Work with the browser closed
+
+In **Settings → Agent Access → Hosted connector**, create a token for your
+client. To start new documents, select **Allow this new token to create
+projects with the browser closed**. New projects are stored on the server
+and start in Auto. All your hosted tokens can read and edit them. You can
+change a project to Ask, disconnect it or revoke a token in Settings.
+
+For an existing document, connect it, select **Auto** and let its first sync
+finish before closing the browser. The paired bridge still requires a tab.
+Point your MCP client at the hosted endpoint instead. For Codex, with the
+token supplied privately in the client's environment, use this configuration
+in place of the local command entry.
+
+```toml
+[mcp_servers.accapo]
+url = "https://your-accapo-host/mcp"
+bearer_token_env_var = "ACCAPO_MCP_TOKEN"
+```
+
+Restart the client and check that `get_capabilities` reports `hosted`.
+With creation permission, `create_project` accepts `{"name":"Book"}` and
+returns a ready project with `/main.typ`. Pass its ID directly to `read_file`,
+`preview_changes`, `propose_changes`, `compile` and `export_document`. Each
+call can target a different project. Compile and PDF export require a server
+compiler. Check the returned status before assuming an edit landed. File
+imports and changes that fall back to review still need human acceptance.
+
+After an interrupted creation, check `list_projects` first. Retry with the
+original name and `resumeProjectId` set to the registered ID. This can
+initialize an empty project created by that token and preserves existing text.
 
 To look at the result where you asked for it: sign in to Accapo on that device.
 Its Projects page lists your connected projects that live on another device

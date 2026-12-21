@@ -172,9 +172,10 @@ test("enabled: a token is created, shown once, listed without its secret, and re
 }) => {
   await signedIn(page, true);
   await page.route("**/auth/connector/projects", (route) =>
-    route.fulfill({ status: 200, json: { ok: true, projects: [] } }),
+    route.fulfill({ status: 200, json: { ok: true, projects: [], appliesChanges: true, projectCreation: true } }),
   );
   const info = {
+    createProjects: true,
     tokenId: "aaaaaaaaaaaaaaaa",
     name: "Claude chat",
     createdAtMs: 1_800_000_000_000,
@@ -206,7 +207,11 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(create).toBeDisabled({ timeout: 60_000 }); // a token needs a name
   await page.getByTestId("connector-token-name").fill("Claude chat");
   await page.getByTestId("connector-token-lifetime").selectOption("30");
+  const permission = page.getByRole("checkbox", { name: /Allow this new token/ });
+  await expect(permission).not.toBeChecked();
+  await permission.check();
   await create.click();
+  await expect(permission).not.toBeChecked();
 
   await expect(page.getByTestId("connector-token-secret")).toHaveValue(secret);
   // The paste-ready address for chat apps that cannot send a header.
@@ -216,10 +221,10 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(page.getByTestId("connector-token-created")).toContainText(
     "only this once",
   );
-  expect(created).toEqual([{ name: "Claude chat", expiresInDays: 30 }]);
+  expect(created).toEqual([{ name: "Claude chat", expiresInDays: 30, createProjects: true }]);
   // The list names the token and never carries the secret.
   const row = page.getByTestId("connector-tokens").getByLabel("Token name");
-  await expect(row).toHaveValue(/Claude chat \(expires /);
+  await expect(row).toHaveValue(/Claude chat · Can create Auto projects \(expires /);
   await expect(page.getByTestId("connector-tokens")).not.toContainText("gly_");
 
   await page.getByTestId("connector-token-revoke").click();

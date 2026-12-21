@@ -9,6 +9,7 @@ export type ToolSink = Pick<McpServer, "registerTool">;
 export type Mode = "room" | "paired" | "hosted" | "unconfigured";
 export type Capabilities = {
   mode: Mode;
+  projectCreation?: "auto";
   compile: "browser" | "server" | "loopback" | "unavailable";
   binaryUpload: "available" | "requires_channel" | "unavailable";
   historySourcesConfigured: string[];
@@ -38,7 +39,7 @@ export const catalog = {
   get_version: "history",
   request_restore: "paired",
   import_files: "project",
-  create_project: "paired",
+  create_project: "create",
   open_project: "paired",
 } as const;
 
@@ -50,6 +51,8 @@ export function enabledTools(caps: Capabilities) {
           return true;
         case "project":
           return caps.mode !== "unconfigured";
+        case "create":
+          return caps.mode === "paired" || (caps.mode === "hosted" && caps.projectCreation === "auto");
         case "paired":
           return caps.mode === "paired";
         case "history":

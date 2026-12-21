@@ -21,6 +21,15 @@ describe("hosted connector config", () => {
     ).toThrow(/GALLEY_CONNECTOR_SYNC_URL/);
   });
 
+  it("requires Auto storage and an operator web service for creation", () => {
+    const web = { ...ok, GALLEY_CONNECTOR_WEB_URL: "http://galley-web/" };
+    expect(() => parseHostedConfig(web)).toThrow(/STATE_DIR/);
+    const enabled = { ...web, GALLEY_CONNECTOR_STATE_DIR: "/state" };
+    expect(parseHostedConfig(enabled).webUrl).toBe("http://galley-web");
+    expect(() => parseHostedConfig({ ...enabled, GALLEY_CONNECTOR_WEB_URL: "ws://bad" }))
+      .toThrow(/WEB_URL/);
+  });
+
   it("takes an optional compile service and port", () => {
     expect(
       parseHostedConfig({

@@ -35,6 +35,7 @@ export function HostedConnectorSettings() {
   const [local, setLocal] = useState<{ id: string; name: string }[]>([]);
   const [connected, setConnected] = useState<ConnectedProject[] | null>(null);
   // Whether this server applies an Auto project's changes itself.
+  const [canCreate, setCanCreate] = useState(false);
   const [applies, setApplies] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The project (or room) a request is in flight for: its buttons are disabled.
@@ -45,6 +46,7 @@ export function HostedConnectorSettings() {
     if (listed.ok) {
       setConnected(listed.projects);
       setApplies(listed.appliesChanges);
+      setCanCreate(listed.projectCreation === true);
     } else setError(listed.error);
   };
 
@@ -251,7 +253,7 @@ export function HostedConnectorSettings() {
         )}{" "}
         The project on this device is not touched.
       </p>
-      <ConnectorTokens />
+      <ConnectorTokens canCreate={canCreate} />
     </>
   );
 }
@@ -328,7 +330,8 @@ const LIFETIMES = [
  * connected above, so the wording treats it as what it is, a password. It is
  * shown once, here, and never again: the server keeps only its fingerprint.
  */
-function ConnectorTokens() {
+function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
+  const [createProjects, setCreateProjects] = useState(false);
   const [tokens, setTokens] = useState<ConnectorToken[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -363,9 +366,10 @@ function ConnectorTokens() {
     setCopied(null);
     setBusy(true);
     setError(null);
-    const result = await createConnectorToken(name.trim(), days);
+    const result = await createConnectorToken(name.trim(), days, undefined, canCreate && createProjects);
     if (result.ok) {
       setSecret(result.secret);
+      setCreateProjects(false);
       setName("");
     } else setError(result.error);
     await refresh();
@@ -388,7 +392,7 @@ function ConnectorTokens() {
     <>
       <p className="settings-note">
         <strong>Access tokens.</strong> A token lets one AI client act as you on{" "}
-        <strong>every project connected above</strong>, and on nothing else.
+        <strong>every project connected above</strong>.
         Create one per client, so each can be revoked on its own. Treat it like
         a password: anyone holding it can read those projects, and change them
         where a project is set to Auto.
@@ -408,6 +412,15 @@ function ConnectorTokens() {
           {error}
         </p>
       )}
+      {canCreate && (
+        <label className="settings-note">
+          <input type="checkbox" checked={createProjects} disabled={busy}
+            onChange={(e) => setCreateProjects(e.currentTarget.checked)} />
+          Allow this new token to create projects with the browser closed.
+          Accapo stores them on the server in Auto mode. All your hosted tokens
+          can read and edit them without approval. Existing projects keep their settings.
+        </label>
+      )}
       <div data-testid="connector-tokens">
         {(tokens ?? []).map((t) => (
           <div
@@ -419,7 +432,7 @@ function ConnectorTokens() {
               type="text"
               readOnly
               aria-label="Token name"
-              value={`${t.name} (expires ${new Date(t.expiresAtMs).toLocaleDateString()})`}
+              value={`${t.name}${t.createProjects ? " · Can create Auto projects" : ""} (expires ${new Date(t.expiresAtMs).toLocaleDateString()})`}
             />
             <button
               type="button"

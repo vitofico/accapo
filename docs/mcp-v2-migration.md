@@ -19,7 +19,7 @@ as `project`. A direct room identifies its only project as `current`.
 | Unconfigured | 1 | Only `get_capabilities` |
 | Local room | 13 or 15 | A compiler enables `compile` and `preview_changes` |
 | Paired local bridge | 21 | Browser grants, open project and byte channel checked per call |
-| Hosted HTTP | 13–18 | Compiler adds two tools, retained history adds two, PDF export adds one |
+| Hosted HTTP | 13–19 | Compiler adds two tools, retained history adds two, PDF export and authorized project creation each add one |
 
 Discovery stays stable when a project opens. Visibility does not grant access.
 Hosted history and PDF delivery require an authorization recheck. The paired
@@ -53,7 +53,7 @@ If the browser can only send a numbered preview, `read_file` returns
 | `request_restore_version` | `request_restore` | Paired only. Restore requires review. |
 | `export_compiled` | `export_document` | Pass `project`. Paired defaults to `artifact`, hosted to `embedded`. |
 | `save_artifact` | `export_document` | Paired only. Pass `project`, `delivery: "save"`, retained `hash` and a new `.pdf` path in `destPath`. |
-| `create_project` | `create_project` | Paired only. Use `data.projectId` to open it. |
+| `create_project` | `create_project` | Paired clients open the new ID. Hosted clients with `projectCreation: "auto"` use it directly and can retry with `resumeProjectId`. |
 | `open_project` | `open_project` | Paired only. Check `data.status` and consent outcome. |
 
 ## Submitting edits
