@@ -131,8 +131,10 @@ function unescapeXml(s: string): string {
     .replace(/&#39;/g, "'");
 }
 
-const RANGE_RE = /<(\d+):(\d+)~(\d+):(\d+)>/;
-const KIND_RE = /(?:>|^|\s)([A-Za-z]+::[A-Za-z]+)\b/;
+// Match either spelling directly. Decoding the entire XML dump just to
+// identify these delimiters allocates several strings for every syntax node.
+const RANGE_RE = /(?:<|&lt;)(\d+):(\d+)~(\d+):(\d+)(?:>|&gt;)/;
+const KIND_RE = /(?:>|&gt;|^|\s)[A-Za-z]+::([A-Za-z]+)\b/;
 
 /** Kinds whose ranges carry visible glyphs we can align to a rendered run. */
 const TEXT_KINDS = new Set([
@@ -149,7 +151,7 @@ const TEXT_KINDS = new Set([
  * Parse the `getAst` dump into an ordered list of text-bearing leaves.
  *
  * The dump is line-oriented; we read each line's last `Marked::Kind` token and
- * its `<L:C~L:C>` range (entities first un-escaped). We keep only `TEXT_KINDS`,
+ * its `<L:C~L:C>` range (literal or XML-escaped). We keep only `TEXT_KINDS`,
  * in file order, which is also document reading order for these leaves. Returns
  * `[]` on any shape we don't recognize.
  */
@@ -165,12 +167,10 @@ export function parseAstTextLeaves(
   const sourceLines =
     typeof sourceText === "string" ? sourceText.split("\n") : null;
   const leaves: AstTextLeaf[] = [];
-  for (const raw of astText.split("\n")) {
-    const line = unescapeXml(raw);
+  for (const line of astText.split("\n")) {
     const km = KIND_RE.exec(line);
     if (!km) continue;
-    const kindFull = km[1]!; // e.g. "Marked::Text"
-    const kind = kindFull.includes("::") ? kindFull.split("::")[1]! : kindFull;
+    const kind = km[1]!;
     if (!TEXT_KINDS.has(kind)) continue;
     const rm = RANGE_RE.exec(line);
     if (!rm) continue;
@@ -264,6 +264,9 @@ function textContent(fragment: string): string {
 export function parseSvgTextRuns(svg: string | undefined | null): SvgTextRun[] {
   if (!svg || typeof svg !== "string") return [];
   const runs: SvgTextRun[] = [];
+  // Page templates and glyph groups repeat the same local transforms. Bound
+  // the cache per SVG and always compose with the current parent matrix.
+  const transforms = new Map<string, Affine>();
   // Matrix stack: index i is the cumulative transform after entering depth i.
   const stack: Affine[] = [IDENTITY];
   let page = -1;
@@ -294,9 +297,16 @@ export function parseSvgTextRuns(svg: string | undefined | null): SvgTextRun[] {
         if (stack.length > 1) stack.pop();
         continue;
       }
-      const transform = attr(attrs, "transform");
-      const cur = stack[stack.length - 1] ?? IDENTITY;
-      const next = compose(cur, parseTransform(transform));
+      const transform = /\btransform="([^"]*)"/.exec(attrs)?.[1];
+      let next = stack[stack.length - 1] ?? IDENTITY;
+      if (transform) {
+        let local = transforms.get(transform);
+        if (!local) {
+          local = parseTransform(transform);
+          if (transforms.size < 512) transforms.set(transform, local);
+        }
+        next = compose(next, local);
+      }
       if (/class="typst-page"/.test(attrs)) {
         page++;
       }
@@ -325,13 +335,6 @@ export function parseSvgTextRuns(svg: string | undefined | null): SvgTextRun[] {
     }
   }
   return runs;
-}
-
-/** Read an attribute value out of a raw tag-attribute string. */
-function attr(attrs: string, name: string): string | undefined {
-  const re = new RegExp(`\\b${name}="([^"]*)"`);
-  const m = re.exec(attrs);
-  return m ? m[1] : undefined;
 }
 
 /**
@@ -607,7 +610,7 @@ export function anchorCandidates(
  * Complexity: O((|leaves|+|runs|)·MAX_CANDIDATES_PER_LEAF + P·log|runs|), bounded.
  * Carries each leaf's optional `filePath` onto its entry. Fail-soft throughout.
  */
-function alignLeavesToRuns(
+export function alignLeavesToRuns(
   leaves: AstTextLeaf[],
   runs: SvgTextRun[],
   pages: { widthPt: number; heightPt: number }[],
@@ -615,8 +618,9 @@ function alignLeavesToRuns(
   const entries: PreviewSourceEntry[] = [];
   const push = (leaf: AstTextLeaf, run: SvgTextRun) => {
     entries.push({
-      start: leaf.start,
-      end: leaf.end,
+      // Project leaves can outlive a render. Never expose cached ranges.
+      start: { ...leaf.start },
+      end: { ...leaf.end },
       page: run.page,
       rect: run.rect,
       // exactOptionalPropertyTypes: only carry a path when the leaf had one.

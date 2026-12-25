@@ -6,10 +6,8 @@
  * UNSET now means `worker` — every compile runs in a terminable `worker_thread`
  * with a hard timeout, so a runaway document is killed (503) instead of wedging
  * the service. The old default was `inline` (WASM on the event loop); the flip is
- * behaviour-changing by design. The steady-state cost is ~1–2 ms over inline
- * because V8 compiles the WASM module once per process and reuses it across
- * threads; the one-time module compile (~106 ms) is paid once per process, not
- * per request. See `isolated-backend.ts`.
+ * behaviour-changing by design. The service passes precompiled WASM code
+ * to each thread, which creates its own instances. See isolated-backend.ts.
  *
  * Registry configuration is also supported by terminable workers: only the
  * operator-supplied base URL and pinned manifest cross the worker boundary.

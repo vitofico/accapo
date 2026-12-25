@@ -11,14 +11,14 @@ import { createRequire } from "node:module";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TypstEngine } from "@galley/compiler";
-import type { PackageResolver } from "@galley/compiler";
+import { compileWasm, TypstEngine } from "@galley/compiler";
+import type { CompiledModule, PackageResolver } from "@galley/compiler";
 
 const require = createRequire(import.meta.url);
 
-function wasmFor(pkg: string, file: string): Uint8Array {
+function wasmFor(pkg: string, file: string) {
   const entry = require.resolve(pkg);
-  return new Uint8Array(readFileSync(join(dirname(entry), file)));
+  return readFileSync(join(dirname(entry), file));
 }
 
 /**
@@ -52,12 +52,36 @@ function loadBundledFonts(): Uint8Array[] {
   return cachedFonts;
 }
 
-export async function createNodeEngine(packageResolver?: PackageResolver): Promise<TypstEngine> {
+function wasmBytes() {
   const compilerModule = wasmFor(
     "@myriaddreamin/typst-ts-web-compiler",
     "typst_ts_web_compiler_bg.wasm",
   );
   const rendererModule = wasmFor("@myriaddreamin/typst-ts-renderer", "typst_ts_renderer_bg.wasm");
+  return { compilerModule, rendererModule };
+}
+
+/** Compile trusted, immutable package code once before the service starts.
+ * Structured cloning a module shares code only, never instance memory. */
+export async function compileWorkerModules(): Promise<WorkerModules> {
+  const bytes = wasmBytes();
+  const [compilerModule, rendererModule] = await Promise.all([
+    compileWasm(bytes.compilerModule),
+    compileWasm(bytes.rendererModule),
+  ]);
+  return { compilerModule, rendererModule };
+}
+
+export interface WorkerModules {
+  compilerModule: CompiledModule;
+  rendererModule: CompiledModule;
+}
+
+export async function createNodeEngine(
+  packageResolver?: PackageResolver,
+  modules?: WorkerModules,
+): Promise<TypstEngine> {
+  const { compilerModule, rendererModule } = modules ?? wasmBytes();
   const fontBlobs = loadBundledFonts();
   // exactOptionalPropertyTypes: only set optional props when actually provided.
   return TypstEngine.create({

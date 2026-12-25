@@ -258,6 +258,63 @@ describe("TypstEngine.render source map (opt-in, #11.3)", () => {
     },
   );
 
+  const chapterProject = (extra: string, body = "Distinctive chapter content.") => ({
+    kind: "project" as const,
+    main: "/main.typ",
+    files: [
+      { path: "/main.typ", text: extra + '\n#include "chapter.typ"' },
+      { path: "/chapter.typ", text: body },
+    ],
+  });
+
+  it.runIf(stagedFonts.length > 0)(
+    "reuses unchanged ASTs but realigns ranges to new pages and invalidates on edits",
+    async () => {
+      const ast = vi.spyOn(fontEngine["compiler"], "getAst");
+      try {
+        const first = await fontEngine.render(chapterProject("= Title"), { sourceMap: true });
+        const chapter = first.sourceMap!.entries.find(e => e.filePath === "/chapter.typ")!;
+        expect(chapter.page).toBe(0);
+        chapter.start.line = 99; // mutating a returned map must not poison cached leaves
+        ast.mockClear();
+        const prefix = "= Title\n#pagebreak()";
+        const moved = await fontEngine.render(chapterProject(prefix), { sourceMap: true });
+        expect(ast.mock.calls).toEqual([["/main.typ"]]);
+        expect(moved.sourceMap!.entries.find(e => e.filePath === "/chapter.typ"))
+          .toMatchObject({ page: 1, start: { line: 1 } });
+        ast.mockClear();
+        const edited = await fontEngine.render(chapterProject(prefix, "\nNew paragraph."), { sourceMap: true });
+        expect(ast.mock.calls).toEqual([["/chapter.typ"]]);
+        expect(edited.sourceMap!.entries.find(e => e.filePath === "/chapter.typ"))
+          .toMatchObject({ page: 1, start: { line: 2 } });
+      } finally {
+        ast.mockRestore();
+      }
+    },
+  );
+
+  it("cancels costly extraction between files while retaining the proof", async () => {
+    const ast = vi.spyOn(fontEngine["compiler"], "getAst");
+    const now = vi.spyOn(performance, "now");
+    let time = 0;
+    now.mockImplementation(() => time += 10);
+    try {
+      const onProof = vi.fn();
+      const proceed = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+      const result = await fontEngine.render(chapterProject("Different", "Fresh content"), {
+        sourceMap: true, onProof, continueNavigation: proceed,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.sourceMap).toBeUndefined();
+      expect(onProof).toHaveBeenCalledWith(result);
+      expect(proceed).toHaveBeenCalledTimes(2);
+      expect(ast.mock.calls).toEqual([["/main.typ"]]);
+    } finally {
+      now.mockRestore();
+      ast.mockRestore();
+    }
+  });
+
   it("opting in on a broken document still fails soft (no map, no throw)", async () => {
     const res = await fontEngine.render("#let x =", { sourceMap: true });
     expect(res.ok).toBe(false);

@@ -1,5 +1,6 @@
 import { it, expect } from "vitest";
-import { previewPageSizes, pageTop } from "./preview-pages.js";
+import { previewPageSizes } from "./preview-pages.js";
+import { pageGeometry } from "./preview-orientation.js";
 import { shouldRefit, fittedZoom, refitForResize } from "./preview-zoom.js";
 it("keeps numeric zoom stable and refits only explicit fit modes", () => {
   expect(shouldRefit("manual")).toBe(false);
@@ -25,6 +26,6 @@ it("navigates uneven page geometry including page forty", () => {
     "</svg>";
   const pages = previewPageSizes(svg);
   expect(pages).toHaveLength(100);
-  expect(pageTop(39, pages)).toBe(31300);
+  expect(pageGeometry(pages.map((p) => p.heightPt)).pageTop(39)).toBe(31300);
   expect(previewPageSizes(null)).toEqual([]);
 });

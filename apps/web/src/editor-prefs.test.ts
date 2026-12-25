@@ -5,8 +5,8 @@ import {
   EDITOR_PREFS_KEY,
   loadPrefs,
   savePrefs,
-  editorPrefsExtensions,
 } from "./editor-prefs.js";
+import { editorPrefsExtensions } from "./editor-prefs-extensions.js";
 
 /**
  * Unit tests for persisted editor prefs.

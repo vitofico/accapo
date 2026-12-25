@@ -22,7 +22,9 @@ function frequencies(text: string) {
 }
 
 function dot(a: number[], b: number[]) {
-  return a.reduce((sum, value, i) => sum + value * b[i]!, 0);
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i]! * b[i]!;
+  return sum;
 }
 
 /** For normalized TF-IDF columns A, the passage Gram matrix AᵀA has
@@ -35,16 +37,17 @@ function latentProjection(gram: number[][], direct: number[]) {
   const basis: number[][] = [];
   const projection = direct.map(() => 0);
   for (let rank = 0; rank < 8; rank++) {
-    let v = direct;
+    const v = direct.slice();
+    const next = new Array<number>(v.length);
     for (let step = 0; step < 12; step++) {
-      let next = gram.map((row) => dot(row, v));
+      for (let i = 0; i < gram.length; i++) next[i] = dot(gram[i]!, v);
       for (const axis of basis) {
         const overlap = dot(next, axis);
-        next = next.map((value, i) => value - overlap * axis[i]!);
+        for (let i = 0; i < next.length; i++) next[i] = next[i]! - overlap * axis[i]!;
       }
       const norm = Math.sqrt(dot(next, next));
       if (norm < 1e-8) return projection;
-      v = next.map((value) => value / norm);
+      for (let i = 0; i < next.length; i++) v[i] = next[i]! / norm;
     }
     // A unit-length isolated passage has eigenvalue 1. Retain only
     // stronger shared directions, leaving isolated hits to direct scoring.
@@ -58,15 +61,22 @@ function latentProjection(gram: number[][], direct: number[]) {
 
 export function semanticScores(query: string, passages: string[]) {
   const columns = passages.map(frequencies);
-  const documents = new Map<string, number>();
-  for (const column of columns) {
-    for (const term of column.keys()) documents.set(term, (documents.get(term) ?? 0) + 1);
+  // A term's posting list gives its document frequency and identifies
+  // exactly which columns can contribute to a similarity sum.
+  const documents = new Map<string, number[]>();
+  for (const [i, column] of columns.entries()) {
+    for (const term of column.keys()) {
+      const postings = documents.get(term);
+      if (postings) postings.push(i);
+      else documents.set(term, [i]);
+    }
   }
   const prompt = frequencies(query);
+  if (![...prompt.keys()].some((term) => documents.has(term))) return columns.map(() => 0);
   for (const column of [...columns, prompt]) {
     let squared = 0;
     for (const [term, count] of column) {
-      const df = documents.get(term) ?? 0;
+      const df = documents.get(term)?.length ?? 0;
       const weight = df ? (1 + Math.log(count)) * Math.log((columns.length + 1) / df) : 0;
       column.set(term, weight);
       squared += weight * weight;
@@ -77,14 +87,19 @@ export function semanticScores(query: string, passages: string[]) {
     }
   }
 
-  function similarity(a: Map<string, number>, b: Map<string, number>) {
-    let sum = 0;
-    for (const [term, weight] of a) sum += weight * (b.get(term) ?? 0);
-    return sum;
+  // Accumulate in each row's own term order. Mirroring the upper triangle
+  // would change rounding, which can perturb the iterative projection.
+  function similarities(column: Map<string, number>) {
+    const row = new Array<number>(columns.length).fill(0);
+    for (const [term, weight] of column) {
+      for (const i of documents.get(term) ?? []) {
+        row[i] = row[i]! + weight * columns[i]!.get(term)!;
+      }
+    }
+    return row;
   }
-  const direct = columns.map((column) => similarity(prompt, column));
-  if (!direct.some(Boolean)) return direct;
-  const gram = columns.map((a) => columns.map((b) => similarity(a, b)));
+  const direct = similarities(prompt);
+  const gram = columns.map(similarities);
   const latent = latentProjection(gram, direct);
   // Keep exact vocabulary hits useful even for a single-passage project.
   return direct.map((score, i) => 0.5 * (score + Math.max(0, latent[i]!)));

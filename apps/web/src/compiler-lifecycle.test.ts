@@ -1,6 +1,6 @@
 /** Deferred worker ownership tests against the real hook/component, without WASM or a DOM. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CheckResult } from "@galley/shared";
+import type { CheckResult, RenderResult } from "@galley/shared";
 import type { Compiler } from "@galley/compiler";
 import type {
   AgentRunResult,
@@ -88,7 +88,11 @@ vi.mock("react", async (original) => ({
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
-vi.mock("./compiler-assets.js", () => ({ initCompiler: vi.fn(), readServerUrlInputs: () => ({}), createServerCompiler: () => null }));
+vi.mock("./compiler-assets.js", () => ({
+  initCompiler: vi.fn(),
+  readServerUrlInputs: vi.fn(() => ({})),
+  createServerCompiler: vi.fn(() => null),
+}));
 vi.mock("@galley/agent", () => ({
   runAgent: vi.fn(),
   figureToTypst: vi.fn(),
@@ -98,7 +102,13 @@ vi.mock("./components/DiffReview.js", () => ({ DiffReview: "diff-review" }));
 vi.mock("./components/figure-vision-tools.js", () => ({
   FigureVisionTools: "vision-tools",
 }));
-import { initCompiler } from "./compiler-assets.js";
+import {
+  createServerCompiler,
+  initCompiler,
+  readServerUrlInputs,
+} from "./compiler-assets.js";
+import { useCompiler } from "./useCompiler.js";
+import type { CompileMode } from "./components/compiler-mode.js";
 import { runAgent, figureToTypst } from "@galley/agent";
 import { useAgent } from "./useAgent.js";
 import { FigurePanel } from "./components/FigurePanel.js";
@@ -160,6 +170,124 @@ beforeEach(() => {
 afterEach(() => {
   hooks.unmount();
   vi.unstubAllGlobals();
+});
+
+describe("preview scheduling", () => {
+  const preview = (source: string, mode?: CompileMode) =>
+    hooks.render(() => useCompiler(source, mode ? { mode } : undefined));
+
+  function compiler() {
+    return {
+      ...worker(),
+      export: vi.fn<Compiler["export"]>(),
+      render: vi.fn<Compiler["render"]>().mockResolvedValue({
+        ok: true,
+        diagnostics: [],
+        durationMs: 1,
+        pages: [{ index: 0, svg: "<svg/>", widthPt: 1, heightPt: 1 }],
+      }),
+    };
+  }
+
+  async function start(source: string, mode?: CompileMode) {
+    const client = compiler();
+    init.mockResolvedValue(client);
+    preview(source, mode);
+    await settle();
+    preview(source, mode);
+    return client;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(readServerUrlInputs).mockReturnValue({
+      envUrl: "https://example.test",
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("starts immediately, responds to an isolated edit and coalesces a typing burst", async () => {
+    const local = await start("first");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preview("first").renderFresh).toBe(true);
+    preview("a");
+    await vi.advanceTimersByTimeAsync(39);
+    expect(local.render).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(preview("a").renderFresh).toBe(true);
+
+    // The first proof settled before the next keystroke. A cadence of
+    // 100 ms should still trigger the longer trailing delay.
+    await vi.advanceTimersByTimeAsync(60);
+    for (const edit of ["ab", "abc", "abcd"]) {
+      preview(edit);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(local.render).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(35);
+    expect(local.render.mock.calls.map(([source]) => source)).toEqual([
+      "first",
+      "a",
+      "abcd",
+    ]);
+    preview("last");
+    hooks.unmount();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(local.render).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off on a slow proof and ignores its stale failure and timer", async () => {
+    const stale = deferred<RenderResult>();
+    const current = deferred<RenderResult>();
+    const local = await start("old", "auto");
+    local.render
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(current.promise);
+    await vi.advanceTimersByTimeAsync(200);
+    preview("new", "auto");
+    await vi.advanceTimersByTimeAsync(134);
+    expect(local.render).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(local.render).toHaveBeenCalledTimes(2);
+    stale.reject(new Error("superseded"));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(preview("new", "auto").busy).toBe(true);
+    expect(createServerCompiler).not.toHaveBeenCalled();
+    current.resolve({ ok: false, diagnostics: [], durationMs: 401, pages: [] });
+    await settle();
+    expect(preview("new", "auto").busy).toBe(false);
+  });
+
+  it.each(["server", "package", "legacy", "fallback"])(
+    "keeps the remote debounce on the %s route",
+    async (route) => {
+      const remote = compiler();
+      vi.mocked(createServerCompiler).mockReturnValue(remote);
+      if (route === "legacy")
+        vi.mocked(readServerUrlInputs).mockReturnValue({
+          serverCompileFlag: true,
+        });
+      const mode =
+        route === "legacy" ? undefined : route === "server" ? "server" : "auto";
+      const source =
+        route === "package" ? '#import "@preview/foo:1.0.0"' : "initial";
+      const main = await start(source, mode);
+      if (route === "fallback") {
+        main.render.mockRejectedValueOnce(new Error("local failure"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(remote.render).toHaveBeenCalledOnce();
+        preview("changed", mode);
+        expect(remote.cancel).toHaveBeenCalled();
+        remote.render.mockClear();
+      }
+      const target =
+        route === "package" || route === "fallback" ? remote : main;
+      await vi.advanceTimersByTimeAsync(249);
+      expect(target.render).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(target.render).toHaveBeenCalledOnce();
+    },
+  );
 });
 
 describe("agent scratch compiler ownership", () => {

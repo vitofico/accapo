@@ -70,23 +70,20 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: {
     exclude: ["@myriaddreamin/typst-ts-web-compiler", "@myriaddreamin/typst-ts-renderer"],
   },
-  // Vendor-split the framework JS so the entry chunk isn't a single ~1.2 MB blob
-  // (L5-P3). The whole Yjs ecosystem is pinned into ONE chunk so it stays a
-  // singleton (splitting it would reintroduce the duplicate-`instanceof` hazard
-  // the `dedupe` above guards against). Route code is lazy-loaded in main.tsx, so
-  // only the active route's app code ships on first paint. (The typst WASM seams
-  // are already worker/raw-loaded and untouched by this.)
+  // Keep the CRDT core shared. The y-codemirror.next binding belongs with
+  // the editor, otherwise every Yjs consumer also loads CodeMirror. Leave
+  // other dependencies to Rollup so lazy features stay off the startup path.
   build: {
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
-          if (/[\\/]node_modules[\\/](yjs|y-protocols|y-indexeddb|lib0|y-codemirror\.next)[\\/]/.test(id)) {
+          if (/[\\/]node_modules[\\/](yjs|y-protocols|y-indexeddb|lib0)[\\/]/.test(id)) {
             return "yjs";
           }
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
-          if (/[\\/]node_modules[\\/](@codemirror|@lezer|codemirror)[\\/]/.test(id)) return "codemirror";
-          return "vendor";
+          if (/[\\/]node_modules[\\/](@codemirror|@lezer|codemirror|y-codemirror\.next)[\\/]/.test(id)) return "codemirror";
+          return undefined;
         },
       },
     },

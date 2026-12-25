@@ -31,7 +31,7 @@ import {
   createCompileApp,
   parseMaxConcurrentCompiles,
 } from "./index.js";
-import { createNodeEngine } from "./engine.js";
+import { compileWorkerModules, createNodeEngine } from "./engine.js";
 import {
   assertIsolatedBackendUsable,
   createIsolatedBackend,
@@ -89,7 +89,7 @@ async function buildBackend(): Promise<CompileBackend> {
       process.env.GALLEY_COMPILE_TIMEOUT_MS,
     );
     const backend = createIsolatedBackend({
-      createWorker: realWorkerFactory(undefined, registry),
+      createWorker: realWorkerFactory(undefined, registry, await compileWorkerModules()),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
     // Prove a worker can really compile BEFORE we bind a port. A broken worker

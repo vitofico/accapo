@@ -1,27 +1,39 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { svgPageLayout } from "../export-raster.js";
 import { separatorMarkup } from "./preview-page-separators.js";
+import { firstPage } from "./preview-orientation.js";
 import { profileProof } from "./proof-fragments.js";
 
 export function windowSeams(geometry: {y:number}[], range: [number, number]) {
   return geometry.slice(Math.max(1,range[0]),range[1]+1).map(page => page.y);
 }
 
-export function pageWindow(
-  positions: Array<{ y: number; height: number }>,
-  top: number,
-  bottom: number,
-  buffer = 1,
-): [number, number] {
-  let first = positions.findIndex((p) => p.y + p.height >= top);
-  if (first < 0) first = Math.max(0, positions.length - 1);
-  let last = first;
-  while (last + 1 < positions.length && positions[last + 1]!.y <= bottom)
-    last++;
-  return [
-    Math.max(0, first - buffer),
-    Math.min(positions.length - 1, last + buffer),
-  ];
+export function createPageWindow(positions: Array<{ y: number; height: number }>) {
+  // Atypical SVG transforms may place page ends out of order. Preserve the
+  // original first-intersection search in that case.
+  let previous = -Infinity;
+  const ordered = positions.every(({y, height}) => {
+    const end = y + height;
+    if (!(end >= previous)) return false;
+    previous = end;
+    return true;
+  });
+  return (top: number, bottom: number, buffer = 1): [number, number] => {
+    const intersects = (i: number) => positions[i]!.y + positions[i]!.height >= top;
+    const index = ordered
+      ? firstPage(positions.length, intersects)
+      : positions.findIndex((_, i) => intersects(i));
+    const first = index < 0 || index === positions.length
+      ? Math.max(0, positions.length - 1)
+      : index;
+    let last = first;
+    while (last + 1 < positions.length && positions[last + 1]!.y <= bottom)
+      last++;
+    return [
+      Math.max(0, first - buffer),
+      Math.min(positions.length - 1, last + buffer),
+    ];
+  };
 }
 
 /** Keeps the complete SVG coordinate surface while mounting visible page groups.
@@ -47,6 +59,7 @@ export function VirtualPreviewPages({
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
+    const pageWindow = createPageWindow(geometry);
     let frame = 0;
     const measure = () => {
       cancelAnimationFrame(frame);
@@ -56,7 +69,6 @@ export function VirtualPreviewPages({
         const viewport = container.getBoundingClientRect();
         const top = ((viewport.top - bounds.top) * height) / bounds.height;
         const next = pageWindow(
-          geometry,
           top,
           top + (container.clientHeight * height) / bounds.height,
         );

@@ -8,6 +8,7 @@
  * bundler can see it); that entry is one line: `serveWorker(self)`.
  */
 
+import { fetchModule } from "./wasm-module.js";
 import { TypstEngine } from "./typst-engine.js";
 import { handleCompile } from "./worker-protocol.js";
 import type {
@@ -30,26 +31,23 @@ export function serveWorker(scope: WorkerScope): void {
   // or supersedes it. Cancellation is cooperative between synchronous WASM calls.
   const navigation = new Map<number, { resume?: () => void; cancelled: boolean }>();
 
-  const fetchBytes = async (url: string): Promise<Uint8Array> => {
-    const res = await fetch(url);
-    return new Uint8Array(await res.arrayBuffer());
-  };
-
   scope.onmessage = async ({ data }) => {
     if (data.type === "init") {
       enginePromise = (async () => {
-        const [compilerModule, rendererModule] = await Promise.all([
-          fetchBytes(data.wasmUrl),
-          fetchBytes(data.rendererUrl),
+        // Start both downloads before font registration. Keep the renderer
+        // inside the ready handshake even though rendering itself is lazy.
+        const compiler = fetchModule(data.wasmUrl);
+        const renderer = fetchModule(data.rendererUrl);
+        const [engine] = await Promise.all([
+          TypstEngine.create({
+            compilerModule: () => compiler,
+            rendererModule: () => renderer,
+            ...(data.fontAssetPrefix ? { fontAssetPrefix: data.fontAssetPrefix } : {}),
+          }),
+          compiler,
+          renderer,
         ]);
-        return TypstEngine.create({
-          compilerModule,
-          rendererModule,
-          // Omit (not `undefined`) when absent — `exactOptionalPropertyTypes`.
-          ...(data.fontAssetPrefix !== undefined
-            ? { fontAssetPrefix: data.fontAssetPrefix }
-            : {}),
-        });
+        return engine;
       })();
       try {
         await enginePromise;

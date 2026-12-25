@@ -36,7 +36,8 @@ import {
   setDiagnostics,
 } from "./diagnostics-extension.js";
 import { searchPanelExtension } from "./search-extension.js";
-import { editorPrefsExtensions, loadPrefs } from "../editor-prefs.js";
+import { editorPrefsExtensions } from "../editor-prefs-extensions.js";
+import { loadPrefs } from "../editor-prefs.js";
 import { EditorSessions, relativePosition, resolvePosition } from "../editor-session.js";
 
 /** Match the preview map: 1-based line and 0-based UTF-16 column. */

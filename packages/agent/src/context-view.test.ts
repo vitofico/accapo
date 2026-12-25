@@ -372,3 +372,35 @@ function realLines(s: string): number {
   const parts = s.split("\n");
   return s.endsWith("\n") ? parts.length - 1 : parts.length;
 }
+
+describe("large document line mapping", () => {
+  it.each(["", "\n"])("preserves every outline offset with suffix %j", async (suffix) => {
+    const sections = Array.from({ length: 2000 }, (_, i) => `= Section ${i}\n📝`);
+    const scratch = sections.join("\n\n") + suffix;
+    const outline = await renderRetrievalRead({ scope: "outline" }, ctx({ scratch }));
+    expect(outline.text.split("\n")).toEqual([
+      "Document outline (5999 lines total):",
+      ...sections.map((_, i) => `L${3 * i + 1}: = Section ${i}`),
+    ]);
+  });
+
+  it("shows separated and adjacent chunks in document order with exact omissions", async () => {
+    const scratch = "= A\n📝\n= B\n\n= C\nfoo\n= D\nbar\n= E\nbaz\n";
+    const read = await renderRetrievalRead({}, ctx({ scratch }), (chunks) =>
+      [3, 2, 0].map((i) => ({ chunk: chunks[i]!, score: 1 })),
+    );
+    expect(read).toEqual({
+      summary: "selected 3 section(s); 6/10 lines",
+      text: [
+        " 1| = A",
+        " 2| 📝",
+        "… omitted lines 3–4 …",
+        " 5| = C",
+        " 6| foo",
+        " 7| = D",
+        " 8| bar",
+        "… omitted lines 9–10 …",
+      ].join("\n"),
+    });
+  });
+});
