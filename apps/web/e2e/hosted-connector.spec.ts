@@ -214,6 +214,11 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(permission).not.toBeChecked();
 
   await expect(page.getByTestId("connector-token-secret")).toHaveValue(secret);
+  const endpoint = new URL("/mcp", page.url()).href;
+  await expect(page.getByLabel("Hosted MCP address", { exact: true })).toHaveValue(endpoint);
+  await expect(page.getByLabel("Hosted Codex command", { exact: true })).toHaveValue(
+    `codex mcp add accapo-hosted --url ${endpoint} --bearer-token-env-var ACCAPO_MCP_TOKEN`,
+  );
   // The paste-ready address for chat apps that cannot send a header.
   await expect(page.getByTestId("connector-token-address")).toHaveValue(
     new RegExp(`^https?://[^/]+/mcp/${secret}$`),

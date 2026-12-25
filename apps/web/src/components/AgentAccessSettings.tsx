@@ -1,3 +1,4 @@
+import { McpCheck, McpSnippet } from "./McpSetup.js";
 import { useEffect, useState } from "react";
 import {
   getControlResponderManager,
@@ -102,19 +103,29 @@ export function AgentAccessSettings() {
   return (
     <>
       <p className="settings-card-lead">
-        For one project, use <strong>Share</strong> in the editor and start
-        the local bridge with <code>--room</code> and <code>--file</code>.
-        No library pairing is needed.
+        Pair a local MCP client with this browser to list project names.
+        Keep Accapo open and approve <code>open_project</code> for file access.
+        Choose Ask to review edits before they apply.
       </p>
+      <p className="settings-note" data-testid="agent-access-install-hint">
+        <strong>1. Install the bridge.</strong> From the Accapo repository root
+        with Node 20+ and pnpm, run this once. If pnpm needs a global bin
+        directory, run <code>pnpm setup</code> and reopen your terminal first.
+      </p>
+      <McpSnippet
+        label="Bridge installation command"
+        value="pnpm install --frozen-lockfile && (cd apps/mcp && pnpm link --global) && galley-mcp --help"
+      />
       <p className="settings-note">
-        Pair this browser to let a local agent list project names and named
-        versions. Reading files requires a grant for each project. Approve
-        access and review settings when the agent first requests a project.
-        Pairing is <strong>off by default</strong> and stays enabled until revoked.
+        <strong>2. Pair this browser.</strong> Enable access to get a private
+        command. Pairing stays enabled until revoked.
       </p>
-
       {!state.enabled ? (
         <>
+          <p className="settings-note">
+            For a single shared project, skip pairing and use Share with
+            the bridge flags <code>--room</code> and <code>--file</code>.
+          </p>
           {/* #1 slice 2: an auth-on enable() registers the control room with the
               server BEFORE pairing. Surface that wait (button disabled) and any
               failure (cap hit / signed out / unreachable) right here. Auth-off
@@ -153,7 +164,7 @@ export function AgentAccessSettings() {
           {state.pairingCommand !== null ? (
             <>
               <p className="settings-note">
-                Run this command once on your computer. Keep the code private.
+                Run once in your terminal. Keep the code private.
               </p>
               <div className="settings-identity-row">
                 <input
@@ -188,27 +199,7 @@ export function AgentAccessSettings() {
                 data-testid="agent-access-pairing-ttl"
               >
                 The pairing code is one-time and{" "}
-                <strong>expires in 10 minutes</strong>. After pairing, remove the code from your client configuration.
-              </p>
-              {/* The command above starts with `galley-mcp`, which is this repo's
-                  bin (apps/mcp/bin/galley-mcp.mjs) and is NOT on a fresh machine's
-                  PATH. Copy-then-paste used to fail with `command not found` and
-                  nothing here said why, so say it once, right where the Copy
-                  button is. */}
-              <p
-                className="settings-note"
-                data-testid="agent-access-install-hint"
-              >
-                First time? <code>galley-mcp</code> ships with the Accapo
-                source. Install it once with{" "}
-                <code>cd apps/mcp &amp;&amp; pnpm link --global</code> (run{" "}
-                <code>pnpm setup</code> first if pnpm has no global bin
-                directory), or symlink <code>apps/mcp/bin/galley-mcp.mjs</code>{" "}
-                onto your PATH. Without it, run the kernel as{" "}
-                <code>
-                  pnpm -C &lt;path-to-galley&gt; --filter @galley/mcp start -- …
-                </code>{" "}
-                with the same flags.
+                <strong>expires in 10 minutes</strong>.
               </p>
             </>
           ) : (
@@ -222,10 +213,20 @@ export function AgentAccessSettings() {
             </p>
           )}
           <p className="settings-note" data-testid="agent-access-resume">
-            For later launches, keep the same <code>--sync</code> address
-            and omit <code>--pairing-code</code> and its value. The bridge
-            resumes the pairing saved on that computer.
+            <strong>3. Register one client.</strong> When the terminal says
+            “paired and stored durably”, press Ctrl+C. Run one command below
+            in your working directory. These commands omit <code>--pairing-code</code>
+            {" "}and reuse the saved pairing.
           </p>
+          {state.resumeCommand && (
+            <>
+              <p className="settings-note">Codex</p>
+              <McpSnippet label="Local Codex command" value={`codex mcp add accapo-local -- ${state.resumeCommand}`} />
+              <p className="settings-note">Claude Code</p>
+              <McpSnippet label="Local Claude Code command" value={`claude mcp add accapo-local -- ${state.resumeCommand}`} />
+              <McpCheck />
+            </>
+          )}
           <div className="settings-identity-row">
             <button
               type="button"

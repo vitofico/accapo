@@ -566,6 +566,8 @@ export interface ControlResponderMountState {
   syncUrl: string | null;
   /** The copyable kernel pairing command, or null when disabled. */
   pairingCommand: string | null;
+  /** Safe for persistent client configuration, even while a pairing code is live. */
+  resumeCommand: string | null;
   /**
    * TRUE while an auth-on enable() awaits server registration (#1 slice 2):
    * the room is minted but NOT yet joined and no pairing command exists.
@@ -591,10 +593,18 @@ export interface ControlResponderMountState {
  * but a leaked code AFTER it is consumed (or after 10 min) is inert.
  */
 export function buildPairingCommand(syncUrl: string, pairingCode: string, compileUrl?: string): string {
-  const base = `galley-mcp --sync ${syncUrl} --pairing-code ${pairingCode}`;
-  // Fold in --compile-url only when one was resolved (loopback-gated by the
-  // caller, see loopbackCompileUrl): a compile-less command stays the default.
-  return compileUrl !== undefined ? `${base} --compile-url ${compileUrl}` : base;
+  return bridgeCommand(syncUrl, compileUrl, pairingCode);
+}
+
+// Keep ordinary addresses readable and quote shell metacharacters in configured URLs.
+function shellArgument(value: string): string {
+  return /^[a-zA-Z0-9_./:@%-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function bridgeCommand(syncUrl: string, compileUrl?: string, code?: string): string {
+  const base = `galley-mcp --sync ${shellArgument(syncUrl)}`;
+  const command = code === undefined ? base : `${base} --pairing-code ${shellArgument(code)}`;
+  return compileUrl === undefined ? command : `${command} --compile-url ${shellArgument(compileUrl)}`;
 }
 
 /** The control-mailbox op name the kernel's pairing claim rides on (must match control.ts). */
@@ -1008,7 +1018,9 @@ class ControlResponderMountManager implements ControlResponderManager {
 
   getState(): ControlResponderMountState {
     const enabled = this.isEnabled();
+    const compileUrl = enabled ? this.deps.resolveKernelCompileUrl?.() ?? undefined : undefined;
     return {
+      resumeCommand: enabled && this.syncUrl !== null ? bridgeCommand(this.syncUrl, compileUrl) : null,
       enabled,
       controlRoom: enabled ? this.controlRoom : null,
       syncUrl: enabled ? this.syncUrl : null,
@@ -1019,14 +1031,7 @@ class ControlResponderMountManager implements ControlResponderManager {
       // and the command disappears (re-enable to mint a fresh one).
       pairingCommand:
         enabled && this.syncUrl !== null && this.pairingCode !== null && !this.pairingVoided
-          ? buildPairingCommand(
-              this.syncUrl,
-              this.pairingCode,
-              // A loopback compile endpoint (self-host) gives the paired kernel a
-              // working `compile` tool zero-config; otherwise the command is
-              // unchanged (F4). The dep is optional → default to no compile-url.
-              this.deps.resolveKernelCompileUrl?.() ?? undefined,
-            )
+          ? buildPairingCommand(this.syncUrl, this.pairingCode, compileUrl)
           : null,
       pending: this.pendingEnable,
       error: this.lastError,

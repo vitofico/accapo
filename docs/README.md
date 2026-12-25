@@ -28,9 +28,8 @@
   [`UNIVERSE_INTEGRATION.md`](UNIVERSE_INTEGRATION.md) — in-browser WASM compile, the
   opt-in compile service, and the Typst Universe package-integrity manifest + fail-closed fetch.
 - [`providers.md`](providers.md) — model providers, transports, local-Ollama dev.
-- [`mcp.md`](mcp.md) — **start here for MCP**: drive Galley from Claude Code or
-  Codex over the local kernel, using your own plan rather than a provider API
-  key. What the agent can and cannot do, and how to connect it.
+- [`mcp.md`](mcp.md) — **start here for MCP**: connect Codex, Claude Code or
+  a remote client to Accapo, check access and review proposed edits.
 - [`mcp-kernel-setup.md`](mcp-kernel-setup.md) — the full kernel reference:
   every flag, both modes, control-room pairing, and troubleshooting.
 - [`server-and-collaboration.md`](server-and-collaboration.md) — sync relay, rooms,
