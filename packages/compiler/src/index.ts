@@ -61,6 +61,7 @@ export type {
 // Bridges the resolver seam to typst.ts's package-registry callback (roadmap #3).
 export { packageRegistryBeforeBuild } from "./package-registry-bridge.js";
 // The framework-agnostic typst.ts binding (runs in Node tests + the Web Worker).
+export { compileWasm, type CompiledModule } from "./wasm-module.js";
 export { TypstEngine } from "./typst-engine.js";
 export type { ModuleSource, TypstEngineOptions } from "./typst-engine.js";
 // The main-thread compiler handle + its worker transport seam.

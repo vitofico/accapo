@@ -125,6 +125,13 @@ missing versions continue to fail closed.
 
 ## Cancellation, capacity and measurements
 
+In worker mode the parent compiles the installed compiler and renderer
+modules once before the startup probe. It passes both through Node's
+structured clone to every request worker. Only compiled code is reused.
+Workers instantiate private memory and load fonts and project data inside
+the thread. The same isolation holds after a timeout and for registry jobs.
+The HTTP protocol has no field for supplying WASM code.
+
 An aborted HTTP request passes its signal to the isolated job. Its worker is
 terminated before that request releases capacity. Inline synchronous WASM cannot
 be preempted by this signal. The remote browser client retries only explicit

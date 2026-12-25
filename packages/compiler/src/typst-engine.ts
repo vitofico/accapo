@@ -14,11 +14,12 @@
  */
 
 import {
-  CompileFormatEnum,
+  type TypstWorld,
   createTypstCompiler,
 } from "@myriaddreamin/typst.ts/compiler";
 import { createTypstRenderer } from "@myriaddreamin/typst.ts/renderer";
 import { initOptions } from "@myriaddreamin/typst.ts";
+import type { CompiledModule } from "./wasm-module.js";
 import type { BeforeBuildFn } from "@myriaddreamin/typst.ts";
 import type {
   CheckResult,
@@ -58,11 +59,9 @@ function canonicalizePath(path: string): string {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
-/** A WASM module as bytes, or a (possibly async) provider of them. */
-export type ModuleSource =
-  | Uint8Array
-  | ArrayBuffer
-  | (() => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer>);
+/** Compiled code is shareable. Each worker still owns its WASM instance. */
+type ModuleInput = Uint8Array | ArrayBuffer | CompiledModule;
+export type ModuleSource = ModuleInput | (() => ModuleInput | Promise<ModuleInput>);
 
 export interface TypstEngineOptions {
   /** typst compiler WASM (required) — `check` needs only this. */
@@ -100,7 +99,7 @@ export interface TypstEngineOptions {
 
 function asProvider(
   src: ModuleSource,
-): () => Uint8Array | ArrayBuffer | Promise<Uint8Array | ArrayBuffer> {
+): () => ModuleInput | Promise<ModuleInput> {
   return typeof src === "function" ? src : () => src;
 }
 
@@ -117,6 +116,12 @@ interface RendererLike {
     session: unknown,
   ): Array<{ width?: number; height?: number }>;
   renderSvg(opts: { renderSession: unknown }): Promise<string>;
+}
+
+interface RenderOptions {
+  sourceMap?: boolean;
+  onProof?: (proof: RenderResult) => void;
+  continueNavigation?: () => Promise<boolean>;
 }
 
 export class TypstEngine {
@@ -267,27 +272,35 @@ export class TypstEngine {
     this.compiler.addSource(MAIN_PATH, text);
   }
 
-  private async compileVector(
+  // typst.ts 0.7's compile() leaves each WASM snapshot to finalization.
+  // runWithWorld frees it after a successful callback, so surface exceptions
+  // only after returning control to the driver, including synchronous throws.
+  private async withWorld<T>(
     input: CompileInput,
-  ): Promise<{ result?: Uint8Array; diagnostics?: unknown }> {
+    use: (world: TypstWorld) => Promise<T>,
+  ): Promise<T> {
     await this.prepareProjectFonts(input);
+    let snapshot;
     if (isProjectInput(input)) {
-      const mainFilePath = this.loadProject(input);
-      return this.compiler.compile({
-        mainFilePath,
-        format: CompileFormatEnum.vector,
-        diagnostics: "full",
-        inputs: {},
-      });
+      snapshot = { mainFilePath: this.loadProject(input), inputs: {} };
+    } else {
+      // Single-file inputs always discard prior project paths (ADR-0013).
+      this.loadStandalone(input);
+      snapshot = { mainFilePath: MAIN_PATH };
     }
-    // Single-file path. `resetShadow()` first so a prior project compile's VFS
-    // files (e.g. /lib.typ) can't leak into this single-file compile (ADR-0013).
-    this.loadStandalone(input);
-    return this.compiler.compile({
-      mainFilePath: MAIN_PATH,
-      format: CompileFormatEnum.vector,
-      diagnostics: "full",
+    const outcome = await this.compiler.runWithWorld(snapshot, async (world) => {
+      try {
+        return { value: await use(world) };
+      } catch (error) {
+        return { error };
+      }
     });
+    if ("error" in outcome) throw outcome.error;
+    return outcome.value;
+  }
+
+  private compileVector(input: CompileInput) {
+    return this.withWorld(input, (world) => world.vector({ diagnostics: "full" }));
   }
 
   /** Normalize raw diagnostics against the right source(s) for this input. */
@@ -362,14 +375,21 @@ export class TypstEngine {
    */
   async render(
     input: CompileInput,
-    opts?: {
-      sourceMap?: boolean;
-      onProof?: (proof: RenderResult) => void;
-      continueNavigation?: () => Promise<boolean>;
-    },
+    opts?: RenderOptions,
   ): Promise<RenderResult> {
     const start = performance.now();
-    const res = await this.compileVector(input);
+    return this.withWorld(input, (world) =>
+      this.renderInWorld(world, input, start, opts),
+    );
+  }
+
+  private async renderInWorld(
+    world: TypstWorld,
+    input: CompileInput,
+    start: number,
+    opts?: RenderOptions,
+  ): Promise<RenderResult> {
+    const res = await world.vector({ diagnostics: "full" });
     const diagnostics = this.normalize(input, res.diagnostics);
     if (!(res.result instanceof Uint8Array)) {
       return {
@@ -427,11 +447,12 @@ export class TypstEngine {
     if (opts?.sourceMap) {
       if (opts.continueNavigation && !(await opts.continueNavigation())) return proof;
       try {
-        document = await this.compiler.runWithWorld({ mainFilePath: isProjectInput(input) ? canonicalizePath(input.main) : MAIN_PATH, inputs: {} }, async world => {
-          const compiled = await world.compile();
-          if (compiled.hasError) return undefined;
-          return documentStructure(await world.query({ selector: "heading" }), await world.query({ selector: "table" }));
-        });
+        // vector() already compiled this paged document. Query the same
+        // snapshot after the proof instead of compiling a second world.
+        document = documentStructure(
+          await world.query({ selector: "heading" }),
+          await world.query({ selector: "table" }),
+        );
       } catch { /* Optional metadata never invalidates a successful visual proof. */ }
     }
     const navigation = document ? {
@@ -514,33 +535,7 @@ export class TypstEngine {
 
   /** PDF bytes for download. */
   async export(input: CompileInput): Promise<ExportResult> {
-    await this.prepareProjectFonts(input);
-    let mainFilePath: string;
-    let compileOpts: {
-      mainFilePath: string;
-      format: CompileFormatEnum.pdf;
-      diagnostics: "full";
-      inputs?: Record<string, string>;
-    };
-    if (isProjectInput(input)) {
-      mainFilePath = this.loadProject(input);
-      compileOpts = {
-        mainFilePath,
-        format: CompileFormatEnum.pdf,
-        diagnostics: "full",
-        inputs: {},
-      };
-    } else {
-      // Single-file path. `resetShadow()` first so a prior project compile's VFS
-      // files (e.g. /lib.typ) can't leak into this single-file compile (ADR-0013).
-      this.loadStandalone(input);
-      compileOpts = {
-        mainFilePath: MAIN_PATH,
-        format: CompileFormatEnum.pdf,
-        diagnostics: "full",
-      };
-    }
-    const res = await this.compiler.compile(compileOpts);
+    const res = await this.withWorld(input, (world) => world.pdf({ diagnostics: "full" }));
     const diagnostics = this.normalize(input, res.diagnostics);
     const pdf = res.result instanceof Uint8Array ? res.result : null;
     return { ok: pdf !== null, diagnostics, pdf };

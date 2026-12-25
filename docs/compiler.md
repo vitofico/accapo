@@ -24,7 +24,7 @@ output; `render()` is only invoked for the human.
 
 ## The Web Worker model
 
-The actual WASM compile runs in a **Web Worker**. Live preview compiles and
+The browser WASM compile runs in a **Web Worker**. Live preview compiles and
 agent `check()` compiles otherwise contend on the main thread and jank typing /
 freeze the UI.
 
@@ -33,7 +33,7 @@ freeze the UI.
 ```
 createCompiler(opts)
   └─ spawn Worker
-  └─ fetch compiler WASM, renderer WASM and local fonts concurrently
+  └─ stream compiler and renderer WASM while fetching local fonts
   └─ initialize the compiler with the ordered font set
   └─ resolve Compiler              ◄─ callers MUST show a loading state until here
 ```
@@ -41,6 +41,13 @@ createCompiler(opts)
 > typst.ts needs its WASM module _and_ fonts loaded before the first compile —
 > `createCompiler` resolves only when both are ready, and callers show a
 > loading state until then.
+
+The worker calls `WebAssembly.compileStreaming` when the browser supports it
+and the response has type `application/wasm`. Other hosts keep the existing
+byte loader. The ready handshake waits for both downloads and compiler
+initialization. `ModuleSource` accepts bytes, a `CompiledModule` returned by
+`compileWasm`, or a provider for either. The server uses this to share
+compiled code between isolated workers.
 
 `connectCompilerWorker` bounds the initial ready handshake by the same `timeoutMs`
 budget as compile jobs (20 seconds by default; `0` disables it). A silent startup,
@@ -197,8 +204,11 @@ default until 30, 100 and 300 page comparisons confirm parity and a lower p95.
 
 When a local render requests `sourceMap`, `PreviewSourceMap.document` optionally
 carries evaluated heading text/levels and table cell/header/span data from the
-exact compiled input. The installed typst.ts query API requires a compiled
-snapshot; the engine queries that snapshot after delivering the visual proof.
+exact compiled input. The vector operation compiles a paged snapshot. After delivering the proof,
+the engine queries that same snapshot for headings and tables. It releases
+the snapshot when navigation finishes or is cancelled. Checks and PDF exports
+also release their snapshots deterministically, including when a callback
+throws or rejects. No snapshot is reused across edits.
 It does not inject source or change layout. Metadata is bounded to 2,000 headings,
 200 tables and 5,000 cells per table and exposes a truncation flag. Query failures
 leave the proof valid and retain the existing source-map fallback.

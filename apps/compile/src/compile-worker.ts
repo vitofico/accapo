@@ -43,7 +43,7 @@ import {
   prewarmFromRegistry,
   type WorkerRegistryConfig,
 } from "./package-compile.js";
-import { createNodeEngine } from "./engine.js";
+import { createNodeEngine, type WorkerModules } from "./engine.js";
 import type { IsolatedJob, IsolatedReply } from "./isolated-backend.js";
 
 if (!parentPort) {
@@ -76,9 +76,10 @@ function requestPackageFiles(spec: PackageSpec): Promise<PackageFile[]> {
 // comes only from the parent; absent config keeps packages fail-closed.
 async function createWorkerEngine(): Promise<CompileBackend> {
   const registry = workerData?.registry as WorkerRegistryConfig | undefined;
-  if (!registry) return createNodeEngine();
+  const modules = workerData?.modules as WorkerModules | undefined;
+  if (!registry) return createNodeEngine(undefined, modules);
   const holder = new MutablePackageResolver();
-  const engine = await createNodeEngine(holder);
+  const engine = await createNodeEngine(holder, modules);
   return createPackageAwareBackend({
     engine,
     holder,

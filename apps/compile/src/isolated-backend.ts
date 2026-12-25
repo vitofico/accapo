@@ -17,13 +17,9 @@
  *
  * A fresh worker is spun per compile: after a `terminate()` there is no clean way
  * to reuse a thread, and a per-request thread guarantees the next compile starts
- * from a pristine engine. This is cheap enough to be the default: V8 compiles the
- * WASM module ONCE per process and reuses it across threads, so a fresh worker
- * pays a thread spawn + module instantiate (~1–2 ms over inline in steady state),
- * NOT a full WASM compile. The one-time module compile (~106 ms) is paid once per
- * process; the first compile after a runaway kill re-instantiates but does not
- * recompile. A warm pool is a later optimization and orthogonal to the kill
- * mechanism proven here.
+ * from a pristine engine. The service precompiles both immutable WASM modules
+ * at startup. Each thread instantiates them with its own memory, fonts, package
+ * resolver and virtual filesystem, including the first thread after a timeout.
  */
 import {
   loadValidatedPackageFiles,
@@ -36,6 +32,7 @@ import type {
   CompileStarted,
 } from "./package-cache-protocol.js";
 import { Worker } from "node:worker_threads";
+import type { WorkerModules } from "./engine.js";
 import { fileURLToPath } from "node:url";
 import type {
   CheckResult,
@@ -313,18 +310,18 @@ function defaultWorkerEntry(): URL {
  * `compile-worker`. Kept out of the core so unit tests never spin a real thread.
  *
  * `workerUrl` overrides the entry (tests use it to drive a deliberately broken or
- * purpose-built entry). Production passes NOTHING — see `defaultWorkerEntry` for
- * how the zero-arg default is resolved, and note that ONLY the zero-arg call is
- * what the deploy exercises.
+ * purpose-built entry). Production leaves this undefined to select the
+ * default entry and supplies the trusted registry settings and compiled code.
  */
 export function realWorkerFactory(
   workerUrl?: URL,
   registry?: WorkerRegistryConfig,
+  modules?: WorkerModules,
 ): () => IsolatedWorker {
   const entry = workerUrl ?? defaultWorkerEntry();
   return () => {
     const worker = new Worker(fileURLToPath(entry), {
-      workerData: { registry, parentPackageCache: registry !== undefined },
+      workerData: { registry, modules, parentPackageCache: registry !== undefined },
     });
     let stopped = false;
     let activeJobId = 0;

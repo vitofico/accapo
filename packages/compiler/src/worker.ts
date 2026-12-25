@@ -8,6 +8,7 @@
  * bundler can see it); that entry is one line: `serveWorker(self)`.
  */
 
+import { fetchModule } from "./wasm-module.js";
 import { TypstEngine } from "./typst-engine.js";
 import { handleCompile } from "./worker-protocol.js";
 import type {
@@ -30,19 +31,13 @@ export function serveWorker(scope: WorkerScope): void {
   // or supersedes it. Cancellation is cooperative between synchronous WASM calls.
   const navigation = new Map<number, { resume?: () => void; cancelled: boolean }>();
 
-  const fetchBytes = async (url: string): Promise<Uint8Array> => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("Bundled compiler module unavailable");
-    return new Uint8Array(await res.arrayBuffer());
-  };
-
   scope.onmessage = async ({ data }) => {
     if (data.type === "init") {
       enginePromise = (async () => {
         // Start both downloads before font registration. Keep the renderer
         // inside the ready handshake even though rendering itself is lazy.
-        const compiler = fetchBytes(data.wasmUrl);
-        const renderer = fetchBytes(data.rendererUrl);
+        const compiler = fetchModule(data.wasmUrl);
+        const renderer = fetchModule(data.rendererUrl);
         const [engine] = await Promise.all([
           TypstEngine.create({
             compilerModule: () => compiler,

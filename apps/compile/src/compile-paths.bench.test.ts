@@ -2,7 +2,7 @@
 import { describe, it } from "vitest";
 import { writeFileSync } from "node:fs";
 import { createPooledIsolatedBackend } from "./pooled-backend.js";
-import { createNodeEngine } from "./engine.js";
+import { compileWorkerModules, createNodeEngine } from "./engine.js";
 import {
   createIsolatedBackend,
   realWorkerFactory,
@@ -56,19 +56,28 @@ describe.skipIf(process.env.BENCH !== "1")(
         for (const path of [
           "reused-engine",
           "isolated-worker",
+          "precompiled-worker",
           "pooled-worker",
         ] as const) {
           const input = fixture(pages, illustrated);
           const boot = performance.now();
           const backend =
-            path === "isolated-worker"
-              ? createIsolatedBackend({ createWorker: realWorkerFactory() })
-              : path === "pooled-worker"
-                ? createPooledIsolatedBackend({
-                    createWorker: realWorkerFactory(),
-                    size: 1,
-                  })
-                : await createNodeEngine();
+            path === "precompiled-worker"
+              ? createIsolatedBackend({
+                  createWorker: realWorkerFactory(
+                    undefined,
+                    undefined,
+                    await compileWorkerModules(),
+                  ),
+                })
+              : path === "isolated-worker"
+                ? createIsolatedBackend({ createWorker: realWorkerFactory() })
+                : path === "pooled-worker"
+                  ? createPooledIsolatedBackend({
+                      createWorker: realWorkerFactory(),
+                      size: 1,
+                    })
+                  : await createNodeEngine();
           const cold = await backend.render(input);
           if (!cold.ok)
             throw new Error(`${name}: ${JSON.stringify(cold.diagnostics)}`);
@@ -87,7 +96,7 @@ describe.skipIf(process.env.BENCH !== "1")(
                       ...input,
                       files: input.files.map((f) => ({
                         ...f,
-                        text: f.text + `\n// revision ${i}`,
+                        text: f.text + `\nRevision ${i}`,
                       })),
                     }
                   : input;

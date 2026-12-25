@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { fetchModule } from "./wasm-module.js";
 import { serveWorker, type WorkerScope } from "./worker.js";
 
 // Exercise the real asset loader without a dependency on staged fonts.
@@ -70,3 +71,26 @@ it.each([assets.rendererUrl, "/app/fonts/NewCMMath-Regular.otf"])(
     }
   },
 );
+
+it("compiles WASM streams and accepts bytes from generic static hosts", async () => {
+  const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      new Response(wasm, { headers: { "Content-Type": "application/wasm" } }),
+    )
+    .mockResolvedValueOnce(
+      new Response(wasm, {
+        headers: { "Content-Type": "application/octet-stream" },
+      }),
+    );
+  try {
+    expect(await fetchModule(assets.wasmUrl)).toBeInstanceOf(
+      WebAssembly.Module,
+    );
+    expect(await fetchModule(assets.rendererUrl)).toEqual(wasm);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    fetcher.mockRestore();
+  }
+});

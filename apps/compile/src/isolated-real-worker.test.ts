@@ -26,6 +26,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { writeFileSync, rmSync } from "node:fs";
+import { compileWasm } from "@galley/compiler";
+import { compileWorkerModules } from "./engine.js";
 import type { CheckResult } from "@galley/shared";
 import {
   createIsolatedBackend,
@@ -70,6 +72,37 @@ describe("isolated backend — REAL worker_thread + REAL WASM engine", () => {
       0,
     );
     expect(res.pageCount).toBe(1);
+  }, 60_000);
+
+  it("shares compiled code while keeping projects isolated between workers", async () => {
+    const modules = await compileWorkerModules();
+    const backend = createIsolatedBackend({
+      createWorker: realWorkerFactory(bootUrl, undefined, modules),
+      timeoutMs: 60_000,
+    });
+    const main = { path: "/main.typ", text: '#include "private.typ"' };
+    const project = {
+      kind: "project" as const,
+      main: main.path,
+      files: [main, { path: "/private.typ", text: "= One" }],
+    };
+    expect((await backend.render(project)).pageCount).toBe(1);
+    expect((await backend.check({ ...project, files: [main] })).ok).toBe(false);
+    expect((await backend.export(project)).ok).toBe(true);
+  }, 60_000);
+
+  it("uses the supplied module even if it lacks Typst exports", async () => {
+    // Valid WASM with no exports. Silently reloading the installed package
+    // instead of using the supplied module would make this compile succeed.
+    const empty = await compileWasm(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+    const backend = createIsolatedBackend({
+      createWorker: realWorkerFactory(bootUrl, undefined, {
+        compilerModule: empty,
+        rendererModule: empty,
+      }),
+      timeoutMs: 60_000,
+    });
+    await expect(backend.check("= Hello")).rejects.toThrow(/__wbindgen/);
   }, 60_000);
 
   it("terminates a real worker mid-compile and reports unavailable on timeout", async () => {
@@ -121,7 +154,7 @@ it("resolves pinned packages inside a real terminable worker and fails closed fo
     const address = server.address() as { port: number };
     const registry = { baseUrl: `http://127.0.0.1:${address.port}`, integrity };
     const backend = createIsolatedBackend({
-      createWorker: realWorkerFactory(undefined, registry),
+      createWorker: realWorkerFactory(undefined, registry, await compileWorkerModules()),
       timeoutMs: 60_000,
     });
     const good = await backend.check(

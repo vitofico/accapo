@@ -73,12 +73,9 @@ export const DEFAULT_COMPILE_LIMITS: CompileLimits = {
 /**
  * Default ceiling on compiles running CONCURRENTLY (SEC: /compile DoS). Since the
  * 2026-07 flip the default backend is terminable worker isolation
- * (`GALLEY_COMPILE_ISOLATION` unset = worker); `inline` is the opt-out and is
- * required for registry packages (see server-config.ts). Under EITHER backend a
- * burst of slow documents exhausts memory and OOMKills the pod without a bound,
- * and under worker isolation each /compile additionally spins a fresh
- * worker_thread (V8 reuses the process-wide compiled WASM module, so this costs
- * a thread + module instantiate, ~1–2 ms over inline, not a fresh WASM compile).
+ * (`GALLEY_COMPILE_ISOLATION` unset = worker). Each isolated request runs a
+ * fresh worker with private WASM memory even though it shares compiled code.
+ * Both isolation modes need a bound on concurrent documents to limit memory.
  * ~2–4 × replica CPU is the recommended range; 4 is a safe single-replica
  * default. Tune via `maxConcurrentCompiles`.
  */

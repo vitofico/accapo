@@ -187,3 +187,64 @@ per 200-page project. With the body in an unchanged included file, median
 source-map time fell from 7.22 to 3.89 ms. In one file it fell from 24.75 to
 23.55 ms. This work runs after visual proof delivery and can delay subsequent
 work on the same worker. The Typst WASM layout algorithm is unchanged.
+
+## Typst WASM compilation
+
+These measurements compare local builds with `a5743f1`. The pinned typst.ts
+0.7.0 binary, document content, fonts and editor scheduling are unchanged.
+Time intervals below are in milliseconds. Use a fresh process for each
+revision and alternate build order to limit warmup effects.
+
+### Sustained vector compilation
+
+After staging the web fonts, run the same benchmark file on each revision.
+
+```sh
+pnpm --filter @galley/web copy-wasm
+BENCH=1 pnpm exec vitest run --reporter=verbose packages/compiler/src/wasm-compile.bench.test.ts
+```
+
+Each of three paired runs performed 300 different edits to a 200-page
+project. The timed interval includes mapping changed source into the VFS,
+Typst layout and vector generation. It excludes rendering, hashing, source
+maps, scheduling and painting. Pooling 900 samples per build gave the following
+results on Apple silicon under Node 26.
+
+| Metric | Baseline | Updated |
+| --- | ---: | ---: |
+| Vector p50 | 6.69 | 5.88 |
+| Vector p95 | 8.52 | 8.24 |
+| Compiles per second | 145 | 160 |
+| Median process RSS growth over 300 edits | 383 MiB | 335 MiB |
+
+RSS includes the test process and the WASM runtime. Memory still grows with
+the edit history. Releasing each snapshot reduced the observed growth but
+does not put a hard bound on the engine's internal caches. Tail latency
+varied between runs.
+
+### Browser and isolated service
+
+Eight Chromium contexts per build started a fresh production worker from
+a local HTTP origin serving `application/wasm`. Each rendered 80 revisions
+of a 200-page text and math fixture. Median time from worker creation to
+ready fell from 101 to 92 ms. Median time to the first SVG fell from 243 to
+226 ms. After 20 warmups, the median of per-context median render times
+fell from 9.95 to 9.20 ms. These timings omit the editor and DOM.
+
+For the server comparison, run the following command and compare
+`isolated-worker` with `precompiled-worker` in the same build. Both start
+a fresh worker for every request. The latter compiles the installed modules
+at startup and shares only compiled code with each thread.
+
+```sh
+BENCH=1 BENCH_SAMPLES=12 pnpm exec vitest run --reporter=verbose apps/compile/src/compile-paths.bench.test.ts
+```
+
+| Median edited render including worker startup | From bytes | Precompiled |
+| --- | ---: | ---: |
+| 2 pages | 99.5 | 71.2 |
+| 10 pages with an image | 99.3 | 76.8 |
+| 200 pages | 124.8 | 104.2 |
+
+The isolated service numbers include worker creation and SVG rendering.
+They exclude the one-time service startup probe and HTTP transport.
