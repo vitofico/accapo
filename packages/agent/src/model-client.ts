@@ -1,6 +1,6 @@
 /**
  * The default `LanguageModelClient`, backed by the Vercel AI SDK (ADR-0002).
- * This is the ADAPTER: the AI SDK is imported HERE and nowhere else in the agent
+ * This is the ADAPTER: only model-sdk.ts loads the runtime SDK in the agent
  * package, so the loop stays SDK-agnostic and testable with fakes.
  *
  * One `step()` = one `generateText` turn with the agent tools declared but NOT
@@ -10,11 +10,8 @@
  * gateway (docs/providers.md).
  */
 
-import { generateText, jsonSchema, streamText, tool } from "ai";
-import type { ModelMessage as AiSdkMessage, Tool } from "ai";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createAnthropic } from "@ai-sdk/anthropic";
+import type { generateText, ModelMessage as AiSdkMessage, Tool } from "ai";
+type Sdk = typeof import("./model-sdk.js");
 import type {
   AgentToolName,
   ProviderCapabilities,
@@ -98,7 +95,7 @@ function toAiMessages(messages: ModelMessage[]): AiSdkMessage[] {
   });
 }
 
-function toAiTools(specs: ToolSpec[]): Record<string, Tool> {
+function toAiTools(specs: ToolSpec[], { tool, jsonSchema }: Sdk): Record<string, Tool> {
   const out: Record<string, Tool> = {};
   for (const spec of specs) {
     out[spec.name] = tool({
@@ -115,10 +112,25 @@ function usageCounts(usage: { inputTokens?: number | undefined; outputTokens?: n
 }
 
 class AiSdkClient implements LanguageModelClient {
-  constructor(
-    readonly config: ProviderConfig,
-    private readonly model: LanguageModelV2,
-  ) {}
+  private model?: LanguageModelV2;
+
+  constructor(readonly config: ProviderConfig) {}
+
+  private async load(signal: AbortSignal) {
+    signal.throwIfAborted();
+    // Module downloads cannot be cancelled. Stop waiting on user cancellation
+    // or deadline expiry, and never start a request after either one.
+    const sdk = await new Promise<Sdk>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      import("./model-sdk.js")
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", abort));
+    });
+    signal.throwIfAborted();
+    this.model ??= createModel(this.config, sdk);
+    return { sdk, model: this.model };
+  }
 
   cachedCapabilities() {
     return probeCache.get(JSON.stringify(this.config));
@@ -133,8 +145,9 @@ class AiSdkClient implements LanguageModelClient {
   async step(input: ModelTurnInput): Promise<ModelStep> {
     const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
     try {
-      const result = await generateText({ model: this.model, providerOptions: this.providerOptions,
-        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools),
+      const { sdk, model } = await this.load(deadline.signal);
+      const result = await sdk.generateText({ model, providerOptions: this.providerOptions,
+        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
         abortSignal: deadline.signal, maxRetries: 0 });
       deadline.check();
       return { text: result.text ?? "", toolCalls: result.toolCalls.map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })),
@@ -146,8 +159,9 @@ class AiSdkClient implements LanguageModelClient {
   async *stepStream(input: ModelTurnInput): AsyncGenerator<ModelTextDelta, ModelStep, void> {
     const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
     try {
-      const result = streamText({ model: this.model, providerOptions: this.providerOptions,
-        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools),
+      const { sdk, model } = await this.load(deadline.signal);
+      const result = sdk.streamText({ model, providerOptions: this.providerOptions,
+        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
         abortSignal: deadline.signal, maxRetries: 0 });
       for await (const delta of result.textStream) {
         deadline.activity();
@@ -168,14 +182,16 @@ class AiSdkClient implements LanguageModelClient {
     const deadline = modelDeadline(undefined, Math.min(this.config.modelTimeoutMs ?? 30_000, 30_000), this.config.modelIdleTimeoutMs);
     const verified = { streaming: "unknown", tools: "unknown", vision: "unknown", ...previous?.verified } as NonNullable<ProviderCapabilities["verified"]>;
     try {
+      const { sdk: { generateText, streamText, tool, jsonSchema }, model } =
+        await this.load(deadline.signal);
       let passed = true;
       if (capability === "streaming") {
-        const result = streamText({ model: this.model, providerOptions: this.providerOptions, messages: [{ role: "user", content: "Reply exactly OK" }], maxOutputTokens: 32, maxRetries: 0, abortSignal: deadline.signal });
+        const result = streamText({ model, providerOptions: this.providerOptions, messages: [{ role: "user", content: "Reply exactly OK" }], maxOutputTokens: 32, maxRetries: 0, abortSignal: deadline.signal });
         let received = false;
         for await (const text of result.textStream) { deadline.activity(); if (text) received = true; }
         passed = received;
       } else {
-        const result = await generateText({ model: this.model, providerOptions: this.providerOptions,
+        const result = await generateText({ model, providerOptions: this.providerOptions,
           messages: capability === "vision"
             ? [{ role: "user", content: [{ type: "text", text: "What color fills this image? Reply with only one basic color word." }, { type: "image", image: new URL("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR4nO3NMQ0AAAwDoPo33arYsQQMkB6LQCAQCAQCgUAg+BIMi1X0pjxKe0gAAAAASUVORK5CYII=") }] }]
             : [{ role: "user", content: capability === "tools" ? "Call the connection_check tool with ok:true." : "Reply OK" }],
@@ -236,6 +252,14 @@ export function classifyProbeError(err: unknown): ProviderCapabilities {
  * new branch here + a `ProviderKind` entry + UI — the loop never changes.
  */
 export function createModelClient(config: ProviderConfig): LanguageModelClient {
+  // Capture the destination and credentials before the first asynchronous load.
+  return new AiSdkClient({ ...config, transport: { ...config.transport } });
+}
+
+function createModel(
+  config: ProviderConfig,
+  { createOpenAI, createAnthropic, createOpenAICompatible }: Sdk,
+): LanguageModelV2 {
   const { baseUrl, headers } = resolveTransport(config);
 
   if (usesOpenAIResponses(config)) {
@@ -247,7 +271,7 @@ export function createModelClient(config: ProviderConfig): LanguageModelClient {
           : "proxy-injected",
       headers,
     });
-    return new AiSdkClient(config, openai.responses(config.model));
+    return openai.responses(config.model);
   }
 
   if (config.kind === "anthropic") {
@@ -262,7 +286,7 @@ export function createModelClient(config: ProviderConfig): LanguageModelClient {
           ? headers
           : { "anthropic-dangerous-direct-browser-access": "true" },
     });
-    return new AiSdkClient(config, anthropic(config.model));
+    return anthropic(config.model);
   }
 
   // openai-compatible covers OpenAI itself, Ollama, and compatible servers.
@@ -271,7 +295,7 @@ export function createModelClient(config: ProviderConfig): LanguageModelClient {
     baseURL: baseUrl,
     headers,
   });
-  return new AiSdkClient(config, provider(config.model));
+  return provider(config.model);
 }
 
 /**

@@ -735,17 +735,25 @@ export function createToolSurface(
   }
 
   // Reuse metadata for multi-read scans. Never retain text or Yjs handles.
-  function index<T extends {path:string}>(files: T[]) {
-    const paths = new Map<string,T[]>();
-    for (const file of files) {
-      const row = paths.get(file.path);
-      if (row) row.push(file);
-      else paths.set(file.path, [file]);
-    }
-    return paths;
-  }
   function buildIndex() {
-    return {revision:project.revision(), text:index(liveEntries(project)), binary:index(liveBinaryEntries(project))};
+    const revision = project.revision();
+    // Stable sort preserves binary-before-text for collisions and fileId order
+    // within each kind. Keep overlong paths for hasLivePath, but hide them
+    // from listing before applying the page offset.
+    const live: (LiveEntry | LiveBinaryEntry)[] = [
+      ...liveBinaryEntries(project),
+      ...liveEntries(project),
+    ];
+    const paths = new Map<string, (LiveEntry | LiveBinaryEntry)[]>();
+    for (const entry of live) {
+      const row = paths.get(entry.path);
+      if (row) row.push(entry);
+      else paths.set(entry.path, [entry]);
+    }
+    const rows = live
+      .filter((entry) => entry.path.length <= READ_LIMITS.maxPathChars)
+      .sort((a, b) => cmp(a.path, b.path));
+    return { revision, paths, rows, omitted: live.length - rows.length };
   }
   let cached: ReturnType<typeof buildIndex> | undefined;
   function lookup() {
@@ -811,12 +819,11 @@ export function createToolSurface(
     mutableTarget(path) {
       const read = this.readFile(path);
       if (!read.ok) return null;
-      if ("kind" in read) {
-        const match = lookup().binary.get(path)?.[0];
-        return match ? { kind: "binary", fileId: match.fileId, hash: read.hash } : null;
-      }
-      const match = lookup().text.get(path)?.[0];
-      return match ? { kind: "text", fileId: match.fileId, text: read.text } : null;
+      const match = lookup().paths.get(path)?.[0];
+      if (!match) return null;
+      return "kind" in read
+        ? { kind: "binary", fileId: match.fileId, hash: read.hash }
+        : { kind: "text", fileId: match.fileId, text: read.text };
     },
 
     proposalStatus(id) {
@@ -828,38 +835,8 @@ export function createToolSurface(
 
     listFiles(offset = 0): ListOutcome {
       try {
-        // Cheap metadata pass FIRST (no text): live-only, forged over-long
-        // paths skipped, duplicate-path counts, deterministic order, entry cap
-        // — only the entries that actually surface get sized at all. (F14) The
-        // pass spans BOTH text and binary files so the agent sees the binaries
-        // it pushed; the duplicate-path count is taken over the UNION so a
-        // text↔binary collision is flagged on both rows, matching readFile's
-        // cross-map conflict refusal.
-        const live = liveEntries(project);
-        const liveBinary = liveBinaryEntries(project);
-        const surfaced = live.filter((e) => e.path.length <= READ_LIMITS.maxPathChars);
-        const surfacedBinary = liveBinary.filter((e) => e.path.length <= READ_LIMITS.maxPathChars);
-        const pathCounts = new Map<string, number>();
-        for (const e of surfaced) pathCounts.set(e.path, (pathCounts.get(e.path) ?? 0) + 1);
-        for (const e of surfacedBinary) pathCounts.set(e.path, (pathCounts.get(e.path) ?? 0) + 1);
-
-        // Merge text + binary into ONE deterministically-ordered list ([path,
-        // then text-before-binary at an equal path) BEFORE the entry cap, so the
-        // cap bounds the combined surface and `truncated` stays honest.
-        type Row =
-          | { kind: "text"; path: string; fileId: string }
-          | { kind: "binary"; path: string; hash: string; size: number; mime: string };
-        const rows: Row[] = [
-          ...surfaced.map((e): Row => ({ kind: "text", path: e.path, fileId: e.fileId })),
-          ...surfacedBinary.map(
-            (e): Row => ({ kind: "binary", path: e.path, hash: e.hash, size: e.size, mime: e.mime }),
-          ),
-        ].sort((a, b) =>
-          a.path === b.path
-            ? cmp(a.kind, b.kind) /* "binary" < "text": stable, deterministic */
-            : cmp(a.path, b.path),
-        );
-        const totalSurfaced = surfaced.length + surfacedBinary.length;
+        const { rows, paths, omitted } = lookup();
+        const totalSurfaced = rows.length;
         const listed = rows.slice(offset, offset + maxListEntries);
 
         // Sizing pass, under the cumulative budget: exact UTF-8 bytes while it
@@ -868,8 +845,8 @@ export function createToolSurface(
         // materialize), so it is always exact and never draws down the budget.
         let budgetChars = READ_LIMITS.maxSizingChars;
         const files = listed.map((row): FileListEntry => {
-          const duplicate = (pathCounts.get(row.path) ?? 0) > 1;
-          if (row.kind === "binary") {
+          const duplicate = paths.get(row.path)!.length > 1;
+          if ("hash" in row) {
             return {
               path: row.path,
               sizeBytes: row.size,
@@ -898,7 +875,7 @@ export function createToolSurface(
           files,
           truncated: totalSurfaced > offset + listed.length,
           ...(totalSurfaced > offset + listed.length ? { nextCursor: String(offset + listed.length) } : {}),
-          omitted: live.length - surfaced.length + (liveBinary.length - surfacedBinary.length),
+          omitted,
         };
       } catch (err) {
         // Never throw across the tool boundary — a poisoned CRDT read becomes
@@ -926,10 +903,8 @@ export function createToolSurface(
         // is a duplicate-path conflict with no honest "the file at this path".
         // We refuse it (the browser's conflict-blocked-compile posture) rather
         // than silently pick a winner and mislead the agent about project state.
-        const files = lookup();
-        const matches = files.text.get(path) ?? [];
-        const binaryMatches = files.binary.get(path) ?? [];
-        const total = matches.length + binaryMatches.length;
+        const matches = lookup().paths.get(path) ?? [];
+        const total = matches.length;
         if (total === 0) {
           return {
             ok: false,
@@ -947,18 +922,17 @@ export function createToolSurface(
         // A3: a unique BINARY match has no Y.Text — return its content-addressed
         // pointer (size + sha256 + mime) instead of text. The bytes are out of
         // scope (no transport on this read seam); never materialized here.
-        if (binaryMatches.length === 1) {
-          const bin = binaryMatches[0]!;
+        const match = matches[0]!;
+        if ("hash" in match) {
           return {
             ok: true,
             kind: "binary",
-            path: bin.path,
-            hash: bin.hash,
-            size: bin.size,
-            mime: bin.mime,
+            path: match.path,
+            hash: match.hash,
+            size: match.size,
+            mime: match.mime,
           };
         }
-        const match = matches[0]!;
         const text = liveText(project, match.fileId);
         // O(1) pre-check BEFORE materializing: UTF-16 units are a lower bound
         // on UTF-8 bytes, so an over-cap length is already an over-cap file.
@@ -1220,8 +1194,7 @@ export function createToolSurface(
     },
 
     hasLivePath(path) {
-      const index = lookup();
-      return index.text.has(path) || index.binary.has(path);
+      return lookup().paths.has(path);
     },
 
     publishFileProposal(input, {guardPreview, reviewOnly} = {}): Promise<string> {

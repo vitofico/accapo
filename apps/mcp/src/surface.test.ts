@@ -1228,6 +1228,37 @@ describe("listFiles — binary entries (F14)", () => {
     mime: "image/svg+xml",
   };
 
+  it("shares metadata across pages and reads, invalidating on rename and delete", () => {
+    const project = new CollabProject();
+    project.create("/main.typ", "body", HUMAN);
+    const asset = project.createBinary("/main.typ", ASSET, HUMAN);
+    const surface = createToolSurface(project, "/main.typ", MCP, undefined, {
+      readLimits: { maxListEntries: 1 },
+    });
+    const scan = vi.spyOn(project.doc.getMap("fileMeta"), "forEach");
+    try {
+      expect(surface.listFiles()).toMatchObject({
+        files: [{ kind: "binary", duplicate: true }], nextCursor: "1",
+      });
+      expect(surface.listFiles(1)).toMatchObject({
+        files: [{ sizeBytes: 4, duplicate: true }], truncated: false,
+      });
+      expect(surface.readFile("/main.typ").ok).toBe(false);
+      expect(scan).toHaveBeenCalledTimes(1);
+
+      project.renameBinary(asset, "/a.svg", HUMAN);
+      expect(surface.listFiles()).toMatchObject({ files: [{ path: "/a.svg", duplicate: false }] });
+      expect(surface.readFile("/main.typ")).toMatchObject({ ok: true, text: "body" });
+      project.deleteBinary(asset, HUMAN);
+      expect(surface.listFiles()).toMatchObject({
+        files: [{ path: "/main.typ", duplicate: false }], truncated: false,
+      });
+      expect(surface.hasLivePath("/a.svg")).toBe(false);
+    } finally {
+      scan.mockRestore();
+    }
+  });
+
   it("surfaces a live binary file with a {kind:'binary', hash, mime} pointer + exact pointer size", () => {
     const project = new CollabProject();
     project.create("/main.typ", "= Title\n", HUMAN);

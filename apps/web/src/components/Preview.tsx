@@ -32,7 +32,7 @@ import {
   writeStoredZoom,
   readZoomMode, writeZoomMode, shouldRefit, fittedZoom, refitForResize,
 } from "./preview-zoom.js";
-import { previewPageSizes, pageTop } from "./preview-pages.js";
+import { previewPageSizes } from "./preview-pages.js";
 import "./preview-zoom.css";
 import "./preview-source-map.css";
 import { ZoomPill } from "./ZoomPill.js";
@@ -40,7 +40,7 @@ import { sanitizeCompiledSvg } from "./sanitize-svg.js";
 import { createPageSanitizer, profileEnabled, profileProof } from "./proof-fragments.js";
 import { PT_TO_CSS_PX, scaleSvgToPhysicalPx } from "./preview-svg-size.js";
 import { insertPageSeparators } from "./preview-page-separators.js";
-import { pageAnchor, anchorY, type PageAnchor } from "./preview-orientation.js";
+import { pageGeometry, type PageAnchor } from "./preview-orientation.js";
 import { previewScrollTarget } from "./preview-scroll.js";
 import { VirtualPreviewPages } from "./VirtualPreviewPages.js";
 import { RenderedTextReader } from "./RenderedTextReader.js";
@@ -125,6 +125,7 @@ export function Preview({
   const [thumbnails, setThumbnails] = useState(false);
   const [followSource, setFollowSource] = useState(true);
   const pages = useMemo(() => sourceMap?.pages.length ? sourceMap.pages : previewPageSizes(svg), [sourceMap, svg]);
+  const geometry = useMemo(() => pageGeometry(pages.map(page => page.heightPt)), [pages]);
   const [currentPage, setCurrentPage] = useState(1);
   // Scroll events update only currentPage. A pending render from a smooth
   // scroll must never replace a number the reader is selecting or typing.
@@ -160,9 +161,9 @@ export function Preview({
     requestAnimationFrame(() => {
       const current = pageRef.current?.querySelector("svg");
       if (!current || previewRef.current !== container) return;
-      const total = pages.reduce((sum, item) => sum + item.heightPt, 0);
+      const total = geometry.total;
       const rect = current.getBoundingClientRect();
-      container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + pageTop(index, pages) * rect.height / total, behavior: "instant" });
+      container.scrollTo({ top: container.scrollTop + rect.top - container.getBoundingClientRect().top + geometry.pageTop(index) * rect.height / total, behavior: "instant" });
       setCurrentPage(index + 1);
     });
   };
@@ -184,15 +185,14 @@ export function Preview({
       return;
     }
     const rendered = pageRef.current?.querySelector("svg");
-    const heights = pages.map((page) => page.heightPt);
-    if (!container || !rendered || !heights?.length) return;
+    if (!container || !rendered || !pages.length) return;
     const rect = rendered.getBoundingClientRect();
-    const total = heights.reduce((sum, height) => sum + height, 0);
+    const total = geometry.total;
     if (rect.height <= 0) return;
     const y =
       ((container.getBoundingClientRect().top - rect.top) * total) /
       rect.height;
-    readingAnchor.current = pageAnchor(y, heights);
+    readingAnchor.current = geometry.pageAnchor(y);
     if (readingAnchor.current) {
       onReadingPosition?.(readingAnchor.current);
       const page = readingAnchor.current.page + 1;
@@ -202,34 +202,33 @@ export function Preview({
   useLayoutEffect(() => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
-    const heights = pages.map((page) => page.heightPt);
     if(reader&&container&&readingAnchor.current){
       if(readingAnchor.current.page>0)jumpToPage(readingAnchor.current.page+1);
       else container.scrollTop=0;
       return;
     }
-    if (!container || !rendered || !heights?.length || !readingAnchor.current)
+    if (!container || !rendered || !pages.length || !readingAnchor.current)
       return;
-    const y = anchorY(readingAnchor.current, heights);
+    const y = geometry.anchorY(readingAnchor.current);
     const rect = rendered.getBoundingClientRect();
-    const total = heights.reduce((sum, height) => sum + height, 0);
+    const total = geometry.total;
     if (y === null || rect.height <= 0 || total <= 0) return;
     container.scrollTop +=
       rect.top -
       container.getBoundingClientRect().top +
       (y * rect.height) / total;
-  }, [svg, pages, reader]);
+  }, [svg, pages, geometry, reader]);
   useLayoutEffect(() => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
     if (!readingPosition || !container || !rendered) return;
-    const y = anchorY(readingPosition, pages.map(page => page.heightPt));
-    const total = pages.reduce((sum, page) => sum + page.heightPt, 0);
+    const y = geometry.anchorY(readingPosition);
+    const total = geometry.total;
     const rect = rendered.getBoundingClientRect();
     if (y === null || total <= 0 || rect.height <= 0) return;
     const delta = rect.top - container.getBoundingClientRect().top + y * rect.height / total;
     if (Math.abs(delta) > 1) container.scrollTop += delta;
-  }, [readingPosition, pages]);
+  }, [readingPosition, geometry]);
   // Wraps the rendered <svg> on the forward-sync path and shrink-wraps it tightly
   // (`width: fit-content; max-width: 100%`). The highlight overlay lives INSIDE
   // this frame and is sized as a FRACTION of it, so the overlay tracks the SVG's
@@ -363,22 +362,24 @@ export function Preview({
   // sibling file. Untagged entries are always kept (single-file maps + backward
   // compat). When nothing is tagged, or no active path is known, the map is used
   // as-is — byte-for-byte the prior behavior.
+  // Cursor movement only changes the lookup, not the file's entry list.
+  const trackCursor = followSource && !!activeSourcePos && !navigationTarget && !proofHighlight;
+  const scopedMap = useMemo(() => {
+    if (!sourceMap || !activeFilePath || !trackCursor) return sourceMap;
+    if (!sourceMap.entries.some(e => e.filePath !== undefined)) return sourceMap;
+    return {
+      ...sourceMap,
+      entries: sourceMap.entries.filter(
+        e => e.filePath === undefined || e.filePath === activeFilePath,
+      ),
+    };
+  }, [sourceMap, activeFilePath, trackCursor]);
   const region = useMemo(() => {
     if (navigationTarget) return { rect: navigationTarget.rect };
     if (proofHighlight) return { rect: proofHighlight };
-    if (!followSource) return undefined;
-    if (!sourceMap || !activeSourcePos) return undefined;
-    const scoped =
-      activeFilePath && sourceMap.entries.some((e) => e.filePath !== undefined)
-        ? {
-            ...sourceMap,
-            entries: sourceMap.entries.filter(
-              (e) => e.filePath === undefined || e.filePath === activeFilePath,
-            ),
-          }
-        : sourceMap;
-    return lookupPreviewRegion(scoped, activeSourcePos);
-  }, [sourceMap, activeSourcePos, activeFilePath, proofHighlight, navigationTarget, followSource]);
+    if (!followSource || !scopedMap || !activeSourcePos) return undefined;
+    return lookupPreviewRegion(scopedMap, activeSourcePos);
+  }, [scopedMap, activeSourcePos, proofHighlight, navigationTarget, followSource]);
 
   // Scroll the highlighted region into view when it changes. The region rect is in
   // Typst POINTS; rather than reconstruct its on-screen position from points (which

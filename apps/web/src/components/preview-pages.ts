@@ -16,9 +16,3 @@ export function previewPageSizes(svg: string | null): PreviewPageSize[] {
     /<svg\b[^>]*viewBox="[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)"/.exec(svg);
   return box ? [{ widthPt: Number(box[1]), heightPt: Number(box[2]) }] : [];
 }
-
-export function pageTop(page: number, pages: PreviewPageSize[]): number {
-  return pages
-    .slice(0, Math.max(0, Math.min(page, pages.length - 1)))
-    .reduce((sum, p) => sum + p.heightPt, 0);
-}

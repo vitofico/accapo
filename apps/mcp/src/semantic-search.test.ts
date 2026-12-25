@@ -33,6 +33,22 @@ async function setup(files: Record<string, string>, readLimits: ReadLimitOverrid
 }
 
 describe("semantic_search", () => {
+  it("preserves dense reference rankings and rounded scores across a full window", async () => {
+    const passages = Array.from({ length: 48 }, (_, i) =>
+      `energy ${i % 4 ? "" : "storage "}topic${i % 11} group${i % 5} case${i}`,
+    );
+    const { search } = await setup({ "/a.typ": passages.join("\n\n") });
+    const result = await search("storage topic1");
+    expect(result.passagesScanned).toBe(48);
+    expect(result.matches).toMatchObject([
+      { text: passages[12] + "\n\n", score: 0.50897 },
+      { text: passages[45] + "\n\n", score: 0.42298 },
+      { text: passages[34] + "\n\n", score: 0.42162 },
+      { text: passages[1] + "\n\n", score: 0.40109 },
+      { text: passages[23] + "\n\n", score: 0.39299 },
+    ]);
+  });
+
   it("retrieves a related passage without literal overlap from local associations", async () => {
     const { search } = await setup({
       "/battery.typ": "battery voltage charging lithium",

@@ -11,6 +11,8 @@
  * helper directly. No React, no DOM — unit-tested in the node gate.
  */
 
+import { lineCursor } from "./line-cursor.js";
+
 /** One project file to search: its id, display path, and full live text. */
 export interface SearchInputFile {
   fileId: string;
@@ -71,15 +73,6 @@ export interface SearchOptions {
 
 const DEFAULT_MAX_MATCHES_PER_FILE = 50;
 const DEFAULT_MAX_FILES = 30;
-
-/** Absolute offset where each line begins (index 0 == line 1's start). */
-function lineStartOffsets(text: string): number[] {
-  const starts = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10 /* \n */) starts.push(i + 1);
-  }
-  return starts;
-}
 
 /**
  * PURE: find every literal, case-insensitive occurrence of `query` across the
@@ -142,10 +135,8 @@ export function searchProjectFiles(
     const keepFile = results.length < maxFiles;
     const matches: SearchMatch[] = [];
     let fileMatchCount = 0;
-    // Line bookkeeping: walk the offset forward, advancing the current line as
-    // we cross newlines so each match knows its line + in-line column cheaply.
-    const lineStarts = keepFile ? lineStartOffsets(text) : [];
-    let lineIdx = 0;
+    // Advance only for displayed matches, leaving unmatched and capped tails unindexed.
+    const locate = lineCursor(text);
 
     let at = findNext(0);
     while (at !== -1) {
@@ -156,14 +147,9 @@ export function searchProjectFiles(
       }
       fileMatchCount++;
       if (keepFile && matches.length < maxMatchesPerFile) {
-        // Advance to the line containing `at` (matches are found in ascending
-        // offset order, so this pointer only ever moves forward).
-        while (lineIdx + 1 < lineStarts.length && lineStarts[lineIdx + 1]! <= at) lineIdx++;
-        const lineStart = lineStarts[lineIdx]!;
-        const lineEnd =
-          lineIdx + 1 < lineStarts.length ? lineStarts[lineIdx + 1]! - 1 : text.length;
+        const { number, start: lineStart, end: lineEnd } = locate(at);
         matches.push({
-          line: lineIdx + 1,
+          line: number,
           from: at,
           snippet: text.slice(lineStart, lineEnd),
           columnStart: at - lineStart,

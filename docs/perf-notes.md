@@ -86,3 +86,72 @@ no-data-loss guarantee already pinned.
   `y-indexeddb`), wire `compactLogIfNeeded` at that accumulation point and extend
   the tripwire with that scenario.
 - The thresholds are deliberately generous; tune only with a real workload trace.
+
+## Startup and large-document measurements
+
+These local comparisons use `fd0d6e9` as the baseline. Timings describe
+synthetic workloads. The tests enforce output and operation counts so they
+remain independent of processor speed.
+
+### Cold web routes
+
+Build both revisions with `pnpm --filter @galley/web build`. Open each path in
+a fresh Chromium context with service workers blocked, wait for network idle
+and check that the requested screen rendered. Sum the sizes of the distinct
+requested JavaScript files, including workers, after gzip compression of
+each file separately (Node `gzipSync`, default options). CSS, WASM, fonts,
+offline installation and HTTP headers are excluded.
+
+| Route | Baseline bytes | Optimized bytes | Reduction |
+| --- | ---: | ---: | ---: |
+| `/library` | 697,674 | 401,133 | 42.5% |
+| `/settings` | 645,779 | 336,541 | 47.9% |
+| `/?seed=1` | 907,598 | 744,385 | 18.0% |
+
+Keep CodeMirror and its Yjs binding together, separate from the shared Yjs
+runtime. Persisted editor settings need no editor runtime. The first provider
+probe or model turn pays for the SDK download. The offline installer still
+includes the lazy chunks. The model-loading test exercises cancellation during
+that first download.
+
+### Document and search workloads
+
+| Operation | Baseline | Optimized |
+| --- | ---: | ---: |
+| Virtual window near page 16,000 of 16,384, after indexing | 16,003 coordinate reads | 17 coordinate reads |
+| Outline of 2,500 headings | 184.3 ms | 1.53 ms |
+| Selected excerpt from the same document | 21.1 ms | 4.92 ms |
+| Search 30 files for an absent term | 32.4 ms | 3.93 ms |
+| Search the same files for a common term | 41.6 ms | 17.55 ms |
+| MCP semantic scoring, 48 passages with a 9,000-word vocabulary | 9.98 ms | 3.52 ms |
+
+The preview test uses 800-point pages and a one-page viewport. Ordered page
+ends support binary search after one linear pass per layout. Unordered ends
+retain the linear fallback.
+
+The agent measurements are medians of nine alternating runs under Node 26.
+Each section contains `= Test N\nSome test text.\n\n` with N starting at zero.
+Retrieval uses a 60,000-character budget, 2,000-character chunks and the request
+`test`. Each search file repeats the document five times. The queries are
+`xyz` and `test`. Compare the full outputs before timing.
+
+MCP measurements are medians of 35 alternating runs with 156 words per
+passage. Term postings retain row-specific accumulation order to preserve
+scores. File listing and reads share metadata for one project revision.
+Text and byte sizing still use live data.
+
+### Edit to visible proof
+
+With `BENCH=1`, run `compile-performance.spec.ts` in Chromium against each
+production build on the same runner. One paired run gave these times in
+milliseconds, including the normal edit debounce.
+
+| Pages | Baseline p50 | Optimized p50 | Baseline p95 | Optimized p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 307 | 307 | 310 | 310 |
+| 10 with image | 309 | 309 | 323 | 322 |
+| 200 | 370 | 359 | 1,771 | 1,785 |
+
+Each row has ten edits, so p95 is the slowest sample. Both 200-page runs
+mounted three pages and had a much slower first edit. These results do not
+establish an improvement in compile latency.

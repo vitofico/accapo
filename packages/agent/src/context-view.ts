@@ -27,6 +27,7 @@
 
 import type { CheckResult } from "@galley/shared";
 import { chunkDocument, type Chunk } from "./chunk.js";
+import { lineCursor } from "./line-cursor.js";
 import { rankChunks, type Retrieved } from "./retrieve.js";
 import { SYSTEM_PROMPT, lineNumbered } from "./tools.js";
 
@@ -110,26 +111,17 @@ export interface RenderedRead {
   summary: string;
 }
 
-/** Number of real lines (excludes the trailing empty element from a final newline). */
-function realLineCount(scratch: string): number {
-  const parts = scratch.split("\n");
-  return scratch.endsWith("\n") ? parts.length - 1 : parts.length;
-}
-
-/**
- * Render the scratch showing only the lines in `shown` (1-based), with true line
- * numbers and a single `… omitted lines X–Y …` marker collapsing each hidden run.
- */
+/** Render visible lines with their original numbers and a marker per hidden run. */
 function renderWindows(
-  scratch: string,
-  shown: Set<number>,
+  rawLines: string[],
+  shown: (line: number, offset: number) => boolean,
 ): { text: string; shownCount: number; lineCount: number } {
-  const rawLines = scratch.split("\n");
-  const lineCount = realLineCount(scratch);
+  const lineCount = rawLines.length;
   const width = String(Math.max(lineCount, 1)).length;
   const out: string[] = [];
   let omitStart = 0;
   let shownCount = 0;
+  let offset = 0;
   const flush = (endLine: number): void => {
     if (omitStart > 0) {
       out.push(`… omitted lines ${omitStart}–${endLine} …`);
@@ -137,29 +129,17 @@ function renderWindows(
     }
   };
   for (let ln = 1; ln <= lineCount; ln++) {
-    if (shown.has(ln)) {
+    if (shown(ln, offset)) {
       flush(ln - 1);
       out.push(`${String(ln).padStart(width, " ")}| ${rawLines[ln - 1]!}`);
       shownCount += 1;
     } else if (omitStart === 0) {
       omitStart = ln;
     }
+    offset += rawLines[ln - 1]!.length + 1;
   }
   flush(lineCount);
   return { text: out.join("\n"), shownCount, lineCount };
-}
-
-/** The 1-based line numbers covered by the selected chunks (chunks tile at line starts). */
-function coveredLines(scratch: string, picked: Chunk[]): Set<number> {
-  const rawLines = scratch.split("\n");
-  const shown = new Set<number>();
-  let off = 0;
-  for (let i = 0; i < rawLines.length; i++) {
-    const lineStart = off;
-    if (picked.some((ch) => ch.start <= lineStart && lineStart < ch.end)) shown.add(i + 1);
-    off += rawLines[i]!.length + 1;
-  }
-  return shown;
 }
 
 /**
@@ -238,11 +218,6 @@ export async function selectChunks(
   return picked.sort((a, b) => a.start - b.start);
 }
 
-/** 1-based line number containing `offset` (the line `offset` falls on). */
-function lineAt(scratch: string, offset: number): number {
-  return scratch.slice(0, Math.max(0, offset)).split("\n").length;
-}
-
 interface DocSection {
   headingPath: string[];
   start: number;
@@ -280,13 +255,14 @@ function documentSections(chunks: Chunk[]): DocSection[] {
 /** A compact heading map (no bodies) so the model can navigate a large doc cheaply. */
 function renderOutline(scratch: string, chunkMaxChars: number): RenderedRead {
   const secs = documentSections(chunkDocument(scratch, { maxChars: chunkMaxChars }));
-  const lineCount = realLineCount(scratch);
+  const locate = lineCursor(scratch);
   const lines = secs.map((s) => {
-    const at = `L${lineAt(scratch, s.start)}`;
+    const at = `L${locate(s.start).number}`;
     if (s.headingPath.length === 0) return `${at}: (preamble)`;
     const title = s.headingPath[s.headingPath.length - 1]!;
     return `${at}: ${"=".repeat(s.headingPath.length)} ${title}`;
   });
+  const lineCount = locate(Math.max(0, scratch.length - 1)).number;
   const body = lines.length > 0 ? lines.join("\n") : "(no headings)";
   return {
     text: `Document outline (${lineCount} lines total):\n${body}`,
@@ -295,7 +271,7 @@ function renderOutline(scratch: string, chunkMaxChars: number): RenderedRead {
 }
 
 /** Render one whole section selected by heading title (case-insensitive). */
-function renderSection(scratch: string, heading: string, chunkMaxChars: number): RenderedRead | null {
+function renderSection(scratch: string, rawLines: string[], heading: string, chunkMaxChars: number): RenderedRead | null {
   const secs = documentSections(chunkDocument(scratch, { maxChars: chunkMaxChars }));
   const needle = heading.trim().toLowerCase();
   if (needle.length === 0) return null;
@@ -304,11 +280,10 @@ function renderSection(scratch: string, heading: string, chunkMaxChars: number):
     titled.find((s) => s.headingPath[s.headingPath.length - 1]!.toLowerCase() === needle) ??
     titled.find((s) => s.headingPath[s.headingPath.length - 1]!.toLowerCase().includes(needle));
   if (!match) return null;
-  const startLine = lineAt(scratch, match.start);
-  const endLine = lineAt(scratch, Math.max(match.start, match.end - 1));
-  const shown = new Set<number>();
-  for (let ln = startLine; ln <= endLine; ln++) shown.add(ln);
-  const r = renderWindows(scratch, shown);
+  const locate = lineCursor(scratch);
+  const startLine = locate(match.start).number;
+  const endLine = locate(match.end - 1).number;
+  const r = renderWindows(rawLines, (ln) => ln >= startLine && ln <= endLine);
   return {
     text: r.text,
     summary: `section "${match.headingPath[match.headingPath.length - 1]!}" (lines ${startLine}–${endLine} of ${r.lineCount})`,
@@ -356,20 +331,22 @@ export async function renderRetrievalRead(
     return renderOutline(ctx.scratch, ctx.chunkMaxChars);
   }
 
+  // Split once. Exclude only the synthetic empty line after a trailing newline.
+  const rawLines = ctx.scratch.split("\n");
+  if (ctx.scratch.endsWith("\n")) rawLines.pop();
+
   if (scope === "section") {
     if (typeof a.heading === "string") {
-      const rendered = renderSection(ctx.scratch, a.heading, ctx.chunkMaxChars);
+      const rendered = renderSection(ctx.scratch, rawLines, a.heading, ctx.chunkMaxChars);
       if (rendered) return rendered;
     }
     // Missing/unknown heading → fall through to the selected excerpt.
   }
 
   if (scope === "range") {
-    const range = parseRange(a.range, realLineCount(ctx.scratch));
+    const range = parseRange(a.range, rawLines.length);
     if (range) {
-      const shown = new Set<number>();
-      for (let ln = range.startLine; ln <= range.endLine; ln++) shown.add(ln);
-      const r = renderWindows(ctx.scratch, shown);
+      const r = renderWindows(rawLines, (ln) => ln >= range.startLine && ln <= range.endLine);
       return {
         text: r.text,
         summary: `lines ${range.startLine}–${range.endLine} of ${r.lineCount}`,
@@ -378,12 +355,16 @@ export async function renderRetrievalRead(
     // Invalid range → fall through to the selected excerpt.
   }
 
-  const chunks = chunkDocument(ctx.scratch, { maxChars: ctx.chunkMaxChars });
-  if (chunks.length === 0) {
-    return { text: lineNumbered(ctx.scratch), summary: `${realLineCount(ctx.scratch)} lines` };
+  if (!ctx.scratch.length) {
+    return { text: lineNumbered(ctx.scratch), summary: `${rawLines.length} lines` };
   }
   const picked = await selectChunks(ctx, modelQuery, ranker);
-  const r = renderWindows(ctx.scratch, coveredLines(ctx.scratch, picked));
+  // selectChunks returns document order, so each chunk is visited just once.
+  let index = 0;
+  const r = renderWindows(rawLines, (_, offset) => {
+    while (index < picked.length && picked[index]!.end <= offset) index++;
+    return index < picked.length && picked[index]!.start <= offset;
+  });
   const dependencyContext: string[] = [];
   const seen = new Set<string>();
   for (const diagnostic of ctx.lastCheck?.diagnostics ?? []) {
