@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { previewScrollTarget } from "./preview-scroll.js";
+import { previewScrollBehavior, previewScrollTarget } from "./preview-scroll.js";
 
 /**
  * H2 — forward-sync scroll-visibility predicate. The vertical axis must stop
@@ -55,5 +55,20 @@ describe("previewScrollTarget", () => {
     });
     expect(target).not.toBeNull();
     expect(target!).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("previewScrollBehavior", () => {
+  it("jumps straight to distant pages in either direction", () => {
+    expect(previewScrollBehavior(194716, 0, 800, false)).toBe("instant");
+    expect(previewScrollBehavior(0, 194716, 800, false)).toBe("instant");
+  });
+
+  it("animates nearby and horizontal-only moves unless animation is disabled", () => {
+    expect(previewScrollBehavior(1600, 0, 800, false)).toBe("smooth");
+    expect(previewScrollBehavior(1601, 0, 800, false)).toBe("instant");
+    expect(previewScrollBehavior(null, 0, 800, false)).toBe("smooth");
+    expect(previewScrollBehavior(100, 0, 800, true)).toBe("instant");
+    expect(previewScrollBehavior(null, 0, 800, true)).toBe("instant");
   });
 });

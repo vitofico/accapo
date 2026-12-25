@@ -34,3 +34,15 @@ export function previewScrollTarget(axis: PreviewScrollAxis): number | null {
   if (regionStart >= viewStart && regionStart <= viewStart + viewLength) return null;
   return Math.max(0, regionStart - viewLength / 2 + regionLength / 2);
 }
+
+/** Long smooth jumps mount intermediate pages and can restart on each new
+ * source map. Keep animation for nearby edits where it helps orientation. */
+export function previewScrollBehavior(
+  top: number | null,
+  viewStart: number,
+  viewLength: number,
+  skipAnimation: boolean,
+): "instant" | "smooth" {
+  const distant = top !== null && Math.abs(top - viewStart) > 2 * viewLength;
+  return skipAnimation || distant ? "instant" : "smooth";
+}

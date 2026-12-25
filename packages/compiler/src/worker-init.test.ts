@@ -1,0 +1,72 @@
+import { expect, it, vi } from "vitest";
+import { serveWorker, type WorkerScope } from "./worker.js";
+
+// Exercise the real asset loader without a dependency on staged fonts.
+vi.mock("@myriaddreamin/typst.ts/compiler", () => ({
+  createTypstCompiler: () => ({ init: vi.fn() }),
+}));
+
+const assets = {
+  type: "init",
+  wasmUrl: "/app/compiler.wasm",
+  rendererUrl: "/app/renderer.wasm",
+  fontAssetPrefix: "/app/fonts",
+} as const;
+
+it("requests bundled fonts before WASM arrives and waits for the renderer", async () => {
+  const postMessage = vi.fn();
+  const scope: WorkerScope = { onmessage: null, postMessage };
+  serveWorker(scope);
+  const pending = new Map<string, (response: Response) => void>();
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(
+      (url) =>
+        new Promise<Response>((resolve) => pending.set(String(url), resolve)),
+    );
+  try {
+    const ready = scope.onmessage!({ data: assets });
+    const urls = [...pending.keys()];
+    expect(urls).toContain("/app/fonts/LibertinusSerif-Regular.otf");
+    expect(urls).toContain("/app/fonts/NewCMMath-Regular.otf");
+    expect(urls.length).toBe(fetcher.mock.calls.length);
+    for (const [url, resolve] of pending) {
+      if (url === assets.rendererUrl) continue;
+      expect(url === assets.wasmUrl || url.startsWith("/app/fonts/")).toBe(
+        true,
+      );
+      resolve(new Response());
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(postMessage).not.toHaveBeenCalled();
+    pending.get(assets.rendererUrl)!(new Response());
+    await ready;
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "ready" });
+    expect(fetcher).toHaveBeenCalledTimes(urls.length);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
+
+it.each([assets.rendererUrl, "/app/fonts/NewCMMath-Regular.otf"])(
+  "reports an init error if %s fails",
+  async (missing) => {
+    const postMessage = vi.fn();
+    const scope: WorkerScope = { onmessage: null, postMessage };
+    serveWorker(scope);
+    const fetcher = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async (url) =>
+          new Response(null, { status: url === missing ? 404 : 200 }),
+      );
+    try {
+      await scope.onmessage!({ data: assets });
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "init_error" }),
+      );
+    } finally {
+      fetcher.mockRestore();
+    }
+  },
+);

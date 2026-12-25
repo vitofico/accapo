@@ -155,3 +155,35 @@ milliseconds, including the normal edit debounce.
 Each row has ten edits, so p95 is the slowest sample. Both 200-page runs
 mounted three pages and had a much slower first edit. These results do not
 establish an improvement in compile latency.
+
+## Local compile latency after adaptive scheduling
+
+The next comparison uses `f691df1` as its baseline. It includes the earlier
+startup and scrolling changes on both sides. Build both revisions with the
+same dependency lock and staged fonts. Run the existing
+`e2e/compile-performance.spec.ts` with `BENCH=1` in Chromium, mounting each
+production build as the test image's web dist. Run the candidate, baseline,
+baseline and candidate in that order on the same runner. Pool the ten edits
+from each run per build and fixture. The table uses nearest ranks 10 and 19
+out of 20 for p50 and p95, in milliseconds.
+
+| Pages | Baseline p50 | New p50 | Baseline p95 | New p95 |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 308 | 102 | 321 | 193 |
+| 10 with image | 310 | 110 | 314 | 197 |
+| 200 | 368 | 156 | 1,755 | 226 |
+
+These timings start at text insertion and include scheduling, worker
+rendering, sanitization and the frame where the edited text is visible.
+The benchmark inserts the next marker as soon as the previous proof paints.
+On small documents this alternates between the isolated and burst delays.
+Two-page edits took 90–102 ms or 189–193 ms. On the 200-page fixture,
+following the first edit to the end of the document took 226 and 231 ms,
+down from 1,755 and 1,764 ms. The preview still mounted only three pages.
+This change comes mostly from skipping long scroll animations.
+
+Separately, a warm Node worker comparison used six warmups and 24 edits
+per 200-page project. With the body in an unchanged included file, median
+source-map time fell from 7.22 to 3.89 ms. In one file it fell from 24.75 to
+23.55 ms. This work runs after visual proof delivery and can delay subsequent
+work on the same worker. The Typst WASM layout algorithm is unchanged.

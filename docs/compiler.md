@@ -33,8 +33,8 @@ freeze the UI.
 ```
 createCompiler(opts)
   └─ spawn Worker
-  └─ load typst WASM module        ◄─ async, can be slow on first load
-  └─ load default fonts            ◄─ async
+  └─ fetch compiler WASM, renderer WASM and local fonts concurrently
+  └─ initialize the compiler with the ordered font set
   └─ resolve Compiler              ◄─ callers MUST show a loading state until here
 ```
 
@@ -139,6 +139,19 @@ successful current compile.
 
 ## Bounded incremental preview delivery
 
+When a local worker becomes ready, the editor schedules its first proof on
+the next task. It waits 40 ms on an isolated edit. If another edit arrives
+within 135 ms of the previous edit, or a previous proof is still pending,
+it waits 135 ms after the newest edit. This groups bursts while keeping the
+last good proof visible. Remote renders, including package routing, retain
+their 250 ms debounce. In Auto mode a current local failure can still trigger
+an immediate one-shot fallback. Superseded failures cannot trigger it.
+
+When following the source cursor, the preview jumps directly to targets
+more than two viewport heights away. Animating over hundreds of pages
+would mount intermediate content and delay the visible result. Short moves
+still respect the reduced-motion preference.
+
 The first-party browser client keeps one physical render active and one replaceable
 waiting render. Cancelling a consumer does not remove the active render's watchdog.
 A timed-out worker is replaced and immutable asset registrations are discarded.
@@ -157,7 +170,11 @@ result arrives first. The client sends a deferred `navigate` message for this jo
 or a `cancel` when superseded. The worker checks cancellation at phase boundaries.
 The physical job remains leased until metadata finishes or the cancellation
 is acknowledged. Ordinary render callers still receive a single full
-result. Unchanged source AST extraction is cached; its alignment remains heuristic.
+result. The worker caches parsed text leaves for unchanged project files
+and aligns them against each new proof. Extraction checks for cancellation
+between files after 8 ms of work. Individual synchronous WASM calls cannot
+be interrupted. SVG parsing reuses up to 512 local transforms per proof,
+always composed with the current parent. Alignment remains heuristic.
 
 Project compiles retain a manifest of mapped paths and content. With the same
 manifest only changed sources/assets are remapped. Main/path/type changes,

@@ -41,7 +41,7 @@ import { createPageSanitizer, profileEnabled, profileProof } from "./proof-fragm
 import { PT_TO_CSS_PX, scaleSvgToPhysicalPx } from "./preview-svg-size.js";
 import { insertPageSeparators } from "./preview-page-separators.js";
 import { pageGeometry, type PageAnchor } from "./preview-orientation.js";
-import { previewScrollTarget } from "./preview-scroll.js";
+import { previewScrollBehavior, previewScrollTarget } from "./preview-scroll.js";
 import { VirtualPreviewPages } from "./VirtualPreviewPages.js";
 import { RenderedTextReader } from "./RenderedTextReader.js";
 import type { OutlineFile } from "./document-navigation.js";
@@ -412,8 +412,6 @@ export function Preview({
       viewStart: container.scrollTop,
       viewLength: container.clientHeight,
     });
-    const behavior = proofHighlight || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
-    if (top !== null) container.scrollTo({ top, behavior });
     // Horizontal nudge only if the region sits outside the current view.
     const regionLeft =
       fRect.left -
@@ -422,12 +420,19 @@ export function Preview({
       (region.rect.x / docSize.w) * fRect.width;
     const viewLeft = container.scrollLeft;
     const viewRight = viewLeft + container.clientWidth;
-    if (regionLeft < viewLeft || regionLeft > viewRight) {
-      container.scrollTo({
-        left: Math.max(0, regionLeft - 24),
-        behavior,
-      });
-    }
+    const moveLeft = regionLeft < viewLeft || regionLeft > viewRight;
+    if (top === null && !moveLeft) return;
+    // A second scrollTo on the other axis would cancel a smooth scroll.
+    container.scrollTo({
+      ...(top !== null ? { top } : {}),
+      ...(moveLeft ? { left: Math.max(0, regionLeft - 24) } : {}),
+      behavior: previewScrollBehavior(
+        top,
+        container.scrollTop,
+        container.clientHeight,
+        !!proofHighlight || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+      ),
+    });
   }, [region, docSize, proofHighlight]);
 
   // B16 — auto re-fit on pane resize. The "Fit" button computes a zoom from the

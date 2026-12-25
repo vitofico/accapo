@@ -44,7 +44,10 @@ import type { PackageResolver } from "./package-resolver.js";
 import { documentStructure } from "./document-structure.js";
 import {
   buildPreviewSourceMap,
-  buildProjectPreviewSourceMap,
+  alignLeavesToRuns,
+  parseAstTextLeaves,
+  parseSvgTextRuns,
+  type AstTextLeaf,
   orderFilesByDocumentOrder,
 } from "./preview-source-map.js";
 
@@ -121,13 +124,15 @@ export class TypstEngine {
   private projectFontKey = "";
   private loadedFiles = new Map<string, string | Uint8Array>();
   private loadedMain = "";
-  private readonly astCache = new Map<string, { text: string; ast: string }>();
-  private async astForSource(path: string, text: string): Promise<string> {
+  // Keep the parsed leaves instead of the verbose getAst dump. File order,
+  // rendered geometry and alignment are always rebuilt for the current proof.
+  private readonly astCache = new Map<string, { text: string; leaves: AstTextLeaf[] }>();
+  private async leavesForSource(path: string, text: string): Promise<AstTextLeaf[]> {
     const cached = this.astCache.get(path);
-    if (cached?.text === text) return cached.ast;
-    const ast = await this.compiler.getAst(path);
-    this.astCache.set(path, { text, ast });
-    return ast;
+    if (cached?.text === text) return cached.leaves;
+    const leaves = parseAstTextLeaves(await this.compiler.getAst(path), path, text);
+    this.astCache.set(path, { text, leaves });
+    return leaves;
   }
   private readonly fontHashes = new WeakMap<Uint8Array, Promise<string>>();
 
@@ -139,46 +144,37 @@ export class TypstEngine {
 
   static async create(options: TypstEngineOptions): Promise<TypstEngine> {
     const compiler = createTypstCompiler();
-    // typst.ts 0.7 bundles NO fonts in the WASM — fonts must be registered at init
-    // via a `beforeBuild` callback, or text renders with empty glyphs. We load the
-    // default text-font set from `fontAssetPrefix` (the app serves it locally; the
-    // default would otherwise be a CDN, which offline-first forbids). A package
-    // resolver, when supplied, contributes its own `beforeBuild` callbacks. With
-    // neither, `beforeBuild` is omitted entirely so init is byte-for-byte as before.
+    // The default typst.ts loader waits for WASM initialization before it
+    // starts any font downloads. Resolve the same pinned list and overlap
+    // downloads instead. Keep the extra buffers local to this initialization.
+    let getModule = asProvider(options.compilerModule);
+    let fonts = options.fontBlobs ?? [];
+    if (options.fontAssetPrefix) {
+      const urls = initOptions._resolveAssets({
+        assets: ["text"],
+        assetUrlPrefix: options.fontAssetPrefix,
+      });
+      const [wasm, bundled] = await Promise.all([
+        getModule(),
+        Promise.all(urls.map(async (url) => {
+          const response = await fetch(url);
+          if (!response.ok) throw new Error("Bundled compiler font unavailable");
+          return new Uint8Array(await response.arrayBuffer());
+        })),
+      ]);
+      getModule = () => wasm;
+      fonts = [...bundled, ...fonts];
+    }
+
+    // Always opt out of typst.ts's default CDN loader, including font-free
+    // checks. Register the bundled fonts before any project-specific fonts.
     const beforeBuild: BeforeBuildFn[] = [
-      ...(options.fontAssetPrefix
-        ? [
-            initOptions.preloadFontAssets({
-              assets: ["text"],
-              assetUrlPrefix: options.fontAssetPrefix,
-            }),
-          ]
-        : []),
-      ...(!options.fontAssetPrefix || (options.fontBlobs?.length ?? 0) > 0
-        ? // `{ assets: false }` is load-bearing, not cosmetic: typst.ts's
-          // `TypstCompilerDriver.init` injects a DEFAULT `['text']` font loader
-          // that fetches the typst-assets set from a jsdelivr CDN unless a
-          // `beforeBuild` loader explicitly opts out (its internal flags are
-          // `hasSpecifiedAssets` / `hasDisableAssets`). A bare `loadFonts(blobs)`
-          // carries no such flag, so the default CDN fetch is still queued —
-          // invisible where egress works (the network-enabled green-gate), but a
-          // hard ETIMEDOUT crash on the air-gapped server-compile pod. `assets:
-          // false` registers ONLY our bundled blobs and disables the CDN default,
-          // keeping the Node path truly offline-first.
-          [initOptions.loadFonts(options.fontBlobs ?? [], { assets: false })]
-        : []),
+      initOptions.loadFonts(fonts, { assets: false }),
       ...(options.packageResolver
         ? packageRegistryBeforeBuild(options.packageResolver)
         : []),
     ];
-    if (beforeBuild.length > 0) {
-      await compiler.init({
-        getModule: asProvider(options.compilerModule),
-        beforeBuild,
-      });
-    } else {
-      await compiler.init({ getModule: asProvider(options.compilerModule) });
-    }
+    await compiler.init({ getModule, beforeBuild });
     return new TypstEngine(compiler, options, options.rendererModule);
   }
 
@@ -424,8 +420,9 @@ export class TypstEngine {
     opts?.onProof?.(proof);
     if (opts?.continueNavigation && !(await opts.continueNavigation())) return proof;
     const sourceMap = opts?.sourceMap
-      ? await this.tryBuildSourceMap(input, svg, info)
+      ? await this.tryBuildSourceMap(input, svg, info, opts.continueNavigation)
       : undefined;
+    if (sourceMap === null) return proof; // cancelled during project extraction
     let document: PreviewSourceMap["document"];
     if (opts?.sourceMap) {
       if (opts.continueNavigation && !(await opts.continueNavigation())) return proof;
@@ -465,7 +462,8 @@ export class TypstEngine {
     input: CompileInput,
     svg: string,
     info: Array<{ width?: number; height?: number }>,
-  ): Promise<PreviewSourceMap | undefined> {
+    continueNavigation?: () => Promise<boolean>,
+  ): Promise<PreviewSourceMap | undefined | null> {
     try {
       const pages = (Array.isArray(info) ? info : []).map((p) => ({
         widthPt: p.width ?? 0,
@@ -484,30 +482,25 @@ export class TypstEngine {
         const ordered = orderFilesByDocumentOrder(mainPath, input.files);
         // SEQUENTIAL, not Promise.all: the typst.ts compiler is a single WASM
         // instance, so concurrent `getAst` calls into it could interleave unsafely.
-        const sources: {
-          astText: string | null;
-          filePath: string;
-          sourceText: string;
-        }[] = [];
+        const leaves: AstTextLeaf[] = [];
+        let checkpoint = performance.now();
         for (const f of ordered) {
-          const filePath = canonicalizePath(f.path);
-          let astText: string | null = null;
           try {
-            astText = await this.astForSource(filePath, f.text);
+            const fileLeaves = await this.leavesForSource(canonicalizePath(f.path), f.text);
+            for (const leaf of fileLeaves) leaves.push(leaf);
           } catch {
-            astText = null; // skip this file's leaves, keep the rest
+            // Skip just this file if extraction fails.
           }
-          // Thread the file's source text so the aligner can match each leaf's
-          // substring against the rendered run and skip generated content
-          // (fix/preview-backlink); fail-soft to "" if somehow absent.
-          sources.push({ astText, filePath, sourceText: f.text ?? "" });
+          // WASM getAst is synchronous. After a costly file, let a queued
+          // edit cancel the remaining files or SVG scan. Avoid a task per file.
+          if (continueNavigation && performance.now() - checkpoint >= 8) {
+            if (!(await continueNavigation())) return null;
+            checkpoint = performance.now();
+          }
         }
-        map = buildProjectPreviewSourceMap(sources, svg, pages);
+        map = alignLeavesToRuns(leaves, parseSvgTextRuns(svg), pages);
       } else {
-        const ast = await this.astForSource(
-          MAIN_PATH,
-          typeof input === "string" ? input : "",
-        );
+        const ast = await this.compiler.getAst(MAIN_PATH);
         // Single-file input IS the source string; pass it for text-anchored
         // alignment (fix/preview-backlink).
         const sourceText = typeof input === "string" ? input : "";

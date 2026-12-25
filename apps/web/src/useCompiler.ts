@@ -43,7 +43,16 @@ import {
   shouldFallback,
 } from "./components/compiler-mode.js";
 
-const DEBOUNCE_MS = 250;
+// Keep the existing debounce for scheduled remote renders. A live local
+// failure in Auto can still trigger its one-shot fallback immediately.
+const REMOTE_DEBOUNCE_MS = 250;
+const LOCAL_EDIT_MS = 40;
+const LOCAL_BURST_MS = 135;
+interface LocalPreview {
+  editedAt: number | null;
+  pending: boolean;
+}
+
 /**
  * H1: how long a recompile must stay in flight before the chip shows the `◌`
  * busy cue. Warm compiles resolve well under this, so a normal edit never flips
@@ -171,14 +180,9 @@ export function useCompiler(
   const fallbackRef = useRef<FallbackState>(createFallbackState());
   const [ready, setReady] = useState(false);
   const [compilerGeneration, setCompilerGeneration] = useState(0);
-  // H1: the busy cue + its threshold timer. The timer fires ~150ms into a
-  // recompile and flips `busy` true only if the compile is still running, so a
-  // warm edit (resolving sooner) never shows the cue.
+  const lastLocal = useRef<LocalPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [retryingServer, setRetryingServer] = useState(false);
-  const busyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const [renderedKey, setRenderedKey] = useState<string | null>(null);
   const [svg, setSvg] = useState<string | null>(null);
@@ -249,6 +253,7 @@ export function useCompiler(
     // compiler is built; the `disposed` guard below means a stale async init from
     // a superseded mode can never write back over a newer one.
     fallbackRef.current = createFallbackState();
+    lastLocal.current = null;
     setReady(false);
     setFallbackActive(false);
     setFallbackReason(null);
@@ -364,6 +369,7 @@ export function useCompiler(
     // and leave the prior preview untouched; never silent egress, never a doomed
     // local compile.
     if (route.kind === "blocked") {
+      lastLocal.current = null;
       compiler.cancel();
       setPackagesUnavailable(true);
       setPackagesUnavailableReason(route.reason);
@@ -439,15 +445,39 @@ export function useCompiler(
         },
       });
 
+    // Start the first proof on the next task. Coalesce edits faster than
+    // normal typing pauses, even if a small proof already finished. Also
+    // back off if the previous local proof is still waiting or rendering.
+    // The mode-built client may be remote even on the default route.
+    let delay = REMOTE_DEBOUNCE_MS;
+    if (
+      route.kind === "worker" &&
+      !serverActive &&
+      !fallbackRef.current.active
+    ) {
+      const previous = lastLocal.current;
+      const now = performance.now();
+      if (!previous) delay = 0;
+      else if (
+        previous.pending ||
+        (previous.editedAt !== null && now - previous.editedAt < LOCAL_BURST_MS)
+      )
+        delay = LOCAL_BURST_MS;
+      else delay = LOCAL_EDIT_MS;
+      lastLocal.current = { editedAt: previous ? now : null, pending: true };
+    } else {
+      lastLocal.current = null;
+    }
+
     // H1: arm/clear the busy cue for THIS compile. Armed when the render fires;
     // flips `busy` true only if the compile outlasts the threshold; cleared on any
     // terminal outcome (resolve, cancel, no-fallback error) for a fresh run.
+    // Keep the timer local so a late cancellation cannot clear its successor.
+    let busyTimer: ReturnType<typeof setTimeout> | undefined;
     const endBusy = () => {
-      if (busyTimerRef.current !== undefined) {
-        clearTimeout(busyTimerRef.current);
-        busyTimerRef.current = undefined;
-      }
+      clearTimeout(busyTimer);
       if (fresh()) {
+        if (lastLocal.current) lastLocal.current.pending = false;
         setBusy(false);
         setRetryingServer(false);
       }
@@ -455,7 +485,7 @@ export function useCompiler(
 
     const handle = setTimeout(() => {
       renderCompiler.cancel(); // supersede any in-flight preview compile
-      busyTimerRef.current = setTimeout(() => {
+      busyTimer = setTimeout(() => {
         if (fresh()) setBusy(true);
       }, BUSY_THRESHOLD_MS);
       renderOnce(renderCompiler)
@@ -516,12 +546,12 @@ export function useCompiler(
           // AUTO one-shot fallback on a LOCAL-WORKER render failure: retry the
           // failed render once against the server compiler, visibly. The error is
           // logged above; the visible reason is generic (no error text leaks).
-          // (No effect-disposal concept on the render path — pass a never-disposed
-          // predicate so behavior here is unchanged; the guard is for init races.)
+          // A superseded failure must never send an old snapshot to the server.
           maybeFallback(
             () => {
               const remote = compilerRef.current;
               if (!remote) return;
+              renderCompiler = remote; // Cleanup now owns the fallback request.
               // The fallback compiler is the remote server client → no source map.
               remote
                 .render(input, {
@@ -549,21 +579,18 @@ export function useCompiler(
                   if (!(e instanceof CompileCancelledError)) recordFailure(e);
                 });
             },
-            () => false,
+            () => !fresh(),
           );
           // H1: clear the cue now; the rare auto-fallback render proceeds without
           // it (safe — the cue can never stick, e.g. if maybeFallback no-ops).
           endBusy();
         });
-    }, DEBOUNCE_MS);
+    }, delay);
     return () => {
       clearTimeout(handle);
       // H1: a supersede/unmount ends this compile's cue. Clear the threshold timer
       // and drop busy so a stale cue can't linger into the next compile.
-      if (busyTimerRef.current !== undefined) {
-        clearTimeout(busyTimerRef.current);
-        busyTimerRef.current = undefined;
-      }
+      clearTimeout(busyTimer);
       setBusy(false);
       // H2: invalidate this compile's run-id on supersede so a late response is
       // dropped, and cancel the in-flight job on whichever compiler ran it (the

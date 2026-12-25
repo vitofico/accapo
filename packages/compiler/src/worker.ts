@@ -32,24 +32,27 @@ export function serveWorker(scope: WorkerScope): void {
 
   const fetchBytes = async (url: string): Promise<Uint8Array> => {
     const res = await fetch(url);
+    if (!res.ok) throw new Error("Bundled compiler module unavailable");
     return new Uint8Array(await res.arrayBuffer());
   };
 
   scope.onmessage = async ({ data }) => {
     if (data.type === "init") {
       enginePromise = (async () => {
-        const [compilerModule, rendererModule] = await Promise.all([
-          fetchBytes(data.wasmUrl),
-          fetchBytes(data.rendererUrl),
+        // Start both downloads before font registration. Keep the renderer
+        // inside the ready handshake even though rendering itself is lazy.
+        const compiler = fetchBytes(data.wasmUrl);
+        const renderer = fetchBytes(data.rendererUrl);
+        const [engine] = await Promise.all([
+          TypstEngine.create({
+            compilerModule: () => compiler,
+            rendererModule: () => renderer,
+            ...(data.fontAssetPrefix ? { fontAssetPrefix: data.fontAssetPrefix } : {}),
+          }),
+          compiler,
+          renderer,
         ]);
-        return TypstEngine.create({
-          compilerModule,
-          rendererModule,
-          // Omit (not `undefined`) when absent — `exactOptionalPropertyTypes`.
-          ...(data.fontAssetPrefix !== undefined
-            ? { fontAssetPrefix: data.fontAssetPrefix }
-            : {}),
-        });
+        return engine;
       })();
       try {
         await enginePromise;
