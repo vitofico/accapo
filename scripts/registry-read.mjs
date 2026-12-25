@@ -1,3 +1,4 @@
+import { parseCalver } from "./calver.mjs";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -33,7 +34,7 @@ export async function inspectReference(ref, invoke = docker, pause = sleep) {
         matches.length !== 1 ||
         !/@sha256:[a-f0-9]{64}$/.test(matches[0]) ||
         !/^[a-f0-9]{40}$/.test(revision) ||
-        !/^\d{4}\.\d{2}\.\d+$/.test(version)
+        !parseCalver(version)
       )
         throw Error(
           "Image has ambiguous digest or missing release labels. Reconcile before publishing.",

@@ -153,9 +153,10 @@ it.each(["stable", "commit-" + revision])(
     expect(
       await inspectReference(ref, invoke("no such manifest: " + ref), wait),
     ).toBeNull();
+    const version = tag === "stable" ? "2026.12.1" : "2026.12.25.1";
     const labels = {
       "org.opencontainers.image.revision": revision,
-      "org.opencontainers.image.version": "2026.12.1",
+      "org.opencontainers.image.version": version,
     };
     const inspect = () =>
       JSON.stringify([{ Config: { Labels: labels }, RepoDigests: [digest] }]);
@@ -168,7 +169,7 @@ it.each(["stable", "commit-" + revision])(
       },
       wait,
     );
-    expect(retried).toEqual({ revision, version: "2026.12.1", image: digest });
+    expect(retried).toEqual({ revision, version, image: digest });
     delete labels["org.opencontainers.image.revision"];
     await expect(inspectReference(ref, inspect, wait)).rejects.toThrow(
       /reconcile/i,

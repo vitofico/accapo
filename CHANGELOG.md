@@ -2,7 +2,8 @@
 
 See [Accapo releases](https://github.com/vitofico/accapo/releases) for current
 changes and runtime manifests. Published tags use [CalVer](https://calver.org)
-(`YYYY.MM.PATCH`). The [agent guide](docs/agent-loop.md#who-can-apply-an-edit)
+(`YYYY.MM.DD.N`). Each UTC day starts at `.1`. Existing monthly tags remain valid.
+The [agent guide](docs/agent-loop.md#who-can-apply-an-edit)
 describes current review and Auto controls.
 
 ## What’s new in Accapo
