@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// CalVer (calendar versioning) helper — generates YYYY.MM.MICRO tags.
-//
-//   YYYY  full year            MM  zero-padded month (01-12)
-//   MICRO auto-incrementing counter for releases within the same month (from 0)
+// CalVer tags use YYYY.MM.DD.N, starting at 1 each UTC day.
 //
 // Usage:
 //   node scripts/calver.mjs            print the next version (no git changes)
@@ -13,22 +10,31 @@
 // Pure Node + git; no dependencies. Ported from the Python service template so
 // the release workflow doesn't need a Python toolchain.
 
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 
 function git(args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
-/** Parse a CalVer tag into [year, month, micro], or null if it doesn't match. */
-function parseCalver(tag) {
-  const cleaned = tag.replace(/^v/, "");
-  const parts = cleaned.split(".");
-  if (parts.length !== 3) return null;
-  const [year, month, micro] = parts.map((p) => Number(p));
-  if (!Number.isInteger(year) || year < 2000 || year > 9999) return null;
-  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
-  if (!Number.isInteger(micro) || micro < 0) return null;
-  return [year, month, micro];
+// Monthly YYYY.MM.MICRO tags remain valid for retries and historical lookups.
+export function parseCalver(tag) {
+  const match =
+    /^(\d{4})\.(0[1-9]|1[0-2])\.(?:(\d{2})\.([1-9]\d*)|(0|[1-9]\d*))$/.exec(
+      tag,
+    );
+  if (!match) return null;
+  const [, year, month, day, run, micro] = match;
+  const count = Number(run ?? micro);
+  if (!Number.isSafeInteger(count) || Number(year) < 2000) return null;
+  if (day) {
+    const date = new Date(
+      Date.UTC(Number(year), Number(month) - 1, Number(day)),
+    );
+    if (date.getUTCDate() !== Number(day)) return null;
+  }
+  // Day zero sorts monthly tags before daily tags in the transition month.
+  return [Number(year), Number(month), Number(day ?? 0), count];
 }
 
 function allTags() {
@@ -38,13 +44,13 @@ function allTags() {
     .filter(Boolean);
 }
 
-function currentVersion() {
-  const tagged = allTags()
-    .map((tag) => ({ tag, parsed: parseCalver(tag) }))
+export function currentVersion(tags) {
+  const tagged = tags
+    .map((tag) => ({ tag, parsed: parseCalver(tag.replace(/^v/, "")) }))
     .filter((t) => t.parsed);
   if (tagged.length === 0) return null;
   tagged.sort((a, b) => {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       if (b.parsed[i] !== a.parsed[i]) return b.parsed[i] - a.parsed[i];
     }
     return 0;
@@ -52,17 +58,16 @@ function currentVersion() {
   return tagged[0].tag;
 }
 
-function nextVersion(now = new Date()) {
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth() + 1;
-  const microsThisMonth = allTags()
-    .map(parseCalver)
-    .filter((p) => p && p[0] === year && p[1] === month)
-    .map((p) => p[2]);
-  const nextMicro = microsThisMonth.length
-    ? Math.max(...microsThisMonth) + 1
-    : 0;
-  return `${year}.${String(month).padStart(2, "0")}.${nextMicro}`;
+export function nextVersion(tags, now = new Date()) {
+  const date = now.toISOString().slice(0, 10).replaceAll("-", ".");
+  let highest = 0;
+  for (const tag of tags) {
+    const name = tag.replace(/^v/, "");
+    if (name.startsWith(date + ".")) {
+      highest = Math.max(highest, parseCalver(name)?.[3] ?? 0);
+    }
+  }
+  return `${date}.${highest + 1}`;
 }
 
 function createTag(version, push) {
@@ -82,7 +87,7 @@ function main() {
   }
 
   if (args.has("--current")) {
-    const current = currentVersion();
+    const current = currentVersion(allTags());
     if (!current) {
       process.stderr.write("No CalVer tags found\n");
       process.exit(1);
@@ -91,9 +96,10 @@ function main() {
     return;
   }
 
-  const version = nextVersion();
+  const version = nextVersion(allTags());
   process.stdout.write(`${version}\n`);
   if (args.has("--tag")) createTag(version, args.has("--push"));
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main();
