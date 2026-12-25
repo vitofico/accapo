@@ -2,28 +2,49 @@
 
 Accapo was previously called Galley. The existing `galley-mcp` command still works.
 
-Accapo has a built-in agent, and it needs a provider API key. Every draft, every
-revision, every compile-error explanation is billed per token against that key.
+Open **Settings → Agent Access** (`/settings#agent-access`). Your client runs
+the model under its own plan. Its provider can see the content you send.
 
-It does not have to work that way. Accapo ships a **local MCP kernel** that
-carries no model at all: no provider, no API key, no inference. It is a bridge.
-It exposes your Accapo project as a set of tools to whatever agent you already
-run, and that agent does the thinking on whatever plan you already pay for. If
-you have Claude Code or Codex open in another terminal, you already have
-everything you need.
+- [Pair a local client](#pair-a-local-client) to use Codex or Claude Code with an open Accapo tab.
+- [Use hosted MCP](#work-with-the-browser-closed) to connect over HTTP without installing a bridge.
+- [Use one shared room](#quick-start) to work on a single shared project without pairing your library.
 
-The split is worth stating plainly, because it is the whole point:
+### Pair a local client
 
-| | Built-in agent | Your own agent over MCP |
-| --- | --- | --- |
-| Where the model runs | Accapo calls the provider | Your MCP client calls it |
-| What it costs | Per-token, against your API key | Whatever your client already costs you |
-| What Accapo needs from you | A provider key, stored in the browser | No model key. Pairing credentials stay on the kernel host |
-| Who sees your document | The provider you configured | Your client and its provider, plus the relay and any configured compile service as described below |
+1. [Install the bridge](#1-install-the-galley-mcp-command) from your checkout.
+   Keep the checkout in place. The command runs its TypeScript source.
+2. In Agent Access, click **Enable until revoked**. Paste the private command
+   into a terminal within ten minutes. Keep the tab open. When you see
+   `paired and stored durably`, press Ctrl+C. The bridge waits for an MCP
+   client on standard input, so it won't return to the shell on its own.
+3. In the directory where you use your client, paste **one** registration
+   command from Settings. These examples assume a development relay. Settings
+   uses your actual relay and includes a local compiler when available.
 
-What Accapo contributes is the part a general coding agent does not have: the
-live document, the file tree, real Typst diagnostics, and a review gate that
-stops an agent from silently editing your work.
+```bash
+codex mcp add accapo-local -- galley-mcp --sync ws://localhost:1234
+```
+
+```bash
+claude mcp add accapo-local -- galley-mcp --sync ws://localhost:1234
+```
+
+The client starts the bridge itself on future launches. Keep the one-time
+code out of client configuration. To replace an expired, unused code, revoke
+and re-enable pairing. Revoking clears the browser's file grants.
+
+### Check either connection
+
+Restart the client and paste this prompt into chat.
+
+> Use Accapo to call get_capabilities and list_projects. Tell me the connection mode and project names. Make no changes.
+
+For local pairing, ask the agent to call `open_project` with the selected
+project ID and approve access in Accapo. For hosted access, an empty list
+usually means you still need to connect a project. With **Ask** selected,
+try this next.
+
+> Read the main file and propose a clearer opening sentence. Leave the change for me to review.
 
 ## Two ways to connect: local bridge or hosted connector
 
@@ -65,19 +86,41 @@ read server copies. [Storage configuration](self-host.md) describes the prerequi
 ### Work with the browser closed
 
 In **Settings → Agent Access → Hosted connector**, create a token for your
-client. To start new documents, select **Allow this new token to create
+client. Each token reaches **all connected projects**. For standard HTTP clients,
+copy the hosted address and set the `Authorization` header to `Bearer` followed
+by a space and your token. For a URL-only client, copy the private address
+shown once after creation. Treat the entire URL as a password. Keep credentials
+out of chat, shell history and version control.
+
+To start new documents, select **Allow this new token to create
 projects with the browser closed**. New projects are stored on the server
 and start in Auto. All your hosted tokens can read and edit them. You can
 change a project to Ask, disconnect it or revoke a token in Settings.
 
-For an existing document, connect it, select **Auto** and let its first sync
-finish before closing the browser. The paired bridge still requires a tab.
-Point your MCP client at the hosted endpoint instead. For Codex, with the
-token supplied privately in the client's environment, use this configuration
-in place of the local command entry.
+For an existing document, connect it and let the first sync finish. Keep
+**Ask** for review on your next visit. Choose **Auto** only if you want
+authorized edits applied while the browser is closed and the server supports it.
+
+For Codex, set `ACCAPO_MCP_TOKEN` in the environment that starts the client.
+In Bash or Zsh, you can enter the token privately for this shell session.
+Paste the token when prompted and press Enter.
+
+```bash
+printf 'Accapo token> ' && read -rs ACCAPO_MCP_TOKEN && export ACCAPO_MCP_TOKEN && printf '\n'
+```
+
+Copy the **Hosted Codex command** from Settings or replace the example host below.
+Start Codex from that same shell and [check the connection](#check-either-connection).
+Future sessions also need the variable.
+
+```bash
+codex mcp add accapo-hosted --url https://your-accapo-host/mcp --bearer-token-env-var ACCAPO_MCP_TOKEN
+```
+
+Alternatively, use this Codex configuration.
 
 ```toml
-[mcp_servers.accapo]
+[mcp_servers.accapo-hosted]
 url = "https://your-accapo-host/mcp"
 bearer_token_env_var = "ACCAPO_MCP_TOKEN"
 ```
@@ -295,6 +338,8 @@ trail, and flanked by an always-visible banner with a kill switch.
 
 ## Quick start
 
+Use this route for **one shared room**. Skip it if you already paired or connected over HTTP.
+
 You need a running Accapo, a running sync relay (`ws://localhost:1234` in local
 dev), a project open in the browser, and a checkout of this repo.
 
@@ -304,7 +349,7 @@ The kernel ships as this repo's `galley-mcp` bin, but it is not published to npm
 yet, so a fresh machine has no such command. Install it once from your checkout:
 
 ```bash
-cd apps/mcp && pnpm link --global
+pnpm install --frozen-lockfile && (cd apps/mcp && pnpm link --global) && galley-mcp --help
 ```
 
 If pnpm reports it has no global bin directory, run `pnpm setup` once (it creates

@@ -147,28 +147,24 @@ machine, not a hosted endpoint.
 > (and the `wss://` sync URL is the relay, not an MCP endpoint). Register the
 > kernel as a **stdio** server instead, by one of the two methods below.
 
-For **Claude Code**, add it from the CLI — everything after `--` is the command
-Claude Code spawns:
+For **Claude Code**, replace the example relay and room ID with yours.
+For **Codex**, change the first word to `codex`.
 
 ```bash
-claude mcp add galley -- pnpm --filter @galley/mcp start -- \
-  --sync ws://localhost:1234 --room <room-id> --file /main.typ
+claude mcp add accapo-room -- galley-mcp --sync ws://localhost:1234 --room share-1b2c3d4e-... --file /main.typ
 ```
 
-(With `galley-mcp` on your PATH — see Prerequisites — the whole
-`pnpm --filter @galley/mcp start --` prefix collapses to `galley-mcp`.)
-Then `claude mcp list` to confirm it connects. Or add it to your MCP config by
-hand (adjust the absolute path to your checkout):
+Alternatively, use this JSON. If the client cannot find `galley-mcp`, use
+its absolute path from `command -v galley-mcp`.
 
 ```json
 {
   "mcpServers": {
-    "galley": {
-      "command": "pnpm",
+    "accapo-room": {
+      "command": "galley-mcp",
       "args": [
-        "--filter", "@galley/mcp", "start", "--",
         "--sync", "ws://localhost:1234",
-        "--room", "<room-id>",
+        "--room", "share-1b2c3d4e-...",
         "--file", "/main.typ"
       ]
     }
@@ -278,14 +274,9 @@ previous pairing.
 
 ### 2. Start the kernel in control mode
 
-Paste the pairing command (adapted for your checkout):
-
-```bash
-pnpm --filter @galley/mcp start -- \
-  --sync ws://localhost:1234 \
-  --pairing-code <code> \
-  [--compile-url http://localhost:3001]
-```
+Run the private command from Agent Access in a terminal once. Wait for
+`paired and stored durably` before pressing Ctrl+C. If saving fails, fix the
+state directory permissions and pair again with a fresh code.
 
 Direct room arguments cannot be combined with pairing credentials. A fresh
 code takes precedence over a saved pairing or legacy room and key. Mixing
@@ -298,8 +289,11 @@ offline. Open Accapo with Agent Access enabled to answer project requests.
 
 ### 3. Connect your MCP client and use the control tools
 
-Connect exactly as in per-project step 4, but with `--control-room` instead of
-`--room`/`--file`. The tool list is **static**: every tool below, and every
+Run the Codex or Claude Code registration command in Agent Access, then
+restart the client. The command keeps the relay and optional compiler settings
+and omits the one-time code. See [examples and a test prompt](mcp.md#pair-a-local-client).
+
+The tool list is **static**: every tool below, and every
 project tool from per-project step 5, is listed from the start and stays
 listed. Each project-scoped tool takes a `project`, the `projectId` from
 `list_projects`. The control tools are:
@@ -464,13 +458,10 @@ pnpm --filter @galley/mcp start -- \
   --compile-url http://localhost:3001
 ```
 
-**Control mode (from the browser's pairing command, source checkout):**
+**Resume a paired browser on the local development relay:**
 
 ```bash
-pnpm --filter @galley/mcp start -- \
-  --sync ws://localhost:1234 \
-  --control-room share-9f8e7d6c-... \
-  --response-key dGhpcy1pcy1ub3QtYS1yZWFsLWtleS1jb3B5LXlvdXJz
+galley-mcp --sync ws://localhost:1234
 ```
 
 **Deployed HTTPS instance (secure relay):**

@@ -1,3 +1,4 @@
+import { McpCheck, McpSnippet } from "./McpSetup.js";
 import { useEffect, useState } from "react";
 import type { ConnectorReviewMode } from "@galley/shared";
 import {
@@ -398,11 +399,24 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
         where a project is set to Auto.
       </p>
       <p className="settings-note" data-testid="connector-endpoint">
-        The connector's address is <code>{endpoint}</code>. A client that can
-        send a header uses that address with <code>Authorization: Bearer</code>{" "}
-        and the token. A chat app that only takes an address gets the token
-        inside it; that form is offered once, when you create a token.
+        Connect a project above and let it sync. Create a token below, then
+        choose a setup method. Hosted MCP needs no local bridge or pairing.
       </p>
+      <p className="settings-note">
+        <strong>Remote MCP client</strong> · Paste this HTTP address and set
+        <code> Authorization: Bearer </code> followed by your token. For
+        URL-only clients, copy the private address shown after creation.
+      </p>
+      <McpSnippet label="Hosted MCP address" value={endpoint} />
+      <p className="settings-note">
+        <strong>Codex</strong> · Set <code>ACCAPO_MCP_TOKEN</code> privately
+        in the environment that launches Codex. Run this in your terminal.
+      </p>
+      <McpSnippet
+        label="Hosted Codex command"
+        value={`codex mcp add accapo-hosted --url ${endpoint} --bearer-token-env-var ACCAPO_MCP_TOKEN`}
+      />
+      <McpCheck />
       {error !== null && (
         <p
           className="settings-note"

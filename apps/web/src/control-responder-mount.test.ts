@@ -1963,6 +1963,12 @@ describe("control-responder-mount — pairing-command --compile-url (F4)", () =>
     expect(cmd).not.toContain("--response-key");
   });
 
+  it("quotes relay query parameters for a terminal paste", () => {
+    expect(buildPairingCommand("wss://relay/sync?a=1&b=2", "code")).toBe(
+      "galley-mcp --sync 'wss://relay/sync?a=1&b=2' --pairing-code code",
+    );
+  });
+
   it("buildPairingCommand appends --compile-url when one is supplied", () => {
     const cmd = buildPairingCommand(
       "ws://127.0.0.1:1234",

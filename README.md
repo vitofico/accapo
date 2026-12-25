@@ -182,21 +182,30 @@ auditions retain their explicit human review gate.
 
 ## Bring your own agent (no API key)
 
-A configured cloud model usually needs a provider API key and may charge per
-token; the offline Demo agent and suitable local models do not. You can also
-use an agent you already run: Accapo ships a **local MCP kernel** that carries no model at all.
-No provider, no key, no inference. It is a bridge that exposes your project as
-tools to an agent you already run, so **Claude Code or Codex drives Accapo on the
-plan you already pay for**.
+Open **Settings → Agent Access** (`/settings#agent-access`) to copy commands
+for your Accapo instance. Your MCP client supplies the model and handles billing.
+Choose one connection to start.
+
+- **Hosted connector** works with the browser closed if your server offers it.
+  Connect a project, let it sync and create a token for your client. Copy the
+  MCP address and use the token as a bearer credential. For Codex, set
+  `ACCAPO_MCP_TOKEN` in its environment and copy the hosted command from Settings.
+  [Hosted setup and token scope](docs/mcp.md#work-with-the-browser-closed).
+- **Local bridge** works with an open Accapo tab. From this checkout, install
+  the bridge once with Node 20+ and pnpm.
 
 ```bash
-# One-time: install the kernel's bin from your checkout
-cd apps/mcp && pnpm link --global
-
-# Share the project in the browser to mint a room id, then:
-claude mcp add galley -- galley-mcp \
-  --sync ws://localhost:1234 --room <room-id> --file /main.typ
+pnpm install --frozen-lockfile && (cd apps/mcp && pnpm link --global) && galley-mcp --help
 ```
+
+For local access, click **Enable until revoked**. Run the private pairing
+command once in a terminal. When it prints `paired and stored durably`, press
+Ctrl+C and run the **Codex** or **Claude Code** registration command from
+Settings. [Local setup and single-project access](docs/mcp.md#pair-a-local-client).
+
+Restart your client and paste this into chat.
+
+> Use Accapo to call get_capabilities and list_projects. Tell me the connection mode and project names. Make no changes.
 
 Your agent can search literal text or related passages, inspect citations and writing goals,
 and use `preview_changes` to correct a draft before publishing a proposal.

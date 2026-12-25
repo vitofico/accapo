@@ -144,6 +144,14 @@ async function enableAgentAccess(page: Page): Promise<{ syncUrl: string; control
   } finally {
     pairPeer.destroy();
   }
+  await expect(page.getByTestId("agent-access-pairing-used")).toBeVisible();
+  const resume = command.replace(/ --pairing-code \S+/, "");
+  await expect(page.getByLabel("Local Codex command", { exact: true })).toHaveValue(
+    `codex mcp add accapo-local -- ${resume}`,
+  );
+  await expect(page.getByLabel("Local Claude Code command", { exact: true })).toHaveValue(
+    `claude mcp add accapo-local -- ${resume}`,
+  );
   // Back to the editor (SPA) so the consent handler re-registers and the modal
   // can render. The singleton stays enabled across this in-app navigation.
   await page.getByTestId("settings-back").click();
