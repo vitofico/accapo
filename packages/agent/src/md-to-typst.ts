@@ -77,7 +77,7 @@ export function escapeTypstText(text: string): string {
     if (TYPST_SPECIALS.has(ch)) out += "\\";
     out += ch;
   }
-  return out;
+  return out.replace(/(?<!:)\/\//g, "\\/\\/").replaceAll("/*", "\\/*");
 }
 
 // ---------------------------------------------------------------------------
@@ -94,6 +94,7 @@ function convertInline(
   lineNo: number,
   unmapped: UnmappedConstruct[],
   depth = 0,
+  allowLinks = true,
 ): string {
   let out = "";
   let literal = ""; // pending plain-text run awaiting escape
@@ -119,13 +120,27 @@ function convertInline(
   // once per call; a recursive call builds its own over the (strictly smaller,
   // depth-capped) inner text.
   const closeBrackets: number[] = [];
-  const closeParens: number[] = [];
+  // Pair delimiters once so nested labels and URLs do not rescan suffixes.
+  const ends = new Map<number, number>();
+  const brackets: number[] = [], parens: number[] = [];
+  const ticks = new Map<number, number>();
   for (let k = 0; k < n; k++) {
     const c = text[k];
-    if (c === "]") closeBrackets.push(k);
-    else if (c === ")") closeParens.push(k);
+    if (c === "\\") { k++; continue; }
+    if (c === "`") {
+      const start = k;
+      while (text[k + 1] === c) k++;
+      const width = k + 1 - start;
+      const previous = ticks.get(width);
+      if (previous !== undefined) ends.set(previous, start);
+      ticks.set(width, start);
+    } else if (c === "[") brackets.push(k);
+    else if (c === "(") parens.push(k);
+    else if (c === "]") {
+      closeBrackets.push(k);
+      if (brackets.length) ends.set(brackets.pop()!, k);
+    } else if (c === ")" && parens.length) ends.set(parens.pop()!, k);
   }
-
   const flush = (): void => {
     if (literal) {
       out += escapeTypstText(literal);
@@ -137,7 +152,7 @@ function convertInline(
     const ch = text[i]!;
 
     // Backslash-escaped char in source: take the next char literally.
-    if (ch === "\\" && i + 1 < n) {
+    if (ch === "\\" && i + 1 < n && /[!-/:-@\[-`{-~]/.test(text[i + 1]!)) {
       literal += text[i + 1]!;
       i += 2;
       continue;
@@ -145,21 +160,21 @@ function convertInline(
 
     // Inline code span: `...` — emitted verbatim as Typst raw (no escaping).
     if (ch === "`") {
-      const close = text.indexOf("`", i + 1);
-      if (close !== -1) {
+      let end = i + 1;
+      while (text[end] === "`") end++;
+      const width = end - i;
+      const close = ends.get(i);
+      if (close === undefined) {
+        literal += text.slice(i, end);
+        i = end;
+      } else {
         flush();
-        out += text.slice(i, close + 1); // includes both backticks
-        i = close + 1;
-        continue;
+        const code = text.slice(end, close).replace(/^ (.*\S.*) $/, "$1");
+        out += width === 1 && code.length ? "`" + code + "`" : "#raw(" + typstString(code) + ")";
+        i = close + width;
       }
+      continue;
     }
-
-    // Inline math: `$...$` (and `$$...$$` display, mid-line). PASSED THROUGH as
-    // Typst math (we never translate LaTeX math into Typst math — same policy as
-    // latex-to-typst), with the body neutralized by `escapeTypstMathBody` so a
-    // crafted `#`/`$` can't go active. A `$` that doesn't open well-formed math
-    // (currency like `$5 and $10`, an unterminated `$`) falls through to the
-    // literal run and is escaped to `\$`, preserving the existing behavior.
     if (ch === "$") {
       const m = matchInlineMath(text, i);
       if (m) {
@@ -174,7 +189,7 @@ function convertInline(
 
     // Image: ![alt](url) — UNMAPPED. Record and pass the raw token through as text.
     if (ch === "!" && text[i + 1] === "[") {
-      const m = matchLink(text, i + 1, closeBrackets, closeParens);
+      const m = matchLink(text, i + 1, ends);
       if (m) {
         flush();
         const raw = text.slice(i, m.end);
@@ -232,11 +247,11 @@ function convertInline(
     }
 
     // Link: [text](url) → #link("url")[text]
-    if (ch === "[" && canRecurse) {
-      const m = matchLink(text, i, closeBrackets, closeParens);
+    if (ch === "[" && allowLinks && canRecurse) {
+      const m = matchLink(text, i, ends);
       if (m) {
         flush();
-        const inner = convertInline(m.text, lineNo, unmapped, depth + 1);
+        const inner = convertInline(m.text, lineNo, unmapped, depth + 1, false);
         out += `#link(${typstString(m.url)})[${inner}]`;
         i = m.end;
         continue;
@@ -249,7 +264,7 @@ function convertInline(
       const close = text.indexOf(marker, i + 2);
       if (close !== -1) {
         flush();
-        const inner = convertInline(text.slice(i + 2, close), lineNo, unmapped, depth + 1);
+        const inner = convertInline(text.slice(i + 2, close), lineNo, unmapped, depth + 1, allowLinks);
         out += `*${inner}*`;
         i = close + 2;
         continue;
@@ -259,9 +274,9 @@ function convertInline(
     // Emphasis: *...* or _..._
     if (canRecurse && (ch === "*" || ch === "_")) {
       const close = text.indexOf(ch, i + 1);
-      if (close !== -1 && close > i + 1) {
+      if (close !== -1 && close > i + 1 && !/\s/.test(text[i + 1]!) && !/\s/.test(text[close - 1]!)) {
         flush();
-        const inner = convertInline(text.slice(i + 1, close), lineNo, unmapped, depth + 1);
+        const inner = convertInline(text.slice(i + 1, close), lineNo, unmapped, depth + 1, allowLinks);
         out += `_${inner}_`;
         i = close + 1;
         continue;
@@ -325,17 +340,17 @@ interface LinkMatch {
 function matchLink(
   s: string,
   start: number,
-  closeBrackets: number[],
-  closeParens: number[],
+  ends: Map<number, number>,
 ): LinkMatch | null {
   if (s[start] !== "[") return null;
-  const closeBracket = nextAt(closeBrackets, start + 1);
-  if (closeBracket === -1 || s[closeBracket + 1] !== "(") return null;
-  const closeParen = nextAt(closeParens, closeBracket + 2);
-  if (closeParen === -1) return null;
+  const closeBracket = ends.get(start);
+  if (closeBracket === undefined || s[closeBracket + 1] !== "(") return null;
+  const closeParen = ends.get(closeBracket + 1);
+  if (closeParen === undefined) return null;
+  const destination = s.slice(closeBracket + 2, closeParen).trim();
   return {
     text: s.slice(start + 1, closeBracket),
-    url: s.slice(closeBracket + 2, closeParen),
+    url: destination.replace(/\s+(?:"[^"]*"|'[^']*'|\([^()]*\))$/, "").replace(/^<(.*)>$/, "$1"),
     end: closeParen + 1,
   };
 }
@@ -448,7 +463,7 @@ export function markdownToTypst(md: string): MdConvertResult {
       let closed = false;
       while (j < lines.length) {
         const inner = lines[j]!.replace(/\r$/, "");
-        if (inner.trim() === marker || (inner.trim().startsWith(marker[0]!.repeat(3)) && inner.trim().replace(/[`~]/g, "") === "")) {
+        if (inner.trim().startsWith(marker) && [...inner.trim()].every(c => c === marker[0])) {
           closed = true;
           break;
         }
@@ -467,10 +482,13 @@ export function markdownToTypst(md: string): MdConvertResult {
     if (displayMath) {
       const first = displayMath[1]!;
       const firstTrimmed = first.trimEnd();
-      if (firstTrimmed.endsWith("$$")) {
+      const closeAt = firstTrimmed.indexOf("$$");
+      if (closeAt >= 0) {
         // Single line: `$$ body $$`.
-        const mathBody = firstTrimmed.slice(0, -2).trim();
+        const mathBody = firstTrimmed.slice(0, closeAt).trim();
         blocks.push(`$ ${escapeTypstMathBody(mathBody)} $`);
+        const tail = firstTrimmed.slice(closeAt + 2).trim();
+        if (tail) blocks.push(convertInline(tail, lineNo, unmapped));
         i++;
         continue;
       }
@@ -490,6 +508,11 @@ export function markdownToTypst(md: string): MdConvertResult {
         j++;
       }
       blocks.push(`$ ${escapeTypstMathBody(bodyLines.join("\n").trim())} $`);
+      if (closed) {
+        const last = lines[j]!;
+        const tail = last.slice(last.indexOf("$$") + 2).trim();
+        if (tail) blocks.push(convertInline(tail, j + 1, unmapped));
+      }
       i = closed ? j + 1 : j;
       continue;
     }
@@ -505,7 +528,7 @@ export function markdownToTypst(md: string): MdConvertResult {
     const atx = line.match(ATX_RE);
     if (atx) {
       const level = atx[1]!.length;
-      const content = convertInline(atx[2]!.trim(), lineNo, unmapped);
+      const content = convertInline(atx[2]!.replace(/\s+#+\s*$/, "").trim(), lineNo, unmapped);
       blocks.push("=".repeat(level) + " " + content);
       i++;
       continue;
@@ -591,7 +614,8 @@ export function markdownToTypst(md: string): MdConvertResult {
           indentStack.push(indent);
         }
         const level = Math.min(indentStack.length - 1, MAX_LIST_DEPTH);
-        const marker = /^\d+\./.test(m[2]!) ? "+" : "-"; // ordered → +, else -
+        const ordered = m[2]!.endsWith(".");
+        const marker = ordered ? (j === i && m[2] !== "1." ? m[2]! : "+") : "-";
         items.push("  ".repeat(level) + marker + " " + convertInline(m[3]!, j + 1, unmapped));
         j++;
       }

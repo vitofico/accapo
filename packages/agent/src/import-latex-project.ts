@@ -158,6 +158,7 @@ interface Entry {
 
 interface Directive {
   kind:
+    | "literal"
     | "input"
     | "bibliography"
     | "addbibresource"
@@ -254,7 +255,11 @@ export function importLatexProject(
   const texEntries = sortedEntries.filter((e) => e.kind === "tex");
 
   // -- Scan every .tex (comment/verbatim-aware) -------------------------------
-  const tokens = new TokenFactory();
+  const reserved = new Set<string>();
+  for (const entry of sortedEntries) {
+    if (entry.text) for (const id of entry.text.match(TOKEN_RE) ?? []) reserved.add(id);
+  }
+  const tokens = new TokenFactory(reserved);
   const scanned = new Map<string, ScannedTex>();
   for (const entry of texEntries) {
     scanned.set(entry.path, scanTexFile(entry, tokens));
@@ -271,6 +276,7 @@ export function importLatexProject(
 
   // -- Global bibliography resources (biblatex \addbibresource) ----------------
   const active=texEntries.filter(e=>reachable.has(e.path));
+  const unresolvedIncludes: UnresolvedInclude[] = [];
   const bibResources: string[] = [];
   const referencedBibs=new Set<string>();
   for (const entry of active) {
@@ -283,6 +289,7 @@ export function importLatexProject(
       if (d.kind !== "addbibresource") continue;
       for (const part of splitArgList(d.arg)) {
         const resolved = resolveBibTarget(entry.path, part, entries);
+        if (!resolved) unresolvedIncludes.push({from:entry.path,target:part,line:d.line,reason:"missing"});
         const path = resolved ?? normalizeOrRaw(entry.path, withDefaultExt(part, ".bib"));
         if (!bibResources.includes(path)) bibResources.push(path);
       }
@@ -299,9 +306,11 @@ export function importLatexProject(
 
   // -- Convert + rewrite --------------------------------------------------------
   const outFiles: ProjectTextFile[] = [];
+  const paths = new Set([...entries.keys(), ...texEntries.map(e => texToTypPath(e.path))]);
+  const converted = new Set(texEntries.map(e => texToTypPath(e.path)));
   const outcomes: ProjectFileOutcome[] = [];
   const unconverted: Array<{ path: string } & UnconvertedItem> = [];
-  const unresolvedIncludes: UnresolvedInclude[] = [];
+
   const assetRefs = new Map<string, Set<string>>(); // asset path -> referencing tex files
 
   // Does ANY body emit a #bibliography call (\bibliography, or \printbibliography
@@ -349,10 +358,17 @@ export function importLatexProject(
       continue;
     }
     if (entry.kind === "bib" || entry.kind === "other-text") {
-      outFiles.push({ path: entry.path, text: entry.text ?? "" });
+      let outputPath = entry.path;
+      if (converted.has(outputPath)) {
+        let n = 1;
+        do outputPath = entry.path.slice(0, -4) + ".original-" + n++ + ".typ"; while (paths.has(outputPath));
+        paths.add(outputPath);
+        warnings.push({ kind:"duplicate-path", path:entry.path, message:"Original saved as " + outputPath });
+      }
+      outFiles.push({ path: outputPath, text: entry.text ?? "" });
       outcomes.push({
         sourcePath: entry.path,
-        outputPath: entry.path,
+        outputPath,
         action: "passthrough",
         orphaned: false,
         ...(entry.kind === "bib"
@@ -469,12 +485,13 @@ export function importLatexProject(
   // emitted their labels. A name shared with a citation would be ambiguous.
   if(references.size)for(const file of outFiles){
     if(!file.path.endsWith(".typ"))continue;
-    file.text=file.text.replace(TOKEN_RE,id=>{
+    file.text=file.text.replace(TOKEN_RE,(id:string,offset:number)=>{
       const ref=references.get(id);
       if(!ref||texToTypPath(ref.path)!==file.path)return id;
       const {cmd,key,line,path}=ref;
       if(cmd==="cite"?keys.get(key)===1&&!labels.has(key):labels.get(key)===1&&!keys.has(key))
-        return "@"+key;
+        return /[\p{L}\p{N}_-]/u.test(file.text[offset + id.length] ?? "")
+          ? "#ref(<" + key + ">)" : "@" + key;
       unconverted.push({path,kind:cmd,line,snippet:"\\"+cmd+"{"+key+"}"});
       return "/* TODO "+cmd+": "+key+" */";
     });
@@ -641,9 +658,13 @@ const VERBATIM_ENVS = ["verbatim", "verbatim*", "lstlisting", "minted", "comment
 
 class TokenFactory {
   private n = 0;
+  private readonly reserved: Set<string>;
+  constructor(reserved: Set<string>) { this.reserved = reserved; }
   /** Alphanumeric-only so the token survives latexToTypst untouched. */
   next(): string {
-    return `GALLEYIMPORTDIRECTIVE${this.n++}X`;
+    let id: string;
+    do id = `GALLEYIMPORTDIRECTIVE${this.n++}X`; while (this.reserved.has(id));
+    return id;
   }
 }
 
@@ -696,7 +717,12 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
       continue;
     }
 
-    const stripped = cutComment(raw);
+    const stripped = cutComment(raw.replace(/\\verb\*?([^\s\w])([^\n]*?)\1/g,
+      (_, _delimiter: string, body: string) => {
+        const token = tokens.next();
+        directives.push({kind:"literal",token,arg:body,line:lineNo,inPreamble:false});
+        return token;
+      }));
 
     const verbOpen = VERBATIM_ENVS.find((env) => stripped.includes(`\\begin{${env}}`));
     if (verbOpen !== undefined && !stripped.includes(`\\end{${verbOpen}}`)) {
@@ -836,6 +862,7 @@ function renderDirective(
   graphicsDirs: string[],
 ): string {
   switch (d.kind) {
+    case "literal": return `#raw("${escapeTypstString(d.arg)}")`;
     case "input": {
       const resolved = resolveIncludeTarget(fromPath, d.arg, entries);
       if (resolved.path !== null) {
@@ -856,7 +883,7 @@ function renderDirective(
           path: fromPath,
         });
       }
-      return `// galley-import: unresolved include (${resolved.reason}): ${d.arg}`;
+      return `// galley-import: unresolved include (${resolved.reason}): ${d.arg}\n`;
     }
     case "bibliography": {
       const paths = splitArgList(d.arg).map((part) => {
@@ -881,7 +908,7 @@ function renderDirective(
       // #image, mirroring renderFloat's emit-regardless posture; the reference
       // is still listed in the asset manifest. SEC-22.2-8: escape the path so a
       // `"`/`\` can't break out of the Typst string literal.
-      return `#image("${escapeTypstString(resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries))}")`;
+      return `#image("${escapeTypstString(resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries, warnings))}")`;
   }
 }
 

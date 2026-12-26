@@ -329,10 +329,19 @@ function splitConcatTokens(expr: string): string[] {
 
 /** Split a BibTeX `author` value ("A and B and C") into "Family, Given" parts. */
 function splitBibtexAuthors(raw: string): string[] {
-  return raw
-    .split(/\s+and\s+/i)
-    .map((a) => a.trim())
-    .filter((a) => a.length > 0);
+  const value = isBracedOrQuoted(raw) ? raw.slice(1, -1) : raw;
+  const names: string[] = [];
+  let depth = 0, start = 0;
+  for (const match of value.matchAll(/[{}]|\s+and\s+/gi)) {
+    if (match[0] === "{") depth++;
+    else if (match[0] === "}") depth--;
+    else if (!depth) {
+      names.push(cleanBibtexValue(value.slice(start, match.index)));
+      start = match.index! + match[0].length;
+    }
+  }
+  names.push(cleanBibtexValue(value.slice(start)));
+  return names.filter(Boolean);
 }
 
 /**
@@ -375,7 +384,12 @@ function nextEntryStart(src: string, from: number): number {
   let idx = src.indexOf("@", from);
   while (idx !== -1) {
     // Line-initial: the @ is at string start or the char before it is a newline.
-    if (idx === 0 || src[idx - 1] === "\n" || src[idx - 1] === "\r") return idx;
+    if (idx === 0 || src[idx - 1] === "\n" || src[idx - 1] === "\r") {
+      let end = idx + 1;
+      while (end < src.length && /[a-z]/i.test(src[end]!)) end++;
+      while (end < src.length && /\s/.test(src[end]!)) end++;
+      if (src[end] === "{") return idx;
+    }
     idx = src.indexOf("@", idx + 1);
   }
   return src.length;
@@ -423,6 +437,7 @@ function parseEntryBody(
     let bracesBalanced = true;
     while (k < n) {
       const ch = fieldsText[k];
+      if (ch === "\\") { k += 2; continue; }
       if (inQuote) {
         // Inside a top-level "quoted" span: only a closing quote ends it. (A `"`
         // only delimits at brace-depth 0, so we enter quote-mode only there.)
@@ -452,7 +467,7 @@ function parseEntryBody(
 
     if (name === "author" || name === "editor") {
       // editor uses the IDENTICAL name-splitting code path as author (G7).
-      const names = splitBibtexAuthors(cleanBibtexValue(expanded));
+      const names = splitBibtexAuthors(expanded);
       if (names.length > 0) entry[name] = names;
       continue;
     }
@@ -788,7 +803,7 @@ export function normDoi(doi: string): string {
 /** Normalize a title for fuzzy comparison: fold, lowercase, alnum-only.
  *  Exported so the dedup module shares ONE identity definition (no drift). */
 export function normTitle(title: string): string {
-  return asciiFold(title).toLowerCase().replace(/[^a-z0-9]/g, "");
+  return title.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 /**

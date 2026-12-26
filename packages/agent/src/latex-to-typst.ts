@@ -132,7 +132,44 @@ function stripPreambleAndDocument(
   lines: Array<{ text: string; lineNo: number }>,
   unconverted: ConversionLog,
 ): Array<{ text: string; lineNo: number }> {
-  const beginIdx = lines.findIndex((l) => /\\begin\{document\}/.test(l.text));
+  // Scan once, excluding TeX comments, escaped characters and literal
+  // environments. Markers on the same line can surround real body text.
+  let literalEnd = "";
+  const marker = (text: string, command: string) => {
+    for (let i = 0; i < text.length; i++) {
+      if (literalEnd) {
+        const close = text.indexOf(literalEnd, i);
+        if (close === -1) return -1;
+        i = close + literalEnd.length - 1;
+        literalEnd = "";
+        continue;
+      }
+      if (text[i] === "%") break;
+      if (text[i] !== "\\") continue;
+      if (text.startsWith(command, i)) return i;
+      const literal = /^\\begin\{(verbatim\*?|lstlisting|minted|comment)\}/.exec(text.slice(i, i + 24));
+      if (literal) {
+        literalEnd = "\\end{" + literal[1] + "}";
+        i += literal[0].length - 1;
+        continue;
+      }
+      const verb = /^\\verb\*?([^\w\s])/.exec(text.slice(i, i + 7));
+      if (verb) {
+        const close = text.indexOf(verb[1]!, i + verb[0].length);
+        if (close < 0) break;
+        i = close;
+        continue;
+      }
+      i++;
+    }
+    return -1;
+  };
+  const begin = "\\begin{document}", end = "\\end{document}";
+  let beginAt = -1;
+  const beginIdx = lines.findIndex(line => {
+    beginAt = marker(line.text, begin);
+    return beginAt >= 0;
+  });
   if (beginIdx === -1) return lines;
 
   // Record the document class (if any) so the preamble strip is auditable.
@@ -148,9 +185,17 @@ function stripPreambleAndDocument(
     }
   }
 
-  const endIdx = lines.findIndex((l) => /\\end\{document\}/.test(l.text));
-  const lastIdx = endIdx === -1 ? lines.length : endIdx;
-  return lines.slice(beginIdx + 1, lastIdx);
+  const body: typeof lines = [];
+  for (let i = beginIdx; i < lines.length; i++) {
+    const line = lines[i]!;
+    let text = line.text;
+    if (i === beginIdx) text = text.slice(beginAt + begin.length);
+    const stop = marker(text, end);
+    if (stop >= 0) text = text.slice(0, stop);
+    if (text.trim() || (i !== beginIdx && stop < 0)) body.push({...line, text});
+    if (stop >= 0) break;
+  }
+  return body;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,12 +226,22 @@ function convertEnvironment(
   }
 
   if (env === "equation" || env === "equation*" || env === "displaymath") {
-    const body = inner.map((l) => l.text).join("\n").trim();
-    // G6: lift a single `\label{key}` OUT of the math body so it becomes a real
-    // Typst post-block label (`$ … $ <key>`) instead of literal text inside the
-    // equation. Neutralized like every emitted math body: a raw `$`/`#` inside
-    // the environment must not terminate the Typst block / go active.
-    out.push(emitDisplayMath(reviewedMath(inner.map(l=>l.text).join("\n"),inner[0]?.lineNo??1,unconverted).trim()));
+    // Keep boundary text inside the formula and prose after the closing
+    // marker. Only interpret markers here, never inside a raw environment.
+    const first = lines[start]!;
+    const open = "\\begin{" + env + "}";
+    const close = "\\end{" + env + "}";
+    const rest = first.text.slice(first.text.indexOf(open) + open.length);
+    const last = start === end ? rest : lines[end]!.text;
+    const stop = last.indexOf(close);
+    if (start !== end && rest.trim()) inner.unshift({ ...first, text: rest });
+    if (stop >= 0 && last.slice(0, stop).trim()) {
+      inner.push({ ...lines[end]!, text: last.slice(0, stop) });
+    }
+    const body = inner.map(l => l.text).join("\n");
+    out.push(emitDisplayMath(reviewedMath(body, inner[0]?.lineNo ?? first.lineNo, unconverted).trim()));
+    const tail = stop < 0 ? "" : last.slice(stop + close.length).trim();
+    if (tail) out.push(convertLine(tail, lines[end]!.lineNo, unconverted));
     return end + 1;
   }
 
@@ -524,8 +579,13 @@ function convertDisplayMath(
   // Strip the \[ … \] delimiters; keep the inner math, neutralized so a raw
   // `$`/`#` in the body cannot terminate the Typst block / go active. G6 lifts a
   // single `\label{key}` out of the body into a Typst post-block label.
-  const inner = blob.replace(/\\\[/, "").replace(/\\\]/, "").trim();
+  const stop = blob.indexOf("\\]");
+  const inner = (stop < 0 ? blob : blob.slice(0, stop)).replace(/\\\[/, "").trim();
   out.push(emitDisplayMath(reviewedMath(inner,lines[start]!.lineNo+((blob.match(/^\s*\\\[\s*/)?.[0]??"").match(/\n/g)?.length??0),log)));
+  if (stop >= 0) {
+    const tail = blob.slice(stop + 2).trim();
+    if (tail) out.push(convertLine(tail, lines[i]!.lineNo, log));
+  }
   return i + 1;
 }
 
@@ -568,12 +628,14 @@ function emitDisplayMath(body: string): string {
 function convertLine(text: string, lineNo: number, unconverted: ConversionLog): string {
   const trimmed = text.trim();
 
-  const heading = trimmed.match(/^\\(section|subsection|subsubsection)\*?\{([\s\S]*)\}\s*$/);
+  const heading = trimmed.match(/^\\(section|subsection|subsubsection)\*?\{([\s\S]*?)\}\s*(?:\\label\{([\w.:-]+)\})?\s*$/);
   if (heading) {
     const level = heading[1]!;
     const prefix = level === "section" ? "=" : level === "subsection" ? "==" : "===";
     const title = convertInline(heading[2] ?? "", lineNo, unconverted);
-    return `${prefix} ${title}`;
+    const label = heading[3];
+    if (label) unconverted.options.label?.(label);
+    return `${prefix} ${title}` + (label ? " <" + label + ">" : "");
   }
 
   return convertInline(text, lineNo, unconverted);
@@ -637,7 +699,11 @@ function convertInline(
     // emitted Typst math; real LaTeX math is byte-identical ($/# are TeX
     // specials and only appear escaped there).
     if (ch === "$") {
-      const close = input.indexOf("$", i + 1);
+      let close = -1;
+      for (let j = i + 1; j < input.length; j++) {
+        if (input[j] === "\\") j++;
+        else if (input[j] === "$") { close = j; break; }
+      }
       if (close !== -1) {
         out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 1, close),lineNo,unconverted))}$`;
         i = close + 1;
@@ -763,6 +829,7 @@ function bracePairs(input: string): Uint32Array {
   const end = new Uint32Array(input.length);
   let top = 0;
   for (let i = 0; i < input.length; i++) {
+    if (input[i] === "\\") { i++; continue; }
     if (input[i] === "{") {
       end[i] = top;
       top = i + 1;
@@ -780,6 +847,7 @@ function readBraceBalanced(input: string, open: number): { inner: string; end: n
   let depth = 0;
   for (let i = open; i < input.length; i++) {
     const c = input[i];
+    if (c === "\\") { i++; continue; }
     if (c === "{") depth++;
     else if (c === "}") {
       depth--;
@@ -822,7 +890,7 @@ function renderCommand(
     }
     // `texttt` is a raw (code) span — do not re-interpret its body. Render it via
     // renderInlineCode so a backtick inside the body can't break out of the span.
-    if (cmd.name === "texttt") return renderInlineCode(cmd.arg);
+    if (cmd.name === "texttt") return renderInlineCode(cmd.arg.replace(/\\([%&#_${}])/g, "$1"));
     const start = offset + cmd.end - cmd.arg.length - 1;
     const body = convertInline(cmd.arg, lineNo, unconverted, depth + 1, braces, start);
     return `${wrap.open}${body}${wrap.close}`;
