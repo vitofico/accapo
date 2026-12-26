@@ -47,12 +47,7 @@ interface AppliedSpan {
  * original text (e.g. searching "x b" after "a"->"x") is NOT an overlap — the
  * contract (rule 3) explicitly lets a later search see an earlier replacement,
  * as long as it anchors on surrounding text. We deliberately do NOT reject all
- * intersections (that would break rule 3). The output of every applied edit is
- * always exact; the applied-span bookkeeping is approximate only for the
- * (vanishingly rare, model-never-does-this) case of THREE chained edits that
- * each partially overlap the previous one's insertion — and even then a
- * mis-classified third edit fails safe (an `overlap`/`no_match` fed back to the
- * model to retry), never a silent corruption.
+ * intersections (that would break rule 3).
  */
 function containedIn(match: AppliedSpan, applied: AppliedSpan): boolean {
   return match.start >= applied.start && match.end <= applied.end;
@@ -94,6 +89,10 @@ export function applyEdits(source: string, blocks: EditBlock[]): ApplyResult {
       if (s.start >= end) {
         s.start += delta;
         s.end += delta;
+      } else if (s.end > start) {
+        // Preserve the surviving prefix or suffix alongside the new insertion.
+        s.start = Math.min(s.start, start);
+        s.end = Math.max(end, s.end) + delta;
       }
     }
     applied.push({ start, end: start + replace.length });

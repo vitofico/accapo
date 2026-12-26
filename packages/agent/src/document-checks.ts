@@ -22,9 +22,9 @@ export interface MeaningChange {
 const patterns: [string, RegExp][] = [
   [
     "Numbers, dates and units",
-    /[+−-]?\b\d+(?:[.,:/-]\d+)*(?:\s?(?:%|kg|mg|g|km|cm|mm|m|ms|s|h|Hz|kWh|MW|USD|EUR))?(?!\w)/g,
+    /[+−-]?\b\d+(?:[.,:/-]\d+)*(?:[eE][+-]?\d+)?(?:\s?(?:%|kg|mg|g|km|cm|mm|m|ms|s|h|Hz|kWh|MW|USD|EUR))?(?!\w)/g,
   ],
-  ["Citation and reference keys", /@[\p{L}\p{N}_][\p{L}\p{N}_.:-]*/gu],
+  ["Citation and reference keys", /@[\p{L}\p{N}_][\p{L}\p{N}_.:-]*(?<![.:])/gu],
   [
     "Obligation and certainty wording",
     /\b(?:must|shall|should|may|might|will|always|never|not)\b/gi,
