@@ -16,11 +16,3 @@ export type Revision = number;
 
 /** A content hash of the source at a given revision (e.g. SHA-256, hex). */
 export type ContentHash = string;
-
-export interface DocumentSnapshot {
-  /** Filename for display/export, e.g. "untitled.typ". */
-  name: string;
-  source: string;
-  revision: Revision;
-  hash: ContentHash;
-}

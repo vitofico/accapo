@@ -316,7 +316,6 @@ import {
   isAutoApplierOwner,
 } from "./auto-applier-ownership.js";
 import {
-  planFileProposalAccept,
   verifyBinaryBlobsPresent,
   blobHashIsReferenced,
 } from "@galley/agent-apply";
@@ -4137,9 +4136,8 @@ export function ProjectApp({
   const cancelFolderRename = () => treeEditor.cancel(treeEdit?.token);
 
   // Re-path EVERY live file under the old prefix to the new prefix, as ONE
-  // transaction so the batch is a single undo unit and the observer settles once
-  // (the same atomic-batch pattern project-template.ts uses for seeding). Each
-  // `project.rename` opens its own transaction, but Yjs FLATTENS nested
+  // transaction so the batch is a single undo unit and the observer settles once.
+  // Each `project.rename` opens its own transaction, but Yjs FLATTENS nested
   // transactions into the outermost one, so wrapping with `project.doc.transact`
   // coalesces them — and we stamp the outer origin with `authorOrigin(HUMAN)`,
   // identical to what each rename would have used, so authorship is never

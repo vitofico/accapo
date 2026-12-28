@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { it, expect } from "vitest";
 import {
   deriveProposalKey, signProposal, verifyProposal, proposalSigningBytes,
   proposalSignedDigest, type ProposalScope, type SignableProposal,

@@ -1,16 +1,3 @@
-/**
- * The user-facing notice shown when an export (.tar bundle or git repo) had to
- * DROP binaries whose bytes weren't resolvable on this device — e.g. a synced
- * pointer whose blob lives only on the peer that uploaded it. The export is then
- * lossy, and the user should know which assets are missing BEFORE they ship it,
- * rather than discovering blank images later (the omission was previously only
- * console.warn'd — see the 2026-06-15 audit). Pure — unit-tested.
- */
-export function omittedBinariesNotice(omitted: readonly string[]): string {
-  const label = omitted.length === 1 ? "1 image" : `${omitted.length} images`;
-  return `Exported without ${label} whose data isn't available on this device: ${omitted.join(", ")}.`;
-}
-
 /** The export format, for the failure copy. */
 export type ExportKind = "PDF" | "source bundle" | "git repository" | "PNG";
 

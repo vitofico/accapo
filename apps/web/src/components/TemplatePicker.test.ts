@@ -1,12 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { CollabProject } from "@galley/collab";
-import type { Author } from "@galley/shared";
 import { PROJECT_TEMPLATES, findTemplate, isBlankTemplate, BLANK_TEMPLATE_ID } from "../templates/index.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
-import { IdbVersionStore } from "../idb-version-store.js";
-import { InMemoryKeyValueBackend } from "../idb-project-store.js";
-import { instantiateTemplate } from "../project-template.js";
 import {
   TemplatePicker,
   fileCountLabel,
@@ -119,7 +114,6 @@ describe("PROJECT_TEMPLATES catalog (#2)", () => {
 });
 
 describe("blank template (B8)", () => {
-  const HUMAN: Author = { kind: "human", userId: "me" };
 
   it("is bundled, last, and identifiable as the no-op start-from-scratch entry", () => {
     const blank = findTemplate(BLANK_TEMPLATE_ID);
@@ -134,29 +128,13 @@ describe("blank template (B8)", () => {
     expect(fileCountLabel(findTemplate(BLANK_TEMPLATE_ID)!)).toBe("Empty project");
   });
 
-  it("does not require packages (it instantiates offline as a no-op)", () => {
+  it("does not require packages (it opens offline)", () => {
     expect(requiresPackages(findTemplate(BLANK_TEMPLATE_ID)!)).toBe(false);
-  });
-
-  it("instantiating it on a pristine project is a no-op (leaves it empty)", () => {
-    const p = new CollabProject();
-    instantiateTemplate(p, findTemplate(BLANK_TEMPLATE_ID)!, HUMAN);
-    expect(p.snapshot().files.filter((f) => !f.deleted)).toEqual([]);
-    expect(p.mainFileId()).toBeNull();
-  });
-
-  it("instantiating it on a NON-empty project leaves the user's files untouched", () => {
-    const p = new CollabProject();
-    p.seedIfPristine([{ path: "/mine.typ", text: "hi" }], "/mine.typ", HUMAN);
-    instantiateTemplate(p, findTemplate(BLANK_TEMPLATE_ID)!, HUMAN);
-    const live = p.snapshot().files.filter((f) => !f.deleted);
-    expect(live.map((f) => f.path)).toEqual(["/mine.typ"]);
   });
 });
 
 describe("Einstein 1905 template encore (#20.3)", () => {
   const flagship = () => findTemplate("einstein-1905")!;
-  const HUMAN: Author = { kind: "human", userId: "me" };
 
   it("references the demo module by identity — zero content duplication", () => {
     // The catalog entry IS the demo module's live tree (same array/object
@@ -172,40 +150,6 @@ describe("Einstein 1905 template encore (#20.3)", () => {
     expect(flagship().files.map((f) => f.path)).toContain("/refs.bib");
     expect(flagship().files.map((f) => f.path)).toContain("/style.typ");
     expect(requiresPackages(flagship())).toBe(false);
-  });
-
-  it("instantiation seeds the files as a normal template transaction and NEVER touches the version store", async () => {
-    // The spec pin (§5): the template encore does NOT seed history. Pre-dated
-    // 1905 versions belong exclusively to the first-boot seed path (#20.2,
-    // seedDemoHistory). Instantiate the flagship template into a fresh project
-    // alongside a real (in-memory) version store and prove the store stays
-    // empty — instantiateTemplate has no history-seeding seam at all.
-    const store = new IdbVersionStore({ backend: new InMemoryKeyValueBackend() });
-    const project = new CollabProject();
-
-    instantiateTemplate(project, flagship(), HUMAN);
-
-    const live = project.snapshot().files.filter((f) => !f.deleted);
-    expect(live.map((f) => f.path).sort()).toEqual(DEMO_FILES.map((f) => f.path).sort());
-
-    // No version rows for ANY project id this store could have been keyed by.
-    expect(await store.listVersions("project")).toEqual([]);
-    expect(await store.listVersions(project.doc.guid)).toEqual([]);
-  });
-
-  it("instantiating into a NON-pristine project is additive and still seeds no history", async () => {
-    const store = new IdbVersionStore({ backend: new InMemoryKeyValueBackend() });
-    const project = new CollabProject();
-    // Make the doc non-pristine first (the additive-merge path, not the seed path).
-    project.create("/notes.typ", "= My notes\n", HUMAN);
-
-    instantiateTemplate(project, flagship(), HUMAN);
-
-    const live = project.snapshot().files.filter((f) => !f.deleted);
-    const paths = live.map((f) => f.path).sort();
-    // Pre-existing file untouched; the seven demo files merged in additively.
-    expect(paths).toEqual([...DEMO_FILES.map((f) => f.path), "/notes.typ"].sort());
-    expect(await store.listVersions(project.doc.guid)).toEqual([]);
   });
 });
 

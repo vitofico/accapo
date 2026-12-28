@@ -238,7 +238,7 @@ export function commentDecorations(
 
   const commentGutter = gutter({
     class: "cm-comment-gutter",
-    lineMarker(view, line) {
+    lineMarker(_view, line) {
       const ranges = rangeIndex.get();
       if (ranges.length === 0) return null;
       // First thread whose range touches this line wins the marker (one per line).
@@ -254,7 +254,7 @@ export function commentDecorations(
     // `commentRefreshEffect`, so a remote thread paints its marker with no local edit.
     lineMarkerChange: gutterMarkerChanged,
     domEventHandlers: {
-      mousedown(view, line, event) {
+      mousedown(_view, line, event) {
         const ranges = rangesForFile(host, fileId);
         let threadId: string | null = null;
         for (const r of ranges) {

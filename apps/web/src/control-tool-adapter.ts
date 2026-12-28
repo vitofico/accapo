@@ -119,14 +119,3 @@ export async function answerReadonlyToolRequest(
     return refuse(id, "the tool could not complete this request");
   }
 }
-
-/**
- * Bind the seams once and return a per-request answerer — the same shape as
- * `createControlResponder`, so the (deferred, security-gated) mount can treat
- * both dispatchers uniformly.
- */
-export function createReadonlyToolResponder(
-  seams: ToolSeams,
-): (request: ControlRequest) => Promise<ControlResponseInput> {
-  return (request) => answerReadonlyToolRequest(request, seams);
-}

@@ -2,9 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   sha256Hex,
   inferMime,
-  assetEquals,
   InMemoryBlobStore,
-  type BinaryAsset,
 } from "./binary-assets.js";
 
 const bytes = (...b: number[]) => new Uint8Array(b);
@@ -93,15 +91,5 @@ describe("binary-assets.InMemoryBlobStore", () => {
     const store = new InMemoryBlobStore();
     const asset = await store.put(bytes(1, 2, 3), { mime: "application/x-custom" });
     expect(asset.mime).toBe("application/x-custom");
-  });
-});
-
-describe("binary-assets.assetEquals", () => {
-  it("is content equality by hash", () => {
-    const a: BinaryAsset = { type: "binary", hash: "aa", size: 1, mime: "image/png" };
-    const b: BinaryAsset = { type: "binary", hash: "aa", size: 999, mime: "image/jpeg" };
-    const c: BinaryAsset = { type: "binary", hash: "bb", size: 1, mime: "image/png" };
-    expect(assetEquals(a, b)).toBe(true); // same bytes ⇒ equal, metadata aside
-    expect(assetEquals(a, c)).toBe(false);
   });
 });

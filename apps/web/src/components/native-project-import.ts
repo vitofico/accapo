@@ -11,7 +11,7 @@ import {
   PORTABLE_WORKBENCH_PATH,
 } from "@galley/collab";
 import { readPortableHistory, verifyBackupFiles, type PortableHistory } from "../project-backup.js";
-import { isSafeProjectPath, isReservedProjectPath } from "@galley/shared";
+import { isSafeProjectPath } from "@galley/shared";
 import {
   MAX_ENTRY_BYTES,
   MAX_ENTRY_COUNT,

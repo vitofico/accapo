@@ -24,7 +24,6 @@ import {
   ZOOM_DEFAULT,
   ZOOM_MIN,
   ZOOM_MAX,
-  clampZoom,
   zoomIn,
   zoomOut,
   isActualSize,

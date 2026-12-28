@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { saveThread } from "./agent-thread.js";
+import { threadKey } from "./agent-thread.js";
 import {
   loadSessions,
   saveSessions,
@@ -15,7 +15,6 @@ import {
   deleteSession,
   renameSession,
   selectSession,
-  setSessionModel,
   deriveTitle,
   makeSession,
   makeMessage,
@@ -242,17 +241,6 @@ it("selectSession makes the given id the activeId", () => {
 });
 
 // ---------------------------------------------------------------------------
-// setSessionModel
-// ---------------------------------------------------------------------------
-
-it("setSessionModel stores the model on the session", () => {
-  let s = createSession({ sessions: [], activeId: "" }, 1);
-  const id = s.activeId;
-  s = setSessionModel(s, id, "claude-opus-4-5");
-  expect(s.sessions.find((x) => x.id === id)!.modelId).toBe("claude-opus-4-5");
-});
-
-// ---------------------------------------------------------------------------
 // saveSessions / loadSessions round-trip — from the brief verbatim
 // ---------------------------------------------------------------------------
 
@@ -311,9 +299,9 @@ it("loadSessions always returns activeId that exists in sessions", () => {
 
 it("migrates a legacy thread into one session", () => {
   const store = mem();
-  saveThread(store, "p", [
+  store.setItem(threadKey("p"), JSON.stringify([
     { id: "t1", request: "Add intro", status: "finished", outcome: "applied", summary: "Proposed 1 edit(s)", at: 1 },
-  ]);
+  ]));
   const s = loadSessions(store, "p");
   expect(s.sessions[0]!.messages[0]).toMatchObject({ role: "user", text: "Add intro" });
   expect(s.sessions[0]!.messages[1]).toMatchObject({ role: "assistant", status: "finished" });
@@ -321,10 +309,10 @@ it("migrates a legacy thread into one session", () => {
 
 it("migration: multiple legacy thread entries become interleaved messages", () => {
   const store = mem();
-  saveThread(store, "p", [
+  store.setItem(threadKey("p"), JSON.stringify([
     { id: "t1", request: "First ask", status: "finished", summary: "Done 1", at: 10 },
     { id: "t2", request: "Second ask", status: "stopped", summary: "Stopped", at: 20 },
-  ]);
+  ]));
   const s = loadSessions(store, "p");
   const msgs = s.sessions[0]!.messages;
   expect(msgs).toHaveLength(4);

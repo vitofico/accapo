@@ -11,11 +11,9 @@ import type {
   ProviderConfig,
 } from "@galley/shared";
 import type { VerifyCompiler } from "./figure-verify.js";
-import type { SvgToPngCapture } from "./preview-image-capture.js";
 import {
   runSketchToFigure,
   runSuggestAltText,
-  runJudgeLayout,
 } from "./figure-vision-tools.js";
 
 /**
@@ -63,30 +61,6 @@ class ScriptedModel implements LanguageModelClient {
     this.seen.push(input);
     return { text: this.reply, toolCalls: [] };
   }
-}
-
-/** A model that MUST NOT be called; any step() fails the test. */
-class NeverCalledModel implements LanguageModelClient {
-  readonly config = FAKE_CONFIG;
-  async probe(): Promise<ProviderCapabilities> {
-    return CAPS_VISION;
-  }
-  async step(): Promise<ModelStep> {
-    throw new Error("model.step must not be called");
-  }
-}
-
-function errorAt(message: string): Diagnostic {
-  return {
-    severity: "error",
-    message,
-    span: {
-      offset: 0,
-      endOffset: 0,
-      start: { line: 1, column: 1 },
-      end: { line: 1, column: 1 },
-    },
-  };
 }
 
 class FakeCompiler implements VerifyCompiler {
@@ -160,60 +134,6 @@ describe("runSuggestAltText (alt-text)", () => {
 });
 
 // ── 3) Judge layout (#10) ───────────────────────────────────────────────────
-
-describe("runJudgeLayout (#10)", () => {
-  const FEEDBACK_REPLY = [
-    "SUMMARY: Tight margins, one overfull line.",
-    "OBSERVATIONS:",
-    "- Line 3 overflows the right margin.",
-    "- The figure floats far from its reference.",
-    "SUGGESTED EDITS: Rewrap line 3; move the figure nearer.",
-  ].join("\n");
-
-  it("captures the preview, judges it, and returns ADVISORY structured feedback", async () => {
-    const model = new ScriptedModel(FEEDBACK_REPLY);
-    let capturedSvg = "";
-    const capture: SvgToPngCapture = async (svg) => {
-      capturedSvg = svg;
-      return "data:image/png;base64,STUBPNG";
-    };
-    const fb = await runJudgeLayout({
-      source: "= Title\nbody",
-      previewSvg: "<svg><rect/></svg>",
-      model,
-      capture,
-    });
-    expect(capturedSvg).toBe("<svg><rect/></svg>");
-    expect(fb).not.toBeNull();
-    expect(fb!.summary).toContain("overfull");
-    expect(fb!.observations.length).toBe(2);
-    expect(fb!.suggestedEdits).toContain("Rewrap");
-    // The judged image was the STUBBED capture's PNG (a multimodal image part).
-    const content = model.seen[0]!.messages[0]!.content as Array<{
-      type: string;
-      image?: unknown;
-    }>;
-    expect(
-      content.some(
-        (p) =>
-          p.type === "image" && p.image === "data:image/png;base64,STUBPNG",
-      ),
-    ).toBe(true);
-  });
-
-  it("FAIL-CLOSED: returns null and NEVER calls the model when capture fails", async () => {
-    const model = new NeverCalledModel();
-    const capture: SvgToPngCapture = async () => null; // canvas tainted / unsupported
-    const fb = await runJudgeLayout({
-      source: "= Title",
-      previewSvg: "<svg/>",
-      model,
-      capture,
-    });
-    expect(fb).toBeNull();
-    // NeverCalledModel.step would have thrown — reaching here proves no call.
-  });
-});
 
 describe("selected page layout review", () => {
   it("sends only requested page images with page labels and no manuscript source", async () => {

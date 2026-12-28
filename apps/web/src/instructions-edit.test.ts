@@ -3,7 +3,6 @@ import { parseInstructions } from "@galley/agent";
 import {
   INSTRUCTIONS_SEED,
   INSTRUCTIONS_CANONICAL_PATH,
-  findInstructionsFile,
   findAllInstructionsFiles,
   readInstructionsText,
   type InstructionsEditFile,
@@ -34,25 +33,21 @@ describe("instructions-edit helpers (14-D authoring)", () => {
       file("rel", ".galley/instructions", "relative"),
       file("can", "/.galley/instructions", "canonical"),
     ];
-    expect(findInstructionsFile(files)).toEqual({ fileId: "can", path: "/.galley/instructions" });
     expect(readInstructionsText(files)).toBe("canonical");
   });
 
   it("falls back to the relative form when only it is live", () => {
     const files = [file("rel", ".galley/instructions", "relative")];
-    expect(findInstructionsFile(files)).toEqual({ fileId: "rel", path: ".galley/instructions" });
     expect(readInstructionsText(files)).toBe("relative");
   });
 
   it("treats a tombstoned file as absent", () => {
     const files = [file("can", "/.galley/instructions", "gone", true)];
-    expect(findInstructionsFile(files)).toBeUndefined();
     expect(readInstructionsText(files)).toBeUndefined();
   });
 
   it("returns undefined / empty when no instructions file exists", () => {
     const files = [file("m", "/main.typ", "x")];
-    expect(findInstructionsFile(files)).toBeUndefined();
     expect(readInstructionsText(files)).toBeUndefined();
     expect(findAllInstructionsFiles(files)).toEqual([]);
   });
@@ -66,7 +61,7 @@ describe("instructions-edit helpers (14-D authoring)", () => {
     ];
     const all = findAllInstructionsFiles(files);
     expect(all.map((f) => f.fileId)).toEqual(["can1", "can2", "rel"]);
-    // The reader / findInstructionsFile picks the first by preference order.
-    expect(findInstructionsFile(files)!.fileId).toBe("can1");
+    // The reader picks the first by preference order.
+    expect(readInstructionsText(files)).toBe("a");
   });
 });

@@ -57,32 +57,6 @@ export function shareConnectPhase(
   return timedOut ? "unreachable" : "connecting";
 }
 
-/**
- * The join link the popover should display.
- *
- * - The sharer has a minted `shareLink` (possibly relative) — resolve it
- *   against the page origin so the copied link works anywhere.
- * - A JOINER's session booted connected without minting one: their own page
- *   URL (`href`) IS the share link — show that, so "who else can I invite?"
- *   has an answer on both sides of the room.
- * - Not connected and nothing minted → null (the popover shows the explainer).
- */
-export function displayedShareLink(
-  shareLink: string | null,
-  connected: boolean,
-  origin: string,
-  href: string,
-): string | null {
-  if (shareLink) {
-    try {
-      return new URL(shareLink, origin).toString();
-    } catch {
-      return shareLink;
-    }
-  }
-  return connected ? href : null;
-}
-
 /** A roster row: the peer's presence plus its awareness `clientID` and whether
  *  it is the LOCAL client (so the UI can mark it "(you)"). */
 export type RosterPeer<P> = P & { clientID: number; isYou: boolean };
@@ -159,13 +133,3 @@ export function peerRoleLabel(
 ): string | null {
   return presence.role === "viewer" ? "Viewer" : null;
 }
-
-/** Disconnect is local; server revocation is best-effort and never evicts active peers. */
-export function shareDisconnectCopy(authenticated: boolean): string {
-  return authenticated
-    ? "Disconnect this device? A server revocation will also be requested to block future joins and reconnects, but it may fail. Already connected collaborators may remain connected. Copies already shared cannot be recalled."
-    : "Disconnect this device? Other collaborators may remain connected and this link may still work. This deployment does not revoke room access. Copies already shared cannot be recalled.";
-}
-
-export const SHARE_PERMISSION_COPY =
-  "Viewing mode disables editing in the recipient’s Accapo interface. It is not a server-enforced read-only permission. Only share with people you trust.";

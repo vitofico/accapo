@@ -82,11 +82,6 @@ export function inferMime(bytes: Uint8Array, filename?: string): string {
   return "application/octet-stream";
 }
 
-/** Two assets reference the same bytes iff their content hashes match. Pure. */
-export function assetEquals(a: BinaryAsset, b: BinaryAsset): boolean {
-  return a.hash === b.hash;
-}
-
 /**
  * A content-addressed blob store: bytes in, a {@link BinaryAsset} pointer out.
  * Identity is the hash, so `put`ting the same bytes twice stores them once (dedup).

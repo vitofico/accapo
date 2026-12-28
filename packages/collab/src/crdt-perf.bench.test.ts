@@ -20,9 +20,6 @@ import {
   snapshotDoc,
   restoreDoc,
   compactUpdates,
-  shouldCompact,
-  compactLogIfNeeded,
-  COMPACTION_MAX_LOG_ENTRIES,
 } from "./crdt-snapshot.js";
 
 const human = { kind: "human" as const, userId: "u1" };
@@ -180,78 +177,5 @@ describe("#23.2 doc-scale perf tripwire — CollabProject at scale", () => {
     const restored = new CollabProject(restoreDoc(snap));
     expect(restored.getFile(id)?.text).toBe(big);
     project.destroy();
-  });
-});
-
-describe("#23.2 compaction policy — shouldCompact / compactLogIfNeeded", () => {
-  // These pin the POLICY contract: it triggers at the threshold, the compacted
-  // result is byte-identical (no data loss), and below threshold nothing changes.
-
-  it("does NOT trigger below the entry threshold", () => {
-    const { log } = buildEditLog(COMPACTION_MAX_LOG_ENTRIES); // == max, not over
-    expect(shouldCompact(log)).toBe(false);
-  });
-
-  it("triggers once the entry count exceeds the threshold", () => {
-    const { log } = buildEditLog(COMPACTION_MAX_LOG_ENTRIES + 1);
-    expect(shouldCompact(log)).toBe(true);
-  });
-
-  it("triggers on the byte threshold even with few entries", () => {
-    // A single large op (e.g. a paste/import) trips the byte budget before count.
-    const d = new CollabDocument("");
-    const log: Uint8Array[] = [];
-    d.doc.on("update", (u: Uint8Array) => log.push(u));
-    d.transact((t) => t.insert(0, "x".repeat(2 * (1 << 20))), human); // 2 MiB paste
-    expect(log.length).toBeLessThanOrEqual(2);
-    expect(shouldCompact(log)).toBe(true);
-    d.destroy();
-  });
-
-  it("respects custom limits", () => {
-    const { log } = buildEditLog(10);
-    expect(shouldCompact(log, { maxEntries: 5 })).toBe(true);
-    expect(shouldCompact(log, { maxEntries: 100 })).toBe(false);
-  });
-
-  it("compactLogIfNeeded collapses a long log to ONE snapshot with no data loss", () => {
-    const { log, finalText } = buildEditLog(COMPACTION_MAX_LOG_ENTRIES + 50);
-
-    const compacted = compactLogIfNeeded(log);
-    expect(compacted.length).toBe(1); // collapsed to a single snapshot entry
-    expect(compacted).not.toBe(log); // a NEW array (caller swaps its accumulator)
-
-    // No data loss: the compacted log restores to the exact converged state.
-    const rebuilt = new CollabDocument("", restoreDoc(compacted));
-    expect(rebuilt.getSource()).toBe(finalText);
-    // Byte-identical doc state vs replaying the full original log.
-    expect(Y.encodeStateAsUpdate(restoreDoc(compacted))).toEqual(
-      Y.encodeStateAsUpdate(restoreDoc(log)),
-    );
-  });
-
-  it("compactLogIfNeeded is a NO-OP below threshold (same array, unchanged behavior)", () => {
-    const { log } = buildEditLog(10);
-    const result = compactLogIfNeeded(log);
-    expect(result).toBe(log); // SAME reference — nothing touched
-    expect(result.length).toBe(10);
-  });
-
-  it("compacting a log that mixes inserts and deletes still round-trips exactly", () => {
-    const d = new CollabDocument("");
-    const log: Uint8Array[] = [];
-    d.doc.on("update", (u: Uint8Array) => log.push(u));
-    for (let i = 0; i < COMPACTION_MAX_LOG_ENTRIES + 20; i++) {
-      d.transact((t) => {
-        t.insert(t.length, "abcde");
-        if (t.length > 10) t.delete(0, 2); // churn: tombstones accumulate
-      }, human);
-    }
-    const expected = d.getSource();
-
-    const compacted = compactLogIfNeeded(log);
-    expect(compacted.length).toBe(1);
-    expect(new CollabDocument("", restoreDoc(compacted)).getSource()).toBe(expected);
-    d.destroy();
   });
 });

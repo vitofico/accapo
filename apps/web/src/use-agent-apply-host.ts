@@ -66,7 +66,6 @@ import { writeHeadlessStamp } from "./headless-access-stamp.js";
 /** The op/byte burst budget — the SAME bounds the foreground editor charges. */
 const AUTO_ACCEPT_MAX_OPS = 500;
 const AUTO_ACCEPT_MAX_BYTES = 16 * 1024 * 1024;
-const utf8 = new TextEncoder();
 
 /** One background grant the host runs for (the manager's active persistentAccess grant). */
 export interface HeadlessHostGrant {

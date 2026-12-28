@@ -42,20 +42,6 @@ export const INSTRUCTIONS_SEED = `Write in a clear, concise academic voice. Cite
 max-words: 800`;
 
 /**
- * The live instructions file's id + path in `INSTRUCTIONS_PATHS` preference order
- * (the same order the reader picks), or undefined if none is live.
- */
-export function findInstructionsFile(
-  files: InstructionsEditFile[],
-): LocatedInstructions | undefined {
-  for (const wanted of INSTRUCTIONS_PATHS) {
-    const hit = files.find((f) => f.path === wanted && f.deleted !== true);
-    if (hit) return { fileId: hit.fileId, path: hit.path };
-  }
-  return undefined;
-}
-
-/**
  * ALL live instructions files in preference order — used to COALESCE duplicates:
  * the caller edits/keeps the first and tombstones the rest, so a split never
  * forms (the reader always picks the first by preference order).

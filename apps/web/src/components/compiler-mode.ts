@@ -105,12 +105,6 @@ export function saveMode(mode: CompileMode, storage?: ModeStorage | null): void 
   }
 }
 
-/** The next mode in {@link COMPILE_MODES} order (wraps). Used by the toggle. */
-export function cycleMode(mode: CompileMode): CompileMode {
-  const i = COMPILE_MODES.indexOf(mode);
-  return COMPILE_MODES[(i + 1) % COMPILE_MODES.length] ?? DEFAULT_MODE;
-}
-
 /**
  * Inputs to {@link resolveServerCompileUrl}: the resolved query param, env, and
  * the legacy `?serverCompile=1` flag. PURE so it is testable without a `window`.

@@ -29,7 +29,6 @@ import {
 import {
   type EditorState,
   type Extension,
-  RangeSet,
   RangeSetBuilder,
   StateEffect,
   StateField,
@@ -242,18 +241,6 @@ export function diagnosticToPos(docText: string, d: Diagnostic): number | null {
 }
 
 /**
- * Move the cursor to a diagnostic's location, scroll it into view, and focus the
- * editor — the "click a diagnostic to jump" affordance. No-op for a null view or
- * a span-less diagnostic, so a caller can wire it unconditionally.
- */
-export function jumpToDiagnostic(view: EditorView | null, d: Diagnostic): void {
-  if (!view) return;
-  const pos = diagnosticToPos(view.state.doc.toString(), d);
-  if (pos == null) return;
-  jumpToOffset(view, pos);
-}
-
-/**
  * Move the cursor to an absolute UTF-16 offset, scroll it into view, and focus
  * the editor — the "click an outline heading to jump" affordance (#12.7). The
  * offset is clamped into the live document, so a stale offset never throws.
@@ -268,6 +255,3 @@ export function jumpToOffset(view: EditorView | null, offset: number): void {
   });
   view.focus();
 }
-
-// Re-export for callers/tests that want the empty set sentinel.
-export const emptyDecorations: DecorationSet = RangeSet.empty;

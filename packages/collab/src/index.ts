@@ -23,7 +23,6 @@ export {
   textAttributedRanges,
   attributionAt,
   observeAttribution,
-  observeTextAttribution,
   observeAuthors,
 } from "./attribution.js";
 export type { AttributedRange, AuthorHost } from "./attribution.js";
@@ -49,10 +48,7 @@ export {
   snapshotDoc,
   restoreDoc,
   compactUpdates,
-  shouldCompact,
-  compactLogIfNeeded,
   COMPACTION_MAX_LOG_ENTRIES,
-  COMPACTION_MAX_LOG_BYTES,
 } from "./crdt-snapshot.js";
 export type {
   MaterializedFile,
@@ -134,7 +130,6 @@ export type {
   FileProposalOp,
   RunGroup,
   PendingRunGroups,
-  RunState,
 } from "./proposal-mailbox.js";
 // Proposal provenance (ADR-0023 §1): canonical signing serialization + the
 // HKDF-derived per-grant key and HMAC sign/verify the auto-accept path uses to
@@ -211,7 +206,6 @@ export type {
 export {
   sha256Hex,
   inferMime,
-  assetEquals,
   InMemoryBlobStore,
 } from "./binary-assets.js";
 export type { BinaryAsset, BlobStore } from "./binary-assets.js";
@@ -244,7 +238,6 @@ export {
   BLOB_MAX_MIME_BYTES,
   BLOB_MAX_TRANSFER_ID_BYTES,
   BLOB_MAX_REASON_BYTES,
-  BLOB_MAX_CHUNKS,
 } from "./blob-protocol.js";
 export type {
   BlobFrame,

@@ -100,26 +100,17 @@ async function buildBackend(): Promise<CompileBackend> {
     return backend;
   }
 
-  // Inline isolation (WASM on the event loop). Registry packages resolve only on
-  // this path.
-  if (!baseUrl) {
+  // Inline isolation (WASM on the event loop).
+  if (!registry) {
     // No registry configured → packages fail closed (engine with no resolver).
     return createNodeEngine();
   }
-  if (!integrityFile) {
-    throw new Error(
-      "REGISTRY_BASE_URL is set but REGISTRY_INTEGRITY_FILE is missing (ADR-0016: no hash, no fetch)",
-    );
-  }
-  const integrity = JSON.parse(
-    readFileSync(integrityFile, "utf8"),
-  ) as IntegrityManifest;
   const holder = new MutablePackageResolver();
   const engine = await createNodeEngine(holder);
   return createPackageAwareBackend({
     engine,
     holder,
-    prewarm: prewarmFromRegistry({ baseUrl, integrity }),
+    prewarm: prewarmFromRegistry(registry),
   });
 }
 

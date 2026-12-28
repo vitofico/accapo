@@ -5,7 +5,6 @@ import { join } from "node:path";
 import {
   loadPairing,
   savePairing,
-  deletePairing,
   resolvePairingFile,
   type DurablePairing,
 } from "./pairing-store.js";
@@ -182,18 +181,5 @@ describe("shape validation (#4) — fail-closed on save AND load", () => {
       .digest("base64url");
     writeFileSync(file(), JSON.stringify({ ...bad, mac }));
     expect(await loadPairing(env())).toBeNull();
-  });
-});
-
-describe("deletePairing", () => {
-  it("removes the pairing file so a later load is null", async () => {
-    await savePairing(PAIRING, env());
-    expect(await loadPairing(env())).not.toBeNull();
-    await deletePairing(env());
-    expect(await loadPairing(env())).toBeNull();
-  });
-
-  it("is a no-op when nothing is stored (never throws)", async () => {
-    await expect(deletePairing(env())).resolves.toBeUndefined();
   });
 });

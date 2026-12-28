@@ -11,7 +11,6 @@ import { describe, it, expect } from "vitest";
 import {
   buildLabelIndex,
   findBrokenRefs,
-  findUnusedLabels,
   labelNames,
 } from "./labels.js";
 
@@ -91,19 +90,6 @@ describe("findBrokenRefs", () => {
   it("reports each broken occurrence (duplicates kept)", () => {
     const idx = buildLabelIndex("@x @x");
     expect(findBrokenRefs(idx).map((r) => r.name)).toEqual(["x", "x"]);
-  });
-});
-
-describe("findUnusedLabels", () => {
-  it("returns defs that have no matching ref", () => {
-    const idx = buildLabelIndex("<a> <b> @a");
-    const unused = findUnusedLabels(idx);
-    expect(unused.map((d) => d.name)).toEqual(["b"]);
-  });
-
-  it("returns empty when every def is referenced", () => {
-    const idx = buildLabelIndex("<a> @a");
-    expect(findUnusedLabels(idx)).toEqual([]);
   });
 });
 

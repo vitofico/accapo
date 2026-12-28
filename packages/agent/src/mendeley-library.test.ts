@@ -12,7 +12,6 @@ import {
   fetchMendeleyLibrary,
   MENDELEY_MAX_PAGES,
   MENDELEY_MAX_RESPONSE_CHARS,
-  MENDELEY_PAGE_LIMIT,
   type FetchMendeleyLibraryResult,
 } from "./mendeley-library.js";
 

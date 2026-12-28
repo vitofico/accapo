@@ -1,17 +1,7 @@
 /**
- * Deep agent pane — pure multi-turn THREAD history (roadmap #15, next slice).
- *
- * DISPLAY + LOCAL-STATE ONLY. This module is the persisted record of PAST agent
- * runs in the pane: each completed run contributes one small entry (the request,
- * a short outcome summary, a status, a timestamp). It is read/written from
- * localStorage, keyed per project/room, and never touches the run loop, the
- * Accept gate, the document, or version history. It invents NO new `AgentEvent`
- * fields — an entry is derived entirely from data the run already surfaced.
- *
- * Split out of AgentPanel.tsx (mirroring agent-trace.ts) so the entry shape, the
- * bounded append, and the guarded (de)serialization are pure functions with unit
- * tests — the repo's test layer is the `node` env (no jsdom). Every localStorage
- * access is wrapped in try/catch and fails safe to an EMPTY thread.
+ * The agent pane's OLD single-thread history (roadmap #15). Conversations live
+ * in agent-sessions.ts now; this module only reads a stored thread so it can be
+ * migrated. Every localStorage access fails safe to an EMPTY thread.
  */
 
 /** How a run ended, for the history entry's status badge. */
@@ -68,57 +58,6 @@ function cap(s: string, max = MAX_SUMMARY_LEN): string {
   return t.length > max ? t.slice(0, max) : t;
 }
 
-let entrySeq = 0;
-function newId(): string {
-  // Display-only id; uniqueness is all that matters. A monotonic counter mixed
-  // with time avoids collisions within a session without any crypto dependency.
-  entrySeq += 1;
-  return `t-${Date.now().toString(36)}-${entrySeq.toString(36)}`;
-}
-
-/**
- * Build a history entry from a finished run. Request + summary are trimmed and
- * length-capped so the persisted store can't grow unbounded per entry.
- */
-export function makeEntry(input: {
-  request: string;
-  status: ThreadStatus;
-  outcome?: string | undefined;
-  summary?: string | undefined;
-  at: number;
-}): ThreadEntry {
-  return {
-    id: newId(),
-    request: cap(input.request ?? ""),
-    status: input.status,
-    ...(input.outcome ? { outcome: input.outcome } : {}),
-    summary: cap(input.summary ?? ""),
-    at: input.at,
-  };
-}
-
-/**
- * Append an entry (newest LAST) and enforce the retention cap by dropping the
- * oldest. Pure — returns a new array, never mutates the input.
- */
-export function appendEntry(thread: readonly ThreadEntry[], entry: ThreadEntry): ThreadEntry[] {
-  const next = [...thread, entry];
-  return next.length > MAX_ENTRIES ? next.slice(next.length - MAX_ENTRIES) : next;
-}
-
-/**
- * The newest (last) entry's request, or null when there's no actionable prompt.
- * Newest is LAST (per `appendEntry`). Returns null for an empty thread or when
- * the newest entry's request is empty/whitespace — so the "Regenerate" control
- * has a target only when there's a real prompt to re-run. Pure; never mutates.
- */
-export function lastRequest(thread: readonly ThreadEntry[]): string | null {
-  const newest = thread[thread.length - 1];
-  if (!newest) return null;
-  const req = newest.request.trim();
-  return req ? req : null;
-}
-
 /** Structural validation of a parsed value as a `ThreadEntry`. */
 function isEntry(v: unknown): v is ThreadEntry {
   if (typeof v !== "object" || v === null) return false;
@@ -172,41 +111,5 @@ export function loadThread(storage: ThreadStorage | null | undefined, id?: strin
     return normalize(JSON.parse(raw));
   } catch {
     return [];
-  }
-}
-
-/**
- * Persist a project/room's thread (best-effort). An empty thread REMOVES the key
- * so no empty residue accumulates. Failures (quota / private mode / serialize)
- * are swallowed — persistence must never break the pane.
- */
-export function saveThread(
-  storage: ThreadStorage | null | undefined,
-  id: string | null | undefined,
-  thread: readonly ThreadEntry[],
-): void {
-  const s = resolveStorage(storage);
-  if (!s) return;
-  try {
-    if (thread.length === 0) {
-      s.removeItem(threadKey(id));
-      return;
-    }
-    // Re-cap on the way out so a programmatic over-cap can never be persisted.
-    const bounded = thread.length > MAX_ENTRIES ? thread.slice(thread.length - MAX_ENTRIES) : thread;
-    s.setItem(threadKey(id), JSON.stringify(bounded));
-  } catch {
-    /* persistence is best-effort */
-  }
-}
-
-/** Clear a project/room's thread (display-only — never touches the document). */
-export function clearThread(storage: ThreadStorage | null | undefined, id?: string | null): void {
-  const s = resolveStorage(storage);
-  if (!s) return;
-  try {
-    s.removeItem(threadKey(id));
-  } catch {
-    /* best-effort */
   }
 }

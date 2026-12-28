@@ -32,7 +32,6 @@ import {
   CollabDocument,
   CollabConnection,
   WebSocketTransport,
-  restoreDoc,
   type WebSocketLike,
 } from "@galley/collab";
 import { FsCrdtStore } from "@galley/persistence";

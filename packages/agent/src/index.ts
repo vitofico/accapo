@@ -123,7 +123,6 @@ export { editorialMarkers, meaningChanges, type MeaningChange } from "./document
 export {
   buildLabelIndex,
   findBrokenRefs,
-  findUnusedLabels,
   labelNames,
 } from "./labels.js";
 export type { LabelDef, LabelRef, LabelIndex } from "./labels.js";
@@ -156,18 +155,16 @@ export { parseBibliography, citeKeysFromBibliography } from "./bibliography.js";
 export {
   detectDuplicateGroups,
   mergeGroup,
-  deduplicateEntries,
   deduplicateBibliographySource,
   toBibtex,
 } from "./citation-dedup.js";
 export type {
-  DeduplicateResult,
   DeduplicateSourceResult,
 } from "./citation-dedup.js";
 
 // Broken-reference diagnostics (roadmap #13.3): compose the label index with
 // known citation keys so `@cite` keys aren't falsely flagged as broken `@refs`.
-export { refDiagnostics, unusedLabelDiagnostics } from "./ref-check.js";
+export { refDiagnostics } from "./ref-check.js";
 
 // Figure/sketch → Typst (CeTZ) core (roadmap #8): describe → compilable snippet.
 export { figureToTypst, cetzScaffold } from "./figure-to-typst.js";

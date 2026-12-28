@@ -5,7 +5,6 @@ import {
   diffLines,
   PROJECT_MANIFEST_PATHS,
   type VersionComparison,
-  type VersionFileDiff,
   type VersionFileStatus,
   type LineDiffOp,
 } from "./version-compare.js";

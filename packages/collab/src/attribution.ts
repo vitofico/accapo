@@ -207,17 +207,6 @@ export function attributionAt(doc: CollabDocument, index: number): AttributedRan
   return undefined;
 }
 
-/** Observe attribution changes for a specific `Y.Text` (project per-file case). */
-export function observeTextAttribution(host: AuthorHost, ytext: Y.Text, cb: () => void): () => void {
-  const map = authorsMap(host);
-  ytext.observe(cb);
-  map.observe(cb);
-  return () => {
-    ytext.unobserve(cb);
-    map.unobserve(cb);
-  };
-}
-
 /**
  * Invoke `cb` whenever attribution may have changed — either the text changed or
  * an author registration arrived. Returns an unsubscribe.

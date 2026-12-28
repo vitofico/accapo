@@ -299,18 +299,6 @@ export function DocumentWorkbench({
     pending !== null &&
     compileInputKey(buildInput(source)) !== pending.expectedInputKey;
   const origins = files.filter((file) => !file.path.includes("/.galley/"));
-  const sourcePicker = (
-    <label>
-      Source project file
-      <select name="origin" aria-label="Source project file" required>
-        {origins.map((file) => (
-          <option key={file.fileId} value={file.path}>
-            {file.path}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
   const passageInput = (
     <div>
       <label>

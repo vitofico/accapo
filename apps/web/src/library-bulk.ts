@@ -1,4 +1,4 @@
-import type { Project, ProjectStore } from "@galley/shared";
+import type { ProjectStore } from "@galley/shared";
 export type LibraryBulkAction =
   | { kind: "tag"; tag: string }
   | { kind: "archive"; archived: boolean };
@@ -70,10 +70,4 @@ export function readLibraryViews(value: string | null): LibrarySavedView[] {
   } catch {
     return [];
   }
-}
-export function selectedLibraryProjects(
-  projects: readonly Project[],
-  ids: ReadonlySet<string>,
-): Project[] {
-  return projects.filter((project) => ids.has(project.id));
 }
