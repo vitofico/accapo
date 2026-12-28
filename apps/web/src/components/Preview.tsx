@@ -605,54 +605,42 @@ export function Preview({
         }} {...(sourceMap ? { sourceMap } : {})}
           {...(documentFiles ? { files: documentFiles } : {})}
           {...(onOpenSource || onSourceClick ? { onSourceClick: onOpenSource ?? onSourceClick } : {})} /> : svg ? (
-          region ? (
-            // Opt-in #11.3 path only: the SVG is injected into an inner host so the
-            // React-owned highlight overlay can be a sibling (dangerouslySetInnerHTML
-            // forbids JSX children on the same node). This branch runs ONLY when a
-            // region is active, so the default DOM below stays byte-for-byte intact.
-            <div
-              className="preview-page"
-              ref={pageRef}
-              data-zoomed={atActual ? undefined : "true"}
-              {...sourceClickProps}
-            >
-              {/* Frame shrink-wraps the SVG (width: fit-content; max-width: 100%)
-                  so the overlay below — positioned as a FRACTION of this box — sits
-                  on the content at any pane width. */}
-              <div className="preview-page-frame" ref={frameRef}>
-                {(windowPages || pages.length > 30) && safeSvg ? <div className="preview-svg-host"><VirtualPreviewPages svg={safeSvg} scrollContainerRef={previewRef} /></div>
-                  : <div className="preview-svg-host" dangerouslySetInnerHTML={{ __html: safeSvg ?? "" }} />}
-                {docSize && (
-                  <div
-                    className="preview-source-highlight"
-                    data-testid="preview-source-highlight"
-                    aria-hidden="true"
-                    // The rect is in Typst points (viewBox space). Express it as a
-                    // percentage of the document so the overlay scales EXACTLY with
-                    // the rendered SVG — both the `max-width` shrink (pane narrower
-                    // than the page) and the `.preview-page` zoom apply to
-                    // the frame, and the overlay follows as a fraction of it.
-                    style={{
-                      left: `${(region.rect.x / docSize.w) * 100}%`,
-                      top: `${(region.rect.y / docSize.h) * 100}%`,
-                      width: `${(region.rect.width / docSize.w) * 100}%`,
-                      height: `${(region.rect.height / docSize.h) * 100}%`,
-                    }}
-                  />
-                )}
-              </div>
+          // One layout whether or not a region is highlighted: swapping it would
+          // discard the rendered pages and parse the whole SVG again on every edit.
+          // The SVG sits in an inner host because dangerouslySetInnerHTML forbids
+          // JSX siblings, and the highlight overlay is one.
+          <div
+            className="preview-page"
+            ref={pageRef}
+            data-zoomed={atActual ? undefined : "true"}
+            {...sourceClickProps}
+          >
+            {/* Frame shrink-wraps the SVG (width: fit-content; max-width: 100%)
+                so the overlay below — positioned as a FRACTION of this box — sits
+                on the content at any pane width. */}
+            <div className="preview-page-frame" ref={frameRef}>
+              {(windowPages || pages.length > 30) && safeSvg ? <div className="preview-svg-host"><VirtualPreviewPages svg={safeSvg} scrollContainerRef={previewRef} /></div>
+                : <div className="preview-svg-host" dangerouslySetInnerHTML={{ __html: safeSvg ?? "" }} />}
+              {region && docSize && (
+                <div
+                  className="preview-source-highlight"
+                  data-testid="preview-source-highlight"
+                  aria-hidden="true"
+                  // The rect is in Typst points (viewBox space). Express it as a
+                  // percentage of the document so the overlay scales EXACTLY with
+                  // the rendered SVG — both the `max-width` shrink (pane narrower
+                  // than the page) and the `.preview-page` zoom apply to
+                  // the frame, and the overlay follows as a fraction of it.
+                  style={{
+                    left: `${(region.rect.x / docSize.w) * 100}%`,
+                    top: `${(region.rect.y / docSize.h) * 100}%`,
+                    width: `${(region.rect.width / docSize.w) * 100}%`,
+                    height: `${(region.rect.height / docSize.h) * 100}%`,
+                  }}
+                />
+              )}
             </div>
-          ) : (
-            <div
-              className="preview-page"
-              ref={pageRef}
-              data-zoomed={atActual ? undefined : "true"}
-              {...sourceClickProps}
-              {...((windowPages || pages.length > 30) && safeSvg ? {} : { dangerouslySetInnerHTML: { __html: safeSvg ?? "" } })}
-            >
-              {(windowPages || pages.length > 30) && safeSvg ? <VirtualPreviewPages svg={safeSvg} scrollContainerRef={previewRef} /> : undefined}
-            </div>
-          )
+          </div>
         ) : (
           <div className="preview-empty">{placeholder}</div>
         )}

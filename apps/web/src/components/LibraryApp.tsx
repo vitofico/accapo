@@ -312,26 +312,35 @@ export function filterProjects(
 
 function ProjectThumbnail({ id, scope }: { id: string; scope: string }) {
   const [src, setSrc] = useState<string>();
+  const cover = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let disposed = false;
     let url: string | undefined;
-    void loadLibraryThumbnail(id, scope)
-      .then((png) => {
-        if (!disposed && png) {
-          url = URL.createObjectURL(png);
-          setSrc(url);
-        }
-      })
-      .catch(() => {});
+    // Read the image only once its card comes near the screen.
+    const near = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      near.disconnect();
+      void loadLibraryThumbnail(id, scope)
+        .then((png) => {
+          if (!disposed && png) {
+            url = URL.createObjectURL(png);
+            setSrc(url);
+          }
+        })
+        .catch(() => {});
+    }, { rootMargin: "400px" });
+    if (cover.current) near.observe(cover.current);
     return () => {
       disposed = true;
+      near.disconnect();
+      setSrc(undefined);
       if (url) URL.revokeObjectURL(url);
     };
   }, [id, scope]);
   return src ? (
-    <img className="library-thumbnail" src={src} alt="" />
+    <img className="library-thumbnail" src={src} alt="" decoding="async" />
   ) : (
-    <span className="desk-cover">
+    <span className="desk-cover" ref={cover}>
       <DeskIcon icon="page" />
     </span>
   );

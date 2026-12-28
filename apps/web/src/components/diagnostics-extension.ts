@@ -27,6 +27,7 @@ import {
   GutterMarker,
 } from "@codemirror/view";
 import {
+  type EditorState,
   type Extension,
   RangeSet,
   RangeSetBuilder,
@@ -119,19 +120,22 @@ const warningMark = Decoration.mark({ class: "cm-diagnostic-warning" });
 /** Build the underline decoration set from the field's diagnostics. */
 const underlineField = StateField.define<DecorationSet>({
   create(state) {
-    return buildUnderlines(state.field(diagnosticsField), state.doc.toString());
+    return buildUnderlines(state);
   },
   update(value, tr) {
     if (tr.docChanged || tr.effects.some((e) => e.is(setDiagnosticsEffect))) {
-      return buildUnderlines(tr.state.field(diagnosticsField), tr.state.doc.toString());
+      return buildUnderlines(tr.state);
     }
     return value;
   },
   provide: (f) => EditorView.decorations.from(f),
 });
 
-function buildUnderlines(diagnostics: Diagnostic[], docText: string): DecorationSet {
-  const ranges = diagnosticsToRanges(docText, diagnostics);
+function buildUnderlines(state: EditorState): DecorationSet {
+  const diagnostics = state.field(diagnosticsField);
+  // Most edits happen with nothing to paint: skip copying the document.
+  if (diagnostics.length === 0) return Decoration.none;
+  const ranges = diagnosticsToRanges(state.doc.toString(), diagnostics);
   // RangeSetBuilder requires ascending `from`; sort defensively.
   ranges.sort((a, b) => a.from - b.from || a.to - b.to);
   const builder = new RangeSetBuilder<Decoration>();
@@ -162,27 +166,18 @@ const warningGutterMarker = new DiagnosticGutterMarker("warning");
 
 /**
  * Gutter showing one marker per diagnostic line. Error wins over warning when
- * both land on the same line. Built lazily per line from the underline ranges.
+ * both land on the same line. Reads the underlines already built for this state,
+ * so a visible line costs a range lookup instead of a scan of the document.
  */
 const diagnosticGutter = gutter({
   class: "cm-diagnostic-gutter",
   lineMarker(view, line) {
-    const diagnostics = view.state.field(diagnosticsField);
-    if (diagnostics.length === 0) return null;
-    const ranges = diagnosticsToRanges(view.state.doc.toString(), diagnostics);
-    let severity: string | null = null;
-    for (const r of ranges) {
-      // A range touches this line if it overlaps [line.from, line.to].
-      if (r.from <= line.to && r.to >= line.from) {
-        if (r.severity === "error") {
-          severity = "error";
-          break;
-        }
-        severity = "warning";
-      }
-    }
-    if (severity === null) return null;
-    return severity === "error" ? errorGutterMarker : warningGutterMarker;
+    let marker: GutterMarker | null = null;
+    view.state.field(underlineField).between(line.from, line.to, (_from, _to, mark) => {
+      marker = mark === errorMark ? errorGutterMarker : warningGutterMarker;
+      return mark === errorMark ? false : undefined;
+    });
+    return marker;
   },
   // Only rebuild markers when diagnostics actually change.
   lineMarkerChange: (update) =>

@@ -295,9 +295,25 @@ describe("exportProjectAsGitRepo — browser-safety import-graph pin (ADR-0019)"
     }
   });
 
-  it("is exported from the browser-safe barrel (@galley/persistence/browser)", async () => {
-    const browser = await import("./browser.js");
-    expect(typeof (browser as Record<string, unknown>).exportProjectAsGitRepo).toBe("function");
+  it("is exported from the on-demand git barrel (@galley/persistence/browser-git)", async () => {
+    const git = await import("./browser-git.js");
+    expect(typeof git.exportProjectAsGitRepo).toBe("function");
+  });
+
+  it("the startup barrel (@galley/persistence/browser) never reaches a git implementation", async () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const seen = new Set<string>();
+    const visit = async (file: string): Promise<void> => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      const src = await readHostFile(join(dir, file), "utf8");
+      for (const m of src.matchAll(/^\s*(?:import|export)\s(?!type\b)[^;]*?["']([^"']+)["'];/gms)) {
+        if (m[1]!.startsWith("./")) await visit(m[1]!.slice(2).replace(/\.js$/, ".ts"));
+        else expect(["isomorphic-git", "pako", "buffer"]).not.toContain(m[1]);
+      }
+    };
+    await visit("browser.ts");
+    expect(seen).toContain("git-remote-shared.ts");
   });
 });
 

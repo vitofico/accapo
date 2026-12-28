@@ -121,4 +121,12 @@ describe("FsCrdtStore (fs-specific)", () => {
     await expect(store.loadUpdates(evil)).rejects.toThrow(/illegal project id/);
     await expect(store.compact(evil)).rejects.toThrow(/illegal project id/);
   });
+
+  it("returns a long log in append order", async () => {
+    const store = new FsCrdtStore(root);
+    for (let i = 0; i < 70; i++) await store.appendUpdate("long", new Uint8Array([i]));
+    expect((await store.loadUpdates("long")).map((u) => u[0])).toEqual(
+      Array.from({ length: 70 }, (_, i) => i),
+    );
+  });
 });

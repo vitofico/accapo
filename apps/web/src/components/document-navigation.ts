@@ -56,7 +56,19 @@ export function evaluatedHeadings(
   files: OutlineFile[],
 ): EvaluatedHeading[] {
   const compact = (value: string) => value.replace(/\s+/gu, "");
-  return (map.document?.headings ?? []).map((heading) => {
+  const documentHeadings = map.document?.headings ?? [];
+  if (!documentHeadings.length) return [];
+  // Source headings by compacted title, parsed once for the whole document.
+  const literals = new Map<string, { file: OutlineFile; candidate: Heading }[]>();
+  for (const file of files)
+    for (const candidate of parseHeadings(file.text)) {
+      const title = compact(candidate.title.replace(/[*_`]/g, ""));
+      const same = literals.get(title);
+      if (same) same.push({ file, candidate });
+      else literals.set(title, [{ file, candidate }]);
+    }
+  const linesOf = new Map<OutlineFile, string[]>();
+  return documentHeadings.map((heading) => {
     const text = compact(heading.text);
     const matches: typeof runs = [];
     for (let start = 0; start < runs.length; start++) {
@@ -82,15 +94,8 @@ export function evaluatedHeadings(
     }
     // A literal source heading can disambiguate its real occurrence from a
     // generated table-of-contents copy through the existing source map.
-    const literal = files.flatMap((file) =>
-      parseHeadings(file.text)
-        .filter(
-          (candidate) =>
-            compact(candidate.title.replace(/[*_`]/g, "")) === text,
-        )
-        .map((candidate) => ({ file, candidate })),
-    );
-    const literalMatch = literal.length === 1 ? literal[0] : undefined;
+    const literal = literals.get(text);
+    const literalMatch = literal?.length === 1 ? literal[0] : undefined;
     const mapped = literalMatch
       ? map.entries.find(
           (entry) =>
@@ -120,7 +125,8 @@ export function evaluatedHeadings(
       : literalMatch?.file;
     let offset = 0;
     if (file && entry) {
-      const lines = file.text.split("\n");
+      let lines = linesOf.get(file);
+      if (!lines) linesOf.set(file, (lines = file.text.split("\n")));
       offset =
         lines
           .slice(0, entry.start.line - 1)

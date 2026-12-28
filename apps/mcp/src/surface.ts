@@ -753,7 +753,7 @@ export function createToolSurface(
     const rows = live
       .filter((entry) => entry.path.length <= READ_LIMITS.maxPathChars)
       .sort((a, b) => cmp(a.path, b.path));
-    return { revision, paths, rows, omitted: live.length - rows.length };
+    return { revision, paths, rows, omitted: live.length - rows.length, sizes: new Map<string, number>() };
   }
   let cached: ReturnType<typeof buildIndex> | undefined;
   function lookup() {
@@ -835,7 +835,7 @@ export function createToolSurface(
 
     listFiles(offset = 0): ListOutcome {
       try {
-        const { rows, paths, omitted } = lookup();
+        const { rows, paths, omitted, sizes } = lookup();
         const totalSurfaced = rows.length;
         const listed = rows.slice(offset, offset + maxListEntries);
 
@@ -861,9 +861,13 @@ export function createToolSurface(
           const units = text?.length ?? 0;
           if (text !== undefined && units <= budgetChars) {
             budgetChars -= units;
+            // Search and checks list the same revision again for every page.
+            let sizeBytes = sizes.get(row.fileId);
+            if (sizeBytes === undefined)
+              sizes.set(row.fileId, (sizeBytes = utf8ByteLength(text.toString())));
             return {
               path: row.path,
-              sizeBytes: utf8ByteLength(text.toString()),
+              sizeBytes,
               sizeExact: true,
               duplicate,
             };
