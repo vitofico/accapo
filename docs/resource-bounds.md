@@ -1,7 +1,7 @@
 # Proofs, recovery and service limits
 
-The web build generates gzip variants of the two WASM modules. The web origin
-negotiates them by `Accept-Encoding`, varies the cache key accordingly and uses
+The web build generates gzip variants of its scripts, styles, fonts, SVG and JSON
+files and the two WASM modules. The web origin negotiates them by `Accept-Encoding`, varies the cache key accordingly and uses
 representation-specific ETags. Keep proxy compression disabled for responses
 already carrying `Content-Encoding`. Identity responses remain available.
 
