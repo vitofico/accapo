@@ -118,8 +118,12 @@ describe("importLatexProject — realistic multi-file project", () => {
     // G3: a figure with \includegraphics is now CONVERTED to real Typst rather
     // than degrading to a comment-and-environment-note. The figure body therefore
     // no longer appears in the lossy-construct catalog for this file.
-    const methods = result.files.find((f) => f.path === "/chapters/methods.typ")!;
-    expect(methods.text).toContain('#figure(\n  image("plot"),\n)');
+    const methods = result.files.find(
+      (f) => f.path === "/chapters/methods.typ",
+    )!;
+    expect(methods.text).toContain(
+      '#figure(\n  image("plot", width: 100%),\n)',
+    );
     const figureNote = result.report.unconverted.find(
       (u) => u.path === "/chapters/methods.tex" && u.kind === "environment",
     );
@@ -600,9 +604,8 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
       ],
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
-    // \graphicspath + extensionless resolution → root-absolute VFS path; the
-    // [width=…] options are consumed and dropped.
-    expect(main).toContain('#image("/figures/plot.png")');
+    // \graphicspath + extensionless resolution → root-absolute VFS path.
+    expect(main).toContain('#image("/figures/plot.png", width: 100%)');
     // The resolved reference is still listed in the asset manifest.
     const asset = r.report.assets.find((a) => a.path === "/figures/plot.png");
     expect(asset).toBeDefined();
@@ -614,7 +617,7 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
     const r = importLatexProject(BARE_GRAPHICS);
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
     // Bare occurrence → resolved #image.
-    expect(main).toContain('#image("/figures/plot.png")');
+    expect(main).toContain('#image("/figures/plot.png", width: 100%)');
     // Figure-embedded occurrence → renderFloat's raw-arg image, not re-emitted.
     expect(main).toContain('#figure(\n  image("plot"),');
     expect(main.match(/#image\(/g)!.length).toBe(1);
@@ -661,12 +664,12 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
     // The float owns the graphic; no bare #image, no leaked token.
-    expect(main).toContain('image("plot")');
+    expect(main).toContain('image("plot", width: 80%)');
     expect(main).not.toContain("#image(");
     expect(main).not.toContain("GALLEYIMPORTDIRECTIVE");
   });
 
-  it("treats figure* and table* as float context (no token leaks into the fallback)", () => {
+  it("converts figure* and table* as floats that span both columns", () => {
     const r = importLatexProject({
       files: [
         {
@@ -686,9 +689,9 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
       ],
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
-    // Starred floats aren't converted (exact-name match only), but the depth
-    // guard still suppresses tokenization, so no token leaks into the comment
-    // fallback and no stray #image is emitted.
+    expect(main.match(/scope: "parent"/g)).toHaveLength(2);
+    expect(main).toContain('image("wide")');
+    expect(main).toContain('image("wtab")');
     expect(main).not.toContain("#image(");
     expect(main).not.toContain("GALLEYIMPORTDIRECTIVE");
   });
@@ -715,7 +718,7 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
     expect(main).not.toContain("GALLEYIMPORTDIRECTIVE");
   });
 
-  it("tokenizes a bare graphic inside a non-float env (center) — accepted v1 limitation", () => {
+  it("keeps a bare graphic inside center, and shows no token for one in an unknown environment", () => {
     const r = importLatexProject({
       files: [
         {
@@ -726,13 +729,17 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
             "\\begin{center}",
             "\\includegraphics{plot}",
             "\\end{center}",
+            "\\begin{landscape}",
+            "\\includegraphics{plot}",
+            "\\end{landscape}",
             "\\end{document}",
           ].join("\n"),
         },
       ],
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
-    // `center` isn't converted, and its bare graphic IS tokenized, so the #image
+    expect(main).toContain('#align(center)[\n#image("/plot")\n]');
+    // `landscape` isn't converted, and its bare graphic IS tokenized, so the #image
     // lands inside the commented-out env block — inert, content not lost.
     expect(main).toContain('// #image("/plot")');
     // The migration report must not surface a raw placeholder token to a human
@@ -745,7 +752,7 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
     expect(envNote!.snippet).toContain('#image("/plot")');
   });
 
-  it("emits #image for a graphic after a MID-LINE \\begin{figure} (dispatcher parity)", () => {
+  it("converts a float that opens after text on the same line", () => {
     const r = importLatexProject({
       files: [
         {
@@ -765,13 +772,12 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
       ],
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
-    // latex-to-typst only treats a line as a float when the TRIMMED line starts
-    // with \begin{...}; here it doesn't, so renderFloat never runs and the graphic
-    // must be tokenized to a working #image rather than leaking as raw LaTeX.
-    expect(main).toContain('#image("/figures/plot.png")');
+    expect(main).toMatch(
+      /^Intro text\.\s+#figure\(\n {2}image\("plot"\),\n {2}caption: \[X\],\n\)/,
+    );
   });
 
-  it("keeps a same-line \\begin{figure}...\\end{figure} float-scoped (empty inner → comment)", () => {
+  it("converts a \\begin{figure}...\\end{figure} written on one line", () => {
     const r = importLatexProject({
       files: [
         {
@@ -786,12 +792,9 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
       ],
     });
     const main = r.files.find((f) => f.path === "/main.typ")!.text;
-    // A line-start \begin{figure} opens a float, so the graphic is NOT tokenized;
-    // latex-to-typst's same-line env has empty inner → comment fallback keeps the
-    // raw \includegraphics. Known same-line limitation (no #image double-emit).
     expect(main).not.toContain("#image(");
     expect(main).not.toContain("GALLEYIMPORTDIRECTIVE");
-    expect(main).toContain("includegraphics");
+    expect(main).toContain('#figure(\n  image("plot"),\n)');
   });
 
   it("resolves a \\graphicspath dir against the including file's directory (subdir main)", () => {

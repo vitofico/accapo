@@ -33,8 +33,13 @@
  * with a report note, never silently resolved.
  */
 
-import {parseBibtex} from "./citation.js";
-import { latexToTypst, escapeTypstString, type UnconvertedItem } from "./latex-to-typst.js";
+import { parseBibtex } from "./citation.js";
+import {
+  latexToTypst,
+  escapeTypstString,
+  imageCall,
+  type UnconvertedItem,
+} from "./latex-to-typst.js";
 import type { ProjectTextFile } from "./cross-file-labels.js";
 
 // ---------------------------------------------------------------------------
@@ -166,6 +171,8 @@ interface Directive {
     | "includegraphics";
   /** Raw brace argument as written (trimmed). */
   arg: string;
+  /** The `[…]` options of an \includegraphics. */
+  options?: string;
   /** 1-based source line. */
   line: number;
   /** True when the directive sits before \begin{document} in its file. */
@@ -414,6 +421,7 @@ export function importLatexProject(
         unresolvedIncludes,
         warnings,
         graphicsDirs,
+        (item) => unconverted.push({ path: entry.path, ...item }),
       );
       if (d.inPreamble && d.kind === "input") preambleIncludes++;
       renderings.set(d.token, rendering);
@@ -682,9 +690,10 @@ const PRINTBIB_RE = /\\printbibliography(?:\s*\[[^\]]*\])?/g;
 // Float-env markers interleaved with \includegraphics, walked together so a
 // graphic is tokenized (→ #image) only at float depth 0; figure/table-embedded
 // graphics carry no token and stay in the text for latex-to-typst's renderFloat.
-// Group 1 = begin|end (float marker only), group 2 = env, group 3 = graphics arg.
+// Group 1 = begin|end (float marker only), group 2 = env, group 3 = graphics
+// options, group 4 = graphics arg.
 const FLOAT_GRAPHICS_RE =
-  /\\(begin|end)\{(figure\*?|table\*?)\}|\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/g;
+  /\\(begin|end)\{(figure\*?|table\*?)\}|\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/g;
 const GRAPHICSPATH_RE = /\\graphicspath\s*\{((?:\{[^{}]*\}|[^{}])*)\}/g;
 const DOCCLASS_RE = /\\documentclass(?:\s*\[[^\]]*\])?\s*\{([^{}]*)\}/;
 
@@ -768,28 +777,20 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
 
     // \includegraphics: one left-to-right walk interleaving the float markers
     // with the graphics matches, so a bare graphic tokenizes to #image while a
-    // figure/table-embedded one is left for renderFloat. A \begin marker opens a
-    // float ONLY when it starts the trimmed line, mirroring latex-to-typst's
-    // dispatcher (which treats a mid-line \begin as body text); counting a
-    // mid-line \begin would suppress the graphic here yet it would never be
-    // converted there, losing the image. \end matches anywhere, and floatDepth
-    // carries across lines for multi-line floats.
+    // figure/table-embedded one is left for renderFloat. The converter finds a
+    // float marker anywhere on a line, so both markers count wherever they stand.
+    // floatDepth carries across lines for multi-line floats.
     line = line.replace(
       FLOAT_GRAPHICS_RE,
       (
         match: string,
         marker: string | undefined,
         _env: string,
+        options: string | undefined,
         arg: string | undefined,
-        offset: number,
-        source: string,
       ) => {
         if (marker !== undefined) {
-          if (marker === "begin") {
-            if (source.slice(0, offset).trim() === "") floatDepth++;
-          } else {
-            floatDepth = Math.max(0, floatDepth - 1);
-          }
+          floatDepth = Math.max(0, floatDepth + (marker === "begin" ? 1 : -1));
           return match;
         }
         const graphicArg = (arg ?? "").trim();
@@ -801,6 +802,7 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
         directives.push({
           kind: "includegraphics",
           arg: graphicArg,
+          options: options ?? "",
           line: lineNo,
           inPreamble,
           token,
@@ -860,6 +862,7 @@ function renderDirective(
   unresolvedIncludes: UnresolvedInclude[],
   warnings: ProjectWarning[],
   graphicsDirs: string[],
+  report: (item: UnconvertedItem) => void,
 ): string {
   switch (d.kind) {
     case "literal": return `#raw("${escapeTypstString(d.arg)}")`;
@@ -908,7 +911,16 @@ function renderDirective(
       // #image, mirroring renderFloat's emit-regardless posture; the reference
       // is still listed in the asset manifest. SEC-22.2-8: escape the path so a
       // `"`/`\` can't break out of the Typst string literal.
-      return `#image("${escapeTypstString(resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries, warnings))}")`;
+      return `#${imageCall(
+        resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries, warnings),
+        d.options ?? "",
+        (option) =>
+          report({
+            kind: "image-option",
+            line: d.line,
+            snippet: `\\includegraphics[${option}]`,
+          }),
+      )}`;
   }
 }
 

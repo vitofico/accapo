@@ -54,7 +54,7 @@ describe("workspace conversions", () => {
   it("preserves complex floats and unsupported references for manual review", () => {
     const block = figure.replace(
       "\\caption{A reference figure}",
-      "\\includegraphics{plot2}\n\\caption{Panel A\nand B}",
+      "\\caption{Panel A}\n\\includegraphics{plot2}\n\\caption{Panel B}",
     );
     const r = review(block + "\n\\cite{missing} \\cite[p. 2]{smith}");
     const reported = r.report.unconverted.map((m) => m.snippet);

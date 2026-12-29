@@ -269,16 +269,23 @@ describe("latexToTypst — figure/table → #figure (G3)", () => {
     ].join("\n");
     const { typst, unconverted } = latexToTypst(src);
     expect(typst).toBe(
-      '#figure(\n  image("figures/gap"),\n  caption: [Histogram of values.],\n) <fig:gap>',
+      '#figure(\n  image("figures/gap", width: 70%),\n  caption: [Histogram of values.],\n) <fig:gap>',
     );
     expect(unconverted.filter((u) => u.kind === "environment")).toHaveLength(0);
   });
 
-  it("strips the includegraphics optional [...] options from the path", () => {
-    const src = "\\begin{figure}\n\\includegraphics[scale=0.5]{a/b.png}\n\\end{figure}";
-    const { typst } = latexToTypst(src);
+  it("reports an includegraphics option that has no counterpart", () => {
+    const src =
+      "\\begin{figure}\n\\includegraphics[scale=0.5]{a/b.png}\n\\end{figure}";
+    const { typst, unconverted } = latexToTypst(src);
     expect(typst).toContain('image("a/b.png")');
-    expect(typst).not.toContain("scale=0.5");
+    expect(unconverted).toEqual([
+      {
+        kind: "image-option",
+        line: 2,
+        snippet: "\\includegraphics[scale=0.5]",
+      },
+    ]);
   });
 
   it("runs inline conversion on the caption text", () => {
@@ -387,15 +394,16 @@ describe("latexToTypst — unmatched environments are bounded (SEC-22.2-7)", () 
   });
 
   it("nested distinct envs resolve their ends correctly (global /g extraction)", () => {
-    // A `quote` env wrapping a `verbatim` env: the global marker scan must index
-    // BOTH names so `findEnvEnd("quote", …)` pairs with the OUTER `\end{quote}`
-    // (line 5), not the inner `\end{verbatim}` — exactly as the forward scan did.
-    const tex = "\\begin{quote}\n\\begin{verbatim}\ncode\n\\end{verbatim}\ntext\n\\end{quote}";
+    // A `theorem` env wrapping a `verbatim` env: the global marker scan must index
+    // BOTH names so the opener pairs with the OUTER `\end{theorem}`, not the inner
+    // `\end{verbatim}` — exactly as the forward scan did.
+    const tex =
+      "\\begin{theorem}\n\\begin{verbatim}\ncode\n\\end{verbatim}\ntext\n\\end{theorem}";
     const { typst } = latexToTypst(tex);
-    // `quote` is non-list/non-math → the whole block (through \end{quote}) is kept
+    // `theorem` is unknown → the whole block (through \end{theorem}) is kept
     // verbatim as comments, proving the outer end was found.
-    expect(typst).toContain("// \\begin{quote}");
-    expect(typst).toContain("// \\end{quote}");
+    expect(typst).toContain("// \\begin{theorem}");
+    expect(typst).toContain("// \\end{theorem}");
     expect(typst).toContain("// \\begin{verbatim}");
   });
 
@@ -438,5 +446,206 @@ describe("escapeTypstString / escapeTypstComment (SEC-22.2-8)", () => {
     const marker = typst.slice(typst.indexOf("/* TODO"));
     expect(marker.indexOf("*/")).toBe(marker.lastIndexOf("*/")); // exactly one close
     expect(marker.includes("* /")).toBe(true); // the injected one was neutralized
+  });
+});
+
+describe("latexToTypst — text around environment markers", () => {
+  const typst = (tex: string): string => latexToTypst(tex).typst;
+
+  it("keeps a one-line list and the text on either side of it", () => {
+    expect(
+      typst("Before \\begin{itemize}\\item a\\item b\\end{itemize} tail"),
+    ).toBe("Before \n- a\n- b\ntail");
+    expect(
+      typst("\\begin{itemize}\n\\item a\n\\item b \\end{itemize} tail"),
+    ).toBe("- a\n- b\ntail");
+    expect(typst("\\begin{verbatim}a\nb\\end{verbatim} tail")).toBe(
+      "```\na\nb\n```\ntail",
+    );
+    expect(typst("\\begin{tabular}{l}a\\end{tabular} tail")).toBe(
+      "// \\begin{tabular}{l}a\\end{tabular}\ntail",
+    );
+  });
+
+  it("leaves markers alone in a macro definition, in \\verb and in a comment", () => {
+    const { typst: out, unconverted } = latexToTypst(
+      "\\newcommand{\\be}{\\begin{equation}}\n\\verb|\\begin{itemize}|\n% \\begin{center}\ntext",
+    );
+    expect(out).toContain("text");
+    expect(out).not.toContain("#align");
+    expect(unconverted.every((u) => u.kind === "unknown-command")).toBe(true);
+  });
+
+  it("reports an environment that never closes and converts what follows", () => {
+    const { typst: out, unconverted } = latexToTypst(
+      "\\begin{verbatim}\n\\emph{a}",
+    );
+    expect(out).toBe("// \\begin{verbatim}\n_a_");
+    expect(unconverted).toEqual([
+      { kind: "environment", line: 1, snippet: "\\begin{verbatim}" },
+    ]);
+  });
+});
+
+describe("latexToTypst — wrapped source lines", () => {
+  it("converts math and emphasis that cross a line break", () => {
+    expect(
+      latexToTypst("the value $a +\nb$ and \\emph{this is % note\nwrapped}")
+        .typst,
+    ).toBe("the value $a +\nb$ and _this is \nwrapped_");
+    // A percent sign in an address is no comment, and a comment line ends nothing.
+    expect(
+      latexToTypst("\\emph{a\n% {note}\nb} \\url{x%20y} end").typst,
+    ).toMatch(/^_a\nb_ .*x%20y.* end$/);
+  });
+
+  it("reports the source line of each construct in a paragraph", () => {
+    const { unconverted } = latexToTypst(
+      "one\n% two\n\\emph{three\n\\todo{x}} $a$\n\\cite{k}",
+    );
+    expect(unconverted.map((u) => [u.kind, u.line])).toEqual([
+      ["unknown-command", 4],
+      ["cite", 5],
+    ]);
+    expect(latexToTypst("a\n$b\n\\alpha$", { math: true }).unconverted).toEqual(
+      [{ kind: "untranslated-math", line: 3, snippet: "\\alpha" }],
+    );
+  });
+
+  it("ends a paragraph at a blank line", () => {
+    expect(latexToTypst("costs $5\n\nand $6").typst).toBe(
+      "costs \\$5\n\nand \\$6",
+    );
+  });
+});
+
+describe("latexToTypst — title block", () => {
+  const paper = (body: string): string =>
+    `\\documentclass{book}\n\\title{My\n  Title}\n\\author{Ann}\n\\begin{document}\n${body}\n\\end{document}`;
+
+  it("prints the title and author where \\maketitle stands", () => {
+    expect(latexToTypst(paper("\\maketitle\nHi")).typst).toBe(
+      '#set document(title: [My Title], author: ("Ann",))\n#align(center)[\n' +
+        '  #text(size: 1.5em, weight: "bold")[My Title]\n\n  Ann\n]\nHi',
+    );
+  });
+
+  it("reports them when nothing prints them", () => {
+    const { typst, unconverted } = latexToTypst(paper("Hi"));
+    expect(typst).toBe("Hi");
+    expect(unconverted.map((u) => [u.line, u.snippet])).toEqual([
+      [1, "documentclass: book"],
+      [2, "title: My Title"],
+      [4, "author: Ann"],
+    ]);
+  });
+});
+
+describe("latexToTypst — prose environments, nested lists and listings", () => {
+  const env = (name: string, body: string): string =>
+    `\\begin{${name}}\n${body}\n\\end{${name}}`;
+
+  it.each([
+    [
+      "abstract",
+      "#heading(numbering: none, outlined: false)[Abstract]\n\nA _b_",
+    ],
+    ["quote", "#quote(block: true)[\nA _b_\n]"],
+    ["quotation", "#quote(block: true)[\nA _b_\n]"],
+    ["center", "#align(center)[\nA _b_\n]"],
+    ["flushleft", "#align(left)[\nA _b_\n]"],
+    ["flushright", "#align(right)[\nA _b_\n]"],
+  ])("converts the text of %s", (name, expected) => {
+    expect(latexToTypst(env(name, "A \\emph{b}"))).toEqual({
+      typst: expected,
+      unconverted: [],
+    });
+  });
+
+  it("keeps a bracket in the text from closing the block around it", () => {
+    expect(latexToTypst(env("quote", 'a] #read("x")')).typst).toBe(
+      '#quote(block: true)[\na\\] \\#read("x")\n]',
+    );
+  });
+
+  it("nests a list and a listing under their item", () => {
+    const inner = env("enumerate", "\\item x\n\\item y");
+    expect(
+      latexToTypst(env("itemize", `\\item a\n${inner}\n\\item b`)),
+    ).toEqual({
+      typst: "- a\n  + x\n  + y\n- b",
+      unconverted: [],
+    });
+    expect(
+      latexToTypst(
+        env("itemize", `\\item a\n${env("verbatim", "x\n  \\item")}`),
+      ).typst,
+    ).toBe("- a\n  ```\n  x\n    \\item\n  ```");
+  });
+
+  it("bounds hostile nesting and reports what it did not enter", () => {
+    const { typst, unconverted } = latexToTypst(
+      "\\begin{center}".repeat(5000) + "x" + "\\end{center}".repeat(5000),
+    );
+    expect(typst).toContain("x");
+    expect(unconverted).toHaveLength(1);
+  });
+
+  it("keeps the language of listings", () => {
+    expect(
+      latexToTypst(
+        "\\begin{lstlisting}[language=Python, caption={A [b]}]\nx\n\\end{lstlisting}",
+      ).typst,
+    ).toBe("```python\nx\n```");
+    expect(
+      latexToTypst("\\begin{minted}[linenos]{python}\nx\n\\end{minted}").typst,
+    ).toBe("```python\nx\n```");
+    expect(latexToTypst("\\begin{minted}{a b}\nx\n\\end{minted}").typst).toBe(
+      "```\nx\n```",
+    );
+  });
+});
+
+describe("latexToTypst — figure details", () => {
+  const figure = (options: string, rest = "", star = ""): string =>
+    `\\begin{figure${star}}\n\\includegraphics${options}{a.png}\n${rest}\\end{figure${star}}`;
+
+  it("keeps a caption that runs over several lines", () => {
+    expect(
+      latexToTypst(figure("", "\\caption{Hi there % note\n  more words}\n"))
+        .typst,
+    ).toBe('#figure(\n  image("a.png"),\n  caption: [Hi there more words],\n)');
+  });
+
+  it("spans both columns for a starred float", () => {
+    expect(
+      latexToTypst(figure("", "\\caption{C}\\label{fig:a}\n", "*")).typst,
+    ).toBe(
+      '#figure(\n  image("a.png"),\n  caption: [C],\n  scope: "parent",\n  placement: auto,\n) <fig:a>',
+    );
+  });
+
+  it.each([
+    ["[width=0.5\\textwidth]", ", width: 50%"],
+    ["[width=\\linewidth]", ", width: 100%"],
+    ["[width = .33\\columnwidth]", ", width: 33%"],
+    ["[width=7.5cm]", ", width: 7.5cm"],
+    ["[width=cm]", ""],
+  ])("reads the width in %s", (options, expected) => {
+    expect(latexToTypst(figure(options)).typst).toContain(
+      `image("a.png"${expected})`,
+    );
+  });
+
+  it("does not measure a share of the page against a grid cell", () => {
+    const { typst, unconverted } = latexToTypst(
+      figure("[width=0.4\\textwidth]", "\\includegraphics[width=3cm]{b.png}\n"),
+    );
+    expect(typst).toContain(
+      'grid(columns: 2, image("a.png"), image("b.png", width: 3cm))',
+    );
+    expect(unconverted.map((u) => u.snippet)).toEqual([
+      "\\includegraphics[width=0.4\\textwidth]",
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { runSnippetCorrection } from "./snippet-correction.js";
+import { runSnippetCorrection, unwrapTypst } from "./snippet-correction.js";
 /**
  * Sketch → Typst (CeTZ) core (roadmap #8, sketch half) — multimodal, riding E3.
  *
@@ -16,7 +16,7 @@ import { runSnippetCorrection } from "./snippet-correction.js";
 
 import type { ContentPart, LanguageModelClient, ModelMessage } from "./model.js";
 import type { AgentCompiler } from "./run-agent.js";
-import { cetzScaffold, buildRetryPrompt, extractSnippet } from "./figure-to-typst.js";
+import { cetzScaffold, buildRetryPrompt } from "./figure-to-typst.js";
 import type { FigureResult } from "./figure-to-typst.js";
 
 export type { FigureResult } from "./figure-to-typst.js";
@@ -70,8 +70,14 @@ export async function figureFromSketch(
   ];
 
   return runSnippetCorrection({
-    model, compiler, messages, system: SKETCH_SYSTEM_PROMPT, maxAttempts,
-    extract: extractSnippet, fallback: cetzScaffold(scaffoldSeed(description)), retry: buildRetryPrompt,
+    model,
+    compiler,
+    messages,
+    system: SKETCH_SYSTEM_PROMPT,
+    maxAttempts,
+    extract: unwrapTypst,
+    fallback: cetzScaffold(scaffoldSeed(description)),
+    retry: buildRetryPrompt,
     ...(input.signal ? { signal: input.signal } : {}),
   });
 }

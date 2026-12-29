@@ -710,3 +710,87 @@ describe("fetchCitation (injected fetch, fail-closed)", () => {
     );
   });
 });
+
+describe("fields and names as exporters write them", () => {
+  it("reads an accent over a dotless i", () => {
+    const [entry] = parseBibtex(
+      String.raw`@book{k, author={Garc{\'\i}a, A and Garc{\'{\i}}a, B and Mart\'\i nez, C}, title={\i}}`,
+    );
+    expect(entry).toMatchObject({
+      author: ["García, A", "García, B", "Martínez, C"],
+      title: "ı",
+    });
+  });
+
+  it("reads the biblatex date and journaltitle, and prefers an explicit year", () => {
+    const entry = (fields: string): CitationEntry =>
+      parseBibtex(`@article{k, ${fields}}`)[0]!;
+    expect(entry("date = {2021-03-04}, journaltitle = {J. Bio}")).toMatchObject(
+      { year: "2021", journal: "J. Bio" },
+    );
+    expect(entry("year = {2020}, date = {2021}").year).toBe("2020");
+    expect(entry("date = {2021}, year = {2020}").year).toBe("2020");
+  });
+
+  it("removes markup from Crossref titles and keeps a comparison", () => {
+    const title = (value: string): string | undefined =>
+      crossrefToEntry({ message: { title: [value] } }).title;
+    expect(title("The <i>E. coli</i> &amp;\n friends")).toBe(
+      "The E. coli & friends",
+    );
+    expect(
+      title(
+        '<mml:math xmlns:mml="x"><mml:mi>H</mml:mi></mml:math><sub>2</sub>O &#8211; &#99999999;',
+      ),
+    ).toBe("H2O – &#99999999;");
+    expect(title("When a < b and c > d")).toBe("When a < b and c > d");
+  });
+});
+
+describe("DOI forms people paste", () => {
+  const lookUp = async (input: string): Promise<string> => {
+    let asked = "";
+    const fetch = (async (url: string) => {
+      asked = decodeURIComponent(url.split("/works/")[1]!);
+      return new Response(JSON.stringify({ message: { title: ["T"] } }));
+    }) as unknown as typeof globalThis.fetch;
+    await fetchCitation(input, { fetch });
+    return asked;
+  };
+
+  it.each([
+    ["doi: 10.1000/abc", "10.1000/abc"],
+    ["(10.1000/abc)", "10.1000/abc"],
+    ["10.1000/abc.", "10.1000/abc"],
+    ["https://www.doi.org/10.1000/abc", "10.1000/abc"],
+    ["https://doi.org/10.1000%2Fabc", "10.1000/abc"],
+    [
+      "https://dl.acm.org/doi/10.1145/3290605.3300233",
+      "10.1145/3290605.3300233",
+    ],
+    ["https://onlinelibrary.wiley.com/doi/10.1002/x.1/full?a=b", "10.1002/x.1"],
+    [
+      "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0000001",
+      "10.1371/journal.pone.0000001",
+    ],
+    ["10.1016/S0140-6736(20)30183-5", "10.1016/S0140-6736(20)30183-5"],
+    ["(10.1016/0140(20))", "10.1016/0140(20)"],
+  ])("looks up %s", async (input, doi) => {
+    expect(detectInputKind(input)).toBe("doi");
+    expect(await lookUp(input)).toBe(doi);
+  });
+
+  it.each([
+    ["arXiv:2101.00001", /arXiv as the source/],
+    ["https://arxiv.org/abs/2101.00001", /arXiv as the source/],
+    ["10.48550/arXiv.2101.00001", /arXiv as the source/],
+    ["https://example.com/paper", /Paste the DOI itself/],
+  ])("says what to do with %s", async (input, message) => {
+    expect(detectInputKind(input)).not.toBe("unknown");
+    await expect(lookUp(input)).rejects.toThrow(message);
+  });
+
+  it("still reads a BibTeX entry that contains a DOI as BibTeX", () => {
+    expect(detectInputKind("@article{k, doi = {10.1000/abc}}")).toBe("bibtex");
+  });
+});

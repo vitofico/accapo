@@ -172,3 +172,15 @@ describe("buildLabelIndex escapes", () => {
     expect(buildLabelIndex("ends with a backslash \\").refs).toEqual([]);
   });
 });
+
+it("reads names with letters of any script, and stops where Typst does", () => {
+  const source = "<fig-città> @fig-città. <图-1> @图-1 <𝒜b> (@𝒜b)";
+  const index = buildLabelIndex(source);
+  expect(index.defs.map((d) => d.name)).toEqual(["fig-città", "图-1", "𝒜b"]);
+  expect(index.refs.map((r) => source.slice(r.start, r.end))).toEqual([
+    "@fig-città",
+    "@图-1",
+    "@𝒜b",
+  ]);
+  expect(findBrokenRefs(index)).toEqual([]);
+});

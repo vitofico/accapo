@@ -145,6 +145,17 @@ describe("real corpus — LaTeX paper", () => {
     expect(preamble[0]!.snippet).toBe("documentclass: article");
   });
 
+  it("starts with the paper's own title block and abstract", () => {
+    expect(typst).toMatch(
+      /^#set document\(title: \[Spectral Gaps of Random Regular Graphs\], author: \("Lena Okafor", "Maren Brandt"\)\)/,
+    );
+    expect(typst).toContain("  Lena Okafor, Maren Brandt\n\n  March 2026\n]");
+    expect(typst).toContain(
+      "[Abstract]\n\nWe give an elementary proof that random $d$-regular",
+    );
+    expect(typst).not.toContain("maketitle");
+  });
+
   it("maps the sectioning commands to Typst headings", () => {
     expect(typst).toContain("= Introduction");
     expect(typst).toContain("= Main results");
@@ -190,15 +201,15 @@ describe("real corpus — LaTeX paper", () => {
     expect(unconverted.filter((u) => u.kind === "eqref")).toHaveLength(2);
   });
 
-  it("reports abstract/align/(tabular-only)table environments honestly", () => {
+  it("reports align/(tabular-only)table environments honestly", () => {
     // G3 landed: the figure float and the verbatim block are now CONVERTED to
-    // real Typst (asserted below). What remains reported: abstract, align (kept
+    // real Typst (asserted below). What remains reported: align (kept
     // a comment by design — the agent repairs math envs later), and the table
     // float — which has NO \includegraphics (just a tabular), so it keeps the
     // honest comment fallback rather than emitting an empty #figure.
     const envs = unconverted.filter((u) => u.kind === "environment");
     const names = envs.map((e) => e.snippet.match(/^\\begin\{([^}]*)\}/)?.[1]);
-    expect(names).toEqual(["abstract", "align", "table"]);
+    expect(names).toEqual(["align", "table"]);
     // The raw align content survives as Typst comments — never silently lost.
     expect(typst).toContain("// \\begin{align}");
   });
@@ -214,7 +225,7 @@ describe("real corpus — LaTeX paper", () => {
     // Was a documented limitation (degraded to `// \begin{figure}`); G3 emits a
     // real #figure with the includegraphics body, converted caption, and label.
     expect(typst).toContain(
-      '#figure(\n  image("figures/gap-histogram"),\n  caption: [Histogram of normalized second eigenvalues, $d = 4$.],\n) <fig:gap-hist>',
+      '#figure(\n  image("figures/gap-histogram", width: 70%),\n  caption: [Histogram of normalized second eigenvalues, $d = 4$.],\n) <fig:gap-hist>',
     );
     expect(typst).not.toContain("// \\begin{figure}");
   });

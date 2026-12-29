@@ -4,8 +4,9 @@
  *
  * HARD SCOPE CAP (Architect ruling): this is NOT a general LaTeX parser. There is
  * no macro expansion, no math-engine ambition, no `\usepackage`-aware behavior.
- * It deterministically converts the COMMON DOCUMENT SUBSET (headings, basic
- * inline markup, itemize/enumerate, inline + display math, line breaks, comments)
+ * It deterministically converts the COMMON DOCUMENT SUBSET (title block, headings,
+ * basic inline markup, nested itemize/enumerate, prose environments, code blocks,
+ * image floats, inline + display math, line breaks, comments)
  * and HONESTLY REPORTS everything else as an `UnconvertedItem` while passing the
  * raw text through so nothing is silently lost. It is a wedge for the agent loop,
  * which repairs the long tail later — lossy, but honest.
@@ -17,6 +18,8 @@
  * reviewed subset (standalone fractions and square roots with atomic
  * operands) and reports remaining commands against their original lines.
  */
+
+import { foldLatexAccents } from "./citation.js";
 
 /** One thing the converter could not faithfully translate (honest reporting). */
 export interface UnconvertedItem {
@@ -49,74 +52,249 @@ interface ConversionLog {
   push:(item:UnconvertedItem)=>void;
 }
 
+/** One source line, or a piece of it that a block marker was split from. */
+interface Line {
+  text: string;
+  /** `text` without its TeX comment. Empty for the literal body of a code block. */
+  code: string;
+  /** 1-based line in the original source. */
+  lineNo: number;
+}
+/** Original source line of an offset into a run of joined lines. */
+type LineAt = (offset: number) => number;
+
+/** The split document, shared by every nested environment. */
+interface Source {
+  lines: Line[];
+  envMarkers: EnvMarkerIndex;
+  log: ConversionLog;
+  /** Rendered title block, written where `\maketitle` stands. */
+  title: string | null;
+}
+
+/** Join the code of consecutive lines, keeping the way back to each line. */
+function joinCode(lines: readonly Line[]): { text: string; lineAt: LineAt } {
+  const starts: number[] = [];
+  let length = 0;
+  for (const line of lines) {
+    starts.push(length);
+    length += line.code.length + 1;
+  }
+  return {
+    text: lines.map((line) => line.code).join("\n"),
+    lineAt: (offset) => {
+      let low = 0;
+      let high = starts.length - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (starts[middle]! <= offset) low = middle;
+        else high = middle - 1;
+      }
+      return lines[low]?.lineNo ?? 1;
+    },
+  };
+}
+
 // Convert only a complete formula with atomic operands. Leave surrounding TeX
 // notation unchanged when translating a piece would imply stronger fidelity.
-function reviewedMath(text:string,line:number,log:ConversionLog) {
-  if(!log.options.math)return text;
-  const fraction=/^\\frac\{([a-zA-Z]|\d+)\}\{([a-zA-Z]|\d+)\}$/.exec(text.trim());
-  if(fraction)return "frac("+fraction[1]+", "+fraction[2]+")";
-  const root=/^\\sqrt\{([a-zA-Z]|\d+)\}$/.exec(text.trim());
-  if(root)return "sqrt("+root[1]+")";
-  for(const [offset,snippet] of text.split("\n").entries()){
-    if(/\\[a-zA-Z]/.test(snippet.replace(/\\label\{[\w.:-]+\}/g,"")))
-      log.push({kind:"untranslated-math",line:line+offset,snippet});
+function reviewedMath(text: string, lineAt: LineAt, log: ConversionLog) {
+  if (!log.options.math) return text;
+  const fraction = /^\\frac\{([a-zA-Z]|\d+)\}\{([a-zA-Z]|\d+)\}$/.exec(
+    text.trim(),
+  );
+  if (fraction) return "frac(" + fraction[1] + ", " + fraction[2] + ")";
+  const root = /^\\sqrt\{([a-zA-Z]|\d+)\}$/.exec(text.trim());
+  if (root) return "sqrt(" + root[1] + ")";
+  let offset = 0;
+  for (const snippet of text.split("\n")) {
+    if (/\\[a-zA-Z]/.test(snippet.replace(/\\label\{[\w.:-]+\}/g, "")))
+      log.push({ kind: "untranslated-math", line: lineAt(offset), snippet });
+    offset += snippet.length + 1;
   }
   return text;
 }
 
 export function latexToTypst(tex: string,options:LatexReview={}): LatexConvertResult {
   const items: UnconvertedItem[] = [];
-  const unconverted:ConversionLog={options,push:item=>items.push(item)};
+  const log: ConversionLog = { options, push: (item) => items.push(item) };
   if (tex.length === 0) {
     return { typst: "", unconverted:items };
   }
 
-  const rawLines = tex.split(/\r?\n/);
-  // Map every retained line back to its ORIGINAL 1-based line number so the
-  // unconverted catalog stays honest even after the preamble is stripped.
-  const lines: Array<{ text: string; lineNo: number }> = rawLines.map((text, i) => ({
-    text,
-    lineNo: i + 1,
-  }));
-
-  const stripped = stripPreambleAndDocument(lines, unconverted);
+  // Every piece keeps its ORIGINAL 1-based line number so the unconverted
+  // catalog stays honest after the preamble is stripped and lines are split.
+  const { lines, title } = stripPreambleAndDocument(
+    splitBlockMarkers(tex),
+    log,
+  );
 
   // #22.2 SEC-22.2-7: per-conversion cache of environment begin/end marker line
-  // indices, keyed by env name, so `findEnvEnd` walks only the relevant marker
+  // indices, keyed by env name, so finding an end walks only the relevant marker
   // lines instead of rescanning to EOF for every opener. This bounds the total
   // env-matching work to O(n) regardless of how many UNMATCHED `\begin{env}` a
-  // hostile input piles up (was O(k·n)). It is a pure performance memo — the
-  // depth-counting semantics are identical, so valid output is byte-for-byte
-  // unchanged. Built lazily on first lookup for each env name.
-  const envMarkers = new EnvMarkerIndex(stripped);
+  // hostile input piles up (was O(k·n)). Nested environments convert a range of
+  // the same lines, so they share the index.
+  const envMarkers = new EnvMarkerIndex(
+    lines.map(({ code, lineNo }) => ({ text: code, lineNo })),
+  );
+  const out = convertBlocks(
+    { lines, envMarkers, log, title },
+    0,
+    lines.length,
+    0,
+  );
+  return { typst: out.join("\n"), unconverted: items };
+}
 
-  const out: string[] = [];
-  let i = 0;
-  while (i < stripped.length) {
-    const { text, lineNo } = stripped[i]!;
-    const trimmed = text.trim();
+// ---------------------------------------------------------------------------
+// Block markers
+// ---------------------------------------------------------------------------
 
-    // Environment openers consume through their matching \end{...}.
-    const envOpen = trimmed.match(/^\\begin\{([^}]*)\}/);
-    if (envOpen) {
-      const env = envOpen[1]!;
-      const consumed = convertEnvironment(env, stripped, i, out, unconverted, envMarkers);
-      i = consumed;
-      continue;
+const LIST_MARKERS: Readonly<Record<string, string>> = {
+  itemize: "-",
+  enumerate: "+",
+};
+const EQUATION_ENVS = new Set(["equation", "equation*", "displaymath"]);
+const FLOAT_ENVS = new Set(["figure", "figure*", "table", "table*"]);
+/** Bodies kept literally as a Typst raw block. */
+const RAW_ENVS = new Set(["verbatim", "lstlisting", "minted"]);
+/** Bodies that hold no TeX to interpret. */
+const LITERAL_ENVS = new Set([...RAW_ENVS, "verbatim*", "comment"]);
+/** Environments of ordinary prose, with the Typst that opens and closes each. */
+const PROSE_ENVS: Readonly<Record<string, readonly [string, string]>> = {
+  abstract: ["#heading(numbering: none, outlined: false)[Abstract]\n", ""],
+  quote: ["#quote(block: true)[", "]"],
+  quotation: ["#quote(block: true)[", "]"],
+  center: ["#align(center)[", "]"],
+  flushleft: ["#align(left)[", "]"],
+  flushright: ["#align(right)[", "]"],
+};
+const SPLIT_ENVS = new Set([
+  "document",
+  ...Object.keys(LIST_MARKERS),
+  ...Object.keys(PROSE_ENVS),
+  ...EQUATION_ENVS,
+  ...FLOAT_ENVS,
+  ...LITERAL_ENVS,
+]);
+
+const OPTIONS = String.raw`\[(?:[^\[\]{}]|\{[^{}]*\})*\]`;
+const OPTIONS_RE = new RegExp(String.raw`\s*${OPTIONS}`, "y");
+const MINTED_ARGS_RE = new RegExp(
+  String.raw`(?:\s*${OPTIONS})?\s*\{[^{}]*\}`,
+  "y",
+);
+const TAKES_OPTIONS = new Set([
+  ...Object.keys(LIST_MARKERS),
+  ...FLOAT_ENVS,
+  "lstlisting",
+]);
+
+/** Index just past the arguments that belong to `\begin{env}`. */
+function markerEnd(line: string, env: string, at: number): number {
+  const args =
+    env === "minted"
+      ? MINTED_ARGS_RE
+      : TAKES_OPTIONS.has(env)
+        ? OPTIONS_RE
+        : null;
+  if (!args) return at;
+  args.lastIndex = at;
+  return args.test(line) ? args.lastIndex : at;
+}
+
+/**
+ * Split the source into lines, giving each marker of a known block a line of its
+ * own, so text before or after it on the same source line is converted like any
+ * other text. One pass: comments, `\verb`, literal bodies and brace groups that
+ * close on their line (a macro definition, for example) are stepped over.
+ */
+function splitBlockMarkers(tex: string): Line[] {
+  const out: Line[] = [];
+  let literal = "";
+  let literalFrom = 0;
+  let lists = 0;
+  for (const [index, line] of tex.split(/\r?\n/).entries()) {
+    const lineNo = index + 1;
+    const groups = line.includes("{") ? bracePairs(line) : null;
+    const marker =
+      /\\(?:(begin|end)\{([^{}]*)\}|(item|maketitle)(?![a-zA-Z])|verb\*?([^\w\s*]))/y;
+    let from = 0;
+    let i = 0;
+    let codeEnd = line.length;
+    const flush = (to: number): void => {
+      const text = line.slice(from, to);
+      if (text.trim()) out.push({ text, code: literal ? "" : text, lineNo });
+      from = to;
+    };
+    while (i < line.length) {
+      if (literal) {
+        const close = "\\end{" + literal + "}";
+        const at = line.indexOf(close, i);
+        if (at < 0) break;
+        flush(at);
+        i = at + close.length;
+        out.push({ text: close, code: close, lineNo });
+        while (line[i] === " " || line[i] === "\t") i++;
+        from = i;
+        literal = "";
+        continue;
+      }
+      const ch = line[i];
+      if (ch === "%") {
+        codeEnd = i;
+        break;
+      }
+      if (ch === "{" && groups![i]! > i) {
+        i = groups![i]!;
+        continue;
+      }
+      if (ch !== "\\") {
+        i++;
+        continue;
+      }
+      marker.lastIndex = i;
+      const found = marker.exec(line);
+      if (!found) {
+        i += 2;
+        continue;
+      }
+      const [, edge, env, command, verb] = found;
+      const end = marker.lastIndex;
+      if (verb !== undefined) {
+        const close = line.indexOf(verb, end);
+        i = close < 0 ? line.length : close + 1;
+      } else if (command === "item") {
+        if (lists > 0) flush(i);
+        i = end;
+      } else if (command === "maketitle" || SPLIT_ENVS.has(env!)) {
+        flush(i);
+        from = i;
+        i = edge === "begin" ? markerEnd(line, env!, end) : end;
+        const text = line.slice(from, i);
+        out.push({ text, code: text, lineNo });
+        if (edge === "begin" && LITERAL_ENVS.has(env!)) {
+          literal = env!;
+          literalFrom = out.length;
+        } else {
+          while (line[i] === " " || line[i] === "\t") i++;
+        }
+        from = i;
+        if (env! in LIST_MARKERS)
+          lists = Math.max(0, lists + (edge === "begin" ? 1 : -1));
+      } else {
+        i = end;
+      }
     }
-
-    // Display math opener \[ ... \] (possibly spanning lines).
-    if (trimmed.startsWith("\\[")) {
-      const consumed = convertDisplayMath(stripped, i, out,unconverted);
-      i = consumed;
-      continue;
-    }
-
-    out.push(convertLine(text, lineNo, unconverted));
-    i++;
+    const text = line.slice(from);
+    const code = literal ? "" : line.slice(from, codeEnd);
+    // Nothing is left of a line that ended with a marker, or with its comment.
+    if (from === 0 || (literal ? text : code).trim())
+      out.push({ text, code, lineNo });
   }
-
-  return { typst: out.join("\n"), unconverted:items };
+  // Without its end marker the rest is no literal body: convert it as text.
+  if (literal) for (const line of out.slice(literalFrom)) line.code = line.text;
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,160 +302,275 @@ export function latexToTypst(tex: string,options:LatexReview={}): LatexConvertRe
 // ---------------------------------------------------------------------------
 
 /**
- * If a `\begin{document}` is present, drop everything before it (the preamble)
- * and the trailing `\end{document}`, recording the document class as a note. If
+ * If a `\begin{document}` is present, keep only the text up to `\end{document}`,
+ * recording the document class as a note. The title, author and date are carried
+ * into the block that `\maketitle` prints, or noted when nothing prints them. If
  * there is no `\begin{document}`, treat the whole input as a body fragment.
  */
 function stripPreambleAndDocument(
-  lines: Array<{ text: string; lineNo: number }>,
-  unconverted: ConversionLog,
-): Array<{ text: string; lineNo: number }> {
-  // Scan once, excluding TeX comments, escaped characters and literal
-  // environments. Markers on the same line can surround real body text.
-  let literalEnd = "";
-  const marker = (text: string, command: string) => {
-    for (let i = 0; i < text.length; i++) {
-      if (literalEnd) {
-        const close = text.indexOf(literalEnd, i);
-        if (close === -1) return -1;
-        i = close + literalEnd.length - 1;
-        literalEnd = "";
-        continue;
-      }
-      if (text[i] === "%") break;
-      if (text[i] !== "\\") continue;
-      if (text.startsWith(command, i)) return i;
-      const literal = /^\\begin\{(verbatim\*?|lstlisting|minted|comment)\}/.exec(text.slice(i, i + 24));
-      if (literal) {
-        literalEnd = "\\end{" + literal[1] + "}";
-        i += literal[0].length - 1;
-        continue;
-      }
-      const verb = /^\\verb\*?([^\w\s])/.exec(text.slice(i, i + 7));
-      if (verb) {
-        const close = text.indexOf(verb[1]!, i + verb[0].length);
-        if (close < 0) break;
-        i = close;
-        continue;
-      }
-      i++;
-    }
-    return -1;
-  };
-  const begin = "\\begin{document}", end = "\\end{document}";
-  let beginAt = -1;
-  const beginIdx = lines.findIndex(line => {
-    beginAt = marker(line.text, begin);
-    return beginAt >= 0;
-  });
-  if (beginIdx === -1) return lines;
+  lines: Line[],
+  log: ConversionLog,
+): { lines: Line[]; title: string | null } {
+  const begin = lines.findIndex((line) => line.code === "\\begin{document}");
+  if (begin === -1) return { lines, title: null };
+  const stop = lines.findIndex(
+    (line, i) => i > begin && line.code === "\\end{document}",
+  );
+  const body = lines.slice(begin + 1, stop < 0 ? undefined : stop);
 
-  // Record the document class (if any) so the preamble strip is auditable.
-  for (let i = 0; i < beginIdx; i++) {
-    const m = lines[i]!.text.match(/\\documentclass(?:\[[^\]]*\])?\{([^}]*)\}/);
-    if (m) {
-      unconverted.push({
-        kind: "preamble",
-        line: lines[i]!.lineNo,
-        snippet: `documentclass: ${m[1]}`,
-      });
-      break;
-    }
+  const preamble = joinCode(lines.slice(0, begin));
+  const documentClass = /\\documentclass(?:\[[^\]]*\])?\{([^}]*)\}/.exec(
+    preamble.text,
+  );
+  if (documentClass) {
+    log.push({
+      kind: "preamble",
+      line: preamble.lineAt(documentClass.index),
+      snippet: `documentclass: ${documentClass[1]}`,
+    });
   }
 
-  const body: typeof lines = [];
-  for (let i = beginIdx; i < lines.length; i++) {
-    const line = lines[i]!;
-    let text = line.text;
-    if (i === beginIdx) text = text.slice(beginAt + begin.length);
-    const stop = marker(text, end);
-    if (stop >= 0) text = text.slice(0, stop);
-    if (text.trim() || (i !== beginIdx && stop < 0)) body.push({...line, text});
-    if (stop >= 0) break;
+  const prints = body.some((line) => line.code === "\\maketitle");
+  const parts: Record<string, string> = {};
+  for (const name of ["title", "author", "date"]) {
+    const command = readCommand(preamble.text, name);
+    const value = command?.arg.replace(/\s+/g, " ").trim();
+    if (!command || !value) continue;
+    const line = preamble.lineAt(command.at);
+    // The build date is not text the author wrote.
+    if (!prints || (name === "date" && value.includes("\\today"))) {
+      log.push({ kind: "preamble", line, snippet: `${name}: ${value}` });
+    } else if (name === "author") {
+      const people = value
+        .split(/\s*\\(?:and|And|AND)(?![a-zA-Z])\s*/)
+        .filter(Boolean);
+      const shown = people.map((person) =>
+        convertInline(person, () => line, log),
+      );
+      parts.author = shown.join(
+        shown.some((person) => person.includes("\\ ")) ? "\n\n  " : ", ",
+      );
+      const names = people.map(plainName).filter(Boolean);
+      // A single name needs the comma to be read as an array.
+      const list = names.map((n) => `"${escapeTypstString(n)}"`).join(", ");
+      if (list) parts.names = `(${list}${names.length === 1 ? "," : ""})`;
+    } else {
+      parts[name] = convertInline(value, () => line, log);
+    }
   }
-  return body;
+  if (!parts.title && !parts.author) return { lines: body, title: null };
+  const metadata = [
+    ...(parts.title ? [`title: [${parts.title}]`] : []),
+    ...(parts.names ? [`author: ${parts.names}`] : []),
+  ];
+  const shown = [
+    ...(parts.title
+      ? [`  #text(size: 1.5em, weight: "bold")[${parts.title}]`]
+      : []),
+    ...(parts.author ? [`  ${parts.author}`] : []),
+    ...(parts.date ? [`  ${parts.date}`] : []),
+  ];
+  const title =
+    (metadata.length ? `#set document(${metadata.join(", ")})\n` : "") +
+    `#align(center)[\n${shown.join("\n\n")}\n]`;
+  return { lines: body, title };
+}
+
+/** Find `\name[…]{arg}`; `arg` may span lines. */
+function readCommand(
+  text: string,
+  name: string,
+): { arg: string; at: number } | null {
+  const found = new RegExp(
+    String.raw`\\${name}(?![a-zA-Z])\*?\s*(?:\[[^\]]*\]\s*)?\{`,
+  ).exec(text);
+  const body =
+    found && readBraceBalanced(text, found.index + found[0].length - 1);
+  return body ? { arg: body.inner, at: found.index } : null;
+}
+
+/** The name alone, for the file's metadata; empty when TeX remains in it. */
+function plainName(person: string): string {
+  const name = foldLatexAccents(
+    person.split("\\\\")[0]!.replace(/\\thanks\s*\{[^{}]*\}/g, ""),
+  )
+    .replace(/[{}]/g, "")
+    .replace(/~/g, " ")
+    .trim();
+  return /[\\$]/.test(name) ? "" : name;
 }
 
 // ---------------------------------------------------------------------------
-// Environments
+// Blocks
 // ---------------------------------------------------------------------------
 
+/** LaTeX itself stops at about six levels. The cap bounds hostile nesting. */
+const MAX_ENV_DEPTH = 20;
+
+const HEADING_RE =
+  /^\\(section|subsection|subsubsection)\*?\{([\s\S]*?)\}\s*(?:\\label\{([\w.:-]+)\})?\s*$/;
+
+function startsBlock(code: string): boolean {
+  return /^\\(?:begin\{|\[|maketitle$)/.test(code) || HEADING_RE.test(code);
+}
+
+/** Convert the lines `[from, to)`: environments, display math, headings, paragraphs. */
+function convertBlocks(
+  source: Source,
+  from: number,
+  to: number,
+  depth: number,
+): string[] {
+  const { lines, log } = source;
+  const out: string[] = [];
+  let i = from;
+  while (i < to) {
+    const { code, lineNo } = lines[i]!;
+    const trimmed = code.trim();
+    if (!trimmed) {
+      out.push("");
+      i++;
+      continue;
+    }
+
+    // Environment openers consume through their matching \end{...}.
+    const env = /^\\begin\{([^}]*)\}/.exec(trimmed)?.[1];
+    if (env !== undefined) {
+      i = convertEnvironment(source, env, i, to, out, depth);
+      continue;
+    }
+
+    // Display math opener \[ ... \] (possibly spanning lines).
+    if (trimmed.startsWith("\\[")) {
+      i = convertDisplayMath(source, i, to, out);
+      continue;
+    }
+
+    if (trimmed === "\\maketitle" && source.title !== null) {
+      out.push(source.title);
+      source.title = null;
+      i++;
+      continue;
+    }
+
+    const heading = HEADING_RE.exec(trimmed);
+    if (heading) {
+      const prefix =
+        heading[1] === "section"
+          ? "="
+          : heading[1] === "subsection"
+            ? "=="
+            : "===";
+      const label = heading[3];
+      if (label) log.options.label?.(label);
+      out.push(
+        `${prefix} ${convertInline(heading[2] ?? "", () => lineNo, log)}` +
+          (label ? ` <${label}>` : ""),
+      );
+      i++;
+      continue;
+    }
+
+    // A paragraph is converted whole, because authors wrap their source and math
+    // or emphasis can cross a line break. A line that is only a comment does not
+    // end it.
+    const paragraph: Line[] = [];
+    for (; i < to; i++) {
+      const line = lines[i]!;
+      const next = line.code.trim();
+      if (!next && !line.text.trim()) break;
+      if (paragraph.length > 0 && startsBlock(next)) break;
+      if (next) paragraph.push(line);
+    }
+    const { text, lineAt } = joinCode(paragraph);
+    out.push(convertInline(text, lineAt, log));
+  }
+  return out;
+}
+
 /**
- * Convert (or report) an environment starting at `start`. Returns the index of
- * the line just past the matching `\end{env}` (or past `start` if unmatched).
- * Appends rendered Typst to `out`.
+ * Convert (or report) the environment that opens at `start`. Returns the index of
+ * the next line to convert. Appends rendered Typst to `out`.
  */
 function convertEnvironment(
+  source: Source,
   env: string,
-  lines: Array<{ text: string; lineNo: number }>,
   start: number,
+  to: number,
   out: string[],
-  unconverted: ConversionLog,
-  envMarkers: EnvMarkerIndex,
+  depth: number,
 ): number {
-  const end = findEnvEnd(env, start, envMarkers);
-  // Inner content lines are (start, end) exclusive of the begin/end markers.
-  const inner = lines.slice(start + 1, end);
+  const { lines, log } = source;
+  const found = source.envMarkers.endFor(env, start);
+  const end = found < to ? found : start;
 
-  if (env === "itemize" || env === "enumerate") {
-    const marker = env === "itemize" ? "-" : "+";
-    renderListEnv(env, marker, inner, out, unconverted);
-    return end + 1;
-  }
-
-  if (env === "equation" || env === "equation*" || env === "displaymath") {
-    // Keep boundary text inside the formula and prose after the closing
-    // marker. Only interpret markers here, never inside a raw environment.
-    const first = lines[start]!;
-    const open = "\\begin{" + env + "}";
-    const close = "\\end{" + env + "}";
-    const rest = first.text.slice(first.text.indexOf(open) + open.length);
-    const last = start === end ? rest : lines[end]!.text;
-    const stop = last.indexOf(close);
-    if (start !== end && rest.trim()) inner.unshift({ ...first, text: rest });
-    if (stop >= 0 && last.slice(0, stop).trim()) {
-      inner.push({ ...lines[end]!, text: last.slice(0, stop) });
+  // A known environment always closes on a later line, see splitBlockMarkers.
+  if (end > start && depth < MAX_ENV_DEPTH) {
+    const inner = lines.slice(start + 1, end);
+    const prose = Object.hasOwn(PROSE_ENVS, env) ? PROSE_ENVS[env] : undefined;
+    let rendered: string | null = null;
+    if (Object.hasOwn(LIST_MARKERS, env)) {
+      rendered = renderListEnv(
+        source,
+        LIST_MARKERS[env]!,
+        start + 1,
+        end,
+        depth,
+      );
+    } else if (prose) {
+      const body = trimBlankLines(
+        convertBlocks(source, start + 1, end, depth + 1).join("\n"),
+      );
+      rendered = [prose[0], body, prose[1]].filter(Boolean).join("\n");
+    } else if (EQUATION_ENVS.has(env)) {
+      const body = joinCode(inner);
+      rendered = emitDisplayMath(
+        reviewedMath(body.text, body.lineAt, log).trim(),
+      );
+    } else if (RAW_ENVS.has(env)) {
+      // The body is LITERAL: no inline conversion, no math escaping. NOT unconverted.
+      rendered = renderRawBlock(
+        inner.map((l) => l.text).join("\n"),
+        codeLanguage(env, lines[start]!.text),
+      );
+    } else if (FLOAT_ENVS.has(env)) {
+      // Only when there is an `\includegraphics` to anchor the figure body; a
+      // float WITHOUT a graphic (e.g. a tabular-only table) has no faithful body,
+      // so it falls through to the comment fallback below (still reported).
+      rendered = renderFloat(inner, env.endsWith("*"), log);
     }
-    const body = inner.map(l => l.text).join("\n");
-    out.push(emitDisplayMath(reviewedMath(body, inner[0]?.lineNo ?? first.lineNo, unconverted).trim()));
-    const tail = stop < 0 ? "" : last.slice(stop + close.length).trim();
-    if (tail) out.push(convertLine(tail, lines[end]!.lineNo, unconverted));
-    return end + 1;
-  }
-
-  // verbatim / lstlisting → a Typst RAW block (```…```). The body is LITERAL:
-  // no inline conversion, no math escaping. The only safety concern is the
-  // body breaking OUT of the fence, so we pick a fence longer than any
-  // backtick run inside it (the standard raw-block technique). NOT unconverted.
-  if (env === "verbatim" || env === "lstlisting") {
-    const body = inner.map((l) => l.text).join("\n");
-    out.push(renderRawBlock(body));
-    return end + 1;
-  }
-
-  // figure / table floats → `#figure(image("path"), caption: [text]) <label>`.
-  // Only when there is an `\includegraphics` to anchor the figure body; a
-  // float WITHOUT a graphic (e.g. a tabular-only table) has no faithful body,
-  // so it falls through to the comment fallback below (still reported).
-  if (env === "figure" || env === "table") {
-    const rendered = renderFloat(inner, lines[start]!.lineNo, unconverted);
     if (rendered !== null) {
-      out.push(rendered);
+      if (rendered) out.push(rendered);
       return end + 1;
     }
   }
 
   // Everything else (tabular, align, no-graphic floats, custom envs, …) is
   // unconverted but kept verbatim as a Typst comment so the raw content is
-  // never silently lost.
+  // never silently lost. Text after the closing marker is converted as usual.
   const block = lines.slice(start, end + 1);
-  unconverted.push({
+  const last = block[block.length - 1]!;
+  const closed = last.code.lastIndexOf("\\end{");
+  const split = closed < 0 ? 0 : last.code.indexOf("}", closed) + 1;
+  const tail = split ? last.code.slice(split).trim() : "";
+  // A brace alone only closes a group around the environment.
+  const resume = /[^}]/.test(tail);
+  if (resume)
+    block[block.length - 1] = { ...last, text: last.text.slice(0, split) };
+  log.push({
     kind: "environment",
     line: lines[start]!.lineNo,
     snippet: block.map((l) => l.text).join("\n"),
   });
   for (const l of block) out.push(`// ${l.text}`);
-  return end + 1;
+  if (!resume) return end + 1;
+  lines[end] = { ...last, text: tail, code: tail };
+  return end;
+}
+
+/** Drop blank lines at both ends, keeping the indentation of the first line. */
+function trimBlankLines(text: string): string {
+  return text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 }
 
 /**
@@ -401,46 +694,58 @@ export class EnvMarkerIndex {
   }
 }
 
-/**
- * Find the index of the matching `\end{env}` for `\begin{env}` at `start`.
- * Delegates to the precomputed marker index (SEC-22.2-7): O(1) per opener after
- * a single global O(n + markers) marker scan — byte-for-byte equivalent to the
- * original forward scan, but no longer O(k·n) for k unmatched openers, whether
- * those openers share one env name or are all DISTINCT.
- */
-function findEnvEnd(env: string, start: number, envMarkers: EnvMarkerIndex): number {
-  return envMarkers.endFor(env, start);
-}
-
-/** Render an itemize/enumerate body, mapping each `\item` to `marker`. */
+/** Render the list body `[from, to)`: each `\item`, with whatever it holds, under `marker`. */
 function renderListEnv(
-  env: string,
+  source: Source,
   marker: string,
-  inner: Array<{ text: string; lineNo: number }>,
-  out: string[],
-  unconverted: ConversionLog,
-): void {
-  for (const { text, lineNo } of inner) {
-    const trimmed = text.trim();
-    if (trimmed.length === 0) continue;
-    const itemMatch = trimmed.match(/^\\item\b\s*(.*)$/);
-    if (itemMatch) {
-      const content = convertInline(itemMatch[1] ?? "", lineNo, unconverted);
-      out.push(`${marker} ${content}`.trimEnd());
-    } else {
-      // A nested environment or continuation line inside the list: report it but
-      // keep the converted text so content survives.
-      const nested = trimmed.match(/^\\begin\{([^}]*)\}/);
-      if (nested) {
-        unconverted.push({
-          kind: "nested-environment",
-          line: lineNo,
-          snippet: `${env} contains nested \\begin{${nested[1]}}`,
-        });
-      }
-      out.push(`  ${convertInline(trimmed, lineNo, unconverted)}`.trimEnd());
+  from: number,
+  to: number,
+  depth: number,
+): string {
+  const { lines } = source;
+  const items: number[] = [];
+  for (let i = from; i < to; i++) {
+    const code = lines[i]!.code.trim();
+    const env = /^\\begin\{([^}]*)\}/.exec(code)?.[1];
+    // An \item of a nested environment is not one of ours.
+    if (env !== undefined) {
+      const end = source.envMarkers.endFor(env, i);
+      if (end < to) i = end;
+    } else if (/^\\item(?![a-zA-Z])/.test(code)) {
+      items.push(i);
     }
   }
+  const convert = (start: number, end: number): string =>
+    trimBlankLines(convertBlocks(source, start, end, depth + 1).join("\n"))
+      .trimStart()
+      .replace(/\n(?=.)/g, "\n  ");
+
+  const out: string[] = [];
+  const lead = convert(from, items[0] ?? to);
+  if (lead) out.push(`  ${lead}`);
+  for (const [n, start] of items.entries()) {
+    const line = lines[start]!;
+    const rest = line.code.replace(/^\s*\\item\s*/, "");
+    lines[start] = { ...line, text: rest, code: rest };
+    const end = items[n + 1] ?? to;
+    const first = lines.slice(start, end).find((l) => l.code.trim());
+    const body = convert(start, end);
+    // A block needs its own line: "- + x" is one item whose text is "+ x".
+    out.push(
+      `${marker}${first?.code.trim().startsWith("\\begin{") ? "\n  " : " "}${body}`.trimEnd(),
+    );
+  }
+  return out.join("\n");
+}
+
+/** The fence language of `\begin{lstlisting}[language=X]` or `\begin{minted}{X}`. */
+function codeLanguage(env: string, opener: string): string {
+  const name =
+    env === "minted"
+      ? /\{([^{}]*)\}\s*$/.exec(opener)?.[1]
+      : /[[,]\s*language\s*=\s*\{?([^,\]{}]*)/.exec(opener)?.[1];
+  const language = name?.trim().toLowerCase() ?? "";
+  return /^[a-z0-9+-]+$/.test(language) ? language : "";
 }
 
 /**
@@ -450,7 +755,7 @@ function renderListEnv(
  * run of backticks anywhere in the body (the standard raw-block escape), so no
  * line inside can ever match (or exceed) the surrounding fence.
  */
-function renderRawBlock(body: string): string {
+function renderRawBlock(body: string, language: string): string {
   let longest = 0;
   let run = 0;
   for (const ch of body) {
@@ -462,7 +767,7 @@ function renderRawBlock(body: string): string {
     }
   }
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}\n${body}\n${fence}`;
+  return `${fence}${language}\n${body}\n${fence}`;
 }
 
 /**
@@ -491,12 +796,42 @@ function renderInlineCode(body: string): string {
   return `${fence}${lead}${body}${trail}${fence}`;
 }
 
+const GRAPHICS_RE = /\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{([^{}\n]+)\}/g;
+
 /**
- * Render a figure/table float as a Typst `#figure(...)` (G3). The body is the
- * first `\includegraphics{path}` mapped to `image("path")` (its optional `[...]`
- * options are dropped, the path routed through `escapeTypstString`); the
- * `\caption{...}` becomes `caption: [<inline-converted text>]`; a `\label{...}`
- * becomes a trailing Typst `<label>`. Returns `null` when there is no
+ * Render an image call, keeping the width the author chose. `path` is escaped for
+ * the string literal. `lost` receives each option that has no counterpart here.
+ */
+export function imageCall(
+  path: string,
+  options: string,
+  lost: (option: string) => void,
+): string {
+  let width = "";
+  for (const raw of options.split(/,(?![^{}]*\})/)) {
+    const option = raw.replace(/\s+/g, " ").trim();
+    if (!option) continue;
+    const size =
+      /^width ?= ?(\d+\.?\d*|\.\d+)? ?(?:\\(?:textwidth|linewidth|columnwidth)|(cm|mm|in|pt))$/.exec(
+        option,
+      );
+    if (size && (size[1] || !size[2])) {
+      const amount = Number(size[1] ?? 1);
+      width = size[2]
+        ? `${amount}${size[2]}`
+        : `${Number((amount * 100).toFixed(2))}%`;
+    } else {
+      lost(option);
+    }
+  }
+  return `image("${escapeTypstString(path)}"${width ? `, width: ${width}` : ""})`;
+}
+
+/**
+ * Render a figure/table float as a Typst `#figure(...)` (G3). The body is each
+ * `\includegraphics{path}` mapped to `image("path")`; the `\caption{...}` becomes
+ * `caption: [<inline-converted text>]`; a `\label{...}` becomes a trailing Typst
+ * `<label>`. A starred float spans both columns. Returns `null` when there is no
  * `\includegraphics` to anchor the figure — the caller then falls back to the
  * honest comment behavior rather than emitting an empty figure.
  *
@@ -505,54 +840,70 @@ function renderInlineCode(body: string): string {
  * so the O(n) env-matching guarantee from SEC-22.2-7 is untouched.
  */
 function renderFloat(
-  inner: Array<{ text: string; lineNo: number }>,
-  lineNo: number,
-  unconverted: ConversionLog,
+  inner: Line[],
+  spansColumns: boolean,
+  log: ConversionLog,
 ): string | null {
-  const source=inner.map(l=>l.text).join("\n");
-  if(/\\(?:begin\{|subfigure|subfloat)/.test(source)||
-    (source.match(/\\caption\b/g)?.length??0)>1)return null;
-  const images=Array.from(source.matchAll(/\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}\n]+)\}/g),m=>m[1]!);
-  if(!images.length||images.length!==(source.match(/\\includegraphics/g)?.length??0))return null;
-  let caption: string | null = null;
-  let label: string | null = null;
+  const { text: source, lineAt } = joinCode(inner);
+  if (
+    /\\(?:begin\{|subfigure|subfloat)/.test(source) ||
+    (source.match(/\\caption\b/g)?.length ?? 0) > 1
+  )
+    return null;
+  const images = [...source.matchAll(GRAPHICS_RE)];
+  if (
+    !images.length ||
+    images.length !== (source.match(/\\includegraphics/g)?.length ?? 0)
+  )
+    return null;
+  const caption = readCommand(source, "caption");
+  if (!caption && source.includes("\\caption")) return null;
+  const label = /\\label\{([^}]*)\}/.exec(source)?.[1];
 
-  for (const { text } of inner) {
-    if (caption === null) {
-      const capAt = text.indexOf("\\caption");
-      if (capAt !== -1) {
-        const braceAt = text.indexOf("{", capAt);
-        if (braceAt !== -1) {
-          const body = readBraceBalanced(text, braceAt);
-          if (body) caption = body.inner;
-        }
-      }
-    }
-    if (label === null) {
-      const lab = text.match(/\\label\{([^}]*)\}/);
-      if (lab) label = lab[1] ?? "";
-    }
-  }
-
-  if(caption===null&&source.includes("\\caption"))return null;
-  const literals=images.map(path=>'image("'+escapeTypstString(unconverted.options.image?.(path)??path)+'")');
-  const body=literals.length===1?literals[0]:"grid(columns: "+images.length+", "+literals.join(", ")+")";
-  const parts:string[]=["  "+body+","];
-  if (caption !== null) {
+  const literals = images.map((found) => {
+    const lost = (option: string): void =>
+      log.push({
+        kind: "image-option",
+        line: lineAt(found.index),
+        snippet: `\\includegraphics[${option}]`,
+      });
+    const path = log.options.image?.(found[2]!) ?? found[2]!;
+    const options = found[1] ?? "";
+    // In a grid a relative width would be measured against the cell, not the page.
+    const relative =
+      images.length > 1 &&
+      /width\s*=[^,]*\\(?:text|line|column)width/.exec(options)?.[0];
+    if (relative) lost(relative);
+    return imageCall(
+      path,
+      relative ? options.replace(relative, "") : options,
+      lost,
+    );
+  });
+  const body =
+    literals.length === 1
+      ? literals[0]
+      : `grid(columns: ${literals.length}, ${literals.join(", ")})`;
+  const parts: string[] = [`  ${body},`];
+  if (caption) {
     // The caption may contain inline LaTeX — convert it with the same inline
-    // pass the body text uses (which neutralizes any injection via the shared
-    // math/escape helpers). It is interpolated inside a Typst `[...]` content
-    // block, so no extra escaping beyond convertInline's own discipline.
-    parts.push(`  caption: [${convertInline(caption, lineNo, unconverted)}],`);
+    // pass the body text uses, which escapes everything that could close the
+    // content block it is interpolated in. Its line breaks are only wrapping.
+    const text = caption.arg.trim().replace(/\s*\n\s*/g, " ");
+    parts.push(
+      `  caption: [${convertInline(text, () => lineAt(caption.at), log)}],`,
+    );
   }
+  if (spansColumns) parts.push(`  scope: "parent",`, `  placement: auto,`);
   // Emit the Typst label only when it is composed of label-safe characters
   // (letters, digits, and `_-.:`), matching the LaTeX keys real documents use.
   // A label carrying anything else (e.g. a `>` that would close the label, or
   // whitespace) is DROPPED rather than risk injecting active Typst — labels are
   // a best-effort convenience, not load-bearing for content fidelity.
-  const labelSuffix = label !== null && /^[A-Za-z0-9_\-.:]+$/.test(label) ? ` <${label}>` : "";
-  if(labelSuffix && label&&caption!==null)unconverted.options.label?.(label);
-  return `#figure(\n${parts.join("\n")}\n)${labelSuffix}`;
+  const safeLabel =
+    label !== undefined && LABEL_SAFE_RE.test(label) ? label : "";
+  if (safeLabel && caption) log.options.label?.(safeLabel);
+  return `#figure(\n${parts.join("\n")}\n)${safeLabel && ` <${safeLabel}>`}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -561,32 +912,34 @@ function renderFloat(
 
 /**
  * Convert a `\[ ... \]` display block starting at `start`. The closing `\]` may be
- * on the same line or a later one. Returns the index just past the close.
+ * on the same line or a later one. Returns the index of the next line to convert.
  */
 function convertDisplayMath(
-  lines: Array<{ text: string; lineNo: number }>,
+  source: Source,
   start: number,
+  to: number,
   out: string[],
-  log:ConversionLog,
 ): number {
-  const joined: string[] = [];
-  let i = start;
-  for (; i < lines.length; i++) {
-    joined.push(lines[i]!.text);
-    if (lines[i]!.text.includes("\\]")) break;
-  }
-  const blob = joined.join("\n");
+  const { lines, log } = source;
+  let end = start;
+  while (end < to - 1 && !lines[end]!.code.includes("\\]")) end++;
+  const { text, lineAt } = joinCode(lines.slice(start, end + 1));
   // Strip the \[ … \] delimiters; keep the inner math, neutralized so a raw
   // `$`/`#` in the body cannot terminate the Typst block / go active. G6 lifts a
   // single `\label{key}` out of the body into a Typst post-block label.
-  const stop = blob.indexOf("\\]");
-  const inner = (stop < 0 ? blob : blob.slice(0, stop)).replace(/\\\[/, "").trim();
-  out.push(emitDisplayMath(reviewedMath(inner,lines[start]!.lineNo+((blob.match(/^\s*\\\[\s*/)?.[0]??"").match(/\n/g)?.length??0),log)));
-  if (stop >= 0) {
-    const tail = blob.slice(stop + 2).trim();
-    if (tail) out.push(convertLine(tail, lines[i]!.lineNo, log));
-  }
-  return i + 1;
+  const open = text.indexOf("\\[") + 2;
+  const stop = text.indexOf("\\]");
+  const body = text.slice(open, stop < 0 ? undefined : stop);
+  const lead = body.length - body.trimStart().length;
+  out.push(
+    emitDisplayMath(
+      reviewedMath(body.trim(), (offset) => lineAt(open + lead + offset), log),
+    ),
+  );
+  const tail = stop < 0 ? "" : text.slice(stop + 2).trim();
+  if (!tail) return end + 1;
+  lines[end] = { ...lines[end]!, text: tail, code: tail };
+  return end;
 }
 
 // A LaTeX label key is conventionally letters/digits + `_-.:` (e.g. `eq:gap`);
@@ -618,35 +971,22 @@ function emitDisplayMath(body: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Line-level conversion
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a single source line that is NOT an environment/display-math opener:
- * headings map to `=`/`==`/`===`, otherwise the line is inline-converted.
- */
-function convertLine(text: string, lineNo: number, unconverted: ConversionLog): string {
-  const trimmed = text.trim();
-
-  const heading = trimmed.match(/^\\(section|subsection|subsubsection)\*?\{([\s\S]*?)\}\s*(?:\\label\{([\w.:-]+)\})?\s*$/);
-  if (heading) {
-    const level = heading[1]!;
-    const prefix = level === "section" ? "=" : level === "subsection" ? "==" : "===";
-    const title = convertInline(heading[2] ?? "", lineNo, unconverted);
-    const label = heading[3];
-    if (label) unconverted.options.label?.(label);
-    return `${prefix} ${title}` + (label ? " <" + label + ">" : "");
-  }
-
-  return convertInline(text, lineNo, unconverted);
-}
-
-// ---------------------------------------------------------------------------
 // Inline conversion (segment scanner)
 // ---------------------------------------------------------------------------
 
 /** Typst-special characters escaped inside PLAIN text runs (not inside math). */
-const TYPST_SPECIAL = new Set(["#", "*", "_", "@", "<", "`", ">", "$"]);
+const TYPST_SPECIAL = new Set([
+  "#",
+  "*",
+  "_",
+  "@",
+  "<",
+  "`",
+  ">",
+  "$",
+  "[",
+  "]",
+]);
 
 /**
  * Maximum inline-markup recursion depth (#22.2 hardening). `renderCommand`
@@ -671,7 +1011,7 @@ const MAX_INLINE_DEPTH = 200;
  */
 function convertInline(
   input: string,
-  lineNo: number,
+  lineAt: LineAt,
   unconverted: ConversionLog,
   depth = 0,
   braces: Uint32Array | undefined = undefined,
@@ -685,13 +1025,20 @@ function convertInline(
   // a hostile "\\(\\(\\(…" run scans the input ONCE, not once per opener (the
   // per-opener rescan was O(n²) time).
   let noInlineMathClose = false;
+  const mathLineAt =
+    (start: number): LineAt =>
+    (at) =>
+      lineAt(offset + start + at);
 
   while (i < n) {
     const ch = input[i]!;
 
     // LaTeX comment: drop the remainder of the line (a real `%` is `\%`).
     if (ch === "%") {
-      break;
+      const next = input.indexOf("\n", i);
+      if (next < 0) break;
+      i = next;
+      continue;
     }
 
     // Inline math: pass through, delimiters included. The body is neutralized
@@ -705,7 +1052,7 @@ function convertInline(
         else if (input[j] === "$") { close = j; break; }
       }
       if (close !== -1) {
-        out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 1, close),lineNo,unconverted))}$`;
+        out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 1, close), mathLineAt(i + 1), unconverted))}$`;
         i = close + 1;
         continue;
       }
@@ -720,6 +1067,8 @@ function convertInline(
       if (input[i + 1] === "\\") {
         out += "\\";
         i += 2;
+        // Typst breaks the line only at a backslash that whitespace follows.
+        if (i < n ? !/\s/.test(input[i]!) : depth > 0) out += " ";
         continue;
       }
       // Inline math in `\( … \)` form (the LaTeX2e idiom, common in real
@@ -729,7 +1078,7 @@ function convertInline(
       if (input[i + 1] === "(") {
         const close = noInlineMathClose ? -1 : input.indexOf("\\)", i + 2);
         if (close !== -1) {
-          out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 2, close),lineNo,unconverted))}$`;
+          out += `$${escapeTypstMathBody(reviewedMath(input.slice(i + 2, close), mathLineAt(i + 2), unconverted))}$`;
           i = close + 2;
           continue;
         }
@@ -749,7 +1098,15 @@ function convertInline(
       if (!braces && input.length > 4096) braces = bracePairs(input);
       const cmd = parseCommand(input, i, braces, offset);
       if (cmd) {
-        out += renderCommand(cmd, lineNo, unconverted, depth, braces, offset);
+        out += renderCommand(
+          cmd,
+          lineAt,
+          offset + i,
+          unconverted,
+          depth,
+          braces,
+          offset,
+        );
         i = cmd.end;
         continue;
       }
@@ -759,7 +1116,7 @@ function convertInline(
       // let a hostile run of bare backslashes accumulate O(n²) snippet bytes.
       unconverted.push({
         kind: "unknown-command",
-        line: lineNo,
+        line: lineAt(offset + i),
         snippet: snippetExcerpt(input.slice(i, i + MAX_SNIPPET_CHARS + 1)),
       });
       out += "\\";
@@ -873,7 +1230,8 @@ const WRAP_COMMANDS: Record<string, { open: string; close: string }> = {
  */
 function renderCommand(
   cmd: ParsedCommand,
-  lineNo: number,
+  lineAt: LineAt,
+  at: number,
   unconverted: ConversionLog,
   depth: number,
   braces: Uint32Array | undefined,
@@ -885,14 +1243,25 @@ function renderCommand(
     // level and would overflow the stack. Past the cap, stop recursing — keep the
     // body as escaped literal text (content preserved) and report the truncation.
     if (depth >= MAX_INLINE_DEPTH) {
-      unconverted.push({ kind: "nesting-too-deep", line: lineNo, snippet: cmd.raw });
+      unconverted.push({
+        kind: "nesting-too-deep",
+        line: lineAt(at),
+        snippet: cmd.raw,
+      });
       return escapePlain(cmd.arg);
     }
     // `texttt` is a raw (code) span — do not re-interpret its body. Render it via
     // renderInlineCode so a backtick inside the body can't break out of the span.
     if (cmd.name === "texttt") return renderInlineCode(cmd.arg.replace(/\\([%&#_${}])/g, "$1"));
     const start = offset + cmd.end - cmd.arg.length - 1;
-    const body = convertInline(cmd.arg, lineNo, unconverted, depth + 1, braces, start);
+    const body = convertInline(
+      cmd.arg,
+      lineAt,
+      unconverted,
+      depth + 1,
+      braces,
+      start,
+    );
     return `${wrap.open}${body}${wrap.close}`;
   }
 
@@ -902,15 +1271,24 @@ function renderCommand(
   // the remainder become syntactically-active Typst. Neutralize `*/` (and `/*`)
   // in the emitted comment body so the marker can never break out.
   if (cmd.name === "cite" || cmd.name === "ref" || cmd.name === "eqref") {
-    if(cmd.name!=="eqref" && unconverted.options.reference && /^[a-zA-Z][\w.:-]*$/.test(cmd.arg)&&!/[.:]$/.test(cmd.arg))
-       return unconverted.options.reference(cmd.name,cmd.arg,lineNo);
-    unconverted.push({ kind: cmd.name, line: lineNo, snippet: cmd.raw });
+    if (
+      cmd.name !== "eqref" &&
+      unconverted.options.reference &&
+      /^[a-zA-Z][\w.:-]*$/.test(cmd.arg) &&
+      !/[.:]$/.test(cmd.arg)
+    )
+      return unconverted.options.reference(cmd.name, cmd.arg, lineAt(at));
+    unconverted.push({ kind: cmd.name, line: lineAt(at), snippet: cmd.raw });
     return `/* TODO ${cmd.name}: ${escapeTypstComment(cmd.arg)} */`;
   }
 
   // Any other command is unconverted: report it and pass the raw text through as
   // plain (escaped) text so it survives in the output.
-  unconverted.push({ kind: "unknown-command", line: lineNo, snippet: cmd.raw });
+  unconverted.push({
+    kind: "unknown-command",
+    line: lineAt(at),
+    snippet: cmd.raw,
+  });
   return escapePlain(cmd.raw);
 }
 

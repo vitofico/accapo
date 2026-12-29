@@ -13,7 +13,10 @@
  * makes it offline-testable with a fake fetch and keeps the seam auditable.
  */
 
-/** What kind of thing a user pasted into the "add citation" box. */
+/**
+ * What kind of thing a user pasted into the "add citation" box. `url` is a web
+ * address without a DOI in it, or an arXiv id: neither can be looked up.
+ */
 export type CitationInputKind = "doi" | "url" | "bibtex" | "unknown";
 
 /**
@@ -62,10 +65,15 @@ export class CitationFetchError extends Error {
 // Input classification
 // ---------------------------------------------------------------------------
 
-// A DOI is "10." followed by a registrant code and a slash + suffix. We accept an
-// optional doi:/https://doi.org/ prefix and validate the bare core strictly.
-const DOI_CORE_RE = /^10\.\d{4,9}\/\S+$/;
-const DOI_PREFIX_RE = /^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)/i;
+// A DOI is "10." followed by a registrant code and a slash + suffix. It is found
+// inside whatever surrounds it when copied: a doi: label, brackets, a web address.
+const DOI_CORE_RE = /(?<![\w.])10\.\d{4,9}\/\S+/;
+const DOI_PREFIX_RE = /^(?:doi:\s*|https?:\/\/(?:dx\.|www\.)?doi\.org\/)/i;
+const DOI_HOST_RE = /^https?:\/\/(?:dx\.|www\.)?doi\.org\//i;
+// What publishers put after the DOI in the address of an article page.
+const PUBLISHER_SUFFIX_RE =
+  /(?:\/(?:abstract|abs|full|fulltext|epdf|pdf|html|meta))?(?:\.pdf)?$/i;
+const ARXIV_RE = /^(?:arxiv:\s*\S|https?:\/\/(?:[a-z]+\.)?arxiv\.org\/)/i;
 const HTTP_URL_RE = /^https?:\/\/\S+$/i;
 // A BibTeX entry opens with `@type{` (citekey optional in our detection).
 const BIBTEX_OPEN_RE = /@[a-zA-Z]+\s*\{/;
@@ -75,17 +83,68 @@ function bareDoi(input: string): string {
   return input.trim().replace(DOI_PREFIX_RE, "");
 }
 
+const CLOSING_BRACKETS: Readonly<Record<string, string>> = {
+  ")": "(",
+  "]": "[",
+  "}": "{",
+  ">": "<",
+};
+
+/** Drop closing punctuation. A bracket goes only when its pair is not in the DOI. */
+function trimDoi(doi: string): string | null {
+  const count = new Map<string, number>();
+  for (const ch of doi) count.set(ch, (count.get(ch) ?? 0) + 1);
+  let end = doi.length;
+  for (; end > 0; end--) {
+    const ch = doi[end - 1]!;
+    const open = CLOSING_BRACKETS[ch];
+    if (
+      open ? count.get(ch)! <= (count.get(open) ?? 0) : !/[.,;:/'"”’]/.test(ch)
+    )
+      break;
+    count.set(ch, count.get(ch)! - 1);
+  }
+  return end > doi.indexOf("/") ? doi.slice(0, end) : null;
+}
+
+/** The first DOI in a pasted string, or null. */
+function findDoi(input: string): string | null {
+  const trimmed = input.trim();
+  if (!HTTP_URL_RE.test(trimmed)) {
+    const core = DOI_CORE_RE.exec(trimmed);
+    return core && trimDoi(core[0]);
+  }
+  // In an address the DOI is percent-encoded and ends at the query, or is in it.
+  for (const part of trimmed.split(/[?#&]/)) {
+    let decoded = part;
+    try {
+      decoded = decodeURIComponent(part);
+    } catch {
+      // Not percent-encoded text: read it as it is.
+    }
+    const core = DOI_CORE_RE.exec(decoded);
+    if (core)
+      return trimDoi(
+        DOI_HOST_RE.test(trimmed)
+          ? core[0]
+          : core[0].replace(PUBLISHER_SUFFIX_RE, ""),
+      );
+  }
+  return null;
+}
+
 /**
- * Classify a pasted string. Order matters: a `https://doi.org/10.…` URL is a DOI
- * (the more specific, more useful kind), a `@article{…}` blob is BibTeX, any
- * other http(s) string is a plain URL, everything else is unknown.
+ * Classify a pasted string. Order matters: a `@article{…}` blob is BibTeX even
+ * though it holds a DOI, an address with a DOI in it is a DOI (the more specific,
+ * more useful kind), any other http(s) string or arXiv id is a plain URL,
+ * everything else is unknown.
  */
 export function detectInputKind(input: string): CitationInputKind {
   const trimmed = input.trim();
   if (trimmed.length === 0) return "unknown";
-  if (DOI_CORE_RE.test(bareDoi(trimmed))) return "doi";
   if (BIBTEX_OPEN_RE.test(trimmed)) return "bibtex";
-  if (HTTP_URL_RE.test(trimmed)) return "url";
+  if (findDoi(trimmed)) return "doi";
+  if (HTTP_URL_RE.test(trimmed) || ARXIV_RE.test(trimmed)) return "url";
   return "unknown";
 }
 
@@ -95,12 +154,14 @@ export function detectInputKind(input: string): CitationInputKind {
 
 // Map common BibTeX field names onto CitationEntry fields. Anything not listed is
 // ignored (we keep the common denominator rather than carry arbitrary fields).
+// `journaltitle` is what biblatex calls the journal; its `date` is read as the year.
 const BIBTEX_FIELD_MAP: Record<string, keyof CitationEntry> = {
   title: "title",
   year: "year",
   doi: "doi",
   url: "url",
   journal: "journal",
+  journaltitle: "journal",
   booktitle: "journal",
   publisher: "publisher",
   volume: "volume",
@@ -163,6 +224,11 @@ const SPECIAL_LETTER_MAP: Record<string, string> = {
 const ACCENT_RE =
   /\\(["'`^~=.])(?:\{([A-Za-z])\}|\s*([A-Za-z]))|\\([uvcHkr])(?:\{([A-Za-z])\}|\s+([A-Za-z]))|\\(ss|AE|ae|OE|oe|AA|aa|DH|dh|TH|th|NG|ng|O|o|L|l|i|j)(?![A-Za-z])/g;
 
+// An accent over `i` or `j` is written on the dotless letter: \'\i, \'{\i}. TeX
+// swallows the space that ends the letter command.
+const DOTLESS_ACCENT_RE =
+  /\\(["'`^~=.uvcHkr])\s*(?:\{\s*\\([ij])\s*\}|\\([ij])(?![A-Za-z])\s*)/g;
+
 /**
  * Fold the common LaTeX accent escapes in a BibTeX field value to precomposed
  * Unicode (e.g. `{\"o}`→ö, `\'e`→é, `\v{s}`→š, `{\ss}`→ß). PURE.
@@ -181,7 +247,12 @@ const ACCENT_RE =
  */
 export function foldLatexAccents(s: string): string {
   if (s.indexOf("\\") === -1) return s; // fast path: no escapes at all
-  return s.replace(
+  const dotted = s.replace(
+    DOTLESS_ACCENT_RE,
+    (_m, op: string, braced: string | undefined, bare: string | undefined) =>
+      `\\${op}{${braced ?? bare}}`,
+  );
+  return dotted.replace(
     ACCENT_RE,
     (
       _m,
@@ -215,6 +286,11 @@ function cleanBibtexValue(raw: string): string {
   // BibTeX uses {} for protecting case; drop the braces but keep their content.
   v = v.replace(/[{}]/g, "");
   return v.replace(/\s+/g, " ").trim();
+}
+
+/** Clean a value people read: also write `\&`, `\%`, `\_` and `\#` as the bare character. */
+function cleanBibtexText(raw: string): string {
+  return cleanBibtexValue(raw).replace(/\\([&%_#])/g, "$1");
 }
 
 /**
@@ -336,11 +412,11 @@ function splitBibtexAuthors(raw: string): string[] {
     if (match[0] === "{") depth++;
     else if (match[0] === "}") depth--;
     else if (!depth) {
-      names.push(cleanBibtexValue(value.slice(start, match.index)));
+      names.push(cleanBibtexText(value.slice(start, match.index)));
       start = match.index! + match[0].length;
     }
   }
-  names.push(cleanBibtexValue(value.slice(start)));
+  names.push(cleanBibtexText(value.slice(start)));
   return names.filter(Boolean);
 }
 
@@ -355,7 +431,7 @@ function splitBibtexAuthors(raw: string): string[] {
  * the resync stays LINEAR (no quadratic backtracking; wave-4 SEC-22.2). Field-body
  * scanning (`parseEntryBody`) passes no limit, keeping its existing behavior.
  */
-function readEntryBody(
+export function readEntryBody(
   src: string,
   openIdx: number,
   limit: number = src.length,
@@ -380,7 +456,7 @@ function readEntryBody(
  * recovery never re-traverses a region it has already passed (LINEAR resync).
  * Returns `src.length` when no further line-initial `@` exists.
  */
-function nextEntryStart(src: string, from: number): number {
+export function nextEntryStart(src: string, from: number): number {
   let idx = src.indexOf("@", from);
   while (idx !== -1) {
     // Line-initial: the @ is at string start or the char before it is a newline.
@@ -415,6 +491,7 @@ function parseEntryBody(
   const fieldsText = firstComma === -1 ? "" : body.slice(firstComma + 1);
 
   const entry: CitationEntry = { key: citekey, type: type.toLowerCase() };
+  let dateYear: string | undefined;
 
   let i = 0;
   const n = fieldsText.length;
@@ -478,9 +555,16 @@ function parseEntryBody(
       if (ref.length > 0) entry.crossref = ref;
       continue;
     }
+    if (name === "date") {
+      dateYear = /\d{4}/.exec(expanded)?.[0];
+      continue;
+    }
     const target = BIBTEX_FIELD_MAP[name];
     if (target) {
-      const value = cleanBibtexValue(expanded);
+      const verbatim = target === "url" || target === "doi";
+      const value = verbatim
+        ? cleanBibtexValue(expanded)
+        : cleanBibtexText(expanded);
       if (value.length > 0) {
         // year: keep only a 4-digit run if present.
         if (target === "year") {
@@ -492,6 +576,7 @@ function parseEntryBody(
       }
     }
   }
+  if (!entry.year && dateYear) entry.year = dateYear;
   return entry;
 }
 
@@ -988,6 +1073,35 @@ function crossrefAuthor(a: { family?: string; given?: string; name?: string }): 
   return null;
 }
 
+const MARKUP_TAG_RE =
+  /<\/?(?:i|b|em|strong|su[bp]|scp|(?:mml|jats):[\w-]+)(?:\s[^<>]*)?\/?>/gi;
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Plain text of a title that a metadata service returns with HTML or MathML in it. */
+export function plainMetadataText(value: string): string {
+  if (typeof value !== "string") return ""; // the body is unchecked JSON
+  return value
+    .replace(
+      /&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#x([\da-f]{1,6}));/gi,
+      (entity, name?: string, dec?: string, hex?: string) => {
+        if (name) return NAMED_ENTITIES[name.toLowerCase()]!;
+        const code = dec ? Number(dec) : parseInt(hex!, 16);
+        return code > 0 && code <= 0x10ffff
+          ? String.fromCodePoint(code)
+          : entity;
+      },
+    )
+    .replace(MARKUP_TAG_RE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Map a Crossref envelope to a CitationEntry (key left empty; caller assigns). */
 export function crossrefToEntry(env: CrossrefEnvelope): CitationEntry {
   const msg = env.message ?? {};
@@ -995,7 +1109,8 @@ export function crossrefToEntry(env: CrossrefEnvelope): CitationEntry {
     key: "",
     type: (msg.type && CROSSREF_TYPE_MAP[msg.type]) ?? "article",
   };
-  if (msg.title && msg.title.length > 0 && msg.title[0]) entry.title = msg.title[0];
+  const title = plainMetadataText(msg.title?.[0] ?? "");
+  if (title) entry.title = title;
   if (msg.author && msg.author.length > 0) {
     const authors = msg.author.map(crossrefAuthor).filter((a): a is string => a !== null);
     if (authors.length > 0) entry.author = authors;
@@ -1006,7 +1121,8 @@ export function crossrefToEntry(env: CrossrefEnvelope): CitationEntry {
   }
   if (msg.DOI) entry.doi = msg.DOI;
   if (msg.URL) entry.url = msg.URL;
-  if (msg["container-title"] && msg["container-title"][0]) entry.journal = msg["container-title"][0];
+  const container = plainMetadataText(msg["container-title"]?.[0] ?? "");
+  if (container) entry.journal = container;
   if (msg.publisher) entry.publisher = msg.publisher;
   if (msg.volume) entry.volume = msg.volume;
   if (msg.issue) entry.number = msg.issue;
@@ -1016,7 +1132,7 @@ export function crossrefToEntry(env: CrossrefEnvelope): CitationEntry {
 
 /** The Crossref REST endpoint for a single DOI. */
 function crossrefUrl(doi: string): string {
-  return `https://api.crossref.org/works/${encodeURIComponent(bareDoi(doi))}`;
+  return `https://api.crossref.org/works/${encodeURIComponent(doi)}`;
 }
 
 /**
@@ -1037,12 +1153,20 @@ export async function fetchCitation(
   if (kind !== "doi" && kind !== "url") {
     throw new CitationFetchError(`cannot fetch citation for ${kind} input`);
   }
-  // For a URL we still resolve via Crossref's DOI endpoint only when it is a DOI
-  // URL; a bare web URL has no metadata source in this seam, so fail closed.
-  if (kind === "url" && !DOI_CORE_RE.test(bareDoi(input))) {
-    throw new CitationFetchError("plain URL resolution is not supported by this seam");
+  const doi = findDoi(input);
+  // arXiv registers its DOIs with DataCite, so Crossref does not know them.
+  if (doi ? /^10\.48550\//.test(doi) : ARXIV_RE.test(input.trim())) {
+    throw new CitationFetchError(
+      "arXiv papers cannot be looked up here. Search for the title in the literature search with arXiv as the source.",
+    );
   }
-  const target = crossrefUrl(input);
+  // A bare web URL has no metadata source, so fail closed.
+  if (!doi) {
+    throw new CitationFetchError(
+      "This web address contains no DOI. Paste the DOI itself, usually printed on the article's first page.",
+    );
+  }
+  const target = crossrefUrl(doi);
   let res: Response;
   try {
     res = await opts.fetch(target, { headers: { accept: "application/json" } });

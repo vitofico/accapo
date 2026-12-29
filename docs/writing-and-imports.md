@@ -88,7 +88,9 @@ scans reachable sources for bibliography resources and translates simple
 single-key citations and unique literal references. Review unresolved
 links, complex figures and reported math against the original. The
 converter handles standalone fractions and square roots with simple
-operands. It does not expand TeX macros. Editing pasted input or changing
+operands. The title block, abstract, quotations, nested lists, code
+listings and image widths are carried over. Tables and aligned equations
+stay in the source as comments. It does not expand TeX macros. Editing pasted input or changing
 the format invalidates the previous review, including pending repairs.
 
 Check the latest proof before downloading. The local PDF size check

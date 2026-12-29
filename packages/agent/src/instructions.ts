@@ -36,19 +36,21 @@
  *   - block comments (slash-star … star-slash) and ` // …` line comments (a
  *     `//` must start the line or follow whitespace, so `https://…` URLs survive);
  *   - raw blocks: ``` fenced ``` and `inline` backticks;
- *   - whole `#set` / `#show` / `#import` / `#include` / `#let` directive lines
- *     (their arguments are code, not prose);
+ *   - whole `#set` / `#show` / `#import` / `#include` / `#let` directives, with
+ *     every line their brackets span (their arguments are code, not prose);
  *   - other `#func(…)` call syntax (the `#name` and ONE balanced `(…)` argument
  *     list), while `[content]` block text is KEPT (it is prose);
  *   - `<labels>`, `@citations`, heading `=` markers, `*`/`_` emphasis marks and
  *     the `[`/`]` bracket characters themselves.
- * What remains is split on whitespace; a token counts as a word when it
- * contains at least one letter or digit. Math (`$…$`) content is counted as-is.
+ * What remains is split on whitespace, and at word boundaries in scripts written
+ * without spaces; a token counts as a word when it contains at least one letter
+ * or digit. Math (`$…$`) content is counted as-is.
  * Forbidden-word matching runs over the SAME stripped prose, so a term inside a
  * code fence or comment never violates.
  */
 
 import type { Diagnostic } from "@galley/shared";
+import { spaceUnspacedWords } from "./unspaced-words.js";
 
 /** Deterministic document constraints (the parsed `## Constraints` section). */
 export interface DocumentConstraints {
@@ -224,6 +226,58 @@ function stripHashCalls(s: string): string {
   return out;
 }
 
+const CLOSERS: Readonly<Record<string, string>> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+};
+
+/**
+ * Index of the line break that ends the directive read from `at`, past every
+ * bracket it opens; -1 when one never closes. Quotes and parentheses mean
+ * something in code only, not in `[…]` content.
+ */
+function directiveEnd(s: string, at: number): number {
+  const open: string[] = [];
+  const text = /(?:[^"\\]|\\[\s\S])*"/y;
+  for (let i = at; i < s.length; i++) {
+    const ch = s[i]!;
+    const inside = open.at(-1);
+    if (ch === "\n" && !inside) return i;
+    if (ch === "\\") i++;
+    else if (ch === inside) open.pop();
+    else if (ch === "[" || (inside !== "]" && ch in CLOSERS))
+      open.push(CLOSERS[ch]!);
+    else if (ch === '"' && inside !== "]") {
+      text.lastIndex = i + 1;
+      if (text.test(s)) i = text.lastIndex - 1;
+    }
+  }
+  return open.length > 0 ? -1 : s.length;
+}
+
+/** Drop the `#set`/`#show`/`#let`/`#import`/`#include` rules that begin a line. */
+function stripDirectives(s: string): string {
+  const directive = /^[ \t]*#(?:set|show|import|include|let)\b/gm;
+  let out = "";
+  let from = 0;
+  let balanced = true;
+  for (let m = directive.exec(s); m; m = directive.exec(s)) {
+    let end = balanced ? directiveEnd(s, directive.lastIndex) : -1;
+    if (end < 0) {
+      // An unclosed bracket does not compile. Look no further than each line, so
+      // the prose below it still counts and the scan stays linear.
+      balanced = false;
+      end = s.indexOf("\n", m.index);
+      if (end < 0) end = s.length;
+    }
+    out += s.slice(from, m.index);
+    from = end + 1;
+    directive.lastIndex = from;
+  }
+  return out + s.slice(from);
+}
+
 /**
  * Strip Typst markup down to approximate prose (the documented approximation in
  * the module docstring). Used by both `countWords` and forbidden-word matching,
@@ -235,20 +289,19 @@ export function stripTypstMarkup(source: string): string {
   s = s.replace(/(^|\s)\/\/[^\n]*/gm, "$1"); // line comments (URLs survive)
   s = s.replace(/```[\s\S]*?```/g, " "); // fenced raw
   s = s.replace(/`[^`\n]*`/g, " "); // inline raw
-  s = s
-    .split("\n")
-    .filter((line) => !/^\s*#(set|show|import|include|let)\b/.test(line))
-    .join("\n"); // whole-line code-mode directives
+  s = stripDirectives(s); // code-mode directives, also over several lines
   s = stripHashCalls(s); // #func(...) syntax; [content] survives
-  s = s.replace(/<[\w:.-]+>/g, " "); // labels
-  s = s.replace(/@[\w:.-]+/g, " "); // citations
+  s = s.replace(/<[\p{L}\p{M}\p{N}_:.-]+>/gu, " "); // labels
+  s = s.replace(/@[\p{L}\p{M}\p{N}_:.-]+/gu, " "); // citations
   s = s.replace(/^\s*=+\s+/gm, ""); // heading markers (text kept)
   s = s.replace(/[*_[\]]/g, " "); // emphasis marks + content-block brackets
   return s;
 }
 
 function countProseTokens(prose: string): number {
-  return prose.split(/\s+/).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
+  return spaceUnspacedWords(prose)
+    .split(/\s+/)
+    .filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
 }
 
 /** Word count over the markup-stripped prose (documented approximation). */
@@ -261,7 +314,7 @@ function headingTexts(source: string): string[] {
   const out: string[] = [];
   const normalized = String(source ?? "").replace(/\r\n/g, "\n");
   for (const m of normalized.matchAll(/^\s*=+\s+(.+?)\s*$/gm)) {
-    out.push(m[1]!.replace(/<[\w:.-]+>\s*$/, "").trim());
+    out.push(m[1]!.replace(/<[\p{L}\p{M}\p{N}_:.-]+>\s*$/u, "").trim());
   }
   return out;
 }

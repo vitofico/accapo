@@ -1,4 +1,4 @@
-import { runSnippetCorrection } from "./snippet-correction.js";
+import { runSnippetCorrection, unwrapTypst } from "./snippet-correction.js";
 /**
  * Agent-assisted import REPAIR loop (roadmap #15).
  *
@@ -95,8 +95,14 @@ export async function repairImportedTypst(
   ];
 
   return runSnippetCorrection({
-    model, compiler, messages, system: REPAIR_SYSTEM_PROMPT, maxAttempts,
-    extract: extractTypst, fallback: draft, retry: buildRetryPrompt,
+    model,
+    compiler,
+    messages,
+    system: REPAIR_SYSTEM_PROMPT,
+    maxAttempts,
+    extract: unwrapTypst,
+    fallback: draft,
+    retry: buildRetryPrompt,
   });
 }
 
@@ -151,15 +157,4 @@ function formatDiagnostics(diagnostics: Diagnostic[]): string {
       return `${d.severity}: ${d.message}${where}`;
     })
     .join("\n");
-}
-
-/**
- * Pull Typst source out of an assistant reply. The model is told to emit raw
- * source, but real models often wrap output in a ```` ```typst ```` fence — so
- * strip a single fenced block if present, else trim the whole text.
- */
-function extractTypst(text: string): string {
-  const fence = text.match(/```(?:typ|typst|typc)?\s*\n([\s\S]*?)```/i);
-  if (fence) return fence[1]!.trim();
-  return text.trim();
 }

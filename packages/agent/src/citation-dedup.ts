@@ -20,6 +20,8 @@ import {
   parseBibtex,
   normDoi,
   normTitle,
+  readEntryBody,
+  nextEntryStart,
 } from "./citation.js";
 
 // Identity normalization shares ONE definition with citation.ts (`normDoi` /
@@ -317,25 +319,11 @@ interface EntrySpan {
   end: number;
 }
 
-/** Read the brace-balanced body starting at `openIdx` (the `{`); returns the
- *  index just past the matching `}`, or null if unbalanced. Mirrors citation.ts. */
-function entryBodyEnd(src: string, openIdx: number): number | null {
-  let depth = 0;
-  for (let i = openIdx; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return null;
-}
-
 /**
  * Scan `src` for BibTeX entries, returning each parsed entry alongside its exact
  * source span. Uses the SAME tokenizer shape as `parseBibtex` (same `@type{` regex,
- * same brace-balanced body read, same skip of comment/string/preamble) so the
+ * same brace-balanced body read, same skip of comment/string/preamble, same resync
+ * after an entry whose braces never balance, which gets no span) so the
  * entries here are identical to `parseBibtex(src)` AND carry byte-accurate spans.
  * The returned entries are produced BY `parseBibtex` over the entry's own slice so
  * field parsing matches exactly. Pure.
@@ -348,8 +336,12 @@ function scanBibtexEntries(src: string): EntrySpan[] {
     const type = m[1]!.toLowerCase();
     const openIdx = src.indexOf("{", m.index);
     if (openIdx === -1) break;
-    const end = entryBodyEnd(src, openIdx);
-    if (end === null) break;
+    const next = nextEntryStart(src, openIdx + 1);
+    const end = readEntryBody(src, openIdx, next)?.end;
+    if (end === undefined) {
+      at.lastIndex = next;
+      continue;
+    }
     if (type !== "comment" && type !== "string" && type !== "preamble") {
       // Parse the entry's own slice so the CitationEntry matches parseBibtex's
       // single-entry result for this span exactly.

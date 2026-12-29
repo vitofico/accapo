@@ -6,7 +6,11 @@ import {
   deduplicateBibliographySource,
   toBibtex,
 } from "./citation-dedup.js";
-import { parseBibtex, type CitationEntry } from "./citation.js";
+import {
+  crossrefToEntry,
+  parseBibtex,
+  type CitationEntry,
+} from "./citation.js";
 import { citeKeysFromBibliography } from "./bibliography.js";
 
 function e(p: Partial<CitationEntry>): CitationEntry {
@@ -544,4 +548,33 @@ describe("toBibtex round-trips with parseBibtex", () => {
     // the same up front, so the round-tripped title is the collapsed/stripped form.
     expect(round[0]!.title).toBe("A messy title");
   });
+});
+
+it("finds duplicates after an entry whose braces never close, and leaves that entry alone", () => {
+  const broken = "@article{bad, title={Oops, year={2001}\n";
+  const twin = (key: string): string =>
+    `@article{${key}, title={Same Work}, year={2020}}\n`;
+  const result = deduplicateBibliographySource(broken + twin("a") + twin("b"));
+  expect(result.groups).toHaveLength(1);
+  expect(result.text.startsWith(broken + twin("a").trim())).toBe(true);
+  expect(result.text).not.toContain("{b,");
+});
+
+it("reads TeX escapes in a title as the characters they print", () => {
+  const [entry] = parseBibtex(
+    "@article{k, title={A \\& B: 50\\% of x\\_1 \\#2}, author={{Smith \\& Co}}, url={http://x/a\\_b}, year={2020}}",
+  );
+  expect(entry).toMatchObject({
+    title: "A & B: 50% of x_1 #2",
+    author: ["Smith & Co"],
+    url: "http://x/a\\_b",
+  });
+  expect(parseBibtex(toBibtex(entry!))).toEqual([entry]);
+  const crossref = crossrefToEntry({
+    message: {
+      title: ["A &amp; B: 50% of x_1 #2"],
+      issued: { "date-parts": [[2020]] },
+    },
+  });
+  expect(detectDuplicateGroups([entry!, crossref])).toHaveLength(1);
 });
