@@ -103,7 +103,7 @@ opt-in — open **Share** and confirm publication to enable Yjs CRDT co-editing 
 **agent as a peer**, presence, and per-author attribution ([ADRs
 0005–0012](docs/decisions)). Multi-file projects and templates, named versions
 with visual compare, broad import/export (Markdown, LaTeX, Overleaf `.zip`,
-Zotero/`.bib` and native source `.tar` in; PDF/PNG, source bundles and Git projections out), and opt-in MCP access behind an explicit
+Zotero/`.bib` and native source `.tar` in; PDF/PNG, [LaTeX journal manuscripts](docs/latex-export.md), source bundles and Git projections out), and opt-in MCP access behind an explicit
 consent gate round it out. Self-host with Docker compose or Kubernetes; the
 whole test suite (typecheck + unit + Playwright e2e) runs **in Docker**. See
 the [CHANGELOG](CHANGELOG.md) for the full feature inventory and the

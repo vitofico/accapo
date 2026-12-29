@@ -130,14 +130,10 @@ See [How the Typst Universe is connected](UNIVERSE_INTEGRATION.md).
 
 ### Typst is the only document language — no LaTeX compile or round-trip
 
-Galley's canonical document language is Typst end to end (the CRDT substrate, the
-compile contract, exports). LaTeX is supported ONLY as a best-effort, one-way
-IMPORT converter (LaTeX/Overleaf `.zip` → Typst, see
-`packages/agent/src/latex-to-typst.ts` and `import-latex-project.ts`); there is no
-LaTeX compiler, no `.tex` compile target, and no Typst→LaTeX export. An imported
-project is converted to Typst once and edited as Typst thereafter. This is a
-deliberate product stance (see the README: "AI-enhanced ShareLaTeX, but Typst
-instead of LaTeX"), not a missing feature.
+Typst is the canonical source for editing and compilation. LaTeX and Overleaf
+imports convert to Typst. [LaTeX manuscript export](latex-export.md) is a
+separate, best-effort conversion. Check the result in an external TeX system.
+Importing and exporting will not reconstruct the original source or layout.
 
 ### image() accepts raster + SVG only — PDF/EPS are not figures
 
