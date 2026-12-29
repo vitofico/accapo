@@ -2168,7 +2168,7 @@ export function LibraryApp({
                         await mod.exportLibraryProjects(checked);
                         setNotice(
                           checked.length > 1
-                            ? "Backup downloaded. Extract the archive and import individual project TARs from the projects folder."
+                            ? ui("Backup downloaded. Import the same file to restore a project from it.")
                             : "Backup downloaded.",
                         );
                         setSelection(new Set());
@@ -3165,10 +3165,9 @@ export function LibraryApp({
           {storage === true ? (
             <>
               <p>
-                Export a backup from a project’s menu. Use Import for a single
-                project backup. For a bulk backup, extract the archive and
-                import each TAR in the projects folder. Visit Trash to restore
-                removed projects.
+                {ui(
+                  "Export a backup from a project’s menu. Use Import to restore one. From a backup of several projects, choose the project to import. Visit Trash to restore removed projects.",
+                )}
               </p>
               <div className="desk-button-row">
                 <button

@@ -42,6 +42,7 @@ import {
   resolveTransport,
   shouldFallback,
 } from "./components/compiler-mode.js";
+import { downloadBytes } from "./download.js";
 
 // Keep the existing debounce for scheduled remote renders. A live local
 // failure in Auto can still trigger its one-shot fallback immediately.
@@ -117,7 +118,7 @@ export interface UseCompiler {
    * passes it to `<Preview>`, which scrolls + highlights the active region.
    */
   sourceMap: PreviewSourceMap | null;
-  exportPdf: () => Promise<void>;
+  exportPdf: (stem: string) => Promise<void>;
   /**
    * Compile + return the current document's PDF BYTES (A1 export channel) without
    * the DOM download — the same package-aware routing as {@link exportPdf}. Null
@@ -662,24 +663,13 @@ export function useCompiler(
     return res.pdf;
   };
 
-  const exportPdf = async (): Promise<void> => {
+  /** Download the PDF as `<stem>.pdf`. */
+  const exportPdf = async (stem: string): Promise<void> => {
     const pdf = await exportPdfBytes();
     // null ⇒ not ready / blocked (the blocked-compile notice was already surfaced
     // by exportPdfBytes); nothing to download. A genuine failure threw above.
     if (pdf === null) return;
-    // Cast at the Blob boundary: TS types Uint8Array as Uint8Array<ArrayBufferLike>,
-    // which the DOM's BlobPart (ArrayBufferView<ArrayBuffer>) rejects. The bytes
-    // are a plain ArrayBuffer at runtime.
-    const blob = new Blob([pdf as BlobPart], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "document.pdf";
-    a.click();
-    // Defer the revoke: revoking synchronously right after click() can race the
-    // browser's asynchronous read of the blob URL for the download, which in some
-    // engines yields an empty/failed save. A later tick is safely past the read.
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBytes(pdf, `${stem}.pdf`, "application/pdf");
   };
 
   return {

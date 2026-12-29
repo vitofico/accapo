@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   isReservedProjectPath,
   type Project,
@@ -60,7 +60,8 @@ export function LibraryProjectAction({
     opener.current = onOpen;
   }, [onOpen]);
 
-  useEffect(() => {
+  // Close before React removes the dialog, or the opener does not get focus back.
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => node.close();

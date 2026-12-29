@@ -352,7 +352,7 @@ import type {
   ExportedCompiled,
   CompileDiagnostics,
 } from "./control-responder.js";
-import { downloadBytes } from "./download.js";
+import { downloadBytes, fileStem } from "./download.js";
 import { usePngExport } from "./components/use-png-export.js";
 import { RecoveryRehearsal } from "./components/RecoveryRehearsal.js";
 import { recordVerifiedCopy } from "./portable-receipt.js";
@@ -5478,13 +5478,14 @@ export function ProjectApp({
 
   /**
    * Export the rendered document as PNG(s) (#17.5 raster off-ramp). One page →
-   * a single `document.png`; multi-page → a `document-pages.tar` of
+   * a single `<project>.png`; multi-page → a `<project>-pages.tar` of
    * `page-1.png …`. Rasterizes the SAME combined SVG the preview shows (the
    * compiler exposes no PNG target on this typst.ts version) via the browser
    * canvas seam; pure splitting/packing lives in export-raster.ts. Read-only —
    * nothing is written back to the document. No-op until a render exists.
    */
-  const png = usePngExport(renderFresh ? svg : null, message => setNotice(errorNotice(message)));
+  const exportStem = fileStem(projectName);
+  const png = usePngExport(renderFresh ? svg : null, exportStem, message => setNotice(errorNotice(message)));
   const onExportPng = () => png.start();
 
   /**
@@ -5497,7 +5498,7 @@ export function ProjectApp({
    */
   const runPdfExport = () => {
     if (!ready) return;
-    void exportPdf().catch((err) => {
+    void exportPdf(exportStem).catch((err) => {
       console.error("export pdf failed:", err);
       setNotice(errorNotice(exportFailureNotice("PDF")));
     });
@@ -7082,6 +7083,7 @@ export function ProjectApp({
         fresh={renderFresh}
         pageCount={pageCount}
         pages={sourceMap?.pages}
+        exportStem={exportStem}
         onExport={runPdfExport}
         onExportBytes={exportPdfBytes}
         inputRevision={`${projectRevision}:${refreshTick}:${binaryTick}`}

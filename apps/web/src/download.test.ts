@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toPlainArrayBuffer } from "./download.js";
+import { fileStem, toPlainArrayBuffer } from "./download.js";
 
 describe("toPlainArrayBuffer", () => {
   it("copies the bytes into a fresh plain ArrayBuffer", () => {
@@ -21,5 +21,17 @@ describe("toPlainArrayBuffer", () => {
     const backing = new Uint8Array([1, 2, 3, 4, 5]);
     const view = backing.subarray(1, 4);
     expect([...new Uint8Array(toPlainArrayBuffer(view))]).toEqual([2, 3, 4]);
+  });
+});
+
+describe("fileStem", () => {
+  it.each([
+    ["Thesis: draft", "Thesis-draft"],
+    ["Città/È №2", "Città-È-2"],
+    ["../..", "document"],
+    ["???", "document"],
+    [undefined, "document"],
+  ])("%s → %s", (name, stem) => {
+    expect(fileStem(name)).toBe(stem);
   });
 });

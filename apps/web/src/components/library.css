@@ -353,7 +353,7 @@
   color: var(--ink);
   background: var(--accent-soft);
 }
-.library-card-archived .library-card-body {
+.library-card-archived :is(.desk-cover, .library-thumbnail) {
   opacity: 0.65;
 }
 .library-card-confirm {
@@ -384,7 +384,7 @@
 .library-card-delete-confirm {
   background: var(--err);
   border-color: var(--err);
-  color: #fff;
+  color: var(--on-err);
 }
 .library-loading,
 .library-empty {

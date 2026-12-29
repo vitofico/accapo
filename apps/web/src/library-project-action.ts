@@ -7,7 +7,7 @@ import {
   buildDeviceDataExport,
   prepareDeviceProjectExport,
 } from "./account-device-data.js";
-import { downloadBytes } from "./download.js";
+import { downloadBytes, fileStem } from "./download.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { loadLocalProfile } from "./local-profile.js";
 import { deletionIntent } from "./project-deletion.js";
@@ -133,11 +133,7 @@ export async function exportLibraryProjects(
     const backup = await prepareDeviceProjectExport(project);
     await verify();
     backup.assertCurrent();
-    const filename =
-      project.name
-        .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
-        .replace(/^[.-]+|[.-]+$/g, "") || "project";
-    downloadBytes(backup.bytes, filename + "-backup.tar");
+    downloadBytes(backup.bytes, fileStem(project.name, "project") + "-backup.tar");
     return;
   }
   const checks: (() => void)[] = [];

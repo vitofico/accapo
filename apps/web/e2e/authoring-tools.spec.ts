@@ -34,6 +34,12 @@ test("#15 import: Markdown → Typst → reviewable diff → insert", async ({ p
   await page.getByTestId("accept").click();
   await expect(page.getByTestId("import-panel")).toHaveCount(0);
   await expect(page.locator('[data-testid="editor"] .cm-content')).toContainText("Imported Title");
+
+  // The accepted text is gone, so it cannot be inserted a second time.
+  await chooseWorkspaceAction(page, "insert-tools");
+  await page.getByTestId("import-button").click();
+  await expect(page.getByTestId("import-input")).toHaveValue("");
+  await expect(page.getByTestId("diff-review")).toHaveCount(0);
 });
 
 test("#11.4b quick-fix: a diagnostic launches a scoped, reviewable agent run", async ({ page }) => {

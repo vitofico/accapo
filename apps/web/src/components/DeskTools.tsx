@@ -1,7 +1,7 @@
 import type { Criteria } from "../library-desk.js";
 import { ui } from "../ui-locale.js";
 import { hostedStorageEnabled } from "../blob-session.js";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 const paths = {
   recent: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
@@ -69,7 +69,8 @@ export function DeskDialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Close before React removes the dialog, or the opener does not get focus back.
+  useLayoutEffect(() => {
     const node = ref.current!;
     node.showModal();
     return () => node.close();

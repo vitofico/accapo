@@ -218,3 +218,41 @@ test("journal demo switches layouts, exports, and remembers the style without ed
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await expect(picker).toHaveCount(0);
 });
+
+test("unreadable private templates are reported, and Retry lists them", async ({ page }) => {
+  await page.addInitScript(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    let broken = true;
+    Object.assign(window, { repairTemplates: () => (broken = false) });
+    indexedDB.open = (name: string, version?: number) => {
+      if (broken && name.startsWith("accapo.private.templates."))
+        throw new DOMException("closed", "InvalidStateError");
+      return open(name, version);
+    };
+  });
+  await page.goto("/library");
+  await page.getByTestId("library-new-from-template").click();
+  const picker = page.getByTestId("template-picker");
+  await expect(picker).toContainText("Private templates could not be read.");
+  await page.evaluate(async () => {
+    (window as unknown as { repairTemplates(): void }).repairTemplates();
+    const { userId } = JSON.parse(localStorage.getItem("galley.localProfile") ?? "{}") as {
+      userId?: string;
+    };
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("accapo.private.templates.local:" + userId, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("templates");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const tx = request.result.transaction("templates", "readwrite");
+        tx.objectStore("templates").add({}, "Lab report");
+        tx.oncomplete = () => {
+          request.result.close();
+          resolve();
+        };
+      };
+    });
+  });
+  await picker.getByRole("button", { name: "Retry" }).click();
+  await expect(picker).toContainText("Private templates (1)");
+});

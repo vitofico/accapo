@@ -12,7 +12,10 @@ import {
 } from "@galley/collab";
 import { readPortableHistory, verifyBackupFiles, type PortableHistory } from "../project-backup.js";
 import { isSafeProjectPath } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 import {
+  archiveTooLarge,
+  entryTooLarge,
   MAX_ENTRY_BYTES,
   MAX_ENTRY_COUNT,
   MAX_ZIP_BYTES,
@@ -25,13 +28,11 @@ import {
  * including the PAX path record it writes for a path ustar cannot hold. */
 export function readNativeProjectTar(
   input: ArrayBuffer | Uint8Array,
+  maxBytes = MAX_ZIP_BYTES,
+  maxEntryBytes = MAX_ENTRY_BYTES,
 ): ImportLatexProjectInput {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes.length > MAX_ZIP_BYTES)
-    throw new ZipImportError(
-      "archive-too-large",
-      "Source bundle exceeds the archive size limit",
-    );
+  if (bytes.length > maxBytes) throw archiveTooLarge(bytes.length, maxBytes);
   const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const files: LatexProjectInputFile[] = [];
   let offset = 0,
@@ -98,11 +99,7 @@ export function readNativeProjectTar(
         "bad-data",
         "Source bundle contains unsupported entry types",
       );
-    if (size > MAX_ENTRY_BYTES)
-      throw new ZipImportError(
-        "entry-too-large",
-        "Source bundle entry exceeds its size limit",
-      );
+    if (size > maxEntryBytes) throw entryTooLarge(path, maxEntryBytes);
     if (offset + size > bytes.length)
       throw new ZipImportError("truncated", "Source bundle entry is truncated");
     const data = bytes.slice(offset, offset + size);
@@ -154,6 +151,50 @@ function readPaxPath(record: string): string {
   if (path === undefined)
     throw new ZipImportError("bad-data", "Invalid tar path record");
   return path;
+}
+
+/** The projects of one device backup hold up to 256 MiB, plus headers and receipt. */
+const MAX_DEVICE_BACKUP_BYTES = 260 * 1024 * 1024;
+
+export interface BackupProject {
+  name: string;
+  /** The project's own source bundle. */
+  bytes: Uint8Array;
+}
+
+/**
+ * The projects inside a backup of several projects (`buildDeviceDataExport`),
+ * or null when the file is any other archive.
+ */
+export async function readBackupProjects(
+  file: Blob,
+): Promise<BackupProject[] | null> {
+  // The first tar field is the path of the first file.
+  if ((await file.slice(0, 9).text()) !== "projects/") return null;
+  if (file.size > MAX_DEVICE_BACKUP_BYTES)
+    throw archiveTooLarge(file.size, MAX_DEVICE_BACKUP_BYTES);
+  const { files } = readNativeProjectTar(
+    await file.arrayBuffer(),
+    MAX_DEVICE_BACKUP_BYTES,
+    MAX_DEVICE_BACKUP_BYTES,
+  );
+  const entries = new Map(files.map((entry) => [entry.path, entry.bytes]));
+  const receipt = entries.get("receipt.json");
+  if (!receipt || entries.has(".galley/project.json")) return null;
+  let completed: unknown;
+  try {
+    completed = JSON.parse(new TextDecoder().decode(receipt)).completed;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(completed)) return null;
+  const projects = completed.flatMap((item) => {
+    const bytes = entries.get(item?.archive);
+    return bytes && typeof item.name === "string"
+      ? [{ name: item.name, bytes }]
+      : [];
+  });
+  return projects.length ? projects : null;
 }
 
 /** Validate metadata before conversion can normalize/deduplicate paths. */
@@ -303,12 +344,20 @@ export async function readProjectArchive(
   filename: string,
 ): Promise<ImportLatexProjectResult & { portableHistory?: PortableHistory }> {
   const native = /\.tar$/i.test(filename);
-  const tree = native
+  const tree: Awaited<ReturnType<typeof readProjectZip>> = native
     ? readNativeProjectTar(input)
     : await readProjectZip(input, { preserveTextBytes: true });
   await verifyBackupFiles(tree.files);
   const portableHistory = await readPortableHistory(tree.files);
   if (portableHistory?.collaboration && !native)
     throw new Error("Collaboration metadata requires a native .tar recovery archive.");
-  return { ...prepareProjectImport(tree, native), ...(portableHistory ? { portableHistory } : {}) };
+  const result = prepareProjectImport(tree, native);
+  if (tree.legacyEncoded)
+    result.report.warnings.push({
+      kind: "legacy-encoding",
+      message: ui(
+        "Converted from an older text encoding (Windows-1252). Check the accented letters in {files}.",
+      ).replace("{files}", () => tree.legacyEncoded!.join(", ")),
+    });
+  return { ...result, ...(portableHistory ? { portableHistory } : {}) };
 }

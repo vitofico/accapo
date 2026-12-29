@@ -34,6 +34,7 @@ import type { CompileMode } from "./compiler-mode.js";
 import { buildFileTree, type TreeNode } from "./file-tree-helper.js";
 import { DiffBody } from "./DiffBody.js";
 import { ProviderDestination } from "./ProviderDestination.js";
+import { ui } from "../ui-locale.js";
 import "./authoring-panels.css";
 import "./organize-workspace.css";
 
@@ -210,7 +211,7 @@ export function OrganizeWorkspace({
       if (event.key !== "Escape" || event.isComposing) return;
       event.stopPropagation();
       event.preventDefault();
-      dismiss();
+      cancel();
     };
     window.addEventListener("keydown", escape, true);
     return () => {
@@ -223,6 +224,15 @@ export function OrganizeWorkspace({
   function dismiss() {
     run.current?.abort();
     close();
+  }
+
+  /** Stop a run and keep the plan on screen, or close the dialog when idle. */
+  function cancel() {
+    if (!run.current) return dismiss();
+    run.current.abort();
+    run.current = null;
+    setProgress("");
+    setRoute("");
   }
 
   async function execute(task: (signal: AbortSignal) => Promise<void>) {
@@ -243,8 +253,10 @@ export function OrganizeWorkspace({
         );
       }
     } finally {
-      if (!controller.signal.aborted) setProgress("");
-      run.current = null;
+      if (run.current === controller) {
+        setProgress("");
+        run.current = null;
+      }
     }
   }
 
@@ -261,7 +273,9 @@ export function OrganizeWorkspace({
       draft.input,
       mode,
       signal,
-      setRoute,
+      (message) => {
+        if (!signal.aborted) setRoute(message);
+      },
     );
     if (!signal.aborted) setVerified({ draft, pages });
   }
@@ -308,7 +322,7 @@ export function OrganizeWorkspace({
       aria-labelledby="organize-title"
       onCancel={(event) => {
         event.preventDefault();
-        dismiss();
+        cancel();
       }}
     >
       <header className="authoring-header">
@@ -665,8 +679,8 @@ export function OrganizeWorkspace({
         )}
       </div>
       <footer className="authoring-actions">
-        <button type="button" className="authoring-secondary" onClick={dismiss}>
-          {rows && !busy ? "Reject" : "Cancel"}
+        <button type="button" className="authoring-secondary" onClick={cancel}>
+          {busy ? ui("Stop") : rows ? "Reject" : "Cancel"}
         </button>
         {!local && !provider ? (
           <button

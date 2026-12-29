@@ -13,6 +13,7 @@ import {
   MAX_ENTRY_COUNT,
   MAX_ZIP_BYTES,
 } from "./import-project.js";
+import { readProjectArchive } from "./native-project-import.js";
 
 /**
  * The zip reader is the risky part: a hand-rolled, deliberately narrow parser
@@ -220,6 +221,33 @@ describe("readProjectZip — valid archives", () => {
     expect(png?.text).toBeUndefined();
   });
 
+  it("ignores the files macOS and Windows add, and keeps names that only look alike", async () => {
+    const names = [
+      "main.tex", "._cover.tex", "figs/.DS_Store", "figs/Thumbs.db",
+      "__MACOSX/._main.tex", "__MACOSX/figs/._a.png", ".latexmkrc", "figs/a._b.txt",
+    ];
+    const zip = await buildZip(names.map((name) => ({ name, data: bytes("x") })));
+    const { files } = await readProjectZip(zip);
+    expect(files.map((f) => f.path)).toEqual(["main.tex", ".latexmkrc", "figs/a._b.txt"]);
+  });
+
+  it("reads a Latin-1 file without losing its accents, and names it", async () => {
+    const latin1 = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+    const zip = await buildZip([
+      { name: "old.tex", data: latin1("Perch\u00e9 l'universit\u00e0") },
+      { name: "new.tex", data: bytes("Perché") },
+    ]);
+    const input = await readProjectZip(zip);
+    expect(input.files.map((f) => f.text)).toEqual(["Perché l'università", "Perché"]);
+    expect(input.legacyEncoded).toEqual(["old.tex"]);
+
+    const { report } = await readProjectArchive(zip, "thesis.zip");
+    const notes = report.warnings.filter((w) => w.kind === "legacy-encoding");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.message).toContain("old.tex");
+    expect(notes[0]!.message).not.toContain("new.tex");
+  });
+
   it("round-trips an empty-content deflate entry", async () => {
     const zip = await buildZip([{ name: "main.tex", data: bytes(""), method: 8 }]);
     const input = await readProjectZip(zip);
@@ -349,6 +377,7 @@ describe("readProjectZip — input-size guard (MAX_ZIP_BYTES)", () => {
     // must fire FIRST (defensive re-check for non-panel callers like tests).
     const oversize = new Uint8Array(MAX_ZIP_BYTES + 1);
     await expectReject(oversize, "archive-too-large");
+    await expect(readProjectZip(oversize)).rejects.toThrow("This file is 129 MB. The limit is 128 MB.");
   });
 });
 
@@ -449,7 +478,7 @@ describe("summarizeDroppedPaths", () => {
       action: "converted",
       orphaned: false,
     });
-    expect(summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report)).toEqual([]);
+    expect(summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report, [])).toEqual([]);
   });
 
   it("groups binary assets and .cls/.sty skips from the report outcomes", () => {
@@ -460,12 +489,23 @@ describe("summarizeDroppedPaths", () => {
       { sourcePath: "/thesis.cls", outputPath: null, action: "skipped", orphaned: false },
       { sourcePath: "/main.tex", outputPath: "/main.typ", action: "converted", orphaned: false },
     );
-    const groups = summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report);
+    const groups = summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report, []);
     expect(groups.map((g) => g.reason)).toEqual(["binary-asset", "latex-style"]);
     // Sorted within the group; the label is the calm shared copy.
     expect(groups[0]!.paths).toEqual(["/figs/a.png", "/figs/b.png"]);
     expect(groups[0]!.label).toBe(DROPPED_REASON_LABELS["binary-asset"]);
     expect(groups[1]!.paths).toEqual(["/thesis.cls"]);
+  });
+
+  it("does not list an image whose bytes are carried, unless its path is refused", () => {
+    const report = emptyReport();
+    for (const sourcePath of ["/logo.png", "/.galley/logo.png"])
+      report.outcomes.push({ sourcePath, outputPath: null, action: "asset", orphaned: false });
+    const binaries = report.outcomes.map((o) => ({ path: o.sourcePath, bytes: bytes("x") }));
+    const groups = summarizeDroppedPaths([], report, binaries);
+    expect(groups.map((g) => [g.reason, g.paths])).toEqual([
+      ["reserved-namespace", ["/.galley/logo.png"]],
+    ]);
   });
 
   it("splits VFS-gate drops into reserved-namespace vs unsafe-path", () => {
@@ -475,7 +515,7 @@ describe("summarizeDroppedPaths", () => {
       { path: "/.galley/device.json", text: "reserved" },
       { path: ctrlPath, text: "ctrl" },
     ];
-    const groups = summarizeDroppedPaths(files, emptyReport());
+    const groups = summarizeDroppedPaths(files, emptyReport(), []);
     expect(groups.map((g) => g.reason)).toEqual(["unsafe-path", "reserved-namespace"]);
     expect(groups.find((g) => g.reason === "reserved-namespace")!.paths).toEqual([
       "/.galley/device.json",
@@ -503,7 +543,7 @@ describe("summarizeDroppedPaths", () => {
       // Warnings without a path never contribute.
       { kind: "invalid-entry", message: "entry without a string path" },
     );
-    const groups = summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report);
+    const groups = summarizeDroppedPaths([{ path: "/main.typ", text: "ok" }], report, []);
     expect(groups.map((g) => g.reason)).toEqual(["ignored-entry"]);
     expect(groups[0]!.paths).toEqual(["../evil.tex", "/ ", "/main.tex"]);
   });
@@ -518,7 +558,7 @@ describe("summarizeDroppedPaths", () => {
         { path: ".galley/instructions", text: "reviewed project steering" },
       ],
     });
-    const groups = summarizeDroppedPaths(result.files, result.report);
+    const groups = summarizeDroppedPaths(result.files, result.report, result.binaryFiles);
     const byReason = new Map(groups.map((g) => [g.reason, g.paths]));
     expect(byReason.get("binary-asset")).toEqual(["/logo.png"]);
     expect(byReason.get("latex-style")).toEqual(["/thesis.sty"]);
@@ -537,7 +577,7 @@ describe("summarizeDroppedPaths", () => {
       { kind: "duplicate-path", message: "dup", path: "/dup.tex" },
       { kind: "duplicate-path", message: "dup again", path: "/dup.tex" },
     );
-    const groups = summarizeDroppedPaths([{ path: "/.galley/x", text: "" }], report);
+    const groups = summarizeDroppedPaths([{ path: "/.galley/x", text: "" }], report, []);
     expect(groups.map((g) => g.reason)).toEqual([
       "binary-asset",
       "reserved-namespace",

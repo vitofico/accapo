@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Command } from "../commands/registry.js";
-import { projectSearchKey, ui } from "../ui-locale.js";
+import { projectSearchKey, statusCount, ui } from "../ui-locale.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { DeskIcon } from "./DeskTools.js";
 import "./library-navigation.css";
@@ -72,19 +72,27 @@ export function LibraryNavigation(props: NavigationProps) {
     run();
   };
   function item(id: string, label: string, icon: IconName) {
+    const count = props.counts[id];
+    // Other items are named by their content, which includes the count.
+    const collection =
+      icon === "folder"
+        ? "Collection: " +
+          label +
+          (count === undefined ? "" : `, ${statusCount(count, "project")}`)
+        : undefined;
     return (
       <button
         type="button"
         className="lib-nav-link"
         aria-current={props.section === id ? "page" : undefined}
-        aria-label={icon === "folder" ? "Collection: " + label : label}
-        title={label}
+        aria-label={collection}
+        title={collection && label}
         onClick={() => visit(() => props.onSection(id))}
       >
         <DeskIcon icon={icon} />
         <bdi>{label}</bdi>
-        {props.counts[id] !== undefined && (
-          <span className="lib-nav-count">{props.counts[id]}</span>
+        {count !== undefined && (
+          <span className="lib-nav-count">{count}</span>
         )}
       </button>
     );

@@ -140,6 +140,28 @@ it("shows a small edit in a long file with a few lines around it", () => {
   expect(html).toContain("Show unchanged lines");
 });
 
+it("compares long files without holding the page, however different they are", () => {
+  const html = (base: string[], other: string[]) =>
+    renderToStaticMarkup(
+      createElement(VersionCompare, {
+        comparison: compareVersionTrees([f("a.bib", base.join("\n"))], [f("a.bib", other.join("\n"))]),
+        baseLabel: "Old",
+        otherLabel: "New",
+      }),
+    );
+  const long = (word: string) => Array.from({ length: 20_000 }, (_, i) => `${word} ${i}`);
+  const edited = long("line");
+  edited[2] = "first edit";
+  edited[19_990] = "last edit";
+  const started = performance.now();
+  expect(html(long("line"), edited)).toContain("2 lines added · 2 removed");
+  const unrelated = html(long("old"), long("new"));
+  expect(performance.now() - started).toBeLessThan(8_000);
+  expect(unrelated).toContain("Too different to show line by line.");
+  expect(unrelated).toContain("old 19999");
+  expect(unrelated).toContain("new 19999");
+});
+
 it("compares complete-version figures by their paths without exposing the internal envelope", () => {
   const tree = (hash: string) => [{ path: ".galley/version.json", text: JSON.stringify({ schema: "accapo.version/v1", binaries: [{ path: "/figure.png", size: 12, mime: "image/png", hash }] }) }];
   const result = compareVersionTrees(tree("a"), tree("b"));

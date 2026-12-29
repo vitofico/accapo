@@ -18,10 +18,10 @@
  *  - Caps are enforced WHILE streaming (DecompressionStream has no output cap, so
  *    we count decompressed bytes ourselves and abort): a per-entry cap, a total
  *    cap across the archive, and a max-entry-count cap.
- *  - Directory entries (names ending `/`) are skipped. Text entries are decoded
- *    UTF-8; non-text (binary) entries become asset entries (`binary: true`) —
- *    their bytes are NOT materialized, matching what `importLatexProject` does
- *    with assets (manifest only).
+ *  - Directory entries (names ending `/`) and the files macOS and Windows add on
+ *    their own are skipped. Text entries are decoded as UTF-8, or as Windows-1252
+ *    when they are not valid UTF-8; non-text entries keep their bytes and become
+ *    asset entries (`binary: true`).
  *
  * Fully unit-testable: it operates on plain bytes and uses only `DecompressionStream`,
  * which is available in Node 20 + browsers.
@@ -31,6 +31,8 @@ import type { ImportLatexProjectInput, LatexProjectInputFile } from "@galley/age
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { isReservedProjectPath, isSafeProjectPath } from "@galley/shared";
 import { portableWorkbenchFromTree, PORTABLE_WORKBENCH_PATH } from "@galley/collab";
+import { megabytes, type ImportedBinary } from "../binary-files.js";
+import { ui } from "../ui-locale.js";
 
 // ---------------------------------------------------------------------------
 // Caps (the three the contract asks for). Generous enough for a real thesis,
@@ -80,6 +82,48 @@ export class ZipImportError extends Error {
   }
 }
 
+/** The picked archive itself is over a size limit. */
+export function archiveTooLarge(size: number, limit = MAX_ZIP_BYTES): ZipImportError {
+  return new ZipImportError(
+    "archive-too-large",
+    ui("This file is {size}. The limit is {limit}.")
+      .replace("{size}", megabytes(size))
+      .replace("{limit}", megabytes(limit)),
+  );
+}
+
+export function entryTooLarge(name: string, limit = MAX_ENTRY_BYTES): ZipImportError {
+  return new ZipImportError(
+    "entry-too-large",
+    ui("“{name}” is too large. The limit for one file is {limit}.")
+      .replace("{limit}", megabytes(limit))
+      .replace("{name}", () => name),
+  );
+}
+
+function unpackedTooLarge(): ZipImportError {
+  return new ZipImportError(
+    "archive-too-large",
+    ui("The files in this archive add up to more than {limit}, the limit for one import.")
+      .replace("{limit}", megabytes(MAX_TOTAL_BYTES)),
+  );
+}
+
+function tooManyEntries(): ZipImportError {
+  return new ZipImportError(
+    "too-many-entries",
+    ui("This archive has too many files. The limit is {limit}.")
+      .replace("{limit}", String(MAX_ENTRY_COUNT)),
+  );
+}
+
+function truncated(): ZipImportError {
+  return new ZipImportError(
+    "truncated",
+    ui("This ZIP file is incomplete. Download or export it again."),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Signatures & fixed offsets (PKWARE APPNOTE)
 // ---------------------------------------------------------------------------
@@ -99,28 +143,26 @@ const ZIP64_SENTINEL_16 = 0xffff;
  * Unpack a LaTeX/Overleaf project `.zip` into the `ImportLatexProjectInput` tree.
  * PURE (no DOM/network) and async (deflate streams). Throws `ZipImportError` on
  * any unsafe / unsupported archive; otherwise returns the safe, capped file tree.
+ * `legacyEncoded` names the text files that were not UTF-8.
  */
 export async function readProjectZip(
   zip: ArrayBuffer | Uint8Array,
   options: { preserveTextBytes?: boolean } = {},
-): Promise<ImportLatexProjectInput> {
+): Promise<ImportLatexProjectInput & { legacyEncoded?: string[] }> {
   const bytes = zip instanceof Uint8Array ? zip : new Uint8Array(zip);
 
   // Defensive: the UI gates `file.size` before reading, but other callers (and
   // tests) hand us raw bytes directly — reject an over-cap archive up front so
   // a hostile blob never makes it past parsing.
   if (bytes.length > MAX_ZIP_BYTES) {
-    throw new ZipImportError(
-      "archive-too-large",
-      `zip file is ${bytes.length} bytes; the limit is ${MAX_ZIP_BYTES}`,
-    );
+    throw archiveTooLarge(bytes.length);
   }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   const eocdOffset = findEocd(bytes);
   if (eocdOffset === null) {
-    throw new ZipImportError("not-a-zip", "no zip End-Of-Central-Directory record found");
+    throw new ZipImportError("not-a-zip", ui("This file is not a ZIP archive, or its download is incomplete."));
   }
 
   // Reject ZIP64: its EOCD locator sits immediately before the EOCD.
@@ -149,16 +191,14 @@ export async function readProjectZip(
     throw new ZipImportError("zip64", "ZIP64 archives are not supported");
   }
   if (cdOffset + cdSize > bytes.length) {
-    throw new ZipImportError("truncated", "central directory extends past end of file");
+    throw truncated();
   }
   if (cdCountTotal > MAX_ENTRY_COUNT) {
-    throw new ZipImportError(
-      "too-many-entries",
-      `archive declares ${cdCountTotal} entries; the limit is ${MAX_ENTRY_COUNT}`,
-    );
+    throw tooManyEntries();
   }
 
   const files: LatexProjectInputFile[] = [];
+  const legacyEncoded: string[] = [];
   const utf8 = new TextDecoder("utf-8", { fatal: false });
   let totalBytes = 0;
   let declaredTotal = 0;
@@ -178,10 +218,7 @@ export async function readProjectZip(
     if (view.getUint32(p, true) !== SIG_CDH) break; // end of central directory headers
     scanned++;
     if (scanned > MAX_ENTRY_COUNT) {
-      throw new ZipImportError(
-        "too-many-entries",
-        `archive has more than ${MAX_ENTRY_COUNT} entries`,
-      );
+      throw tooManyEntries();
     }
 
     const gpFlag = view.getUint16(p + 8, true);
@@ -196,7 +233,7 @@ export async function readProjectZip(
     const nameStart = p + 46;
     const nameEnd = nameStart + nameLen;
     if (nameEnd > cdEnd) {
-      throw new ZipImportError("truncated", "central directory header name runs past the directory");
+      throw truncated();
     }
     const nameBytes = bytes.subarray(nameStart, nameEnd);
     // Filenames are UTF-8 when GP-flag bit 11 is set; otherwise CP437. We decode
@@ -209,10 +246,7 @@ export async function readProjectZip(
     // length must not let us read past `cdEnd`).
     p = nameEnd + extraLen + commentLen;
     if (p > cdEnd) {
-      throw new ZipImportError(
-        "truncated",
-        "central directory header (extra/comment) runs past the directory",
-      );
+      throw truncated();
     }
 
     // -- Reject / skip ---------------------------------------------------------
@@ -236,7 +270,7 @@ export async function readProjectZip(
     }
 
     // Directory entry: skip (don't materialize, but it counted toward the cap).
-    if (rawName.endsWith("/")) continue;
+    if (rawName.endsWith("/") || isSystemFile(safePath)) continue;
 
     if (method !== 0 && method !== 8) {
       throw new ZipImportError(
@@ -249,11 +283,11 @@ export async function readProjectZip(
     // under-report sizes, so this is an early rejection only: the actual output
     // still passes the streaming per-entry and archive-total caps below.
     if (uncompSize > MAX_ENTRY_BYTES) {
-      throw new ZipImportError("entry-too-large", `entry "${rawName}" declares more than ${MAX_ENTRY_BYTES} bytes`);
+      throw entryTooLarge(rawName);
     }
     declaredTotal += uncompSize;
     if (declaredTotal > MAX_TOTAL_BYTES) {
-      throw new ZipImportError("archive-too-large", `archive declares more than ${MAX_TOTAL_BYTES} uncompressed bytes`);
+      throw unpackedTooLarge();
     }
     entries.push({ safePath, rawName, localHeaderOffset, method, compSize, uncompSize });
   }
@@ -277,7 +311,15 @@ export async function readProjectZip(
     totalBytes += data.length;
 
     if (isTextPath(safePath)) {
-      files.push({ path: safePath, text: new TextDecoder("utf-8", { fatal: false }).decode(data), ...(options.preserveTextBytes ? { bytes: data } : {}) });
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+      } catch {
+        // Older LaTeX projects are often in Latin-1, a subset of this encoding.
+        text = new TextDecoder("windows-1252").decode(data);
+        legacyEncoded.push(safePath);
+      }
+      files.push({ path: safePath, text, ...(options.preserveTextBytes ? { bytes: data } : {}) });
     } else {
       // Binary asset (#7): keep the bytes so images survive import (G1). `data` is
       // already bounded by the per-entry + archive-total caps above.
@@ -285,7 +327,12 @@ export async function readProjectZip(
     }
   }
 
-  return { files };
+  return { files, ...(legacyEncoded.length ? { legacyEncoded } : {}) };
+}
+
+/** Files that macOS and Windows add to folders and archives on their own. */
+function isSystemFile(path: string): boolean {
+  return path.startsWith("__MACOSX/") || /(?:^|\/)(?:\._[^/]*|\.DS_Store|Thumbs\.db)$/.test(path);
 }
 
 // ---------------------------------------------------------------------------
@@ -304,7 +351,7 @@ async function readEntryData(
   remainingTotal: number,
 ): Promise<Uint8Array> {
   if (localHeaderOffset + 30 > bytes.length) {
-    throw new ZipImportError("truncated", `entry "${name}" local header runs past end of file`);
+    throw truncated();
   }
   if (view.getUint32(localHeaderOffset, true) !== SIG_LFH) {
     throw new ZipImportError("bad-data", `entry "${name}" has no local file header`);
@@ -313,16 +360,13 @@ async function readEntryData(
   const lhExtraLen = view.getUint16(localHeaderOffset + 28, true);
   const dataStart = localHeaderOffset + 30 + lhNameLen + lhExtraLen;
   if (dataStart + compSize > bytes.length) {
-    throw new ZipImportError("truncated", `entry "${name}" data runs past end of file`);
+    throw truncated();
   }
   // Guard the declared compressed size before doing anything with it: a hostile
   // `compSize` larger than the whole-archive cap is bogus (the slice is bounded
   // by `bytes.length` anyway, but this fails fast and documents the intent).
   if (compSize > MAX_ZIP_BYTES) {
-    throw new ZipImportError(
-      "entry-too-large",
-      `entry "${name}" declares a ${compSize}-byte compressed size; over the ${MAX_ZIP_BYTES}-byte limit`,
-    );
+    throw entryTooLarge(name);
   }
   // The effective output ceiling for THIS entry is the smaller of the per-entry
   // cap and the budget left in the archive total. Crossing the budget is an
@@ -336,15 +380,7 @@ async function readEntryData(
     // Stored: the bytes ARE the content. Cap on the stored (== uncompressed) size
     // against the running budget so a stored entry can't blow the archive total.
     if (comp.length > entryCeiling) {
-      throw overBudgetIsTotal && comp.length > remainingTotal
-        ? new ZipImportError(
-            "archive-too-large",
-            `entry "${name}" would push the archive past the ${MAX_TOTAL_BYTES}-byte total limit`,
-          )
-        : new ZipImportError(
-            "entry-too-large",
-            `entry "${name}" is ${comp.length} bytes; the per-entry limit is ${MAX_ENTRY_BYTES}`,
-          );
+      throw overBudgetIsTotal ? unpackedTooLarge() : entryTooLarge(name);
     }
     return comp;
   }
@@ -406,15 +442,7 @@ async function inflateRawCapped(
       if (total > ceiling) {
         // Cap exceeded: tear the stream down and abort BEFORE buffering more.
         await reader.cancel().catch(() => {});
-        throw overBudgetIsTotal
-          ? new ZipImportError(
-              "archive-too-large",
-              `entry "${name}" pushes the archive past the ${MAX_TOTAL_BYTES}-byte total limit`,
-            )
-          : new ZipImportError(
-              "entry-too-large",
-              `entry "${name}" decompresses past the per-entry limit of ${MAX_ENTRY_BYTES} bytes`,
-            );
+        throw overBudgetIsTotal ? unpackedTooLarge() : entryTooLarge(name);
       }
       chunks.push(chunk);
     }
@@ -547,7 +575,7 @@ export interface DroppedPathGroup {
 /** The calm, honest copy for each drop reason (single source for UI + tests). */
 export const DROPPED_REASON_LABELS: Record<DroppedPathReason, string> = {
   "binary-asset":
-    "Binary files (images, PDFs, fonts) aren't imported yet — Accapo projects hold text only. Re-add these in Typst after import.",
+    "The contents of these files are missing, so they are not imported. Upload them to the project afterwards.",
   "latex-style":
     "LaTeX class/style files have no Typst equivalent; styling must be redone in Typst.",
   "unsafe-path":
@@ -572,8 +600,8 @@ const DROPPED_REASON_ORDER: DroppedPathReason[] = [
  * the converted output tree and the honest migration report, return every
  * dropped path grouped by reason. Sources, in order:
  *
- *  - report outcomes: `asset` (binary bytes are never materialized — the
- *    project substrate is text-only) and `skipped` (.cls/.sty);
+ *  - report outcomes: `asset` without its bytes in `binaryFiles`, and `skipped`
+ *    (.cls/.sty);
  *  - the VFS gate (`toSafeProjectFiles`): output paths the project filesystem
  *    would reject, split into the reserved `/.galley` namespace vs. genuinely
  *    unsafe paths — the SAME gate `onImportProject` applies at Accept time, run
@@ -591,6 +619,7 @@ const DROPPED_REASON_ORDER: DroppedPathReason[] = [
 export function summarizeDroppedPaths(
   files: ProjectTextFile[],
   report: LatexProjectReport,
+  binaryFiles: readonly ImportedBinary[],
 ): DroppedPathGroup[] {
   const buckets = new Map<DroppedPathReason, Set<string>>();
   const add = (reason: DroppedPathReason, path: string) => {
@@ -599,12 +628,15 @@ export function summarizeDroppedPaths(
     set.add(path);
   };
 
+  const included = new Set(binaryFiles.map((file) => file.path));
   for (const o of report.outcomes) {
-    if (o.action === "asset") add("binary-asset", o.sourcePath);
-    else if (o.action === "skipped") add("latex-style", o.sourcePath);
+    if (o.action === "asset") {
+      if (!included.has(o.sourcePath)) add("binary-asset", o.sourcePath);
+    } else if (o.action === "skipped") add("latex-style", o.sourcePath);
   }
 
-  for (const p of toSafeProjectFiles(files, report).dropped) {
+  const unsafe = [...included].filter((path) => !isSafeProjectPath(path));
+  for (const p of [...toSafeProjectFiles(files, report).dropped, ...unsafe]) {
     add(isReservedProjectPath(p) ? "reserved-namespace" : "unsafe-path", p);
   }
 

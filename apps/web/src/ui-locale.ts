@@ -196,6 +196,66 @@ const italian: Readonly<Record<string, string>> = {
   "{n} pages": "{n} pagine",
   "1 error": "1 errore",
   "{n} errors": "{n} errori",
+  "1 project": "1 progetto",
+  "{n} projects": "{n} progetti",
+  "1 file": "1 file",
+  "{n} files": "{n} file",
+  "Copy failed. Select the text to copy it.":
+    "Copia non riuscita. Seleziona il testo per copiarlo.",
+  Retry: "Riprova",
+  "Private templates could not be read. Close other Accapo tabs and retry.":
+    "Impossibile leggere i modelli privati. Chiudi le altre schede di Accapo e riprova.",
+  "Too different to show line by line.":
+    "Testi troppo diversi per un confronto riga per riga.",
+  Before: "Prima",
+  After: "Dopo",
+  "This file is {size}. The limit is {limit}.":
+    "Questo file è di {size}. Il limite è {limit}.",
+  "“{name}” is too large. The limit for one file is {limit}.":
+    "“{name}” è troppo grande. Il limite per un file è {limit}.",
+  "The files in this archive add up to more than {limit}, the limit for one import.":
+    "I file di questo archivio superano in totale {limit}, il limite per un’importazione.",
+  "This archive has too many files. The limit is {limit}.":
+    "Questo archivio contiene troppi file. Il limite è {limit}.",
+  "This ZIP file is incomplete. Download or export it again.":
+    "Questo file ZIP è incompleto. Scaricalo o esportalo di nuovo.",
+  "This file is not a ZIP archive, or its download is incomplete.":
+    "Questo file non è un archivio ZIP, oppure il download è incompleto.",
+  "This project has reached its {limit} limit for images and files.":
+    "Questo progetto ha raggiunto il limite di {limit} per immagini e file.",
+  "Converted from an older text encoding (Windows-1252). Check the accented letters in {files}.":
+    "Convertiti da una vecchia codifica del testo (Windows-1252). Controlla le lettere accentate in {files}.",
+  "This backup holds {projects}. Choose one to import.":
+    "Questo backup contiene {projects}. Scegli quale importare.",
+  "Backup downloaded. Import the same file to restore a project from it.":
+    "Backup scaricato. Importa lo stesso file per ripristinare un progetto.",
+  "Export a backup from a project’s menu. Use Import to restore one. From a backup of several projects, choose the project to import. Visit Trash to restore removed projects.":
+    "Esporta un backup dal menu di un progetto. Usa Importa per ripristinarlo. Da un backup di più progetti, scegli quale importare. Apri il cestino per ripristinare i progetti rimossi.",
+  "Projects in this backup": "Progetti in questo backup",
+  "Create project with {files}": "Crea progetto con {files}",
+  "1 file ready": "1 file pronto",
+  "{n} files ready": "{n} file pronti",
+  "{n} converted": "{n} convertiti",
+  "{n} passed through": "{n} invariati",
+  "{n} skipped": "{n} esclusi",
+  "1 image or other file": "1 immagine o altro file",
+  "{n} images and other files": "{n} immagini e altri file",
+  "1 path won't be imported": "1 percorso non sarà importato",
+  "{n} paths won't be imported": "{n} percorsi non saranno importati",
+  "1 construct not fully converted": "1 costrutto non convertito del tutto",
+  "{n} constructs not fully converted":
+    "{n} costrutti non convertiti del tutto",
+  "1 unresolved include": "1 inclusione non risolta",
+  "{n} unresolved includes": "{n} inclusioni non risolte",
+  "1 image or other file included": "1 immagine o altro file incluso",
+  "{n} images and other files included": "{n} immagini e altri file inclusi",
+  "1 referenced image missing from the archive":
+    "1 immagine citata manca nell’archivio",
+  "{n} referenced images missing from the archive":
+    "{n} immagini citate mancano nell’archivio",
+  "referenced by {files}": "citato da {files}",
+  "1 warning": "1 avviso",
+  "{n} warnings": "{n} avvisi",
   "Your projects, templates and demos": "Progetti, modelli ed esempi",
   "Skip to editor": "Vai all’editor",
   "Project name": "Nome del progetto",
@@ -321,15 +381,16 @@ export function ui(message: string, locale = uiLocale): string {
     ? italian[message]!
     : message;
 }
+/** Pick the message for a count. Both are translation keys; `{n}` is the count. */
+export function plural(n: number, one: string, many: string, locale = uiLocale) {
+  return ui(n === 1 ? one : many, locale).replace("{n}", String(n));
+}
 export function statusCount(
   n: number,
-  unit: "error" | "page",
+  unit: "error" | "page" | "project" | "file",
   locale = uiLocale,
 ) {
-  return ui(n === 1 ? `1 ${unit}` : `{n} ${unit}s`, locale).replace(
-    "{n}",
-    String(n),
-  );
+  return plural(n, `1 ${unit}`, `{n} ${unit}s`, locale);
 }
 /** Some Linux browser builds expose a POSIX locale such as en-US@posix.
  * Validate once before using it for both sorting and case folding. */

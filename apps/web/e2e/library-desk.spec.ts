@@ -21,8 +21,9 @@ test("pin, file and reopen a project through navigation and the command palette"
 }) => {
   const cards = await openProjects(page, ["Optics", "Thermodynamics"]);
   const nav = page.getByRole("navigation", { name: "Project navigation" });
+  // A section with a count is named "Pinned 1" or "Collection: Lessons, 1 project".
   const section = (name: string) =>
-    nav.getByRole("button", { name, exact: true });
+    nav.getByRole("button", { name: new RegExp(`^${name}(,? \\d.*)?$`) });
   const optics = cards.filter({ hasText: "Optics" });
   await optics.getByTestId("project-menu").click();
   await optics
@@ -48,7 +49,9 @@ test("pin, file and reopen a project through navigation and the command palette"
   await optics.getByRole("button", { name: /^Add to collection/ }).click();
   const filing = page.getByRole("dialog", { name: "Organize in collections" });
   await filing.getByRole("button", { name: /Lessons/ }).click();
-  await section("Collection: Lessons").click();
+  await nav
+    .getByRole("button", { name: "Collection: Lessons, 1 project", exact: true })
+    .click();
   await expect(cards).toHaveCount(1);
   await expect(optics).toBeVisible();
 
@@ -147,7 +150,7 @@ test("search and filter choices stay in one tab and the phone drawer changes sec
   await page.setViewportSize({ width: 390, height: 780 });
   await page.getByRole("button", { name: "Open navigation" }).click();
   const nav = page.getByRole("navigation", { name: "Project navigation" });
-  await nav.getByRole("button", { name: "Trash", exact: true }).click();
+  await nav.getByRole("button", { name: /^Trash/ }).click();
   await expect(nav).toBeHidden();
   await expect(
     page.getByRole("heading", { level: 1, name: /Trash/ }),
@@ -286,4 +289,91 @@ test("naming a new project keeps focus while its editor loads", async ({ page })
   await input.fill("Field notes");
   await input.press("Enter");
   await expect(page.getByTestId("project-name")).toHaveText("Field notes");
+});
+
+test("a closed dialog gives focus back to the button that opened it", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["Optics"]);
+  const storage = page.getByRole("button", { name: "Storage & recovery" });
+  await storage.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.locator("dialog.desk-dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(storage).toBeFocused();
+  await expect(cards).toHaveCount(1);
+});
+
+test("trashed projects stay readable and are counted for screen readers", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["April", "June"]);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const name of ["April", "June"])
+    await page.getByLabel(`Select ${name}`, { exact: true }).check();
+  const bulk = page.getByRole("group", { name: "Organize selected projects" });
+  await bulk.getByRole("button", { name: "Move selected to trash" }).click();
+  await bulk.getByRole("button", { name: "Confirm move to trash" }).click();
+  await expect(cards).toHaveCount(0);
+  await page.getByRole("button", { name: /^Trash\s*2$/ }).click();
+  await expect(cards).toHaveCount(2);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const ratio = await cards
+      .first()
+      .locator(".library-card-meta")
+      .evaluate((node) => {
+        const canvas = document.createElement("canvas").getContext("2d", {
+          willReadFrequently: true,
+        })!;
+        const luminance = (color: string) => {
+          canvas.fillStyle = color;
+          canvas.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map((v) =>
+            v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+          );
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        let ground: Element | null = node;
+        for (let el: Element | null = node; el; el = el.parentElement)
+          if (getComputedStyle(el).opacity !== "1") return 0;
+        while (
+          ground &&
+          getComputedStyle(ground).backgroundColor === "rgba(0, 0, 0, 0)"
+        )
+          ground = ground.parentElement;
+        const [low, high] = [
+          luminance(getComputedStyle(node).color),
+          luminance(getComputedStyle(ground!).backgroundColor),
+        ].sort((a, b) => a - b);
+        return (high! + 0.05) / (low! + 0.05);
+      });
+    expect(ratio, colorScheme).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test("library fields are large enough that a phone does not zoom in", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const cards = await openProjects(page, ["Optics"]);
+  await cards.getByTestId("project-menu").click();
+  await cards.getByText("Edit tags").click();
+  await expect(cards.getByTestId("add-tag-input")).toBeVisible();
+  const small = () =>
+    page
+      .locator('.library :is(input:not([type="checkbox"]), select)')
+      .evaluateAll((fields) =>
+        fields
+          .filter((field) => parseFloat(getComputedStyle(field).fontSize) < 16)
+          .map((field) => field.outerHTML),
+      );
+  expect(await small()).toEqual([]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByLabel("Select Optics", { exact: true }).check();
+  await expect(page.getByLabel("Tag selected projects")).toBeVisible();
+  expect(await small()).toEqual([]);
 });

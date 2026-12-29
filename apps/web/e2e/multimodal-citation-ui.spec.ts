@@ -164,6 +164,21 @@ test("a sketch can be retried, a refused insert says so and page ranges are chec
   await page.getByLabel("Page with the figure").fill("1");
   await altRun.click();
   await expect(page.getByTestId("figure-vision-alt-text")).toHaveText("white");
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error("denied")) },
+    }),
+  );
+  const copy = page.getByTestId("figure-vision-alt-copy");
+  await copy.click();
+  await expect(page.getByText("Copy failed. Select the text to copy it.")).toBeVisible();
+  await expect(copy).toHaveText("Copy");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.resolve();
+  });
+  await copy.click();
+  await expect(copy).toHaveText("Copied");
 
   const pages = page.getByLabel("Pages to review");
   const run = page.getByTestId("figure-vision-judge-run");

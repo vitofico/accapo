@@ -40,5 +40,5 @@ test("proof navigation, exact zoom, rendered matches and PNG range recovery", as
   await expect(button("Export pages")).toBeDisabled();
   await button("Only page 2").click();
   await expect(button("Export pages")).toBeEnabled();
-  await expect(page.getByText("1 page · document.png")).toBeVisible();
+  await expect(page.getByText(/^1 page · .+\.png$/)).toBeVisible();
 });

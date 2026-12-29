@@ -239,7 +239,7 @@ export function FigureVisionTools({
   const [insertFailed, setInsertFailed] = useState(false);
 
   const [altText, setAltText] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
 
   const [feedback, setFeedback] = useState<LayoutFeedback | null>(null);
   const [captureFailed, setCaptureFailed] = useState<null | "alt" | "judge">(null);
@@ -356,7 +356,7 @@ export function FigureVisionTools({
     if (busy) return;
     const run = startRun("alt");
     setAltText(null);
-    setCopied(false);
+    setCopied("no");
     try {
       const text = await runSuggestAltText({
         previewSvg,
@@ -413,13 +413,14 @@ export function FigureVisionTools({
     if (onDescription) {onDescription(altText);setAltText(null);}
   };
 
-  const copyAlt = () => {
+  const copyAlt = async () => {
     if (!altText) return;
-    const clip = (
-      navigator as { clipboard?: { writeText(t: string): Promise<void> } }
-    ).clipboard;
-    if (clip?.writeText) void clip.writeText(altText);
-    setCopied(true);
+    try {
+      await navigator.clipboard.writeText(altText);
+      setCopied("yes");
+    } catch {
+      setCopied("failed");
+    }
   };
 
   return (
@@ -537,9 +538,9 @@ export function FigureVisionTools({
                   type="button"
                   className="authoring-secondary"
                   data-testid="figure-vision-alt-copy"
-                  onClick={copyAlt}
+                  onClick={() => void copyAlt()}
                 >
-                  {copied ? "Copied" : "Copy"}
+                  {copied === "yes" ? "Copied" : "Copy"}
                 </button>
                 <button
                   type="button"
@@ -551,6 +552,9 @@ export function FigureVisionTools({
                   Review image description
                 </button>
               </div>
+            )}
+            {copied === "failed" && (
+              <p role="status">{ui("Copy failed. Select the text to copy it.")}</p>
             )}
           </div>
         )}

@@ -1,8 +1,10 @@
 import type { PortableHistory } from "../project-backup.js";
-import type { ImportedBinary } from "../binary-files.js";
+import { normalizeImportedBinaries, type ImportedBinary } from "../binary-files.js";
 import type { RefObject } from "react";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { summarizeDroppedPaths, toSafeProjectFiles } from "./import-project.js";
+import type { BackupProject } from "./native-project-import.js";
+import { plural, statusCount, ui } from "../ui-locale.js";
 import { Notice } from "./Notice.js";
 import "./import-project.css";
 
@@ -19,10 +21,13 @@ export interface ProjectImport {
 
 export interface ProjectImportBodyProps {
   projectImport: ProjectImport | null;
+  /** The projects to choose from, when the picked file is a backup of several. */
+  backup: BackupProject[] | null;
   zipError: string | null;
   unpacking: boolean;
   fileInputRef: RefObject<HTMLInputElement | null>;
   onPickZip: (file: File) => void | Promise<void>;
+  onPickBackupProject: (project: BackupProject) => void | Promise<void>;
   onClear: () => void;
   onAccept: () => void;
 }
@@ -42,10 +47,12 @@ function summarizeOutcomes(report: LatexProjectReport): Record<string, number> {
 
 export function ProjectImportBody({
   projectImport,
+  backup,
   zipError,
   unpacking,
   fileInputRef,
   onPickZip,
+  onPickBackupProject,
   onClear,
   onAccept,
 }: ProjectImportBodyProps) {
@@ -77,10 +84,12 @@ export function ProjectImportBody({
           style={{ display: "none" }}
           onChange={(e) => {
             const file = e.target.files?.[0];
+            // Choosing the same archive again must count as a change.
+            e.target.value = "";
             if (file) void onPickZip(file);
           }}
         />
-        {projectImport && (
+        {(projectImport || backup) && (
           <button
             type="button"
             className="authoring-secondary"
@@ -100,10 +109,52 @@ export function ProjectImportBody({
         />
       )}
 
+      {backup && (
+        <div role="group" aria-label={ui("Projects in this backup")}>
+          <p className="import-project-hint">
+            {ui("This backup holds {projects}. Choose one to import.").replace(
+              "{projects}",
+              statusCount(backup.length, "project"),
+            )}
+          </p>
+          <div className="authoring-actions import-backup-projects">
+            {backup.map((project, i) => (
+              <button
+                key={i}
+                type="button"
+                className="authoring-secondary"
+                disabled={unpacking}
+                onClick={() => void onPickBackupProject(project)}
+              >
+                {project.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {projectImport && (
         <ProjectReport projectImport={projectImport} onAccept={onAccept} />
       )}
     </div>
+  );
+}
+
+function AssetList({
+  assets,
+}: {
+  assets: LatexProjectReport["assets"];
+}) {
+  return (
+    <ul>
+      {assets.map((a) => (
+        <li key={a.path}>
+          <code>{a.path}</code>
+          {a.referencedBy.length > 0 &&
+            ` · ${ui("referenced by {files}").replace("{files}", () => a.referencedBy.join(", "))}`}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -114,13 +165,19 @@ function ProjectReport({
   projectImport: ProjectImport;
   onAccept: () => void;
 }) {
-  const { files, report, mainPath } = projectImport;
+  const { files, report, mainPath, binaryFiles } = projectImport;
   const counts = summarizeOutcomes(report);
   // The SAME VFS gate the create step applies at Accept time, run at review time
   // so the headline + Accept counts are honest about what will land — and the
   // dropped paths are grouped by reason BEFORE the user accepts.
   const kept = toSafeProjectFiles(files, report).kept;
-  const droppedGroups = summarizeDroppedPaths(files, report);
+  const droppedGroups = summarizeDroppedPaths(files, report, binaryFiles);
+  const keptBinaries = normalizeImportedBinaries(binaryFiles);
+  const referencedBy = new Map(
+    report.assets.map((asset) => [asset.path, asset.referencedBy]),
+  );
+  const archived = new Set(report.outcomes.map((o) => o.sourcePath));
+  const missingAssets = report.assets.filter(({ path }) => !archived.has(path));
   const droppedCount = droppedGroups.reduce((n, g) => n + g.paths.length, 0);
   return (
     <div className="import-project-report" data-testid="import-project-report">
@@ -136,9 +193,18 @@ function ProjectReport({
           </p>
         )}
         {projectImport.portableHistory && projectImport.portableHistory.versions.length > 0 && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
-        <strong>{kept.length}</strong> file(s) ready · {counts.converted}{" "}
-        converted · {counts.passthrough} passed through · {counts.skipped}{" "}
-        skipped · {report.assets.length} asset(s)
+        <strong>{plural(kept.length, "1 file ready", "{n} files ready")}</strong>
+        {" · "}
+        {[
+          ui("{n} converted").replace("{n}", String(counts.converted)),
+          ui("{n} passed through").replace("{n}", String(counts.passthrough)),
+          ui("{n} skipped").replace("{n}", String(counts.skipped)),
+          plural(
+            keptBinaries.length,
+            "1 image or other file",
+            "{n} images and other files",
+          ),
+        ].join(" · ")}
         {mainPath && (
           <>
             {" "}
@@ -153,7 +219,13 @@ function ProjectReport({
           data-testid="import-project-dropped"
           open
         >
-          <summary>{droppedCount} path(s) won't be imported</summary>
+          <summary>
+            {plural(
+              droppedCount,
+              "1 path won't be imported",
+              "{n} paths won't be imported",
+            )}
+          </summary>
           {droppedGroups.map((g) => (
             <div
               key={g.reason}
@@ -200,7 +272,11 @@ function ProjectReport({
           data-testid="import-project-unconverted"
         >
           <summary>
-            {report.unconverted.length} construct(s) not fully converted
+            {plural(
+              report.unconverted.length,
+              "1 construct not fully converted",
+              "{n} constructs not fully converted",
+            )}
           </summary>
           <ul>
             {report.unconverted.map((u, i) => (
@@ -218,7 +294,11 @@ function ProjectReport({
           data-testid="import-project-unresolved"
         >
           <summary>
-            {report.unresolvedIncludes.length} unresolved include(s)
+            {plural(
+              report.unresolvedIncludes.length,
+              "1 unresolved include",
+              "{n} unresolved includes",
+            )}
           </summary>
           <ul>
             {report.unresolvedIncludes.map((u, i) => (
@@ -230,24 +310,40 @@ function ProjectReport({
         </details>
       )}
 
-      {report.assets.length > 0 && (
+      {keptBinaries.length > 0 && (
         <details
           className="authoring-report"
           data-testid="import-project-assets"
         >
           <summary>
-            {report.assets.length} asset(s) — bytes not imported
+            {plural(
+              keptBinaries.length,
+              "1 image or other file included",
+              "{n} images and other files included",
+            )}
           </summary>
-          <ul>
-            {report.assets.map((a, i) => (
-              <li key={i}>
-                <code>{a.path}</code>
-                {a.referencedBy.length > 0
-                  ? ` · referenced by ${a.referencedBy.join(", ")}`
-                  : ""}
-              </li>
-            ))}
-          </ul>
+          <AssetList
+            assets={keptBinaries.map(({ path }) => ({
+              path,
+              referencedBy: referencedBy.get(path) ?? [],
+            }))}
+          />
+        </details>
+      )}
+
+      {missingAssets.length > 0 && (
+        <details
+          className="authoring-report"
+          data-testid="import-project-missing-assets"
+        >
+          <summary>
+            {plural(
+              missingAssets.length,
+              "1 referenced image missing from the archive",
+              "{n} referenced images missing from the archive",
+            )}
+          </summary>
+          <AssetList assets={missingAssets} />
         </details>
       )}
 
@@ -257,7 +353,9 @@ function ProjectReport({
           data-testid="import-project-warnings"
           open
         >
-          <summary>{report.warnings.length} warning(s)</summary>
+          <summary>
+            {plural(report.warnings.length, "1 warning", "{n} warnings")}
+          </summary>
           <ul>
             {report.warnings.map((w, i) => (
               <li key={i}>
@@ -276,7 +374,10 @@ function ProjectReport({
           disabled={kept.length === 0}
           onClick={onAccept}
         >
-          Add {kept.length} file(s) to project
+          {ui("Create project with {files}").replace(
+            "{files}",
+            statusCount(kept.length + keptBinaries.length, "file"),
+          )}
         </button>
       </div>
     </div>

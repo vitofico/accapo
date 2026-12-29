@@ -5,8 +5,8 @@
  * Input is an ALREADY-UNPACKED project tree (tar/zip extraction is explicitly
  * out of scope — Architect ruling): an array of `{ path, text?, binary? }`
  * entries. Binary assets either carry `binary: true` or simply omit `text`;
- * either way they are never converted, only listed in the asset manifest so a
- * wiring layer can copy the bytes itself.
+ * either way they are never converted. They are listed in the asset manifest,
+ * and the bytes an entry carries come back in `binaryFiles`.
  *
  * The core:
  *   1. classifies the tree (main .tex detection, the \input/\include/\subfile
@@ -102,7 +102,7 @@ export interface UnresolvedInclude {
   reason: "missing" | "outside-root";
 }
 
-/** A referenced (or shipped) asset — manifest only; bytes are NOT handled here. */
+/** A referenced (or shipped) asset — manifest only; the bytes are in `binaryFiles`. */
 export interface ProjectAssetRef {
   /** Normalized best-effort root-absolute path. */
   path: string;
@@ -121,7 +121,8 @@ export interface ProjectWarning {
     | "preamble-include"
     | "ambiguous-graphic"
     | "orphan-bibliography"
-    | "bib-appended";
+    | "bib-appended"
+    | "legacy-encoding";
   message: string;
   /** The file the warning concerns, when there is one. */
   path?: string;
@@ -356,7 +357,9 @@ export function importLatexProject(
         outputPath: null,
         action: "asset",
         orphaned: false,
-        note: "binary asset — bytes are not handled by the core; copy alongside",
+        note: binaryBytes.has(entry.path)
+          ? "image, font or other binary file, kept unchanged"
+          : "image, font or other binary file without its contents",
       });
       continue;
     }

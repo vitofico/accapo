@@ -424,6 +424,10 @@ describe("accent contrast for normal-size labels and text", () => {
       ).toBeGreaterThanOrEqual(AA);
     });
 
+    it(`${name}: the label of a delete button clears AA on its red fill`, () => {
+      expect(contrast(tok("on-err"), tok("err"))).toBeGreaterThanOrEqual(AA);
+    });
+
     it(`${name}: normal-size CTA labels clear AA on the hover fill`, () => {
       expect(raw("accent-hover")).toBe("color-mix(in srgb, var(--accent) 92%, #000)");
       const hover = composite({ ...tok("accent"), a: 0.92 }, parseColor("#000000"));

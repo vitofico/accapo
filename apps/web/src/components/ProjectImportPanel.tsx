@@ -1,7 +1,11 @@
-import { readProjectArchive } from "./native-project-import.js";
+import {
+  readBackupProjects,
+  readProjectArchive,
+  type BackupProject,
+} from "./native-project-import.js";
 import { useEffect, useRef, useState } from "react";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
-import { ZipImportError, MAX_ZIP_BYTES } from "./import-project.js";
+import { archiveTooLarge, ZipImportError, MAX_ZIP_BYTES } from "./import-project.js";
 import {
   ProjectImportBody,
   type ProjectImport,
@@ -44,6 +48,8 @@ export function ProjectImportPanel({
   const [projectImport, setProjectImport] = useState<ProjectImport | null>(
     null,
   );
+  const [backup, setBackup] = useState<BackupProject[] | null>(null);
+  const [dropping, setDropping] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [unpacking, setUnpacking] = useState(false);
@@ -76,36 +82,19 @@ export function ProjectImportPanel({
 
   const reset = () => {
     setProjectImport(null);
+    setBackup(null);
     setZipError(null);
-    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   // Unpack a picked .zip → run importLatexProject → hold the result for review.
   // Honest failure: a typed ZipImportError surfaces its message; nothing lands
   // until the user Accepts. (Same logic the document Insert panel used to run.)
-  const onPickZip = async (file: File) => {
+  const unpack = async (task: () => Promise<void>) => {
     setUnpacking(true);
     setZipError(null);
     setProjectImport(null);
     try {
-      // Cap the RAW file BEFORE reading it into memory — a multi-GB pick would
-      // OOM/freeze the tab in `file.arrayBuffer()` before any cap could apply.
-      if (file.size > MAX_ZIP_BYTES) {
-        throw new ZipImportError(
-          "archive-too-large",
-          `zip file is ${file.size} bytes; the limit is ${MAX_ZIP_BYTES}`,
-        );
-      }
-      const buf = await file.arrayBuffer();
-      const result = await readProjectArchive(buf, file.name);
-      setProjectImport({
-        files: result.files,
-        binaryFiles: result.binaryFiles,
-        report: result.report,
-        mainPath: result.mainPath,
-        filename: file.name,
-        ...(result.portableHistory ? { portableHistory: result.portableHistory } : {}),
-      });
+      await task();
     } catch (err) {
       const msg =
         err instanceof ZipImportError
@@ -118,6 +107,32 @@ export function ProjectImportPanel({
       setUnpacking(false);
     }
   };
+  const review = async (bytes: ArrayBuffer | Uint8Array, filename: string) => {
+    const result = await readProjectArchive(bytes, filename);
+    setProjectImport({
+      files: result.files,
+      binaryFiles: result.binaryFiles,
+      report: result.report,
+      mainPath: result.mainPath,
+      filename,
+      ...(result.portableHistory ? { portableHistory: result.portableHistory } : {}),
+    });
+  };
+  const onPickZip = (file: File) =>
+    unpack(async () => {
+      setBackup(null);
+      const projects = /\.tar$/i.test(file.name)
+        ? await readBackupProjects(file)
+        : null;
+      if (projects) return setBackup(projects);
+      // Cap the RAW file BEFORE reading it into memory — a multi-GB pick would
+      // OOM/freeze the tab in `file.arrayBuffer()` before any cap could apply.
+      if (file.size > MAX_ZIP_BYTES) throw archiveTooLarge(file.size);
+      await review(await file.arrayBuffer(), file.name);
+    });
+  // The new project is named after the file, which cannot hold a slash.
+  const onPickBackupProject = ({ name, bytes }: BackupProject) =>
+    unpack(() => review(bytes, `${name.replace(/[/\\]/g, "-")}.tar`));
 
   const onAccept = () => {
     if (!projectImport || saving) return;
@@ -156,10 +171,28 @@ export function ProjectImportPanel({
       aria-label="Import a project"
       data-testid="project-import-panel"
       onClick={saving ? undefined : onClose}
+      // A file dropped next to the panel would replace the whole app.
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDropping(false);
+        const file = e.dataTransfer.files[0];
+        if (file && !saving && !unpacking) void onPickZip(file);
+      }}
     >
       <div
         ref={dialogRef}
         className="authoring-panel"
+        data-dropping={dropping || undefined}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="authoring-header">
@@ -198,10 +231,12 @@ export function ProjectImportPanel({
           <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <ProjectImportBody
             projectImport={projectImport}
+            backup={backup}
             zipError={zipError}
             unpacking={unpacking}
             fileInputRef={fileInputRef}
             onPickZip={onPickZip}
+            onPickBackupProject={onPickBackupProject}
             onClear={reset}
             onAccept={onAccept}
           />

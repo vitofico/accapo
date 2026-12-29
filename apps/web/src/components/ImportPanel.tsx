@@ -327,7 +327,9 @@ export function ImportPanel({
               onAccept={() => {
                 const inserted = onInsert(reviewTypst,repaired!==null);
                 setInsertFailed(!inserted);
-                if (inserted) onClose();
+                if (!inserted) return;
+                reset();
+                onClose();
               }}
               onReject={reset}
             />

@@ -17,6 +17,7 @@ export function BeforeSend({
   fresh,
   pageCount,
   pages,
+  exportStem,
   onExport,
   metadataText = "",
   onSaveProfile,
@@ -32,6 +33,8 @@ export function BeforeSend({
   fresh: boolean;
   pageCount: number | null;
   pages?: { widthPt: number; heightPt: number }[] | undefined;
+  /** Start of the downloaded PDF's name. */
+  exportStem: string;
   onExport: () => void;
   metadataText?: string;
   onSaveProfile?: (next: string, expected: string) => boolean;
@@ -101,7 +104,7 @@ export function BeforeSend({
           "The document or profile changed during inspection. Export again to check the current revision.",
         );
       setPdf({ key, result });
-      downloadBytes(bytes, "document.pdf", "application/pdf");
+      downloadBytes(bytes, `${exportStem}.pdf`, "application/pdf");
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "PDF inspection failed.",

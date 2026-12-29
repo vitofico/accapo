@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createModelClient } from "@galley/agent";
 import type { Project } from "@galley/shared";
 import { MAX_PROJECT_NAME_LENGTH } from "../create-library-project.js";
@@ -54,7 +54,8 @@ export function LibraryAssistant({
   const [collection, setCollection] = useState("");
   const [savedTags, setSavedTags] = useState<string[]>([]);
 
-  useEffect(() => {
+  // Close before React removes the dialog, or the opener does not get focus back.
+  useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
     return () => {

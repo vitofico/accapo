@@ -923,3 +923,14 @@
   .desk-main .library-views[open] summary::after { transform: rotate(180deg); }
   .desk-main .desk-filter .desk-popup { left: auto; right: 0; }
 }
+/* iOS zooms in when a field under 16px takes focus, and does not zoom back. */
+@media (max-width: 699px), (pointer: coarse) {
+  .library
+    .desk-main
+    :is(
+      input:not([type="checkbox"], .library-card-name-input),
+      select
+    ) {
+    font-size: 1rem;
+  }
+}

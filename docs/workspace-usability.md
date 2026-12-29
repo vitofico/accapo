@@ -47,8 +47,8 @@ press Space. Shift-click extends the selection. Tag, file, export or move
 selected projects to Trash. Escape clears selection. Use **Undo move to trash**
 to recover the most recent batch, or open **Trash** and choose Restore.
 **Storage & recovery** includes recovery from previous browser profiles.
-Import a single project backup directly. For a bulk backup, unpack the
-download first and import individual TAR files from the projects folder.
+Import a backup file as it is. For a backup of several projects, choose the
+project to import.
 
 ## Optional AI assistance
 

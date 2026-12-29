@@ -6,7 +6,7 @@ import {
   projectProfileGuard,
 } from "../import-create.js";
 import { shelf, shelfPath, templateCopy } from "../template-shelf.js";
-import { projectSearchKey } from "../ui-locale.js";
+import { projectSearchKey, ui } from "../ui-locale.js";
 import "./template-shelf.css";
 import { Preview } from "./Preview.js";
 
@@ -217,11 +217,28 @@ export function TemplateShelf() {
   const [names, list] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  useEffect(() => {
-    void shelf("readonly", (s) => s.getAllKeys())
-      .then((keys) => list(keys.map(String)))
-      .catch(() => {});
-  }, []);
+  const [unreadable, setUnreadable] = useState(false);
+  const load = () => {
+    void shelf("readonly", (s) => s.getAllKeys()).then(
+      (keys) => {
+        list(keys.map(String));
+        setUnreadable(false);
+      },
+      () => setUnreadable(true),
+    );
+  };
+  useEffect(load, []);
+  if (unreadable)
+    return (
+      <p role="status">
+        {ui(
+          "Private templates could not be read. Close other Accapo tabs and retry.",
+        )}{" "}
+        <button type="button" onClick={load}>
+          {ui("Retry")}
+        </button>
+      </p>
+    );
   if (!names.length) return null;
   const matches = names.filter((name) =>
     projectSearchKey(name).includes(projectSearchKey(query.trim())),
