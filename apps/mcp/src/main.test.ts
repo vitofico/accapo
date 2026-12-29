@@ -6,10 +6,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadPairing, savePairing } from "./pairing-store.js";
-import { CollabConnection, WebSocketTransport, deriveBootstrap, mintPairingCode, type WebSocketLike } from "@galley/collab";
+import {
+  CollabConnection,
+  CollabProject,
+  WebSocketTransport,
+  deriveBootstrap,
+  getPendingProposals,
+  mintPairingCode,
+  readRunOpen,
+  type WebSocketLike,
+} from "@galley/collab";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
 import { roomFingerprint } from "./config.js";
+import { startFakeControlResponder } from "./fake-control-responder.js";
 import { startFakePairingResponder } from "./pairing-test-responder.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -232,6 +242,72 @@ describe("galley-mcp bin", () => {
       ]);
     } finally {
       await client.close();
+    }
+  }, 30_000);
+
+  it.each([
+    ["room", "stdin"],
+    ["room", "SIGTERM"],
+    ["paired", "stdin"],
+  ] as const)("ends its open run when a %s bridge is stopped by %s", async (mode, stop) => {
+    const dir = await mkdtemp(join(tmpdir(), "galley-run-end-"));
+    const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
+    const syncServer = "../../sync/src/sync-server.js";
+    const { startSyncServer } = (await import(syncServer)) as {
+      startSyncServer: (port: number) => Promise<{ port: number; close(): Promise<void> }>;
+    };
+    const relay = await startSyncServer(0);
+    const syncUrl = `ws://127.0.0.1:${relay.port}`;
+    const responseKey = new Uint8Array(32).fill(7);
+    const controlRoom = "share-0123456789abcdef0123456789abcdef";
+    await savePairing({ controlRoom, responseKey: Buffer.from(responseKey).toString("base64url") }, env);
+    // The reviewer's browser: the project's owner in both modes.
+    const responder = startFakeControlResponder({
+      syncUrl, controlRoom, responseKey,
+      projects: [{ projectId: "paper", name: "Paper", mainFile: "/main.typ", files: { "/main.typ": "body\n" } }],
+    });
+    const own = new CollabProject();
+    own.create("/main.typ", "body\n", { kind: "human", userId: "u" });
+    const connection = new CollabConnection(
+      own,
+      new WebSocketTransport(() => new WebSocket(`${syncUrl}/run-end`) as unknown as WebSocketLike),
+      { author: { kind: "human", userId: "u" } },
+    );
+    connection.connect();
+    const client = new Client({ name: "galley-run-end-test", version: "0.0.0" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BIN, "--sync", syncUrl, ...(mode === "room" ? ["--room", "run-end", "--file", "/main.typ"] : [])],
+      env,
+      stderr: "ignore",
+    });
+    try {
+      await client.connect(transport);
+      if (mode === "paired")
+        await client.callTool({ name: "open_project", arguments: { project: "paper" } });
+      const reviewed = mode === "room" ? own : [...responder.openedRooms.values()][0]!;
+      // Paired calls wait for the verdict; the client quits before there is one.
+      void client.callTool({
+        name: "propose_changes",
+        arguments: {
+          project: mode === "room" ? "current" : "paper",
+          request: "x",
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "text" }] }],
+        },
+      }).catch(() => {});
+      await expect.poll(() => getPendingProposals(reviewed).length, { timeout: 10_000 }).toBe(1);
+      const runId = getPendingProposals(reviewed)[0]!.runId!;
+      expect(readRunOpen(reviewed, runId)).toBe(true);
+      if (stop === "SIGTERM") process.kill(transport.pid!, "SIGTERM");
+      else void client.close();
+      await expect.poll(() => readRunOpen(reviewed, runId), { timeout: 5_000 }).toBe(false);
+    } finally {
+      await client.close();
+      responder.stop();
+      connection.destroy();
+      own.destroy();
+      await relay.close();
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 

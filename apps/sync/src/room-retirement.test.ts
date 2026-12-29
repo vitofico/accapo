@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,5 +52,34 @@ it("drains live sockets, retires storage durably and authenticates the service-o
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+it("keeps erasing disconnected rooms after one that cannot be erased", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const erased: string[] = [];
+  const server = await startSyncServer(0, {
+    roomsToRetire: async () => ["damaged", "good"],
+    crdtStore: {
+      loadUpdates: async () => [],
+      appendUpdate: async () => {},
+      compact: async () => {},
+      retire: async (room) => {
+        if (room === "damaged")
+          throw Object.assign(new Error(`cannot remove ${room}`), {
+            code: "EACCES",
+          });
+        erased.push(room);
+      },
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(log).toHaveBeenCalled());
+    expect(erased).toEqual(["good"]);
+    expect(log.mock.calls).toEqual([
+      ["[galley/sync] failed to retire 1 disconnected room(s): EACCES"],
+    ]);
+  } finally {
+    await server.close();
+    log.mockRestore();
   }
 });

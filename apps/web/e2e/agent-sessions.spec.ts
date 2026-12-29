@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
+import { openFilesDock } from "./files-dock.js";
 
 /**
  * Agent sessions (redesign/agent-mode) — the session bar lets authors maintain
@@ -349,4 +350,34 @@ test.describe("on a touch screen", () => {
     const dismiss = (await page.getByTestId("agent-toast-notice").getByRole("button", { name: "Dismiss" }).boundingBox())!;
     expect(Math.round(Math.min(dismiss.width, dismiss.height))).toBeGreaterThanOrEqual(44);
   });
+});
+
+test("opening another file warns about the running agent and records why it stopped", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("galley.provider", JSON.stringify({
+      kind: "openai-compatible", label: "Fixture", baseUrl: location.origin + "/slow-agent/v1",
+      model: "slow-text", isLocal: false, transport: { mode: "direct", apiKey: "fixture" },
+    })));
+  await page.route("**/slow-agent/v1/chat/completions", () => {}); // never answers
+  await gotoEditor(page, { id: "e2e-switch-file" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  await page.getByTestId("new-file-path").fill("/notes.typ");
+  await page.getByTestId("add-file").click();
+  await expect(page.getByTestId("agent-target")).toContainText("/notes.typ");
+  await openAgentPanel(page);
+  await page.getByTestId("agent-request").fill("Tighten the notes");
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+
+  await openFilesDock(page);
+  await page.getByTestId("project-file").filter({ hasText: "main.typ" }).click();
+  await expect(page.getByTestId("accept-notice")).toContainText("stops the agent's current run");
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+  await page.getByTestId("switch-file-anyway").click();
+  await expect(page.getByTestId("agent-target")).toContainText("/main.typ");
+  await openAgentPanel(page);
+  const transcript = page.getByTestId("agent-transcript");
+  await expect(transcript).toContainText("Tighten the notes");
+  await expect(transcript).toContainText("Stopped when you left this file.");
 });

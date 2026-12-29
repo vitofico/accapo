@@ -119,6 +119,11 @@ export interface UseCompiler {
    * passes it to `<Preview>`, which scrolls + highlights the active region.
    */
   sourceMap: PreviewSourceMap | null;
+  /**
+   * The last page answered with a source map. Unlike `sourceMap`, which is `null`
+   * from each new page until its map follows, this holds still while typing.
+   */
+  sourceLinks: boolean;
   exportPdf: (stem: string) => Promise<void>;
   /**
    * Compile + return the current document's PDF BYTES (A1 export channel) without
@@ -191,6 +196,7 @@ export function useCompiler(
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [sourceMap, setSourceMap] = useState<PreviewSourceMap | null>(null);
+  const [sourceLinks, setSourceLinks] = useState(false);
   const [serverActive, setServerActive] = useState(false);
   const [fallbackActive, setFallbackActive] = useState(false);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
@@ -435,7 +441,9 @@ export function useCompiler(
           ? {
               sourceMap: true,
               onSourceMap: (map: PreviewSourceMap | null) => {
-                if (fresh()) setSourceMap(map);
+                if (!fresh()) return;
+                setSourceMap(map);
+                setSourceLinks(map !== null);
               },
             }
           : {}),
@@ -519,6 +527,8 @@ export function useCompiler(
             // remote path (no map from the server) → null, so Preview's
             // highlight/scroll stays inert there and the default is unchanged.
             setSourceMap(res.sourceMap ?? null);
+            // The worker route sends the map after the page (`onSourceMap`).
+            if (res.sourceMap || !route.requestSourceMap) setSourceLinks(Boolean(res.sourceMap));
           }
         })
         .catch((err) => {
@@ -572,6 +582,7 @@ export function useCompiler(
                     // SVG is one `pages` entry, not the page count.
                     setPageCount(res.pageCount ?? res.pages.length);
                     setSourceMap(res.sourceMap ?? null);
+                    setSourceLinks(Boolean(res.sourceMap));
                   }
                 })
                 .catch((e) => {
@@ -681,6 +692,7 @@ export function useCompiler(
     diagnostics,
     pageCount,
     sourceMap,
+    sourceLinks,
     exportPdf,
     exportPdfBytes,
     serverActive,

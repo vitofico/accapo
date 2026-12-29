@@ -61,3 +61,33 @@ test("filter reading stops and remove only the matching position", async ({
     page.getByRole("button", { name: "Conclusion", exact: true }),
   ).toHaveCount(0);
 });
+
+test("a version saved in the background leaves the open History panel as it was", async ({
+  page,
+}) => {
+  await gotoEditor(page, { id: "history-background" });
+  await expect(page.getByTestId("status")).toContainText("page(s)", {
+    timeout: 60000,
+  });
+  await chooseWorkspaceAction(page, "version-history");
+  const name = page.getByTestId("save-version-name");
+  await name.fill("Baseline");
+  await page.getByTestId("save-version").click();
+  await expect(page.getByTestId("history-version")).toHaveCount(1);
+  await page.getByTestId("select-version").check();
+  await page.getByTestId("restore-version-workbench").check();
+  await page.getByTestId("auto-snapshot-toggle").check();
+  await name.fill("Before the rev");
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.keyboard.type(
+    "enough separate edits to cross the snapshot threshold",
+  );
+  const rows = page.getByTestId("history-version");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Auto-snapshot");
+  await expect(name).toHaveValue("Before the rev");
+  await expect(page.getByTestId("restore-version-workbench")).toBeChecked();
+  await expect(
+    rows.filter({ hasText: "Baseline" }).getByTestId("select-version"),
+  ).toBeChecked();
+});

@@ -98,6 +98,7 @@ import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
 import { exportFailureNotice } from "./export-notice.js";
 import { versionErrorNotice } from "./version-error-notice.js";
 import { ui, statusCount } from "./ui-locale.js";
+import { useDocumentTitle } from "./use-document-title.js";
 import { useEditorPrefs } from "./use-editor-prefs.js";
 import { detectMac, formatKeys } from "./use-shortcuts.js";
 import { paletteAffordance } from "./palette-affordance.js";
@@ -490,6 +491,7 @@ import { loadWorkspaceView, saveWorkspaceView, type WorkspaceView } from "./work
 import "./components/workspace-shell.css";
 import { SplitPanes } from "./components/SplitPanes.js";
 import {
+  diagnosticToPos,
   jumpToOffset,
 } from "./components/diagnostics-extension.js";
 import { labelCompletionSource } from "./components/label-complete.js";
@@ -1342,7 +1344,7 @@ export function ProjectApp({
   // returning from /settings remounts this shell, so no prefs state lives here.
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Version history (#12.6): a local IndexedDB VersionStore keyed by this
-  // project's id (the room). The panel remounts on `historyEpoch` to re-list.
+  // project's id (the room). The panel lists again when `historyEpoch` changes.
   const [historyEpoch, setHistoryEpoch] = useState(0);
   // Version compare (#12.6): the read-only diff of two selected versions.
   const [compareData, setCompareData] = useState<{
@@ -3687,7 +3689,18 @@ export function ProjectApp({
   // viewer — a defense-in-depth guard behind the disabled UI controls, so even a
   // stale handler reference or a keyboard path can't write. The owner/editor path
   // is byte-for-byte unchanged (`isViewer` is false).
-  const openTreeFile = (fileId: string) => {
+  const openTreeFile = (fileId: string, leaveAgentWork = false) => {
+    if (fileId !== activeFileId && agentSwitchGuard.current && !leaveAgentWork) {
+      setNotice({
+        ...infoNotice(ui("Opening another file stops the agent's current run and discards its unreviewed changes and private chats.")),
+        action: {
+          label: ui("Switch anyway"),
+          testId: "switch-file-anyway",
+          onClick: () => { setNotice(null); openTreeFile(fileId, true); },
+        },
+      });
+      return;
+    }
     navigateToWritingLocation(fileId);
     if (narrow) {
       closeContents();
@@ -5132,6 +5145,8 @@ export function ProjectApp({
     setInstructionsOpen(false);
   }, [project, canMutate]);
 
+  useDocumentTitle(projectName);
+
   // Click-to-rename header (project-model redesign §5). Begin seeds the draft
   // with the current name; commit trims and, if non-empty AND changed, calls
   // `onRenameProject`; an empty/whitespace or unchanged draft simply reverts.
@@ -5423,6 +5438,7 @@ export function ProjectApp({
     diagnostics,
     pageCount,
     renderFresh,
+    sourceLinks,
     diagnosticsFresh,
     sourceMap,
     exportPdf,
@@ -6852,20 +6868,22 @@ export function ProjectApp({
           errorCount: errors.length,
         })}
         {...(sourceMap&&renderFresh ? { sourceMap } : {})}
+        sourceLinks={sourceLinks}
         {...(cursorPos ? { activeSourcePos: cursorPos } : {})}
         {...(activeFile ? { activeFilePath: activeFile.path } : {})}
         {...(previewJump ? { navigationTarget: previewJump } : {})}
         documentFiles={searchFiles}
-        {...(sourceMap&&renderFresh?{onOpenSource:jumpFromProof,onSourceClick:jumpFromProof}:{})}
+        {...(sourceLinks?{onOpenSource:jumpFromProof,onSourceClick:jumpFromProof}:{})}
       />
-      {svg&&!renderFresh&&sourceMap&&<small>Source links resume when the current preview compiles.</small>}
+      {/* Always takes its line, so that a slow or failed compile does not resize the page. */}
+      {svg&&sourceLinks&&<small style={{visibility:!renderFresh&&(busy||errors.length>0)?"visible":"hidden"}}>Source links resume when the current preview compiles.</small>}
       <DiagnosticsList
         diagnostics={[...diagnostics, ...refLint]}
         available={d=>!!diagnosticFile(d)}
         onJump={(d) => {
           const target = diagnosticFile(d);
           if (!target || !d.span) return;
-          navigateToWritingLocation(target.fileId, lineColToOffset(project.getFile(target.fileId)?.text ?? "", d.span.start.line, d.span.start.column));
+          navigateToWritingLocation(target.fileId, diagnosticToPos(project.getFile(target.fileId)?.text ?? "", d) ?? 0);
           if (narrow) setActiveTab("editor");
           else if (workspaceView === "preview") selectWorkspaceView("write");
         }}
@@ -7458,7 +7476,8 @@ export function ProjectApp({
           onClose={() => closePanel("history")}
         >
           <HistoryPanel
-            key={historyEpoch}
+            key={projectId}
+            refresh={historyEpoch}
             store={versionStore}
             projectId={projectId}
             onRestore={onRestoreVersion}
@@ -8308,6 +8327,7 @@ export function ProjectApp({
             severity={notice.severity}
             testId="accept-notice"
             message={notice.message}
+            {...(notice.action ? { action: notice.action } : {})}
           />
           <button
             type="button"

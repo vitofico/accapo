@@ -62,7 +62,11 @@ service. An optional service that is not configured cannot block readiness.
 Metrics are cumulative since process start. Web and connector report aggregate active,
 completed, failed/refused counts and total/max duration. Relay reports active room and
 connection counts, pending persistence writes, write duration, persistence/load/
-compaction failures and storage totals. Compile reports its own fixed latency buckets
+compaction failures and storage totals. It also counts the connections it refused or
+cut, by reason: `closedAuth`, `closedOrigin`, `closedRooms` (room table full),
+`closedRate`, `closedAwareness` (presence limits), `closedSlowPeer` (could not keep
+up), `closedUnresponsive` (stopped answering) and `closedRetired`. If these stay flat
+while people report disconnects, look at the network or proxy. Compile reports its own fixed latency buckets
 and admission counters. A zero storage total can mean accounting is disabled; it does
 not establish that a deployment stores no documents. No per-document lag estimate is
 claimed. Poll readiness separately from capacity and storage-failure counters.

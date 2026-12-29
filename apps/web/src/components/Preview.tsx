@@ -52,6 +52,7 @@ export function Preview({
   placeholder,
   staleNotice,
   sourceMap,
+  sourceLinks = sourceMap !== undefined,
   activeSourcePos,
   proofHighlight,
   navigationTarget,
@@ -84,6 +85,9 @@ export function Preview({
    * routes) → the preview behaves exactly as before.
    */
   sourceMap?: PreviewSourceMap;
+  /** Pages of this document link to their source, also while the map of the
+   * current text is still being made: keep the controls that use it in place. */
+  sourceLinks?: boolean;
   /** OPTIONAL editor cursor position (1-based line, 0-based column). */
   activeSourcePos?: SourceLineCol;
   /** Exact visual change location in a frozen proposal proof. */
@@ -579,7 +583,7 @@ export function Preview({
           readingAnchor.current = { page: currentPage - 1, fraction: 0 };
         }}>{reader ? "Visual proof" : "Text reader"}</button>
         {pages.length > 1 && <button ref={thumbTrigger} type="button" aria-expanded={thumbnails} onClick={() => setThumbnails(value => !value)}>Thumbnails</button>}
-        {sourceMap && onSourceClick && <button type="button" aria-pressed={followSource}
+        {sourceLinks && onSourceClick && <button type="button" aria-pressed={followSource}
           title={followSource ? "Preview follows your text cursor. Jump to a page to pause." : "Following paused. Resume tracking the text cursor."} onClick={() => setFollowSource(value => !value)}>Follow editor</button>}
       </form>}
       {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onClose={closeThumbnails} onPage={page => { closeThumbnails(); requestAnimationFrame(() => jumpToPage(page)); }} />}

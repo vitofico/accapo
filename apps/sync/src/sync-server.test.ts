@@ -405,3 +405,116 @@ describe("inspectAwarenessUpdate (awareness frame pre-parse, SEC)", () => {
     expect(() => inspectAwarenessUpdate(new Uint8Array([0xff]), new Set())).toThrow();
   });
 });
+
+describe("sync server: connection upkeep", () => {
+  const token = "ops-secret";
+  const metrics = async (server: SyncServerHandle): Promise<Record<string, number>> =>
+    (await fetch(`http://127.0.0.1:${server.port}/metrics`, {
+      headers: { authorization: `Bearer ${token}` },
+    })).json() as Promise<Record<string, number>>;
+  const open = async (server: SyncServerHandle, room: string, options = {}): Promise<WS> => {
+    const ws = new WS(`ws://127.0.0.1:${server.port}/${room}`, options);
+    ws.on("error", () => {});
+    await new Promise((resolve) => ws.once("open", resolve));
+    return ws;
+  };
+  const closed = (ws: WS): Promise<unknown> => new Promise((resolve) => ws.once("close", resolve));
+
+  it("cuts a peer that stopped answering and keeps the ones that do", async () => {
+    const server = await startSyncServer(0, { heartbeatMs: 100, operations: { token } });
+    try {
+      const live = await open(server, "beat-live");
+      const gone = await open(server, "beat-gone", { autoPong: false });
+      await closed(gone);
+      await vi.waitFor(() => expect(server.roomCount()).toBe(1), settle);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(live.readyState).toBe(WS.OPEN);
+      expect((await metrics(server)).closedUnresponsive).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("cuts a peer that cannot keep up, and the others still get every frame", async () => {
+    const server = await startSyncServer(0, { operations: { token } });
+    const aDoc = new CollabDocument("");
+    const bDoc = new CollabDocument();
+    const a = client(server, "slow", aDoc, HUMAN);
+    const b = client(server, "slow", bDoc, AGENT);
+    try {
+      a.connect();
+      b.connect();
+      const stalled = await open(server, "slow");
+      stalled.pause();
+      const chunk = "x".repeat(6 * 1024 * 1024);
+      for (let i = 1; i <= 7; i++) {
+        aDoc.transact((t) => t.insert(t.length, chunk), HUMAN);
+        await vi.waitFor(() => expect(bDoc.getSource().length).toBe(i * chunk.length), settle);
+      }
+      expect((await metrics(server)).closedSlowPeer).toBe(1);
+      expect((await metrics(server)).connections).toBe(2);
+      stalled.terminate();
+    } finally {
+      a.destroy();
+      b.destroy();
+      await server.close();
+    }
+  }, 20_000);
+
+  it("counts refused and cut connections by reason", async () => {
+    const server = await startSyncServer(0, {
+      operations: { token },
+      authorizeUpgrade: ({ room }) => room !== "private",
+    });
+    try {
+      await closed(await open(server, "private"));
+      const flood = await open(server, "flood");
+      for (let i = 0; i < 2_100; i++) flood.send(new Uint8Array([3]));
+      await closed(flood);
+      const crowd = await open(server, "crowd");
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 1);
+      encoding.writeVarUint8Array(enc, new Uint8Array([100]));
+      crowd.send(encoding.toUint8Array(enc));
+      await closed(crowd);
+      expect(await metrics(server)).toMatchObject({
+        closedAuth: 1,
+        closedRate: 1,
+        closedAwareness: 1,
+        closedSlowPeer: 0,
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("shuts down past a peer that never answers, and admits nobody meanwhile", async () => {
+    let compacted!: () => void;
+    const server = await startSyncServer(0, {
+      crdtStore: {
+        loadUpdates: async () => [],
+        appendUpdate: async () => {},
+        compact: () => new Promise<void>((resolve) => (compacted = resolve)),
+      },
+    });
+    const doc = new CollabDocument("text");
+    const a = client(server, "leaving", doc, HUMAN);
+    a.connect();
+    await vi.waitFor(() => expect(server.roomContentBytes("leaving")).toBe(0), settle);
+    const silent = await open(server, "leaving");
+    silent.pause(); // never reads the close frame
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    a.destroy();
+    const started = Date.now();
+    const done = server.close();
+    // The storage flush is still running: this is when a closed client comes back.
+    const refused = await new Promise<Error>((resolve) =>
+      new WS(`ws://127.0.0.1:${server.port}/leaving`).once("error", resolve));
+    expect(refused.message).toContain("503");
+    expect(server.roomCount()).toBe(0);
+    compacted();
+    await done;
+    expect(Date.now() - started).toBeLessThan(4_000);
+    silent.terminate();
+  });
+});

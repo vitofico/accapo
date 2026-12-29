@@ -198,7 +198,7 @@ returned. In this mode there is exactly one, `current`.
 | `read_file` | Read any project file by exact path (read-only). |
 | `search_project` | Literal text matches, with file cursors and UTF-16 offsets. |
 | `import_files` | Add text files as one pending human review. See [formats and limits](mcp.md#import-files-for-review). |
-| `get_context` | Query-relevant excerpts across all files, with provenance. |
+| `get_context` | Query-relevant excerpts across all files, with provenance. `matched: false` when nothing fits the query. |
 | `propose_changes` | Submit one edit or an atomic file set for review. |
 | `get_proposal` | Read the current verdict by project and proposal ID. |
 | `preview_changes` | Compile proposed text operations or one pending proposal without publishing or accepting. |

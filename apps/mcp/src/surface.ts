@@ -20,7 +20,7 @@
  * both WORK and OUTPUT.
  */
 import * as Y from "yjs";
-import { chunkDocument, selectContext, type Chunk } from "@galley/agent";
+import { chunkDocument, rankChunks, selectContext, type Chunk } from "@galley/agent";
 import {
   CollabProject,
   PROPOSAL_LIMITS,
@@ -186,9 +186,9 @@ export interface ToolSurfaceOptions {
   /** Injectable wall clock for run-boundary timestamps. Default Date.now. */
   now?: () => number;
   /**
-   * Register the run-timer disposer so the kernel can clear it on shutdown
-   * (session.destroy). The surface also `.unref()`s its timer, so a forgotten
-   * disposer never keeps Node alive — this is belt-and-braces cleanup.
+   * Register what ends the open run on shutdown (session.destroy), while the
+   * connection can still carry it. A run left open would say "in progress" for
+   * ever and keep the reviewer from accepting it as a whole.
    */
   registerDisposer?: (dispose: () => void) => void;
 }
@@ -297,6 +297,8 @@ export interface ContextExcerpt {
 export type ContextOutcome =
   | {
       ok: true;
+      /** False when no ranked chunk holds a word of the query: the excerpts are then unrelated. */
+      matched: boolean;
       /** Budget-limited excerpts in stable order (file order, then offset). */
       excerpts: ContextExcerpt[];
       /** Live files excluded from ranking, each with its reason. */
@@ -721,9 +723,9 @@ export function createToolSurface(
     (idleTimer as { unref?: () => void }).unref?.();
     return currentRunId;
   };
-  // Hand the kernel a disposer (session.destroy) so an in-flight idle timer is
-  // cleared on teardown — defense in depth on top of the unref above.
-  options.registerDisposer?.(clearIdleTimer);
+  // Hand the kernel a disposer (session.destroy): a client that quits before the
+  // run went idle still ends it.
+  options.registerDisposer?.(closeRun);
 
   // Capture after run metadata is written. Only signing yields before publication.
   function publicationGuard(enabled?: boolean) {
@@ -992,8 +994,8 @@ export function createToolSurface(
         // detection over the surfaced set, deterministic order, entry cap.
         const live = liveEntries(project);
         const surfaced = live.filter((e) => e.path.length <= READ_LIMITS.maxPathChars);
-        const pathCounts = new Map<string, number>();
-        for (const e of surfaced) pathCounts.set(e.path, (pathCounts.get(e.path) ?? 0) + 1);
+        // The shared index also knows binary files, as every other read does.
+        const { paths } = lookup();
         const considered = surfaced.slice(offset, offset + maxListEntries);
 
         // Materialization pass, under the cumulative scan budget. Each file is
@@ -1020,7 +1022,7 @@ export function createToolSurface(
         for (const [index, e] of considered.entries()) {
           if (scanTruncated || allChunks.length >= READ_LIMITS.maxContextChunks)
             resume = Math.min(resume, offset + index);
-          if ((pathCounts.get(e.path) ?? 0) > 1) {
+          if (paths.get(e.path)!.length > 1) {
             // Same refusal posture as readFile: under a duplicate-path CRDT
             // conflict there is no honest "the file at this path", so neither
             // candidate's content enters the context.
@@ -1101,6 +1103,8 @@ export function createToolSurface(
         // and text. A text-only budget here could discard the best match.
         const totalChars = allChunks.reduce((n, c) => n + c.text.length, 0);
         const picked = selectContext(allChunks, query, { maxChars: totalChars, rankOrder: true });
+        // The best chunk comes first, so it scores zero only when all of them do.
+        const matched = picked.length > 0 && rankChunks([picked[0]!], query)[0]!.score > 0;
 
         const metaCost = (chunk: Chunk): number => {
           const headingChars = chunk.headingPath.reduce((n, h) => n + h.length, 0);
@@ -1160,6 +1164,7 @@ export function createToolSurface(
         const includedChars = included.reduce((n, e) => n + e.text.length, 0);
         return {
           ok: true,
+          matched,
           excerpts,
           skipped,
           omitted: live.length - surfaced.length,

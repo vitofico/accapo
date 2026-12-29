@@ -100,7 +100,13 @@ export function useAgentSessions(
   // Reload when the project/room changes — mirrors AgentPanel's thread reload effect.
   useEffect(() => {
     if (loadedProject.current === projectId) {
-      commit(latest.current);
+      // The panel this one replaces records its ended run while unmounting, which
+      // is after this one first read the chats.
+      const { activeId } = latest.current;
+      const again = loadSessions(undefined, projectId);
+      commit(again.sessions.some((s) => s.id === activeId)
+        ? purgeConversationText({ ...again, activeId }, retentionDays > 0 ? Date.now() - retentionDays * 86400000 : -Infinity)
+        : latest.current);
       return;
     }
     loadedProject.current=projectId;

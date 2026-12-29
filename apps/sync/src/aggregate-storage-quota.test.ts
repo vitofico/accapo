@@ -30,6 +30,7 @@ it("counts persisted rooms after restart, live writes, expiry and retirement aga
     expect(quota.allowGrowth("b", 100)).toBe(false);
     quota.recordContent("b", 75);
     expect(quota.allowGrowth("b", 20)).toBe(false);
+    expect(quota.isUncertain("b")).toBe(false); // really used up
     quota.recordContent("b", 1);
     expect(quota.allowGrowth("b", 20)).toBe(true);
     await quota.getCaps("other");
@@ -40,6 +41,7 @@ it("counts persisted rooms after restart, live writes, expiry and retirement aga
     expect(quota.allowGrowth("b", 99)).toBe(true);
     now = 2000;
     expect(quota.allowGrowth("b", 1)).toBe(false);
+    expect(quota.isUncertain("b")).toBe(true); // the policy expired
     doc.destroy();
   } finally {
     await rm(root, { recursive: true, force: true });

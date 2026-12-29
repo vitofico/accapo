@@ -1,4 +1,5 @@
 import { ui } from "../ui-locale.js";
+import { useDocumentTitle } from "../use-document-title.js";
 import { modelDisplayName } from "../model-display-name.js";
 /**
  * `SettingsApp` — the unified `/settings` surface (#19.7, Rail & Islands).
@@ -328,6 +329,7 @@ export function SettingsApp() {
     () => loadLocalProfile().displayName?.trim() || authUser?.display || "",
   );
   const [nameSaved, setNameSaved] = useState<boolean | null>(null);
+  useDocumentTitle(ui("Settings"));
 
   // Deep link (#19.7 R8): `/settings#compile` etc. scrolls the section into
   // view (a pushState navigation never auto-scrolls), also from this page.

@@ -153,6 +153,14 @@ export function projectContextResult(
     skippedReasons: ctx.skipped.map((s) => s.reason),
   });
   return withLiveness(att, {
+    matched: ctx.matched,
+    ...(ctx.matched
+      ? {}
+      : {
+          message:
+            "Nothing matched the query. Any excerpts are the project's opening passages, not an answer. " +
+            "Try other words, or search_project for exact text.",
+        }),
     excerpts: ctx.excerpts,
     nextCursor: ctx.nextCursor,
     skipped: ctx.skipped,

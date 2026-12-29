@@ -156,6 +156,10 @@ const italian: Readonly<Record<string, string>> = {
   "Cancelled.": "Annullato.",
   "Written for the previous image. Check that it still fits.":
     "Scritto per l’immagine precedente. Controlla che sia ancora adatto.",
+  "Stopped when you left this file.": "Interrotto quando hai lasciato questo file.",
+  "Opening another file stops the agent's current run and discards its unreviewed changes and private chats.":
+    "Aprire un altro file interrompe l'agente e scarta le sue modifiche non riviste e le chat private.",
+  "Switch anyway": "Cambia comunque",
   "This browser had no room for more chats. The oldest ones were removed.":
     "Il browser non aveva più spazio per le chat. Le più vecchie sono state rimosse.",
   "New messages are not saved: this browser has no room for them or blocks storage. Delete old chats to keep them after a reload.":
@@ -187,6 +191,7 @@ const italian: Readonly<Record<string, string>> = {
   Preview: "Anteprima",
   Name: "Nome",
   Settings: "Impostazioni",
+  "What’s new": "Novità",
   Practice: "Esercitazione",
   "Back to Projects": "Torna ai progetti",
   "Back to the editor": "Torna all’editor",

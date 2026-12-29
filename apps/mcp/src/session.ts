@@ -354,14 +354,13 @@ export function joinRoom(
         )
       : undefined;
 
-  // The surface owns one agent run's idle-close timer (ADR-0025 §5, Task 3); it
-  // hands us a disposer so destroy() clears any in-flight timer (the surface also
-  // unrefs it, so this is belt-and-braces — a finished kernel exits cleanly).
-  let disposeRunTimer: (() => void) | undefined;
+  // The surface owns the open agent run (ADR-0025 §5, Task 3); it hands us a
+  // disposer so destroy() ends that run before the connection goes.
+  let endRun: (() => void) | undefined;
   return {
     surface: createToolSurface(project, config.filePath, MCP_AUTHOR, signer, {
       registerDisposer: (dispose) => {
-        disposeRunTimer = dispose;
+        endRun = dispose;
       },
       // D2: forward the kernel's lowered read caps; absent ⇒ READ_LIMITS defaults.
       ...(config.readLimits !== undefined ? { readLimits: config.readLimits } : {}),
@@ -406,7 +405,7 @@ export function joinRoom(
     },
 
     destroy(): void {
-      disposeRunTimer?.();
+      endRun?.();
       blob?.destroy();
       connection.awareness.off("update", onAwareness);
       connection.destroy();

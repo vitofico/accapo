@@ -28,3 +28,17 @@ test("L10: the project-name pill shows an editable cue on hover", async ({ page 
     .poll(() => pill.evaluate((el) => getComputedStyle(el).textDecorationLine))
     .toContain("underline");
 });
+
+test("the browser tab names the open project and page", async ({ page }) => {
+  await gotoEditor(page);
+  await page.getByTestId("project-name").click();
+  await page.getByTestId("project-name-input").fill("Tidal notes");
+  await page.getByTestId("project-name-input").press("Enter");
+  await expect(page).toHaveTitle("Tidal notes · Accapo");
+  await page.getByTestId("open-library").click();
+  await expect(page).toHaveTitle("Accapo");
+  await page.goto("/settings");
+  await expect(page).toHaveTitle("Settings · Accapo");
+  await page.getByRole("link", { name: /^What’s new/ }).click();
+  await expect(page).toHaveTitle("What’s new · Accapo");
+});

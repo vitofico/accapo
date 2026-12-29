@@ -4,11 +4,14 @@ import { parseKernelConfig, roomFingerprint, KERNEL_USAGE } from "./config.js";
 import { resolveSiteUrl } from "./site-config.js";
 import type { ControlKernelConfig, KernelConfig } from "./config.js";
 import { createHttpCompileService } from "./compile-client.js";
-import { joinRoom, ProjectNotReadyError } from "./session.js";
+import { joinRoom, ProjectNotReadyError, type KernelSession } from "./session.js";
 import { joinControlRoom, runPairingHandshake } from "./control.js";
 import { loadPairing, resolvePairingFile, savePairing } from "./pairing-store.js";
 import { createProposalSequenceAllocator } from "./proposal-sequence.js";
 import { createLocalServer } from "./local-server.js";
+
+/** How long the last update to the relay may take when the bridge exits. */
+const EXIT_FLUSH_MS = 500;
 
 /** A supplied pairing code starts a new handshake. A launch with only a relay resumes the saved pairing. */
 async function resolveControlAuthority(
@@ -80,7 +83,7 @@ async function main(): Promise<void> {
   }
 
   const bridge = await openLocalBridge(config);
-  exitWhenClientDisconnects(bridge.release);
+  exitWhenDone(bridge.release);
   try {
     await bridge.server.connect(new StdioServerTransport());
   } catch (error) {
@@ -104,8 +107,10 @@ async function openLocalBridge(config: KernelConfig) {
       // HIGH-1: only responses HMAC-signed with this out-of-band key are accepted.
       responseKey,
     });
+    let project: KernelSession | undefined;
     const server = createLocalServer({
       mode: "paired",
+      joinProject: (room) => (project = joinRoom(room)),
       rpc: control.rpc,
       ...(config.readLimits ? { readLimits: config.readLimits } : {}),
       configuredSyncUrl: config.syncUrl,
@@ -119,7 +124,10 @@ async function openLocalBridge(config: KernelConfig) {
     });
     return {
       server,
-      release: () => control.destroy(),
+      release: () => {
+        project?.destroy();
+        control.destroy();
+      },
       summary: `control room configured: ${roomFingerprint(controlRoom)}, compile ${compileService ? "loopback" : "browser"}`,
     };
   }
@@ -152,15 +160,26 @@ async function openLocalBridge(config: KernelConfig) {
 
 /**
  * Exit when the MCP client closes stdin, which is how the stdio transport asks
- * a server to shut down. The SDK's transport does not watch for it, and the
- * relay socket's reconnect loop would otherwise keep the process running after
- * its client has gone. Attached before connecting, so an early close is not missed.
+ * a server to shut down, or when a signal asks for it. The SDK's transport does
+ * not watch for either, and the relay socket's reconnect loop would otherwise keep
+ * the process running after its client has gone. Attached before connecting, so an
+ * early close is not missed.
+ *
+ * Releasing tells the project that this agent's run is over. The process ends once
+ * the relay has taken that and closed the socket, or after a short wait.
  */
-function exitWhenClientDisconnects(release: () => void): void {
-  process.stdin.once("end", () => {
+function exitWhenDone(release: () => void): void {
+  let leaving = false;
+  const leave = (): void => {
+    if (leaving) return;
+    leaving = true;
     release();
-    process.exit(0);
-  });
+    process.stdin.destroy();
+    setTimeout(() => process.exit(0), EXIT_FLUSH_MS).unref();
+  };
+  process.stdin.once("end", leave);
+  process.once("SIGTERM", leave);
+  process.once("SIGINT", leave);
 }
 
 main().catch((err: unknown) => {

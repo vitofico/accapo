@@ -572,6 +572,15 @@ describe("kernel tool surface — retrieval-aware project context (projectContex
     }
   });
 
+  it("says whether anything matched the query, and keeps the excerpts either way", () => {
+    const { surface } = ctxFixture([["/beta.typ", QUANTUM]]);
+    expect(surface.projectContext("entanglement")).toMatchObject({ ok: true, matched: true });
+    const miss = surface.projectContext("zymurgy");
+    expect(miss).toMatchObject({ ok: true, matched: false });
+    if (miss.ok) expect(miss.excerpts).toHaveLength(1);
+    expect(ctxFixture([]).surface.projectContext("zymurgy")).toMatchObject({ matched: false });
+  });
+
   it("maps excerpt offsets to TRUE 1-based line ranges mid-file", () => {
     const secOne = `= One\n\n${"alpha ".repeat(60)}\n\n`;
     const secTwo = "= Two\nquantum entanglement lives here\n";
@@ -795,6 +804,7 @@ describe("kernel tool surface — retrieval-aware project context (projectContex
     const surface = createToolSurface(project, "/main.typ", MCP);
     expect(surface.projectContext("anything")).toEqual({
       ok: true,
+      matched: false,
       excerpts: [],
       skipped: [],
       omitted: 0,
@@ -1217,6 +1227,10 @@ describe("read_file — binary pointer (A3)", () => {
     const read = surface.readFile("/clash.typ");
     expect(read.ok).toBe(false);
     if (!read.ok) expect(read.error).toMatch(/duplicate-path conflict/);
+    expect(surface.projectContext("text")).toMatchObject({
+      excerpts: [],
+      skipped: [{ path: "/clash.typ", reason: "duplicate-path" }],
+    });
   });
 });
 

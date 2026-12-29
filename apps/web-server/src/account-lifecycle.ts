@@ -7,6 +7,7 @@ import {
   FsProjectStore,
   FsGroupStore,
   FsCapabilityRoomRegistry,
+  FsConnectorTokenStore,
   FsSessionStore,
 } from "@galley/persistence";
 import type { Project, CapabilityRoomRecord } from "@galley/shared";
@@ -233,6 +234,9 @@ export class FsAccountLifecycle {
       for (const id of i.groups) {
         await this.groups.removeAccountMember(id, subject);
       }
+      const tokens = new FsConnectorTokenStore(this.options.dataDir);
+      for (const token of await tokens.list())
+        if (token.createdBy === subject) await tokens.remove(token.hash);
       // Keep only an irreversible, hashed fence and idempotent receipt. Backups must replay it.
       const receipt = {
         version: 1,

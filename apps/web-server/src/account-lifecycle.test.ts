@@ -2,7 +2,12 @@ import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FsProjectStore, FsGroupStore, FsCrdtStore } from "@galley/persistence";
+import {
+  FsProjectStore,
+  FsGroupStore,
+  FsCrdtStore,
+  FsConnectorTokenStore,
+} from "@galley/persistence";
 import {
   FsAccountLifecycle,
   createAccountLifecycleRouter,
@@ -132,6 +137,27 @@ describe("account lifecycle", () => {
     expect(await projects.getMembership("theirs", "alice")).toBeNull();
     expect(await crdt.loadUpdates("theirs")).toEqual([new Uint8Array([3, 4])]);
     expect(JSON.stringify(receipt)).not.toContain("alice");
+  });
+  it("removes the closed account's connector tokens and nobody else's", async () => {
+    const tokens = new FsConnectorTokenStore(root);
+    for (const [createdBy, digit] of [
+      ["alice", "a"],
+      ["bob", "b"],
+    ] as const)
+      await tokens.put({
+        version: 1,
+        tokenId: createdBy,
+        hash: digit.repeat(64),
+        createdBy,
+        name: `${createdBy}'s laptop`,
+        createdAtMs: 0,
+        expiresAtMs: Date.now() + 60000,
+      });
+    const s = service();
+    await s.close("alice", "op", false);
+    const receipt = await s.purge("alice", "op");
+    expect((await tokens.list()).map((t) => t.createdBy)).toEqual(["bob"]);
+    expect(await s.purge("alice", "op")).toEqual(receipt);
   });
   it("remains closed and retryable until the live relay acknowledges retirement", async () => {
     await new FsProjectStore(root).createProject({

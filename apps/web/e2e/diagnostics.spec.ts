@@ -39,4 +39,7 @@ test("in-editor diagnostics: a marker appears and a list item jumps to source", 
   // list is no longer the only way to find an error's position.
   await page.getByTestId("diagnostic").first().click();
   await expect(page.locator('[data-testid="editor"] .cm-editor.cm-focused')).toBeVisible();
+  // The caret is ON the reported character, so a fix can be typed at once.
+  await page.keyboard.type("Z");
+  await expect(editor).toContainText("#Zundefined_var");
 });

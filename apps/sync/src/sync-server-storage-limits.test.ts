@@ -893,6 +893,33 @@ describe("sync server — storage caps (B2) security round", () => {
     }
   });
 
+  it("does not call an account budget full while it cannot be checked", async () => {
+    let uncertain = true;
+    const quota: StorageQuota = {
+      getCaps: async () => ({ maxContentBytes: 5000 }),
+      allowGrowth: () => false,
+      isUncertain: () => uncertain,
+    };
+    const server = await startSyncServer(0, { crdtStore: makeStore(), storageQuota: quota });
+    try {
+      const w = await openRaw(server, "budget-room");
+      await w.gotFirst;
+      await new Promise((r) => setTimeout(r, 40)); // let the eager getCaps settle
+      w.send(syncUpdateFrame(freshUpdate(50)));
+      await vi.waitFor(() => expect(w.storageFull).toHaveLength(1), settle);
+      uncertain = false;
+      w.send(syncUpdateFrame(freshUpdate(50)));
+      await vi.waitFor(() => expect(w.storageFull).toHaveLength(2), settle);
+      expect(w.storageFull).toEqual([
+        { reason: StorageFullReason.QuotaUnavailable, cap: 0 },
+        { reason: StorageFullReason.ContentCap, cap: 5000 },
+      ]);
+      w.close();
+    } finally {
+      await server.close();
+    }
+  });
+
   // ── #4 MEDIUM: the latch must NOT suppress a reason TRANSITION (3 → 1) ─────────
   it("re-notifies on a reason transition (provider-flap 3 → genuine over-cap 1) on one socket", async () => {
     let fail = true;

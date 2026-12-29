@@ -172,7 +172,7 @@ row except `get_capabilities` and `list_projects`.
 | `read_file` | Read any project file by exact path. Read-only. |
 | `search_project` | Search for a case-insensitive literal string in project text. |
 | `import_files` | Propose new text files, optionally converting Markdown or LaTeX into Typst. Always requires human approval. |
-| `get_context` | Pull query-relevant excerpts across all files, with provenance. |
+| `get_context` | Pull query-relevant excerpts across all files, with provenance. `matched: false` means the excerpts are unrelated. |
 | `propose_changes` | Submit one edit or an atomic file set using an array of operations. |
 | `get_proposal` | Look up a single or multi-file `proposalId` in the same project. |
 | `preview_changes` | Compile proposed text operations or one pending proposal without publishing or accepting. |

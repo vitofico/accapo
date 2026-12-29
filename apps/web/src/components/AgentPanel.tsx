@@ -506,6 +506,13 @@ export function AgentPanel({
     const sent = sentDraft.current;
     if (sent !== null) setDrafts((old) => (old[target] ? old : { ...old, [target]: sent }));
   };
+  // This panel belongs to one file: leaving the file aborts the run, so its chat
+  // must say so. Saving a message is synchronous and works during unmount.
+  const leaveRun = useRef(() => {});
+  leaveRun.current = () => {
+    if (agent.running) recordRunEnd("stopped", "cancelled", ui("Stopped when you left this file."));
+  };
+  useEffect(() => () => leaveRun.current(), []);
 
   // The in-app Auto applied-summary + Undo, set once a finished run auto-applies
   // (ADR-0025 §4). When set (and still the active session), it REPLACES the Ask

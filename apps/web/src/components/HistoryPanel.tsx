@@ -37,6 +37,31 @@ export interface HistoryPanelProps {
    * value; the host persists and drives the cadence.
    */
   onToggleAutoSnapshot?: (enabled: boolean) => void;
+  /** Changes whenever a version may have been saved elsewhere: list it, and keep
+   * everything the person was typing, filtering or selecting. */
+  refresh?: number;
+}
+
+interface LoadedVersions {
+  items: Version[];
+  nextCursor: VersionCursor | null;
+}
+
+/**
+ * The loaded timeline with its newest page read again. Older pages already loaded
+ * stay, unless so many versions are new that the page no longer reaches them. Pure.
+ */
+export function withLatestPage(
+  loaded: LoadedVersions | null,
+  page: LoadedVersions,
+): LoadedVersions {
+  const last = page.items.at(-1)?.id;
+  const reached =
+    loaded?.items.findIndex((version) => version.id === last) ?? -1;
+  const older = reached < 0 ? [] : loaded!.items.slice(reached + 1);
+  return older.length === 0
+    ? page
+    : { items: [...page.items, ...older], nextCursor: loaded!.nextCursor };
 }
 
 /**
@@ -72,6 +97,8 @@ export function historyView(
   return count === 0 ? "empty" : "list";
 }
 
+const NO_VERSIONS: Version[] = [];
+
 function filterVersions(
   versions: Version[],
   query: string,
@@ -96,17 +123,18 @@ export function HistoryPanel({
   onSaveVersion,
   autoSnapshotEnabled,
   onToggleAutoSnapshot,
+  refresh = 0,
 }: HistoryPanelProps) {
   const [query, setQuery] = useState("");
   const [withMessage, setWithMessage] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const [versions, setVersions] = useState<Version[]>([]);
-  const [nextCursor, setNextCursor] = useState<VersionCursor | null>(null);
+  const [loaded, setLoaded] = useState<LoadedVersions | null>(null);
+  const versions = loaded?.items ?? NO_VERSIONS;
+  const nextCursor = loaded?.nextCursor ?? null;
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
@@ -116,11 +144,7 @@ export function HistoryPanel({
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
     setError(false);
-    setNextCursor(null);
-    setSelected([]);
-    setMoreError(false);
     const request = store.listVersionPage
       ? store.listVersionPage(projectId, { direction: "prev", limit: 50 })
       : store
@@ -128,21 +152,16 @@ export function HistoryPanel({
           .then((list) => ({ items: orderVersions(list), nextCursor: null }));
     void request
       .then((page) => {
-        if (alive) {
-          setVersions(page.items);
-          setNextCursor(page.nextCursor);
-        }
+        if (alive) setLoaded((previous) => withLatestPage(previous, page));
       })
       .catch(() => {
         if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [store, projectId, attempt]);
+  }, [store, projectId, attempt, refresh]);
+  const loading = loaded === null && !error;
 
   const loadMore = async () => {
     if (!store.listVersionPage || !nextCursor || loadingMore) return;
@@ -154,8 +173,14 @@ export function HistoryPanel({
         after: nextCursor,
         limit: 50,
       });
-      setVersions((previous) => [...previous, ...page.items]);
-      setNextCursor(page.nextCursor);
+      setLoaded((previous) =>
+        previous?.nextCursor === nextCursor
+          ? {
+              items: [...previous.items, ...page.items],
+              nextCursor: page.nextCursor,
+            }
+          : previous,
+      );
     } catch {
       setMoreError(true);
     } finally {
