@@ -258,7 +258,7 @@ export async function readProjectZip(
     entries.push({ safePath, rawName, localHeaderOffset, method, compSize, uncompSize });
   }
 
-  for (const { safePath, rawName, localHeaderOffset, method, compSize, uncompSize } of entries) {
+  for (const { safePath, rawName, localHeaderOffset, method, compSize } of entries) {
     // -- Locate + read the local data ------------------------------------------
     // The running archive budget is threaded in so decompression aborts MID-ENTRY
     // the instant the archive-wide total would be exceeded — not after the entry
@@ -270,7 +270,6 @@ export async function readProjectZip(
       localHeaderOffset,
       method,
       compSize,
-      uncompSize,
       rawName,
       remainingTotal,
     );
@@ -301,7 +300,6 @@ async function readEntryData(
   localHeaderOffset: number,
   method: number,
   compSize: number,
-  uncompSize: number,
   name: string,
   remainingTotal: number,
 ): Promise<Uint8Array> {

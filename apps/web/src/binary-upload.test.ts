@@ -8,7 +8,6 @@ import {
   inlineImageSnippet,
   isDisplayableRasterMime,
   MAX_UPLOAD_FILE_BYTES,
-  MAX_UPLOAD_TOTAL_BYTES,
   MAX_UPLOAD_PATH_CHARS,
   MAX_UPLOAD_FILE_COUNT,
 } from "./binary-upload.js";

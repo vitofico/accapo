@@ -6,7 +6,6 @@ import {
   reduceStorageCue,
   storageCue,
   STALE_AFTER_MS,
-  type LinkStatus,
   type StorageCueState,
 } from "./link-status.js";
 import type { StorageFullInfo } from "@galley/collab";

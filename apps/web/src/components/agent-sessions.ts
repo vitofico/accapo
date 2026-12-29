@@ -335,22 +335,6 @@ export function selectSession(state: SessionsState, id: string): SessionsState {
   return { ...state, activeId: id };
 }
 
-/**
- * Set a model preference on a session.
- */
-export function setSessionModel(
-  state: SessionsState,
-  id: string,
-  modelId: string,
-): SessionsState {
-  return {
-    ...state,
-    sessions: state.sessions.map((s) =>
-      s.id === id ? { ...s, modelId } : s,
-    ),
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Serialization / validation
 // ---------------------------------------------------------------------------

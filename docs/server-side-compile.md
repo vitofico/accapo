@@ -146,11 +146,6 @@ are no document, project, path or source labels, and no metrics route is registe
 by default. Draining makes readiness fail and refuses new compiles while existing
 work can finish.
 
-The `createPooledIsolatedBackend` module is an explicit benchmark prototype. It
-bounds worker count and jobs per worker and retains hard timeout/abort termination;
-it is not wired as the default deployment backend. Short-run latency improvement
-does not establish safe concurrency under the supplied CPU/memory limits.
-
 A parent-owned validated package artifact LRU coalesces misses and keys entries by
 registry, package/version, expected digest and validation limits. Only fully
 validated files enter it. Production per-request workers use typed requests carrying

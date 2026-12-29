@@ -12,7 +12,6 @@ import type {
 } from "@galley/agent";
 import type { ProviderCapabilities } from "@galley/shared";
 import type { VerifyCompiler, VerifyCompilerFactory } from "./figure-verify.js";
-import type { SvgToPngCapture } from "./preview-image-capture.js";
 import {
   captureSelectedPages,
   parsePageSelection,
@@ -116,27 +115,6 @@ export async function runSuggestAltText(args: {
     context: `The image shows page ${page.pageNumber} of the document. Describe only the figure on it.\n${args.context.trim()}`,
     model: args.model,
     ...(args.signal ? { signal: args.signal } : {}),
-  });
-}
-
-/**
- * Judge the live preview's layout. Captures the preview SVG to a PNG via the
- * injected capture seam (fail-closed → null) and asks `judgeLayout`. Returns the
- * structured ADVISORY feedback, or null when capture failed (so the caller can
- * show an honest "couldn't capture the preview" hint WITHOUT calling the model).
- */
-export async function runJudgeLayout(args: {
-  source: string;
-  previewSvg: string;
-  model: LanguageModelClient;
-  capture: SvgToPngCapture;
-}): Promise<LayoutFeedback | null> {
-  const png = await args.capture(args.previewSvg);
-  if (!png) return null;
-  return judgeLayout({
-    source: args.source,
-    image: { data: png, mimeType: "image/png" },
-    model: args.model,
   });
 }
 

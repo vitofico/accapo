@@ -1,5 +1,5 @@
 import { ui, statusCount } from "../ui-locale.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { initCompiler } from "../compiler-assets.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { JOURNAL_DEMO_ID,loadJournalDemoFonts } from "../demo/journal-layouts.js";
@@ -14,10 +14,16 @@ export function TemplateProof({ template }: { template: ProjectTemplate }) {
     pages: number;
   } | null>(null);
   const [message, setMessage] = useState(ui("Preparing a local proof…"));
+  // One compiler for as long as the picker is open: each start loads the Typst
+  // module and its fonts again. A newer render supersedes an unfinished one.
+  const compiler = useRef<ReturnType<typeof initCompiler> | null>(null);
+  useEffect(() => () => {
+    void compiler.current?.then((ready) => ready.dispose(), () => {});
+    compiler.current = null;
+  }, []);
   useEffect(() => {
     if (!template.files.length || template.requiresPackages) return;
     let cancelled = false;
-    let compiler: Awaited<ReturnType<typeof initCompiler>> | undefined;
     setProof(null);
     setMessage(ui("Preparing a local proof…"));
     const cached = proofs.get(key);
@@ -26,13 +32,10 @@ export function TemplateProof({ template }: { template: ProjectTemplate }) {
       return;
     }
     const timer = setTimeout(() => {
-      void initCompiler("local")
+      const starting = (compiler.current ??= initCompiler("local"));
+      void starting
         .then(async (next) => {
-          compiler = next;
-          if (cancelled) {
-            next.dispose();
-            return;
-          }
+          if (cancelled) return;
           const faces = template.id===JOURNAL_DEMO_ID ? await loadJournalDemoFonts().catch(()=>[]) : [];
           if(cancelled)return;
           const result = await next.render({
@@ -61,16 +64,20 @@ export function TemplateProof({ template }: { template: ProjectTemplate }) {
           setProof({ key, ...nextProof });
         })
         .catch(() => {
-          if (!cancelled)
-            setMessage(
-              "Local preview is unavailable. The bundled source remains available.",
-            );
+          // Superseded renders also land here; only a real failure starts afresh.
+          if (cancelled) return;
+          if (compiler.current === starting) {
+            compiler.current = null;
+            void starting.then((failed) => failed.dispose(), () => {});
+          }
+          setMessage(
+            "Local preview is unavailable. The bundled source remains available.",
+          );
         });
     }, 250);
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      compiler?.dispose();
     };
   }, [key]);
   if (!template.files.length) return <p>{ui("Blank project — no pages yet.")}</p>;

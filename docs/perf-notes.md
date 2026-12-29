@@ -4,7 +4,7 @@ Galley is local-first: a project lives as a Yjs CRDT, and its **update log grows
 the user edits**. `compactUpdates` (ADR-0018) collapses such a log back into one
 snapshot. This note records (1) the benchmark tripwire that keeps doc-scale
 performance from silently regressing, (2) the compaction ratio it measures, and
-(3) where growth is already bounded vs. where the `shouldCompact` policy applies.
+(3) where each log is bounded.
 
 ## Benchmark tripwire
 
@@ -33,59 +33,20 @@ structure in the snapshot; a long single-transaction edit run compacts far more.
 
 ## Compaction policy
 
-Where an update log actually grows unbounded:
+- **Browser drafts and projects** persist through `y-indexeddb`, which merges its
+  own log at `PREFERRED_TRIM_SIZE`. Do not add a second policy there: it would
+  touch the seed-once / server-authority persistence logic for no gain.
+- **The sync server** appends every update to its room log (files or PostgreSQL)
+  and folds it into one snapshot when the room closes. An open room without a
+  storage quota also folds after `COMPACTION_MAX_LOG_ENTRIES` (512) appends. With
+  a quota, the log's size decides instead (`GALLEY_SYNC_COMPACT_FLOOR_BYTES`).
+  Do not add the count there: each hosted compaction stores a history checkpoint
+  and prunes the oldest, so frequent folding would evict saved versions.
+- **The version store** holds materialized file trees per version, not CRDT
+  updates, so there is no log to compact.
 
-- **Live draft / project doc persistence is ALREADY bounded.**
-  `apps/web/src/collab-session.ts` and `project-session.ts` persist the live
-  `Y.Doc` via `y-indexeddb` (`IndexeddbPersistence`), which performs its **own
-  internal trim** at `PREFERRED_TRIM_SIZE`: once enough incremental updates
-  accumulate it rewrites them into a single merged record. So the hot edit path —
-  the one that grows fastest — needs no extra policy; adding one would also risk
-  the delicate seed-once / server-authority persistence logic. **Left untouched.**
-- **The version store does NOT accumulate a CRDT update log.**
-  `apps/web/src/idb-version-store.ts` stores **materialized git-shaped trees**
-  (`VersionedFile[]`) per named version, not `Uint8Array[]` updates. Each version
-  is independent; there is no append-only CRDT log to compact here.
-- **No other in-memory or persisted `Uint8Array[]` accumulator grows unbounded.**
-  Update arrays elsewhere (e.g. the transient agent-as-peer docs in
-  `applyAcceptedSourceAsAgent` / `applyAcceptedFileAsAgent`) are short-lived deltas
-  merged once and discarded.
-
-**The policy is a pure, additive seam in `packages/collab`; the live-persistence
-path is left to `y-indexeddb`'s own trim (no `apps/web` wiring).**
-
-The seam (`packages/collab/src/crdt-snapshot.ts`):
-
-- `COMPACTION_MAX_LOG_ENTRIES = 512` and `COMPACTION_MAX_LOG_BYTES = 1 MiB` — named
-  thresholds. Two independent triggers: a high op **count** (the usual cause of
-  bloat — many small edits, each with framing overhead) or total **bytes** (a few
-  large ops like a paste/import).
-- `shouldCompact(log, limits?)` — pure predicate, true once either threshold is
-  crossed.
-- `compactLogIfNeeded(log, limits?)` — returns `[compactUpdates(log)]` (one
-  snapshot) when over threshold, else the **same array reference** unchanged.
-
-**No data loss, proven by tests:** the policy tests assert that a compacted log
-restores to byte-identical converged text **and** an equal `encodeStateAsUpdate`
-versus replaying the full original log (including a mixed insert/delete churn case
-that accumulates tombstones). Below threshold, `compactLogIfNeeded` returns the
-identical array reference — provably no behavior change.
-
-**Why no call site is wired in `apps/web`:** the only persisted live-doc log is
-already trimmed by `y-indexeddb`, and the version store holds trees, not logs.
-A redundant compaction in the live-persistence path would touch the delicate
-seed-once / server-authority code for no bound that doesn't already exist. The
-policy stands as a **ready, tested seam**: any future caller that introduces its
-own accumulating `Uint8Array[]` log (e.g. an offline-cache or export-snapshot
-accumulator) can adopt `shouldCompact` + `compactLogIfNeeded` directly, with the
-no-data-loss guarantee already pinned.
-
-## Notes
-
-- If a future change adds a persisted, **un-trimmed** CRDT log (outside
-  `y-indexeddb`), wire `compactLogIfNeeded` at that accumulation point and extend
-  the tripwire with that scenario.
-- The thresholds are deliberately generous; tune only with a real workload trace.
+A new persisted CRDT log outside `y-indexeddb` needs the same bound. Extend the
+tripwire above with that scenario.
 
 ## Startup and large-document measurements
 
@@ -248,3 +209,26 @@ BENCH=1 BENCH_SAMPLES=12 pnpm exec vitest run --reporter=verbose apps/compile/sr
 
 The isolated service numbers include worker creation and SVG rendering.
 They exclude the one-time service startup probe and HTTP transport.
+
+### Transfer size, typing and room loading
+
+These comparisons use `22ee461` as the baseline.
+
+The web server sends the `.gz` copy that the build writes beside each script,
+stylesheet, font and WASM module. `index.html` is never precompressed. The Git
+client is a separate chunk, loaded by the first Git action. A test keeps it out
+of the module the editor loads at startup.
+
+| Measurement | Baseline | Optimized |
+| --- | ---: | ---: |
+| Startup script, before compression | 570,648 bytes | 292,277 bytes |
+| Scripts and styles named by `index.html`, as sent | 853,746 bytes | 177,147 bytes |
+| All scripts and styles as sent | 4.02 MB | 1.27 MB |
+| All fonts as sent | 9.34 MB | 6.04 MB |
+| Room of 5,000 updates loaded from the file store | 6,678 ms | 215 ms |
+| Room of 1,000 updates loaded from the file store | 793 ms | 37 ms |
+
+The baseline error gutter read the whole document once per visible line. One
+warning in a 300 KB document cost 510 ms per repaint of 60 lines. The gutter now
+reads the ranges the editor already tracks, so the cost no longer grows with the
+document.

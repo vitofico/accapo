@@ -458,16 +458,6 @@ export async function answerCreateProjectRequest(
   }
 }
 
-/**
- * The single CONTROL-mode op name (F1). Exposed for symmetry with the other
- * `*Ops` helpers; the mount does NOT gate it on per-project content consent (there
- * is no pre-existing project to grant) — it flows through the metadata core like
- * list_projects, reachable with only the Agent Access pairing.
- */
-export function createProjectOps(): readonly string[] {
-  return ["create_project"];
-}
-
 // ---------------------------------------------------------------------------
 // export_compiled (A1) — return the BROWSER's compiled PDF to the kernel over the
 // galley-blob-v1 byte channel. READ-ONLY: it compiles + pushes the current build,
@@ -960,17 +950,6 @@ export async function answerReleaseBlobRequest(
   } catch {
     return refuse(id, "the responder could not complete this request");
   }
-}
-
-/**
- * Bind the seams once and return a per-request answerer — the shape the deferred
- * drain loop will call (`for (const req of readControlRequests()) publish(await
- * answer(req))`). A thin closure over {@link answerControlRequest}.
- */
-export function createControlResponder(
-  seams: ControlResponderSeams,
-): (request: ControlRequest) => Promise<ControlResponseInput> {
-  return (request) => answerControlRequest(request, seams);
 }
 
 // ---------------------------------------------------------------------------

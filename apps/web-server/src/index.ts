@@ -457,7 +457,9 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
     const wasm = /^typst_ts_(?:web_compiler|renderer)_bg\.wasm$/.test(relPath);
     const encodings = (c.req.header("accept-encoding") ?? "").toLowerCase().split(",").map(token => token.trim().split(/\s*;\s*q\s*=\s*/));
     const gzip = encodings.find(([name]) => name === "gzip") ?? encodings.find(([name]) => name === "*");
-    const compressed = wasm && gzip && Number(gzip[1] ?? 1) > 0 ? await files.read(relPath + ".gz") : null;
+    // The build writes these copies; a file without one is sent as it is.
+    const compressible = wasm || (relPath !== INDEX && /\.(?:js|css|html|svg|json|ttf|otf)$/.test(relPath));
+    const compressed = compressible && gzip && Number(gzip[1] ?? 1) > 0 ? await files.read(relPath + ".gz") : null;
     let bytes = compressed ?? await files.read(relPath);
     if (bytes === null) return null;
     // Runtime config injection (slice 5 + 14-E): ONLY the SPA shell (index.html
@@ -474,9 +476,9 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
       "x-content-type-options": "nosniff",
       "cache-control": cacheControlFor(relPath),
     };
+    if (compressible) headers.vary = "Accept-Encoding";
+    if (compressed) headers["content-encoding"] = "gzip";
     if (wasm) {
-      headers.vary = "Accept-Encoding";
-      if (compressed) headers["content-encoding"] = "gzip";
       headers.etag = '"' + createHash("sha256").update(bytes).digest("hex") + '"';
       const tags = c.req.header("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
       if (tags?.includes(headers.etag) || tags?.includes("*"))

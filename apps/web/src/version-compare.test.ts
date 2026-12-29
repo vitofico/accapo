@@ -7,7 +7,6 @@ import {
   compareVersionTrees,
   PROJECT_MANIFEST_PATHS,
   type VersionComparison,
-  type VersionFileDiff,
   type VersionFileStatus,
 } from "./version-compare.js";
 

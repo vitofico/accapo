@@ -184,11 +184,6 @@ export function currentStep(events: readonly AgentEvent[]): string {
   return ui("Starting the compiler…");
 }
 
-/** Whether a row is a collapsible STEP (vs the always-visible assistant text). */
-export function isStepRow(row: TraceRow): boolean {
-  return row.kind === "event";
-}
-
 // ---------------------------------------------------------------------------
 // Collapse-toggle persistence — mirrors focus-mode.ts's `galley.*` pattern.
 // A tiny inline helper (no new dependency); importing has ZERO side effects.
@@ -209,18 +204,16 @@ function defaultStorage(): TraceStorage | null {
 }
 
 /**
- * Read the persisted "show step detail" flag. Defaults to `true` (steps SHOWN)
- * when unset, invalid, or storage is unavailable — so the default panel reads
- * essentially as before.
+ * Read the persisted "show step detail" flag. Steps stay COLLAPSED unless the
+ * user explicitly chose to show them, including when storage is unavailable.
  */
 export function loadShowSteps(storage?: TraceStorage | null): boolean {
   const s = storage === undefined ? defaultStorage() : storage;
-  if (!s) return true;
+  if (!s) return false;
   try {
-    // Only an explicit "0" hides steps; anything else (incl. unset) → shown.
-    return s.getItem(TRACE_STEPS_KEY) !== "0";
+    return s.getItem(TRACE_STEPS_KEY) === "1";
   } catch {
-    return true;
+    return false;
   }
 }
 

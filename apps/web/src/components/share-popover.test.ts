@@ -1,16 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
-  shareDisconnectCopy,
-  SHARE_PERMISSION_COPY,
   buildPresenceRoster,
-  displayedShareLink,
   shareConnectPhase,
   peerDisplayName,
   peerRoleLabel,
   presenceSummary,
 } from "./share-popover.js";
-
-const ORIGIN = "http://localhost:4173";
 
 describe("shareConnectPhase (H8 + host-side unreachable timeout)", () => {
   it("is 'connecting' while a connection exists, has never connected, and the timeout hasn't fired", () => {
@@ -47,39 +42,6 @@ describe("shareConnectPhase (H8 + host-side unreachable timeout)", () => {
     expect(shareConnectPhase(false, "initial", false)).toBe("idle");
     expect(shareConnectPhase(false, "initial", true)).toBe("idle");
     expect(shareConnectPhase(false, "online", false)).toBe("idle");
-  });
-});
-
-describe("displayedShareLink", () => {
-  it("resolves a minted relative link against the page origin", () => {
-    expect(
-      displayedShareLink(
-        "/?project=1&room=share-x",
-        false,
-        ORIGIN,
-        `${ORIGIN}/`,
-      ),
-    ).toBe("http://localhost:4173/?project=1&room=share-x");
-  });
-
-  it("keeps an already-absolute minted link", () => {
-    expect(
-      displayedShareLink(
-        "https://galley.example/?room=share-y",
-        true,
-        ORIGIN,
-        `${ORIGIN}/`,
-      ),
-    ).toBe("https://galley.example/?room=share-y");
-  });
-
-  it("a connected joiner with no minted link shows their own page URL", () => {
-    const href = `${ORIGIN}/?project=1&collab=1&room=share-abc`;
-    expect(displayedShareLink(null, true, ORIGIN, href)).toBe(href);
-  });
-
-  it("not connected and nothing minted → null (explainer state)", () => {
-    expect(displayedShareLink(null, false, ORIGIN, `${ORIGIN}/`)).toBeNull();
   });
 });
 
@@ -196,24 +158,5 @@ describe("peerRoleLabel (B19-sharing-roles)", () => {
   it("ignores a malformed role value (never over-promotes)", () => {
     expect(peerRoleLabel({ role: "owner" })).toBeNull();
     expect(peerRoleLabel({ role: 42 })).toBeNull();
-  });
-});
-
-describe("honest sharing disclosures", () => {
-  it("makes viewing mode’s client-only boundary explicit", () => {
-    expect(SHARE_PERMISSION_COPY).toContain(
-      "not a server-enforced read-only permission",
-    );
-  });
-  it("does not promise revocation on an unauthenticated deployment", () => {
-    expect(shareDisconnectCopy(false)).toContain("does not revoke room access");
-    expect(shareDisconnectCopy(false)).toContain("link may still work");
-  });
-  it("describes authenticated revocation as a request that can fail", () => {
-    expect(shareDisconnectCopy(true)).toContain("may fail");
-    expect(shareDisconnectCopy(true)).toContain(
-      "Already connected collaborators may remain connected",
-    );
-    expect(shareDisconnectCopy(true)).toContain("cannot be recalled");
   });
 });

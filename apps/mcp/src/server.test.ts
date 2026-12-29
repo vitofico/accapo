@@ -9,7 +9,6 @@ import {
   PROPOSAL_LIMITS,
   getPendingProposals,
   getPendingFileProposals,
-  getFileProposal,
   resolveProposal,
   resolveFileProposal,
   FILE_PROPOSAL_LIMITS,

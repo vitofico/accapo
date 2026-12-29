@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  runAgentApply,
   PAUSE_AUDIT_FULL,
-  PAUSE_TOMBSTONE_NONDURABLE,
+  runAgentApply,
   PAUSE_CHECKPOINT_FAILED,
   type AgentApplyDeps,
   type ApplyRecord,
@@ -10,7 +9,7 @@ import {
 import type { AutoAcceptCtx } from "./auto-accept.js";
 import { AutoAcceptAudit } from "./auto-accept-audit.js";
 import { autoApplierLockName, type LockManagerLike } from "./auto-applier-lock.js";
-import type { ProposalRecord, ProjectSnapshot, ProposalScope, SignableProposal } from "@galley/collab";
+import type { ProposalRecord, ProjectSnapshot, ProposalScope } from "@galley/collab";
 import type { SessionStoreLike } from "./session-store.js";
 
 /**

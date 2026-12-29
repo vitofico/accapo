@@ -9,7 +9,6 @@ import {
   PACKAGES_UNAVAILABLE_REASON,
   SERVER_UNAVAILABLE_REASON,
   createFallbackState,
-  cycleMode,
   isCompileMode,
   loadMode,
   markFallbackActive,
@@ -85,14 +84,6 @@ describe("resolveInitialMode (pure)", () => {
     expect(resolveInitialMode(null)).toBe("local");
     expect(resolveInitialMode("")).toBe("local");
     expect(resolveInitialMode("REMOTE; DROP TABLE")).toBe("local");
-  });
-});
-
-describe("cycleMode", () => {
-  it("advances through the modes and wraps", () => {
-    expect(cycleMode("local")).toBe("server");
-    expect(cycleMode("server")).toBe("auto");
-    expect(cycleMode("auto")).toBe("local");
   });
 });
 

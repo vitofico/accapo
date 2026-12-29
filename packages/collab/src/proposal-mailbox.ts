@@ -405,16 +405,6 @@ function isValidRunId(runId: unknown): runId is string {
 
 const RUNS_KEY = "mcpRuns";
 
-/** The persisted boundary state for one run, keyed in the `mcpRuns` map by `runId`. */
-export interface RunState {
-  /** True while the run is still emitting proposals (drives `streaming`). */
-  open: boolean;
-  /** Wall-clock ms the run first opened (first proposal). */
-  startedAt: number;
-  /** Wall-clock ms of the most recent open/close transition. */
-  lastAt: number;
-}
-
 function runsMap(host: DocHost): Y.Map<Y.Map<unknown>> {
   return host.doc.getMap<Y.Map<unknown>>(RUNS_KEY);
 }

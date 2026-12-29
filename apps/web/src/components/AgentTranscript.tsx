@@ -37,32 +37,8 @@ const STATUS = {
 // ---------------------------------------------------------------------------
 
 export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps): JSX.Element {
-  // Collapsed by default — the monolith's loadShowSteps() defaults to SHOWN
-  // (returns true when unset), but this component defaults COLLAPSED. We only
-  // restore a prior explicit choice when the stored value is "0" (the explicit
-  // "hidden" sentinel). Any other stored value (including "1" or unset) leaves
-  // us collapsed, matching the task's "default collapsed" requirement.
-  const [showSteps, setShowSteps] = useState<boolean>(() => {
-    // loadShowSteps() returns true when unset (default SHOWN in the monolith).
-    // We want the OPPOSITE default here: start collapsed unless the user has
-    // explicitly hidden steps (stored "0"), in which case we keep it hidden.
-    // But since we default collapsed, a stored "1" (explicit SHOWN) should
-    // restore shown. Read the raw localStorage to distinguish the cases.
-    try {
-      const raw =
-        typeof globalThis !== "undefined" &&
-        (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage
-          ? (
-              globalThis as { localStorage: { getItem(k: string): string | null } }
-            ).localStorage.getItem("galley.agentTraceSteps")
-          : null;
-      if (raw === "1") return true;
-      // "0", null (unset), or anything else → collapsed
-      return false;
-    } catch {
-      return false;
-    }
-  });
+  // Collapsed unless the user explicitly chose to show the steps.
+  const [showSteps, setShowSteps] = useState<boolean>(() => loadShowSteps());
 
   const toggleSteps = () => {
     const next = !showSteps;

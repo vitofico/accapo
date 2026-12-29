@@ -14,6 +14,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  COMPACTION_MAX_LOG_ENTRIES,
   DURABLE_DELIVERY_MESSAGE,
   DURABLE_DELIVERY_MAX_CLIENTS,
   encodeDurableDelivery,
@@ -308,6 +309,8 @@ interface Room {
   persistenceFailed: boolean;
   durabilityToken: object;
   durabilityFlushed: boolean;
+  /** Without a quota: updates appended since the last scheduled compaction. */
+  appendsSinceCompaction: number;
   /** A `store.compact` is chained + running (the in-flight flag: no double-fire). */
   compacting: boolean;
   /**
@@ -1008,6 +1011,7 @@ export function startSyncServer(
     const store = room.store;
     if (store === undefined || room.compacting) return;
     room.compacting = true;
+    room.appendsSinceCompaction = 0;
     const logBytesAtSchedule = room.logBytes;
     room.whenWritten = room.whenWritten
       .then(() => store.compact(name))
@@ -1261,6 +1265,7 @@ export function startSyncServer(
       persistenceFailed: false,
       durabilityToken: {},
       durabilityFlushed: false,
+      appendsSinceCompaction: 0,
       compacting: false,
       notifiedFull: new Map<
         WebSocket,
@@ -1312,7 +1317,12 @@ export function startSyncServer(
         // Fold the log if it has outgrown its snapshot (B2). Called AFTER the
         // append is chained onto `whenWritten` so the compact runs strictly after
         // the append that triggered it.
+        // A quota already bounds the log by size. Counting there too would compact
+        // often enough to push saved versions out of hosted history, because each
+        // hosted compaction also stores a checkpoint and prunes the oldest.
         if (quota !== undefined) maybeCompact(name, room);
+        else if (++room.appendsSinceCompaction > COMPACTION_MAX_LOG_ENTRIES)
+          scheduleCompaction(name, room);
       }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, messageSync);
@@ -1368,7 +1378,10 @@ export function startSyncServer(
       room.ready = (async () => {
         try {
           const updates = await persist.loadUpdates(name);
-          for (const u of updates) Y.applyUpdate(doc, u, RESTORED_FROM_STORE);
+          // One transaction, so a long log is restored as one change.
+          doc.transact(() => {
+            for (const u of updates) Y.applyUpdate(doc, u, RESTORED_FROM_STORE);
+          }, RESTORED_FROM_STORE);
           // Storage accounting init (B2): seed the counters from the LOADED log so
           // an already-over-cap room refuses growth immediately after a restart.
           // The restore updates fired `doc.on("update")` with RESTORED_FROM_STORE

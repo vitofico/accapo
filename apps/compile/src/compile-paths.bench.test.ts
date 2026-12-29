@@ -1,7 +1,6 @@
 /** Controlled, opt-in benchmarks. Never a timing assertion in the unit gate. */
 import { describe, it } from "vitest";
 import { writeFileSync } from "node:fs";
-import { createPooledIsolatedBackend } from "./pooled-backend.js";
 import { compileWorkerModules, createNodeEngine } from "./engine.js";
 import {
   createIsolatedBackend,
@@ -57,7 +56,6 @@ describe.skipIf(process.env.BENCH !== "1")(
           "reused-engine",
           "isolated-worker",
           "precompiled-worker",
-          "pooled-worker",
         ] as const) {
           const input = fixture(pages, illustrated);
           const boot = performance.now();
@@ -72,12 +70,7 @@ describe.skipIf(process.env.BENCH !== "1")(
                 })
               : path === "isolated-worker"
                 ? createIsolatedBackend({ createWorker: realWorkerFactory() })
-                : path === "pooled-worker"
-                  ? createPooledIsolatedBackend({
-                      createWorker: realWorkerFactory(),
-                      size: 1,
-                    })
-                  : await createNodeEngine();
+                : await createNodeEngine();
           const cold = await backend.render(input);
           if (!cold.ok)
             throw new Error(`${name}: ${JSON.stringify(cold.diagnostics)}`);

@@ -129,12 +129,6 @@ export function findBrokenRefs(index: LabelIndex): LabelRef[] {
   return index.refs.filter((r) => !defined.has(r.name));
 }
 
-/** Defs with no matching ref. */
-export function findUnusedLabels(index: LabelIndex): LabelDef[] {
-  const used = new Set(index.refs.map((r) => r.name));
-  return index.defs.filter((d) => !used.has(d.name));
-}
-
 /** Sorted unique def names — for autocomplete. */
 export function labelNames(index: LabelIndex): string[] {
   return [...new Set(index.defs.map((d) => d.name))].sort();

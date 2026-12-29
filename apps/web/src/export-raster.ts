@@ -15,8 +15,6 @@
  *   - {@link splitSvgPages}     — combined typst-doc SVG → per-page standalone SVGs
  *   - {@link pngPageName}       — honest `page-N.png` filenames
  *   - {@link planRasterExport}  — single-`.png` vs `.tar`-of-pages decision
- *   - {@link packPngTar}        — deterministic ustar of the page PNGs (reuses
- *                                 `@galley/collab` `writeUstar` — no new tar code)
  *
  * Output is READ-ONLY: nothing is appended to the document.
  */
@@ -81,21 +79,6 @@ export function planRasterExport(
   }
   const pageNames = Array.from({ length: pageCount }, (_, i) => pngPageName(i));
   return { kind: "tar", filename: `${base}-pages.tar`, pageNames };
-}
-
-/**
- * Pack per-page PNG byte arrays into a deterministic tar, reusing the project
- * bundle's `writeUstar`. Entries are named `page-1.png …` in page order. PURE
- * (given the bytes). Throws if the name/byte counts disagree (programmer error).
- */
-export function packPngTar(pngs: Uint8Array[]): Uint8Array {
-  return writeUstar(
-    pngs.map((bytes, i) => ({
-      type: "file" as const,
-      path: pngPageName(i),
-      bytes,
-    })),
-  );
 }
 
 // --- SVG page splitting (PURE) ----------------------------------------------

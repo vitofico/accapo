@@ -29,7 +29,7 @@
  * reusable kernel authority (those are per-session, consent-scoped).
  */
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { base64UrlToBytes } from "@galley/collab";
@@ -229,18 +229,4 @@ export async function loadPairing(env: Env = process.env): Promise<DurablePairin
   // integrity key, cannot smuggle a non-capability room / bad key past the kernel).
   if (!isValidPairingShape(pairing)) return null;
   return pairing;
-}
-
-/**
- * Delete the durable pairing (e.g. on an explicit re-pair). Best-effort: a missing
- * file is a no-op, never an error. The local integrity key is left in place (it
- * authenticates nothing on its own).
- */
-export async function deletePairing(env: Env = process.env): Promise<void> {
-  const file = resolvePairingFile(env);
-  try {
-    rmSync(file, { force: true });
-  } catch {
-    // best-effort
-  }
 }

@@ -26,7 +26,7 @@ import {
  * while every node unit test stayed green. The fix (Architect-ruled):
  * `packages/persistence/src/browser-buffer.ts` installs the standard feross
  * `buffer` shim as the global iff absent, imported FIRST from the
- * `@galley/persistence/browser` barrel. This spec now asserts the TARGET
+ * `@galley/persistence/browser-git` barrel. This spec now asserts the TARGET
  * contract — a working push (real pack on the receive-pack wire) and a working
  * fetch — and any regression of the bootstrap fails it loudly.
  */

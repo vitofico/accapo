@@ -7,7 +7,6 @@ import {
   describe,
   describeArgs,
   stepRole,
-  isStepRow,
   loadShowSteps,
   saveShowSteps,
   TRACE_STEPS_KEY,
@@ -77,13 +76,6 @@ suite("coalesce — interleaves text and steps chronologically", () => {
 
   it("returns no rows for an empty stream", () => {
     expect(coalesce([])).toEqual([]);
-  });
-});
-
-suite("isStepRow", () => {
-  it("classifies events as steps and text as non-steps", () => {
-    const rows = coalesce([txt("hi"), call("read_document")]);
-    expect(rows.filter(isStepRow).map((r) => r.kind)).toEqual(["event"]);
   });
 });
 
@@ -198,10 +190,10 @@ function memStorage(seed: Record<string, string> = {}): TraceStorage {
   };
 }
 
-suite("show-steps persistence — galley.* pattern, default SHOWN", () => {
-  it("defaults to true when unset or storage missing", () => {
-    expect(loadShowSteps(memStorage())).toBe(true);
-    expect(loadShowSteps(null)).toBe(true);
+suite("show-steps persistence — galley.* pattern, default collapsed", () => {
+  it("stays collapsed when unset or storage missing", () => {
+    expect(loadShowSteps(memStorage())).toBe(false);
+    expect(loadShowSteps(null)).toBe(false);
   });
 
   it("round-trips the choice via the galley.agentTraceSteps key", () => {
@@ -213,9 +205,9 @@ suite("show-steps persistence — galley.* pattern, default SHOWN", () => {
     expect(loadShowSteps(s)).toBe(true);
   });
 
-  it("only an explicit '0' hides steps; garbage reads as shown", () => {
-    expect(loadShowSteps(memStorage({ [TRACE_STEPS_KEY]: "nonsense" }))).toBe(true);
-    expect(loadShowSteps(memStorage({ [TRACE_STEPS_KEY]: "0" }))).toBe(false);
+  it("only an explicit '1' shows steps; garbage reads as collapsed", () => {
+    expect(loadShowSteps(memStorage({ [TRACE_STEPS_KEY]: "nonsense" }))).toBe(false);
+    expect(loadShowSteps(memStorage({ [TRACE_STEPS_KEY]: "1" }))).toBe(true);
   });
 
   it("swallows storage failures (best-effort persistence)", () => {
@@ -227,7 +219,7 @@ suite("show-steps persistence — galley.* pattern, default SHOWN", () => {
         throw new Error("blocked");
       },
     };
-    expect(loadShowSteps(throwing)).toBe(true);
+    expect(loadShowSteps(throwing)).toBe(false);
     expect(() => saveShowSteps(false, throwing)).not.toThrow();
   });
 });

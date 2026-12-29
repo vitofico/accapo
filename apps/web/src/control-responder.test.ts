@@ -3,7 +3,6 @@ import { CONTROL_LIMITS, type ControlRequest } from "@galley/collab";
 import {
   answerControlRequest,
   answerCreateProjectRequest,
-  createControlResponder,
   MAX_CREATE_PROJECT_NAME_CHARS,
   OPEN_REFUSAL_MAX_CHARS,
   VERSION_FILE_TEXT_MAX_CHARS,
@@ -606,16 +605,6 @@ describe("answerControlRequest — fail-closed posture", () => {
     const res = await answerControlRequest(req("open_project", { projectId: "proj-1" }), seams);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error).not.toContain(offered);
-  });
-});
-
-describe("createControlResponder — per-request answerer", () => {
-  it("binds the seams once and answers many requests", async () => {
-    const answer = createControlResponder(honestSeams());
-    const a = await answer(req("list_projects"));
-    const b = await answer(req("list_versions", { projectId: "proj-1" }));
-    const c = await answer(req("open_project", { projectId: "proj-1" }));
-    expect(a.ok && b.ok && c.ok).toBe(true);
   });
 });
 

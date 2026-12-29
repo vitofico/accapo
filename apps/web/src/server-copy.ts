@@ -726,12 +726,3 @@ export async function disconnectKeepingCopy(
     ? setServerCopyKind(roomId, "copy", fetchImpl)
     : disconnectProject(roomId, fetchImpl);
 }
-
-/** Remove the document this browser holds for a project. Best-effort. */
-export function deleteLocalProjectDb(projectId: string): void {
-  try {
-    indexedDB.deleteDatabase(localProjectDbName(projectId));
-  } catch {
-    // No IndexedDB here: there is nothing to remove.
-  }
-}

@@ -11,7 +11,7 @@
  * in Node the real Buffer already exists and this is a no-op, so test and
  * server behavior is untouched.
  *
- * It MUST be imported first from the `@galley/persistence/browser` barrel —
+ * It MUST be imported first from the `@galley/persistence/browser-git` barrel —
  * the single entry every browser git path goes through — so the global is in
  * place before any isomorphic-git code runs.
  */

@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ModelStep } from "./model.js";
-import type { LanguageModelClient } from "./model.js";
 import { messageText } from "./model.js";
 import { FAKE_CONFIG, FakeCompiler, FakeModel, errorAt } from "./testing/fakes.js";
 import { figureToTypst, cetzScaffold } from "./figure-to-typst.js";

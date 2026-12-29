@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   detectDuplicateGroups,
   mergeGroup,
-  deduplicateEntries,
   deduplicateBibliographySource,
   toBibtex,
 } from "./citation-dedup.js";
@@ -140,41 +139,6 @@ describe("mergeGroup", () => {
     const second = e({ key: "second", title: "T", doi: "10.1/x" });
     mergeGroup([first, second]);
     expect(first.doi).toBeUndefined();
-  });
-});
-
-describe("deduplicateEntries", () => {
-  it("collapses groups in first-occurrence position and keeps singletons", () => {
-    const entries = [
-      e({ key: "a", doi: "10.1/x", title: "A" }),
-      e({ key: "single", doi: "10.9/z", title: "Single" }),
-      e({ key: "a2", doi: "10.1/x", journal: "FilledJournal" }),
-    ];
-    const { merged, removed, groups } = deduplicateEntries(entries);
-    expect(merged.map((m) => m.key)).toEqual(["a", "single"]);
-    expect(merged[0]!.journal).toBe("FilledJournal");
-    expect(removed).toBe(1);
-    expect(groups).toHaveLength(1);
-  });
-
-  it("reports removed = 0 and unchanged order when there are no duplicates", () => {
-    const entries = [e({ key: "a", doi: "10.1/x" }), e({ key: "b", doi: "10.2/y" })];
-    const { merged, removed, groups } = deduplicateEntries(entries);
-    expect(merged.map((m) => m.key)).toEqual(["a", "b"]);
-    expect(removed).toBe(0);
-    expect(groups).toEqual([]);
-  });
-
-  it("is deterministic regardless of duplicate ordering", () => {
-    const x1 = e({ key: "x1", title: "Same", year: "2020", journal: "J" });
-    const x2 = e({ key: "x2", title: "Same", year: "2020", volume: "7" });
-    const forward = deduplicateEntries([x1, x2]).merged[0]!;
-    const reverse = deduplicateEntries([{ ...x2 }, { ...x1 }]).merged[0]!;
-    // First-occurrence key differs by ordering, but the COALESCED fields match.
-    expect(forward.journal).toBe("J");
-    expect(forward.volume).toBe("7");
-    expect(reverse.journal).toBe("J");
-    expect(reverse.volume).toBe("7");
   });
 });
 

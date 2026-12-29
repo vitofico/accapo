@@ -23,7 +23,6 @@ import {
   saveSessionsWithinQuota,
   selectSession,
   sessionsKey,
-  setSessionModel,
   purgeConversationText,
   withStoredSessions,
 } from "./agent-sessions.js";
@@ -42,7 +41,6 @@ export interface UseAgentSessionsResult {
   remove(id: string): void;
   restore(session: AgentSession, activate: boolean): void;
   appendMessage(sessionId: string, msg: SessionMessage): void;
-  setModel(id: string, modelId: string): void;
   setPrivate(id: string, value: boolean): void;
   purgeText(inUse: ReadonlySet<string>): void;
   clearState: "idle" | "failed" | "cleared";
@@ -154,10 +152,6 @@ export function useAgentSessions(
     commit(pureAppendMessage(current(), sessionId, msg));
   }
 
-  function setModel(id: string, modelId: string): void {
-    commit(setSessionModel(current(), id, modelId));
-  }
-
   function setPrivate(id: string, value: boolean) {
     const previous = current();
     commit({ ...previous, sessions: previous.sessions.map(session => session.id === id ? { ...session, ephemeral: value } : session) });
@@ -197,7 +191,6 @@ export function useAgentSessions(
     remove,
     restore,
     appendMessage,
-    setModel,
     setPrivate,
     purgeText,
     clearState,

@@ -143,44 +143,6 @@ export interface DeduplicateResult {
   groups: CitationEntry[][];
 }
 
-/**
- * Collapse every duplicate cluster in `entries` to its merged entry, keeping the
- * cluster's first-occurrence slot; singletons (and identity-less entries) are kept
- * as-is in place. Reports how many entries were removed. Deterministic: the merged
- * fields are independent of duplicate ordering within a group (the first member's
- * conflicts win; the rest only fill gaps / contribute the richest author list).
- * Pure — returns fresh entries; inputs untouched.
- */
-export function deduplicateEntries(entries: CitationEntry[]): DeduplicateResult {
-  const groups = detectDuplicateGroups(entries);
-  if (groups.length === 0) {
-    return { merged: entries.map((e) => ({ ...e })), removed: 0, groups: [] };
-  }
-
-  // Map each non-first group member's object identity → "drop", and the first
-  // member's object identity → the merged replacement. Object identity is safe
-  // here because `entries` are the very objects detectDuplicateGroups returned.
-  const dropSet = new Set<CitationEntry>();
-  const replaceAt = new Map<CitationEntry, CitationEntry>();
-  let removed = 0;
-  for (const group of groups) {
-    const mergedEntry = mergeGroup(group);
-    replaceAt.set(group[0]!, mergedEntry);
-    for (let i = 1; i < group.length; i++) {
-      dropSet.add(group[i]!);
-      removed++;
-    }
-  }
-
-  const merged: CitationEntry[] = [];
-  for (const e of entries) {
-    if (dropSet.has(e)) continue;
-    const replacement = replaceAt.get(e);
-    merged.push(replacement ? replacement : { ...e });
-  }
-  return { merged, removed, groups };
-}
-
 // ---------------------------------------------------------------------------
 // BibTeX emission (faithful round-trip with parseBibtex)
 // ---------------------------------------------------------------------------

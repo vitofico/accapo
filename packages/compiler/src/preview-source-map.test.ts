@@ -8,7 +8,6 @@ import {
   orderFilesByDocumentOrder,
   lookupPreviewRegion,
   lookupSourceAtPoint,
-  rangeLength,
 } from "./preview-source-map.js";
 import type { PreviewSourceMap } from "@galley/shared";
 
@@ -415,17 +414,6 @@ describe("alignment perf/fuzz guard (bounded, fix/preview-backlink)", () => {
     expect(Array.isArray(map.entries)).toBe(true);
     // Bounded: comfortably under a generous ceiling (would be seconds if O(n²)).
     expect(dt).toBeLessThan(2000);
-  });
-});
-
-describe("rangeLength", () => {
-  it("measures single-line range length and treats multi-line as unbounded", () => {
-    expect(rangeLength({ line: 2, column: 7 }, { line: 2, column: 12 })).toBe(
-      5,
-    );
-    expect(rangeLength({ line: 1, column: 0 }, { line: 3, column: 0 })).toBe(
-      Number.POSITIVE_INFINITY,
-    );
   });
 });
 

@@ -2602,24 +2602,10 @@ class ControlResponderMountManager implements ControlResponderManager {
    * needed. Best-effort; never throws.
    */
   private clearOrphanAudit(): void {
-    const store = this.deps.sessionStore;
-    if (store === null) return;
-    let raw: string | null;
+    const grantId = this.persistedGrantIdBestEffort();
+    if (grantId === null) return;
     try {
-      raw = store.getItem(AGENT_ACCESS_GRANT_KEY);
-    } catch {
-      return;
-    }
-    if (raw === null) return;
-    let grantId: unknown;
-    try {
-      grantId = (JSON.parse(raw) as Record<string, unknown>)["grantId"];
-    } catch {
-      return; // malformed blob: nothing recoverable to clean
-    }
-    if (typeof grantId !== "string" || grantId === "") return;
-    try {
-      store.removeItem(auditStorageKey(grantId));
+      this.deps.sessionStore?.removeItem(auditStorageKey(grantId));
     } catch {
       // best-effort
     }

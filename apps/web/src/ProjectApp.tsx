@@ -259,10 +259,6 @@ import {
   loadSyncDestination,
   deriveSyncDestinationKind,
 } from "./sync-destination.js";
-import {
-  createBrowserRemoteSync,
-  exportProjectAsGitRepo,
-} from "@galley/persistence/browser";
 import { CompilerModeToggle } from "./components/CompilerModeToggle.js";
 import {
   loadMode,
@@ -320,7 +316,6 @@ import {
   isAutoApplierOwner,
 } from "./auto-applier-ownership.js";
 import {
-  planFileProposalAccept,
   verifyBinaryBlobsPresent,
   blobHashIsReferenced,
 } from "@galley/agent-apply";
@@ -3495,6 +3490,7 @@ export function ProjectApp({
       const saved = project.snapshot();
       const blobs = await collectBlobBytes(saved);
       const recovery = await buildRecoveryBackup(saved, (hash) => Promise.resolve(blobs.get(hash)));
+      const { exportProjectAsGitRepo } = await import("@galley/persistence/browser-git");
       const result = await exportProjectAsGitRepo(saved, { timestampSec: Math.floor(Date.now() / 1000), blobsByHash: blobs });
       if (!("bytes" in result)) throw new Error(result.error);
       const download = () => { downloadBytes(result.bytes, result.filename); setBackupProblem(null); };
@@ -4140,9 +4136,8 @@ export function ProjectApp({
   const cancelFolderRename = () => treeEditor.cancel(treeEdit?.token);
 
   // Re-path EVERY live file under the old prefix to the new prefix, as ONE
-  // transaction so the batch is a single undo unit and the observer settles once
-  // (the same atomic-batch pattern project-template.ts uses for seeding). Each
-  // `project.rename` opens its own transaction, but Yjs FLATTENS nested
+  // transaction so the batch is a single undo unit and the observer settles once.
+  // Each `project.rename` opens its own transaction, but Yjs FLATTENS nested
   // transactions into the outermost one, so wrapping with `project.doc.transact`
   // coalesces them — and we stamp the outer origin with `authorOrigin(HUMAN)`,
   // identical to what each rename would have used, so authorship is never
@@ -4458,6 +4453,7 @@ export function ProjectApp({
     }
     const cfg = loadRemoteConfig(projectId);
     if (!cfg) return { ok: false, error: "Save a remote URL first." };
+    const { createBrowserRemoteSync } = await import("@galley/persistence/browser-git");
     const sync = createBrowserRemoteSync(undefined, undefined, signal);
     return reviewPush(
       materializeLiveTree,
@@ -4484,6 +4480,7 @@ export function ProjectApp({
       const cfg = loadRemoteConfig(projectId);
       if (!cfg)
         return { ok: false, error: "No remote configured — save a URL first." };
+      const { createBrowserRemoteSync } = await import("@galley/persistence/browser-git");
       result = await fetchGitRemote(createBrowserRemoteSync(undefined, undefined, signal), cfg);
     }
     signal.throwIfAborted();
@@ -5592,19 +5589,24 @@ export function ProjectApp({
   // unrelated UI changes do not rescan the document or reconstruct strings.
   const projectFiles = liveFiles;
   const searchFiles = liveFiles;
-  const refLint = dropPackagePathRefs(
-    activeFile?.text ?? "",
-    crossFileRefDiagnostics(
-      projectFiles,
-      citeKeysFromBibliography(bibTextRef.current),
-    ).filter((d) => d.path === activeFile?.path),
+  const bibText = bibTextRef.current;
+  const refLint = useMemo(
+    () => dropPackagePathRefs(
+      activeFile?.text ?? "",
+      crossFileRefDiagnostics(
+        projectFiles,
+        citeKeysFromBibliography(bibText),
+      ).filter((d) => d.path === activeFile?.path),
+    ),
+    [projectFiles, bibText, activeFile?.text, activeFile?.path],
   );
-  const shownDiagnostics = [...activeDiagnostics, ...refLint];
+  // A stable array: ProjectEditor repaints its markers whenever this changes.
+  const shownDiagnostics = useMemo(() => [...activeDiagnostics, ...refLint], [activeDiagnostics, refLint]);
 
   // #13 follow-up: the project-wide `<label>` union driving the "Insert
   // reference…" picker, so the author can reference a label defined in ANY file
   // (not just the active doc). Sorted + de-duped; the same union the lint uses.
-  const projectLabelNames = [...allProjectLabelNames(projectFiles)].sort();
+  const projectLabelNames = useMemo(() => [...allProjectLabelNames(projectFiles)].sort(), [projectFiles]);
 
   const errors = diagnostics.filter((d) => d.severity === "error");
 
@@ -6791,7 +6793,8 @@ export function ProjectApp({
           requestAnimationFrame(() => {
             if (editorViewRef.current === view && focusNewDraft.current) {
               focusNewDraft.current = false;
-              view.focus();
+              // Leave focus where the writer already put it, such as the project name.
+              if (document.activeElement === document.body) view.focus();
             }
           });
         }
