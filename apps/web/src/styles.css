@@ -187,31 +187,6 @@ body {
   outline-offset: 1px;
 }
 
-/* ---------- Top bar ---------------------------------------------------------- */
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 0.55rem 1.1rem;
-  border-bottom: 1px solid var(--line-strong);
-  background:
-    linear-gradient(180deg, var(--paper-raised), var(--paper));
-  box-shadow: var(--shadow-1);
-  position: relative;
-  z-index: 5;
-}
-.topbar::after {
-  /* A thin proof rule under the chrome. */
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: linear-gradient(90deg, var(--brand), transparent 38%);
-  opacity: 0.5;
-}
-
 .brand {
   display: inline-flex;
   align-items: baseline;
@@ -247,7 +222,7 @@ body {
 /* Compile-routing notices (Lane A, #2/E2): an HONEST egress badge when a doc's
    @preview packages are compiled on the configured server, and a fail-closed
    blocked-compile notice when packages can't be resolved here. Sits beside the
-   compile status in the topbar. */
+   compile status. */
 .compile-notice {
   font-size: 0.78rem;
   line-height: 1.2;
@@ -271,8 +246,7 @@ body {
 }
 
 /* Buttons (shared) — #19.5: pill radii + hairline borders everywhere the
-   chrome family appears (the legacy single-file topbar simply inherits). */
-.topbar button,
+   chrome family appears. */
 .diff-actions button,
 .settings-actions button,
 .agent-input button,
@@ -291,7 +265,6 @@ body {
     transform 80ms ease,
     box-shadow 120ms ease;
 }
-.topbar button:hover,
 .diff-actions button:hover,
 .settings-actions button:hover,
 .agent-input button:hover,
@@ -300,7 +273,6 @@ body {
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   box-shadow: none;
 }
-.topbar button:active,
 .diff-actions button:active,
 .settings-actions button:active,
 .agent-input button:active {
@@ -312,34 +284,6 @@ button:disabled {
   box-shadow: none;
 }
 
-/* Square icon buttons in the topbar (theme toggle, shortcuts). */
-.topbar button.icon-btn {
-  padding: 0.38rem 0.5rem;
-  min-width: 2rem;
-  line-height: 1;
-}
-
-.open-btn {
-  margin-left: auto;
-  padding: 0.38rem 0.85rem;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  font-size: 0.82rem;
-  background: transparent;
-  color: var(--ink);
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.open-btn:hover {
-  border-color: var(--ink-faint);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-/* The example picker leads the right-aligned trailing group (it is present in
-   both single-user and collab modes), so it carries the auto margin. */
-.example-picker {
-  margin-left: auto;
-}
-
 [data-testid="export-pdf"] {
   border-color: var(--accent);
   color: var(--accent-deep);
@@ -348,42 +292,6 @@ button:disabled {
 [data-testid="export-pdf"]:hover:not(:disabled) {
   background: #fbeae4;
   border-color: var(--accent);
-}
-
-/* Examples picker */
-.example-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.example-picker-label {
-  font-size: 0.74rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
-.example-picker-select {
-  font: inherit;
-  font-size: 0.82rem;
-  padding: 0.34rem 0.7rem;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--ink);
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    border-color 120ms ease,
-    box-shadow 120ms ease;
-}
-.example-picker-select:hover {
-  border-color: var(--ink-faint);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-}
-.example-picker-select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 /* Collaboration chips */
@@ -402,30 +310,6 @@ button:disabled {
   border-radius: 999px;
   background: var(--accent-soft);
 }
-/* The clickable library chip. `.topbar button` (0,1,1) would otherwise override
-   the `.collab-chip` pill (0,1,0) and render this as a plain grey topbar button,
-   so re-assert the pill at higher specificity and add the click affordance. The
-   values mirror `.collab-chip` so it is visually identical to the static chips,
-   minus the pointer + hover (R5). */
-.topbar button.collab-chip-btn {
-  appearance: none;
-  -webkit-appearance: none;
-  font-size: 0.74rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  font-weight: 600;
-  color: var(--accent-deep);
-  padding: 0.2rem 0.55rem;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  cursor: pointer;
-}
-.topbar button.collab-chip-btn:hover {
-  color: var(--accent-deep);
-  background: var(--paper-hi);
-  border-color: var(--accent-deep);
-}
 .presence {
   color: var(--ink-soft);
   border-color: var(--line-strong);
@@ -433,9 +317,6 @@ button:disabled {
   text-transform: none;
   letter-spacing: 0.01em;
   font-variant-numeric: tabular-nums;
-}
-.presence-dots {
-  display: inline-flex;
 }
 .presence-dot {
   width: 0.62rem;
@@ -619,11 +500,6 @@ body.panes-dragging {
   color: var(--accent-deep);
   background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
-.model-bar-actions {
-  display: inline-flex;
-  gap: 0.35rem;
-  align-items: center;
-}
 .project-files-head {
   display: flex;
   justify-content: flex-end;
@@ -632,116 +508,12 @@ body.panes-dragging {
 /* A collapsed pane is driven to 0fr; clip its content so nothing bleeds out.
    `min-width: 0` overrides the grid item's default `auto` min so the 0fr track
    truly collapses to zero rather than being floored at min-content. */
-.panes.is-sidebar-collapsed > .sidebar,
-.panes.is-files-collapsed > .project-files-pane {
+.panes.is-sidebar-collapsed > .sidebar {
   overflow: hidden;
   border: none;
   padding: 0;
   min-width: 0;
 }
-/* Floating affordances to bring a collapsed pane back. */
-.pane-expand {
-  position: absolute;
-  bottom: 1rem;
-  z-index: 6;
-  font: inherit;
-  font-size: 0.78rem;
-  padding: 0.4rem 0.7rem;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-deep);
-  cursor: pointer;
-  box-shadow: var(--shadow-1);
-}
-.pane-expand:hover {
-  background: #fbeae4;
-}
-.pane-expand-sidebar {
-  right: 1rem;
-}
-.pane-expand-files {
-  left: 1rem;
-}
-
-/* ---------- Focus / Zen mode (#18.5) ----------------------------------------
-   A distraction-free editor+preview view: hide the agent panel (and, in the
-   project shell, the file pane) and reclaim their columns. Default OFF — the
-   `data-focus` attribute is ABSENT, so none of these rules apply and the layout
-   is byte-for-byte the current one.
-
-   The wide layout uses SplitPanes, which sets `grid-template-columns` INLINE
-   (higher precedence than a stylesheet rule), so the column overrides below use
-   `!important` to win and reclaim the hidden tracks. The hidden panes and their
-   splitters are removed from flow with `display: none`; the floating
-   expand-pane affordances are hidden too (their panes are intentionally gone).
-   The narrow tabbed layout shows one pane at a time, so it is left untouched. */
-.app:not(.shell-workspace)[data-focus="true"] .panes > .sidebar,
-.app:not(.shell-workspace)[data-focus="true"] .panes-project > .project-files-pane {
-  display: none;
-}
-.app:not(.shell-workspace)[data-focus="true"] .panes .pane-splitter {
-  display: none;
-}
-.app:not(.shell-workspace)[data-focus="true"] .panes:not(.panes-project) {
-  grid-template-columns: var(--col-editor) var(--col-center) !important;
-}
-.app:not(.shell-workspace)[data-focus="true"] .panes-project {
-  grid-template-columns: var(--col-editor) var(--col-center) !important;
-}
-.app:not(.shell-workspace)[data-focus="true"] .pane-expand {
-  display: none;
-}
-/* Rail & Islands (#19.2): focus mode also clears the rail's docked card (the
-   file list or any tool panel), keeping only editor + preview tiles. The rail
-   itself stays — it carries the focus toggle (auto-hide chrome is 19.4). */
-.app:not(.shell-workspace)[data-focus="true"] .shell-dock {
-  display: none;
-}
-
-/* ---------- Agent mode (#14) -----------------------------------------------
-   The MIRROR of focus mode: an agent+preview view that hides the EDITOR (and,
-   in the project shell, the file pane) and reclaims their columns — you drive
-   the doc through the agent panel while watching the rendered preview. Mutually
-   exclusive with focus mode (the toggle handlers clear the other), so the
-   editor and agent panel are never hidden at once. Default OFF — the
-   `data-agent` attribute is ABSENT, so none of these rules apply and the layout
-   is byte-for-byte the current one.
-
-   Same precedence story as focus mode: the wide layout sets
-   `grid-template-columns` INLINE via SplitPanes, so the column overrides use
-   `!important` to win and reclaim the hidden editor track; the hidden pane and
-   the splitters are removed from flow, and the floating expand affordances and
-   the rail's docked card are cleared too. The narrow tabbed layout shows one
-   pane at a time, so it is left untouched. Only the HIDDEN pane differs from
-   the focus block: editor instead of sidebar. */
-.app:not(.shell-workspace)[data-agent="true"] .panes > .editor,
-.app:not(.shell-workspace)[data-agent="true"] .panes-project > .project-files-pane {
-  display: none;
-}
-.app:not(.shell-workspace)[data-agent="true"] .panes .pane-splitter {
-  display: none;
-}
-/* Side-by-side layout — preview LEFT, agent RIGHT in TWO COLUMNS. The editor
-   (and, in the project shell, the file pane) and every splitter are already
-   removed from flow above. The `grid-template-columns` override beats
-   SplitPanes' inline track list; no `grid-template-rows` override is needed
-   because both columns fill the full height naturally. The `.center` right
-   border is NOT overridden here so the default preview|agent vertical seam
-   (`.center { border-right: 1px solid var(--line-strong) }`) returns. */
-.app:not(.shell-workspace)[data-agent="true"] .panes:not(.panes-project),
-.app:not(.shell-workspace)[data-agent="true"] .panes-project {
-  grid-template-columns:
-    minmax(0, var(--agent-preview-col, 1.4fr))
-    minmax(0, var(--agent-panel-col, 1fr)) !important;
-}
-.app:not(.shell-workspace)[data-agent="true"] .pane-expand {
-  display: none;
-}
-.app:not(.shell-workspace)[data-agent="true"] .shell-dock {
-  display: none;
-}
-
 .editor {
   border-right: 1px solid var(--line-strong);
   height: 100%;
@@ -1313,15 +1085,6 @@ body.panes-dragging {
   }
 }
 
-/* Multi-file project shell (roadmap #2, ?project=1): a narrow file list, the
-   active-file editor, then the preview. */
-.panes-project {
-  --col-files: 0.5fr;
-  --col-editor: 1fr;
-  --col-center: 1.12fr;
-  --col-sidebar: 0.92fr;
-  grid-template-columns: var(--col-files) var(--col-editor) var(--col-center) var(--col-sidebar);
-}
 .agent-target {
   margin: 0.5rem 0.75rem 0;
   font-size: 0.8rem;
