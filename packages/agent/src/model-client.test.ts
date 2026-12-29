@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { createServer, type Server, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ProviderConfig } from "@galley/shared";
+import type { ModelMessage, ModelTurnInput, ToolSpec } from "./model.js";
 import { AGENT_TOOLS } from "./tools.js";
 import { classifyProbeError, createModelClient } from "./model-client.js";
 
@@ -399,8 +400,8 @@ describe("AiSdkClient — a reply that fails or is cut", () => {
     kind: "anthropic",
     model,
   });
-  async function stream(config: ProviderConfig) {
-    const run = createModelClient(config).stepStream!(input);
+  async function stream(config: ProviderConfig, turn: ModelTurnInput = input) {
+    const run = createModelClient(config).stepStream!(turn);
     let next = await run.next();
     while (!next.done) next = await run.next();
     return next.value;
@@ -489,6 +490,41 @@ describe("AiSdkClient — a reply that fails or is cut", () => {
       await expect(stream(anthropic(model))).rejects.toThrow();
     }
     expect(sent).toEqual([32_000, 32_000, 4096, 4096, 4096, 4096]);
+  });
+
+  it("asks Claude, and no one else, to keep the repeated part of a turn with tools", async () => {
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return Response.json({ error: { message: "stop" } }, { status: 400 });
+    });
+    const tools: ToolSpec[] = [{ name: "propose_edit", description: "Edit.", parameters: { type: "object", properties: {} } }];
+    const turns: ModelMessage[][] = [
+      [{ role: "user", content: "Fix it" }],
+      [
+        { role: "user", content: "Fix it" },
+        { role: "assistant", content: "Reading", toolCalls: [{ id: "t", name: "propose_edit", args: {} }] },
+        { role: "tool", content: "done", toolCallId: "t", toolName: "propose_edit" },
+      ],
+    ];
+    const bodies = async (config: ProviderConfig, tools: ToolSpec[]) => {
+      sent.length = 0;
+      for (const messages of turns) {
+        await expect(createModelClient(config).step({ system: "Rules", messages, tools })).rejects.toThrow();
+        await expect(stream(config, { system: "Rules", messages, tools })).rejects.toThrow();
+      }
+      return [...sent];
+    };
+    const mark = { cache_control: { type: "ephemeral" } };
+    for (const [i, body] of (await bodies(anthropic("claude-haiku-5-5"), tools)).entries()) {
+      const { system, messages, tools: offered } = JSON.parse(body);
+      expect(system).toEqual([{ type: "text", text: "Rules", ...mark }]);
+      expect(messages.at(-1).content.at(-1)).toMatchObject(i < 2 ? { type: "text", text: "Fix it", ...mark } : { type: "tool_result", content: "done", ...mark });
+      expect(body.split("cache_control")).toHaveLength(3); // two marks in all
+      expect(offered).toHaveLength(1);
+    }
+    expect((await bodies(anthropic("claude-haiku-5-5"), [])).join()).not.toContain("cache_control");
+    expect((await bodies(directConfig("https://api.example.test/v1"), tools)).join()).not.toContain("cache");
   });
 
   it("does not call a long tool call idle", async () => {

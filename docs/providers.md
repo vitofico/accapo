@@ -359,6 +359,16 @@ estimates. An optional hard next-turn cap stops before another request after the
 usage cap is reached; an already-running request can exceed it. This is a token
 budget, not an exact currency invoice.
 
+A turn with tools sent to a provider of kind `anthropic` marks two points for
+[prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
+the end of the rules (which covers the tool list before them) and the end of the last
+message. The next turn of the run then reads all of that at about a tenth of the
+input price. New text costs a quarter more to keep, for five minutes, so a run that
+ends after one turn costs a little more and one with several turns costs less.
+Prompts below the model's minimum length are not cached. Requests without tools and
+requests to other providers carry no marks. Usage and the cap count cached tokens
+like any other.
+
 ## Temporary connections
 
 Turn off **Remember on this device** to use an AI provider, GitHub or a Git

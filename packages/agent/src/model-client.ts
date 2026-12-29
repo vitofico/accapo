@@ -178,12 +178,26 @@ class AiSdkClient implements LanguageModelClient {
       : {};
   }
 
+  /**
+   * A turn with tools may lead to another that repeats all of it, so Claude is asked
+   * to keep it for five minutes: what is new costs a quarter more, a repeat a tenth.
+   * A turn without tools has no next one, and other providers are sent no such mark.
+   */
+  private prompt({ system, messages: sent, tools }: ModelTurnInput) {
+    const messages = toAiMessages(sent);
+    if (this.config.kind !== "anthropic" || tools.length === 0) return { system, messages };
+    const providerOptions = { anthropic: { cacheControl: { type: "ephemeral" } } };
+    const last = messages.at(-1);
+    if (last) last.providerOptions = providerOptions;
+    return { system: { role: "system" as const, content: system, providerOptions }, messages };
+  }
+
   async step(input: ModelTurnInput): Promise<ModelStep> {
     const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
     try {
       const { sdk, model } = await this.load(deadline.signal);
       const result = await sdk.generateText({ model, providerOptions: this.providerOptions,
-        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
+        ...this.prompt(input), tools: toAiTools(input.tools, sdk),
         ...this.outputLimit, abortSignal: deadline.signal, maxRetries: 0 });
       deadline.check();
       return { text: result.text ?? "", toolCalls: result.toolCalls.map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })),
@@ -197,7 +211,7 @@ class AiSdkClient implements LanguageModelClient {
     try {
       const { sdk, model } = await this.load(deadline.signal);
       const result = sdk.streamText({ model, providerOptions: this.providerOptions,
-        system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
+        ...this.prompt(input), tools: toAiTools(input.tools, sdk),
         ...this.outputLimit, abortSignal: deadline.signal, maxRetries: 0, onError });
       for await (const text of streamedText(result.fullStream, deadline)) yield { type: "text-delta", text };
       const [text, toolCalls, usage, finishReason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
