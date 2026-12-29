@@ -38,6 +38,7 @@
  * No DOM, no network, no deps.
  */
 import {
+  endsInAddress,
   escapeTypstComment,
   escapeTypstMathBody,
   inlineCall,
@@ -222,11 +223,21 @@ function convertInline(
   };
   let noCommentEnd = false;
 
-  // Typst reads a short marker between two letters as text, so inside a word the
-  // call form opens the span instead.
-  const inWord = (start: number, end: number): boolean =>
-    WORD_BEFORE_RE.test(text.slice(Math.max(0, start - 2), start)) ||
-    WORD_AFTER_RE.test(text.slice(end, end + 2));
+  // Typst reads a short marker between two letters as text and takes the one after
+  // a web address into the address, so there the call form opens the span instead.
+  // Next to a slash or a comment the star of bold text would end a comment.
+  const callForm = (start: number, width: number, close: number): boolean => {
+    const end = close + width;
+    return (
+      WORD_BEFORE_RE.test(text.slice(Math.max(0, start - 2), start)) ||
+      WORD_AFTER_RE.test(text.slice(end, end + 2)) ||
+      endsInAddress(text.slice(start + width, close)) ||
+      (width > 1 &&
+        (SLASH_RE.test(text.slice(start + width, start + width + 6)) ||
+          text[close - 1] === "/" ||
+          SLASH_RE.test(text.slice(end, end + 6))))
+    );
+  };
   // `snake_case`: an underscore between two letters never marks emphasis. Once a
   // marker finds no closing one, no later opener can find one either.
   const unclosed = new Set<string>();
@@ -393,8 +404,9 @@ function convertInline(
     if (canRecurse && (ch === "*" || ch === "_") && THREE_MARKERS_RE.test(text.slice(i, i + 4))) {
       const close = closingMarker(ch.repeat(3), i);
       if (close !== -1 && !/\s/.test(text[close - 1]!)) {
-        const inner = convertInline(text.slice(i + 3, close), lineAt(i), unmapped, depth + 1, allowLinks, false);
-        emit(inWord(i, close + 3)
+        const call = callForm(i, 3, close);
+        const inner = convertInline(text.slice(i + 3, close), lineAt(i), unmapped, depth + 1, allowLinks, call);
+        emit(call
           ? inlineCall(`#strong[#emph[${inner}]]`, text, close + 3)
           : `*_${inner}_*`);
         i = close + 3;
@@ -407,8 +419,9 @@ function convertInline(
       const marker = ch + ch;
       const close = /\s/.test(text[i + 2] ?? " ") ? -1 : closingMarker(marker, i);
       if (close !== -1) {
-        const inner = convertInline(text.slice(i + 2, close), lineAt(i), unmapped, depth + 1, allowLinks, false);
-        emit(inWord(i, close + 2)
+        const call = callForm(i, 2, close);
+        const inner = convertInline(text.slice(i + 2, close), lineAt(i), unmapped, depth + 1, allowLinks, call);
+        emit(call
           ? inlineCall(`#strong[${inner}]`, text, close + 2)
           : `*${inner}*`);
         i = close + 2;
@@ -437,8 +450,9 @@ function convertInline(
     if (canRecurse && (ch === "*" || ch === "_")) {
       const close = closingMarker(ch, i);
       if (close !== -1 && close > i + 1 && !/\s/.test(text[i + 1]!) && !/\s/.test(text[close - 1]!)) {
-        const inner = convertInline(text.slice(i + 1, close), lineAt(i), unmapped, depth + 1, allowLinks, false);
-        emit(inWord(i, close + 1)
+        const call = callForm(i, 1, close);
+        const inner = convertInline(text.slice(i + 1, close), lineAt(i), unmapped, depth + 1, allowLinks, call);
+        emit(call
           ? inlineCall(`#emph[${inner}]`, text, close + 1)
           : `_${inner}_`);
         i = close + 1;
@@ -575,6 +589,7 @@ const THREE_MARKERS_RE = /^([*_])\1\1(?!\1)\S/;
 // Group 1 captures the `^` that distinguishes a footnote from a link label.
 const DEF_LINE_RE = /^\[(\^?)[^\]]+\]:\s/;
 
+const SLASH_RE = /^(?:\\?\/|<!--|&#(?:47|x2f);)/i;
 const WORD_BEFORE_RE = /[\p{L}\p{N}]$/u;
 const WORD_AFTER_RE = /^[\p{L}\p{N}]/u;
 

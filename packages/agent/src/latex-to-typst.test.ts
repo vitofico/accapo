@@ -32,11 +32,10 @@ describe("latexToTypst — inline markup", () => {
     expect(latexToTypst("\\texttt{code}").typst).toContain("`code`");
   });
 
-  it("widens the texttt fence so an interior backtick can't break out", () => {
-    const { typst } = latexToTypst("\\texttt{a`b}");
-    // A single-backtick span would close early at the interior `; we must emit a
-    // longer fence (>=2 backticks) that preserves the interior backtick.
-    expect(typst).toContain("``a`b``");
+  it("quotes a texttt body so an interior backtick can't break out", () => {
+    // Typst reads two backticks as an empty span, so a longer fence is no way out.
+    expect(latexToTypst("\\texttt{a`b}").typst).toBe('#raw("a`b")');
+    expect(latexToTypst('\\texttt{``"x\\y}[1]').typst).toBe('#raw("``\\"x\\\\y");\\[1\\]');
     // plain bodies still use the single-backtick form.
     expect(latexToTypst("\\texttt{x}").typst).toContain("`x`");
   });
@@ -712,6 +711,19 @@ describe("latexToTypst — ordinary text of a paper", () => {
     ).toBe("#strong[P]rincipal #strong[P]état a#emph[b];(c) H#strong[T];; *x*(y)");
   });
 
+  it("keeps bold text apart from a slash, a marker comment or a web address", () => {
+    // `*/` ends a comment in Typst, and an address takes a star that follows it.
+    expect(convert(String.raw`\textbf{yes}/no \textbf{/usr/bin} \textbf{and/} or`)).toBe(
+      "#strong[yes]/no #strong[/usr/bin] #strong[and/] or",
+    );
+    expect(latexToTypst(String.raw`\textbf{Smith}\cite{x} \textbf{\ref{y}}`).typst).toBe(
+      "#strong[Smith]/* TODO cite: x */ #strong[/* TODO ref: y */]",
+    );
+    expect(convert(String.raw`\textbf{https://x.org} \emph{see https://x.org} \textbf{T}\LaTeX`)).toBe(
+      "#strong[https://x.org] #emph[see https://x.org] #strong[T]LaTeX",
+    );
+  });
+
   it("keeps two slashes outside a web address as text", () => {
     expect(convert("a // b /* c */ https://x.org")).toBe(
       String.raw`a \// b /\* c \*/ https://x.org`,
@@ -734,6 +746,7 @@ describe("latexToTypst — ordinary text of a paper", () => {
       convert("\\noindent Start \\ldots{} \\LaTeX\\ is \\TeX{}nical \\copyright{} x\n\\bigskip\ny"),
     ).toBe("Start ... LaTeX is TeXnical © x\n\ny");
     expect(convert("\\today")).toMatch(/^#datetime\.today\(\)/);
+    expect(convert("\\noindent 1. First\n\\bigskip - x")).toBe("1\\. First\n \\- x");
     expect(convert("a \\newpage{} b")).toBe("a \n#pagebreak()\nb");
   });
 

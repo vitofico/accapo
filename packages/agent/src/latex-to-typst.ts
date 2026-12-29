@@ -831,28 +831,11 @@ function renderRawBlock(body: string, language: string): string {
 
 /**
  * Render an inline code span (`\texttt`) as a Typst inline raw. A backtick inside
- * the body would prematurely close a single-backtick span, so — mirroring
- * `renderRawBlock` — we pick a fence STRICTLY LONGER than the longest backtick run
- * in the body. When the body itself starts or ends with a backtick we pad a single
- * space so the fence and the body stay visually separate. The common case (no
- * backtick) keeps the plain single-backtick form.
+ * the body would close a single-backtick span, two backticks are an empty span in
+ * Typst, and three read the first word as a language, so it takes the call form.
  */
 function renderInlineCode(body: string): string {
-  let longest = 0;
-  let run = 0;
-  for (const ch of body) {
-    if (ch === "`") {
-      run++;
-      if (run > longest) longest = run;
-    } else {
-      run = 0;
-    }
-  }
-  if (longest === 0) return `\`${body}\``;
-  const fence = "`".repeat(longest + 1);
-  const lead = body.startsWith("`") ? " " : "";
-  const trail = body.endsWith("`") ? " " : "";
-  return `${fence}${lead}${body}${trail}${fence}`;
+  return body.includes("`") ? `#raw("${escapeTypstString(body)}")` : `\`${body}\``;
 }
 
 const GRAPHICS_RE = /\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{([^{}\n]+)\}/g;
@@ -1104,8 +1087,10 @@ function convertInline(
     (at) =>
       lineAt(offset + start + at);
 
+  // Text behind a dropped layout command can still start the line of the output.
+  let lineStart = 0;
   while (i < n) {
-    if (i === 0 || input[i - 1] === "\n") {
+    if (i === lineStart || input[i - 1] === "\n") {
       LINE_START_RE.lastIndex = i;
       const marker = LINE_START_RE.exec(input);
       if (marker) {
@@ -1211,6 +1196,7 @@ function convertInline(
         out += text.startsWith("#") ? inlineCall(text, input, i) : text;
         if (cmd.name === "noindent" || cmd.name === "centering")
           while (i < n && /\s/.test(input[i]!)) i++;
+        if (!text && !out.slice(out.lastIndexOf("\n") + 1).trim()) lineStart = i;
         continue;
       }
       if (cmd) {
@@ -1218,8 +1204,9 @@ function convertInline(
         const inWord =
           /[\p{L}\p{N}]$/u.test(out.slice(-2)) ||
           (!runIn &&
-            (/^[\p{L}\p{N}]/u.test(input.slice(cmd.end, cmd.end + 2)) ||
-              readLetter(input, cmd.end) !== null));
+            (/^(?:[\p{L}\p{N}]|\\(?:La)?TeX(?![a-zA-Z]))/u.test(input.slice(cmd.end, cmd.end + 7)) ||
+              readLetter(input, cmd.end) !== null ||
+              (cmd.name === "textbf" && SLASH_RE.test(input.slice(cmd.end, cmd.end + 12)))));
         const rendered = renderCommand(
           cmd,
           inWord,
@@ -1437,6 +1424,19 @@ const CITE_COMMANDS: ReadonlyMap<string, boolean> = new Map([
   ["textcite", true],
 ]);
 
+/**
+ * A slash, or a citation or reference, which can stay as a comment. Next to the
+ * star of bold text either would read as the start or the end of a comment.
+ */
+const SLASH_RE = new RegExp(
+  `^(?:/|\\\\(?:${[...CITE_COMMANDS.keys()].join("|")}|ref|eqref)(?![a-zA-Z]))`,
+);
+
+/** Whether `text` ends in a bare web address, which would take the next marker too. */
+export function endsInAddress(text: string): boolean {
+  return /https?:\/\//.test(text.split(/\s/).at(-1)!);
+}
+
 /** A key that Typst can read after `@`. */
 const REFERENCE_KEY_RE = /^[a-zA-Z](?:[\w.:-]*[\w-])?$/;
 
@@ -1500,7 +1500,10 @@ function renderCommand(
       braces,
       start,
     );
-    return inWord && wrap.call
+    const joins =
+      endsInAddress(body) ||
+      (wrap.open === "*" && (SLASH_RE.test(cmd.arg) || /^\/|\/$/.test(body)));
+    return (inWord || joins) && wrap.call
       ? `${wrap.call}${body}]`
       : `${wrap.open}${body}${wrap.close}`;
   }

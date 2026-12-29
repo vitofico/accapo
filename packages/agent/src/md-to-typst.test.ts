@@ -306,6 +306,18 @@ describe("markdownToTypst — text that Typst would read as markup", () => {
     );
   });
 
+  it("keeps bold text apart from a slash, a comment or a web address", () => {
+    // `*/` ends a comment in Typst, and an address takes a star that follows it.
+    expect(md("**yes**/no **/usr/bin** **and/** or, **a**\\/b")).toBe(
+      "#strong[yes]/no #strong[/usr/bin] #strong[and/] or, #strong[a]/b",
+    );
+    expect(md("**a**<!-- c --> **<!-- c -->b**")).toBe("#strong[a]/* c */ #strong[/* c */b]");
+    expect(md("**https://x.org** *see https://x.org* ***a***/b")).toBe(
+      "#strong[https://x.org] #emph[see https://x.org] #strong[#emph[a]]/b",
+    );
+    expect(md("and/*or* *a* a*- b*c")).toBe("and/_or_ _a_ a#emph[\\- b]c");
+  });
+
   it("ends a call before text that would extend it", () => {
     expect(md("[a](u)(b) [a](u)[1] [a](u); c")).toBe(
       '#link("u")[a];(b) #link("u")[a];\\[1\\] #link("u")[a];; c',

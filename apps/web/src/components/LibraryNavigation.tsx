@@ -76,8 +76,7 @@ export function LibraryNavigation(props: NavigationProps) {
     // Other items are named by their content, which includes the count.
     const collection =
       icon === "folder"
-        ? "Collection: " +
-          label +
+        ? ui("Collection: {name}").replace("{name}", () => label) +
           (count === undefined ? "" : `, ${statusCount(count, "project")}`)
         : undefined;
     return (

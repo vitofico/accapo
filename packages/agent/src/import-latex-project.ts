@@ -540,7 +540,7 @@ export function importLatexProject(
       if(prose)return inlineCall(`#cite(<${key}>, ${supplement&&`supplement: [${supplement}], `}form: "prose")`,source,end);
       if(supplement)return `@${key}[${supplement}]`;
       // Text right after the key would be read as part of it.
-      return /^[.:]?[\p{L}\p{N}_-]/u.test(source.slice(end,end+3))
+      return /^[.:]*[\p{L}\p{N}_-]/u.test(source.slice(end,end+8))
         ? inlineCall(`#ref(<${key}>)`,source,end) : "@"+key;
     });
     file.text=resolve(file.text);

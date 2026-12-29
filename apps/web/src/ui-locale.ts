@@ -28,6 +28,7 @@ const italian: Readonly<Record<string, string>> = {
   "Shared with me": "Condivisi con me",
   Collections: "Raccolte",
   "Create a collection": "Crea una raccolta",
+  "Collection: {name}": "Raccolta: {name}",
   "Saved views": "Viste salvate",
   "Save current view": "Salva vista corrente",
   Trash: "Cestino",
