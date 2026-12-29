@@ -187,8 +187,11 @@ class AiSdkClient implements LanguageModelClient {
     const messages = toAiMessages(sent);
     if (this.config.kind !== "anthropic" || tools.length === 0) return { system, messages };
     const providerOptions = { anthropic: { cacheControl: { type: "ephemeral" } } };
-    const last = messages.at(-1);
-    if (last) last.providerOptions = providerOptions;
+    // On the last part, because the SDK joins tool messages and keeps only the parts' options.
+    const content = messages.at(-1)?.content;
+    const last = Array.isArray(content) ? content.at(-1) : undefined;
+    if (last) Object.assign(last, { providerOptions });
+    else if (content) messages.at(-1)!.providerOptions = providerOptions;
     return { system: { role: "system" as const, content: system, providerOptions }, messages };
   }
 

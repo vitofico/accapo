@@ -506,6 +506,12 @@ describe("AiSdkClient — a reply that fails or is cut", () => {
         { role: "assistant", content: "Reading", toolCalls: [{ id: "t", name: "propose_edit", args: {} }] },
         { role: "tool", content: "done", toolCallId: "t", toolName: "propose_edit" },
       ],
+      [
+        { role: "user", content: "Fix it" },
+        { role: "assistant", content: "", toolCalls: ["t", "u"].map((id) => ({ id, name: "propose_edit", args: {} })) },
+        { role: "tool", content: "first", toolCallId: "t", toolName: "propose_edit" },
+        { role: "tool", content: "done", toolCallId: "u", toolName: "propose_edit" },
+      ],
     ];
     const bodies = async (config: ProviderConfig, tools: ToolSpec[]) => {
       sent.length = 0;
