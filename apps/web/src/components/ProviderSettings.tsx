@@ -1,5 +1,6 @@
 import { isTemporaryConnection } from "../connection-storage.js";
 import { PROVIDER_KEY } from "../provider-storage.js";
+import { ui } from "../ui-locale.js";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   createModelClient,
@@ -266,7 +267,9 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       setLoadFailed(true);
       setManual(true);
       setModelStatus(
-        "Could not load models. Check the endpoint and credentials, or enter the text model ID.",
+        result.reason === "unauthorized"
+          ? ui("The provider rejected the API key.")
+          : "Could not load models. Check the endpoint and credentials, or enter the text model ID.",
       );
     }
   };

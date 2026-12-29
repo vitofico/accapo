@@ -825,3 +825,82 @@ describe("importLatexProject — 7C-3b bare \\includegraphics", () => {
     expect(importLatexProject(BARE_GRAPHICS)).toEqual(importLatexProject(BARE_GRAPHICS));
   });
 });
+
+describe("importLatexProject — references across a paper", () => {
+  const bib = {
+    path: "refs.bib",
+    text: "@book{a,title={A},year={2020}}\n@book{b,title={B},year={2021}}",
+  };
+  const paper = (body: string, others: Record<string, string> = {}) =>
+    importLatexProject({
+      resolveDocumentLinks: true,
+      files: [
+        {
+          path: "main.tex",
+          text: `\\documentclass{article}\n\\begin{document}\n${body}\n\\bibliography{refs}\n\\end{document}`,
+        },
+        bib,
+        ...Object.entries(others).map(([path, text]) => ({ path, text })),
+      ],
+    });
+  const text = (r: ReturnType<typeof paper>, path = "/main.typ"): string =>
+    r.files.find((f) => f.path === path)!.text;
+  const reported = (r: ReturnType<typeof paper>): string[] =>
+    r.report.unconverted
+      .filter((u) => u.kind !== "preamble")
+      .map((u) => u.snippet);
+
+  it("keeps several keys, page notes and natbib commands live", () => {
+    const r = paper(
+      String.raw`\cite{a, b} \cite[p.~3]{a} \citep[p. 4]{a,b}. \citet{b} \textcite[p. 5]{a}; x`,
+    );
+    expect(text(r)).toContain(
+      '@a @b @a[p.~3] @a @b[p. 4]. #cite(<b>, form: "prose") #cite(<a>, supplement: [p. 5], form: "prose");; x',
+    );
+    expect(reported(r)).toEqual([]);
+  });
+
+  it("keeps a marker for an unknown key and for text before a citation", () => {
+    const r = paper(
+      String.raw`\cite{a,gone} \citep[p. 1]{lost} \cite[see][p. 3]{a}`,
+    );
+    expect(text(r)).toContain(
+      "@a /* TODO cite: gone */ /* TODO cite: [p. 1]{lost} */ /* TODO cite: [see][p. 3]{a} */",
+    );
+    expect(reported(r).sort()).toEqual([
+      "\\cite[see][p. 3]{a}",
+      "\\citep[p. 1]{lost}",
+      "\\cite{gone}",
+    ]);
+  });
+
+  it("numbers the headings when a reference needs a number", () => {
+    const r = paper(
+      "\\section{Intro}\n\\label{sec:intro}\nSee \\ref{sec:intro}.\n\\section*{Thanks}",
+    );
+    expect(text(r)).toMatch(/^#set heading\(numbering: "1\.1"\)\n= Intro <sec:intro>\n/);
+    expect(text(r)).toContain("See @sec:intro.");
+    expect(text(r)).toContain("#heading(level: 1, numbering: none)[Thanks]");
+    expect(reported(r)).toEqual([]);
+
+    const plain = text(paper("\\section{Intro}\\label{s}\n\\section*{Thanks}"));
+    expect(plain).toContain("= Intro <s>\n= Thanks\n");
+    expect(plain).not.toContain("numbering");
+  });
+
+  it("moves the sections of every file below the chapters of the project", () => {
+    const r = paper("\\include{one}\n\\include{two}", {
+      "one.tex": "\\chapter{One}",
+      "two.tex": "\\section{Two}",
+      "old.tex": "\\section{Old}",
+    });
+    expect(text(r, "/one.typ")).toBe("= One");
+    expect(text(r, "/two.typ")).toBe("== Two");
+    expect(text(r, "/old.typ")).toBe("= Old");
+  });
+
+  it("keeps a paragraph whole at a comment line, and a percent sign in an address", () => {
+    const r = paper("First\n% note\nsecond \\url{https://x.org/a%20b} end");
+    expect(text(r)).toContain('First\nsecond #link("https://x.org/a%20b") end');
+  });
+});

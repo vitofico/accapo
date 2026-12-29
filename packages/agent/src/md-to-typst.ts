@@ -11,26 +11,30 @@
  *
  * Scope (deliberately small and deterministic):
  *   - ATX headings `#`..`######`         → `=`..`======`
+ *   - headings underlined with `=` / `-` → `=` / `==`
+ *   - front matter: the title            → `=`, when the text has no such heading
  *   - `**bold**` / `__bold__`            → `*bold*`
  *   - `*em*` / `_em_`                    → `_em_`
+ *   - `~~struck~~`                       → `#strike[struck]`
  *   - inline `` `code` ``                → Typst raw `` `code` `` (verbatim)
  *   - fenced ```` ```lang … ``` ````     → Typst raw block (body verbatim)
  *   - unordered `-`/`*`/`+`              → `-`
- *   - ordered `1.`                       → `+`
+ *   - ordered `1.` / `1)`                → `+`
  *   - `[text](url)`                      → `#link("url")[text]`
- *   - `> quote`                          → `#quote[…]`
- *   - `---` (horizontal rule)            → `#line(length: 100%)`
+ *   - `> quote`                          → `#quote(block: true)[…]`
+ *   - `---` / `* * *` (horizontal rule)  → `#line(length: 100%)`
  *   - paragraphs preserved; hard breaks (two trailing spaces) → Typst `\`
  *   - literal text runs escaped so Typst specials round-trip
  *
  * UNMAPPED (recorded, best-effort passthrough): pipe tables, images
  * `![alt](url)` / `![alt][label]`, footnotes (`[^id]` refs + `[^id]: …`
  * definitions), reference-style links (`[text][label]` + `[label]: url`
- * definitions), and raw HTML blocks. These are intentionally lossy.
+ * definitions), front matter keys other than the title, and raw HTML blocks. These
+ * are intentionally lossy.
  *
  * No DOM, no network, no deps.
  */
-import { escapeTypstMathBody } from "./latex-to-typst.js";
+import { escapeTypstMathBody, inlineCall } from "./latex-to-typst.js";
 
 /** A construct the converter could not faithfully map — surfaced honestly. */
 export interface UnmappedConstruct {
@@ -52,7 +56,19 @@ export interface MdConvertResult {
 // ---------------------------------------------------------------------------
 
 /** Typst-special characters that must be backslash-escaped in literal text. */
-const TYPST_SPECIALS = new Set(["#", "$", "*", "_", "@", "<", "\\", "`"]);
+const TYPST_SPECIALS = new Set([
+  "#",
+  "$",
+  "*",
+  "_",
+  "@",
+  "<",
+  "\\",
+  "`",
+  "[",
+  "]",
+  "~",
+]);
 
 /**
  * Maximum inline recursion depth (#22.2 hardening). `convertInline` recurses for
@@ -148,6 +164,33 @@ function convertInline(
     }
   };
 
+  // Typst reads a short marker between two letters as text, so inside a word the
+  // call form opens the span instead.
+  const inWord = (start: number, end: number): boolean =>
+    WORD_BEFORE_RE.test(text.slice(Math.max(0, start - 2), start)) ||
+    WORD_AFTER_RE.test(text.slice(end, end + 2));
+  // `snake_case`: an underscore between two letters never marks emphasis. Once a
+  // marker finds no closing one, no later opener can find one either.
+  const unclosed = new Set<string>();
+  const closingMarker = (marker: string, start: number): number => {
+    const from = start + marker.length;
+    if (marker[0] !== "_") return text.indexOf(marker, from);
+    if (
+      unclosed.has(marker) ||
+      WORD_BEFORE_RE.test(text.slice(Math.max(0, start - 2), start))
+    )
+      return -1;
+    let close = text.indexOf(marker, from);
+    while (
+      close !== -1 &&
+      (WORD_AFTER_RE.test(text.slice(close + marker.length, close + marker.length + 2)) ||
+        (marker === "_" && /\s/.test(text[close - 1]!)))
+    )
+      close = text.indexOf(marker, close + marker.length);
+    if (close === -1) unclosed.add(marker);
+    return close;
+  };
+
   while (i < n) {
     const ch = text[i]!;
 
@@ -170,7 +213,7 @@ function convertInline(
       } else {
         flush();
         const code = text.slice(end, close).replace(/^ (.*\S.*) $/, "$1");
-        out += width === 1 && code.length ? "`" + code + "`" : "#raw(" + typstString(code) + ")";
+        out += width === 1 && code.length ? "`" + code + "`" : inlineCall("#raw(" + typstString(code) + ")", text, close + width);
         i = close + width;
       }
       continue;
@@ -252,7 +295,7 @@ function convertInline(
       if (m) {
         flush();
         const inner = convertInline(m.text, lineNo, unmapped, depth + 1, false);
-        out += `#link(${typstString(m.url)})[${inner}]`;
+        out += inlineCall(`#link(${typstString(m.url)})[${inner}]`, text, m.end);
         i = m.end;
         continue;
       }
@@ -261,11 +304,31 @@ function convertInline(
     // Strong: **...** or __...__
     if (canRecurse && (ch === "*" || ch === "_") && text[i + 1] === ch) {
       const marker = ch + ch;
-      const close = text.indexOf(marker, i + 2);
+      const close = closingMarker(marker, i);
       if (close !== -1) {
         flush();
         const inner = convertInline(text.slice(i + 2, close), lineNo, unmapped, depth + 1, allowLinks);
-        out += `*${inner}*`;
+        out += inWord(i, close + 2)
+          ? inlineCall(`#strong[${inner}]`, text, close + 2)
+          : `*${inner}*`;
+        i = close + 2;
+        continue;
+      }
+      if (ch === "_") {
+        literal += marker;
+        i += 2;
+        continue;
+      }
+    }
+
+    // Strikethrough: ~~...~~
+    if (canRecurse && ch === "~" && text[i + 1] === "~") {
+      const close = text.indexOf("~~", i + 2);
+      const struck = close === -1 ? "" : text.slice(i + 2, close);
+      if (struck && struck.trim() === struck) {
+        flush();
+        const inner = convertInline(struck, lineNo, unmapped, depth + 1, allowLinks);
+        out += inlineCall(`#strike[${inner}]`, text, close + 2);
         i = close + 2;
         continue;
       }
@@ -273,11 +336,13 @@ function convertInline(
 
     // Emphasis: *...* or _..._
     if (canRecurse && (ch === "*" || ch === "_")) {
-      const close = text.indexOf(ch, i + 1);
+      const close = closingMarker(ch, i);
       if (close !== -1 && close > i + 1 && !/\s/.test(text[i + 1]!) && !/\s/.test(text[close - 1]!)) {
         flush();
         const inner = convertInline(text.slice(i + 1, close), lineNo, unmapped, depth + 1, allowLinks);
-        out += `_${inner}_`;
+        out += inWord(i, close + 1)
+          ? inlineCall(`#emph[${inner}]`, text, close + 1)
+          : `_${inner}_`;
         i = close + 1;
         continue;
       }
@@ -380,13 +445,15 @@ function typstString(value: string): string {
 // ---------------------------------------------------------------------------
 
 const ATX_RE = /^(#{1,6})\s+(.*)$/;
-const HR_RE = /^(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const HR_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+// The line under a heading: `=` for the first level, `-` for the second.
+const UNDERLINE_RE = /^ {0,3}(?:=+|-+)\s*$/;
 const UL_RE = /^[-*+]\s+(.*)$/;
-const OL_RE = /^\d+\.\s+(.*)$/;
+const OL_RE = /^\d+[.)]\s+(.*)$/;
 // Indent-aware list item: leading whitespace (G2 nesting), an unordered (-/*/+)
-// or ordered (`1.`) marker, then the content. Used INSIDE a list block so an
+// or ordered (`1.`, `1)`) marker, then the content. Used INSIDE a list block so an
 // indented sub-item is preserved as a nested Typst list instead of degrading.
-const LIST_ITEM_RE = /^(\s*)([-*+]|\d+\.)\s+(.*)$/;
+const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 // Cap nesting depth so a pathologically deep indent ladder can't emit unbounded
 // indentation; far beyond any real document.
 const MAX_LIST_DEPTH = 32;
@@ -399,6 +466,54 @@ const HTML_BLOCK_RE = /^\s*<\/?[a-zA-Z][^>]*>/;
 // A footnote (`[^id]: …`) or reference-link (`[label]: url`) DEFINITION line.
 // Group 1 captures the `^` that distinguishes a footnote from a link label.
 const DEF_LINE_RE = /^\[(\^?)[^\]]+\]:\s/;
+
+const WORD_BEFORE_RE = /[\p{L}\p{N}]$/u;
+const WORD_AFTER_RE = /^[\p{L}\p{N}]/u;
+
+const YAML_KEY_RE = /^["']?([\p{L}\p{N}_.-]+)["']?\s*:(?:\s+(.*))?$/u;
+
+/**
+ * Read the YAML block that Obsidian, Jekyll and Pandoc put at the top of a file.
+ * Null when the first line is an ordinary rule.
+ */
+function readFrontMatter(
+  lines: string[],
+): {
+  keys: UnmappedConstruct[];
+  title: { key: UnmappedConstruct; text: string } | null;
+  next: number;
+} | null {
+  if (lines[0]!.trim() !== "---") return null;
+  const keys: UnmappedConstruct[] = [];
+  let title: { key: UnmappedConstruct; text: string } | null = null;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!.trimEnd();
+    if (line === "---" || line === "...")
+      return keys.length ? { keys, title, next: i + 1 } : null;
+    if (!line || line.startsWith("#")) continue;
+    const key = YAML_KEY_RE.exec(line);
+    if (key) {
+      const item = { kind: "front-matter", line: i + 1, snippet: line };
+      keys.push(item);
+      // A value that goes on below, or is no plain scalar, is only reported.
+      if (key[1] === "title" && !/^(?:\s+\S|- )/.test(lines[i + 1] ?? "")) {
+        const text = yamlScalar(key[2] ?? "");
+        title = text ? { key: item, text } : null;
+      }
+    } else if (!keys.length || !/^(?:\s|- |-$)/.test(line)) return null;
+  }
+  return null;
+}
+
+/** The text of a one-line YAML scalar, or "" for any other value. */
+function yamlScalar(value: string): string {
+  const quoted = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)')\s*(?:#.*)?$/.exec(value);
+  if (quoted)
+    return (
+      quoted[1]?.replace(/\\(["\\])/g, "$1") ?? quoted[2]!.replaceAll("''", "'")
+    ).trim();
+  return /^["'[{|>&*!%@`#]/.test(value) ? "" : value.replace(/\s#.*$/, "").trim();
+}
 
 /**
  * Emit a fenced code block as a Typst raw block WITHOUT letting the captured
@@ -440,7 +555,14 @@ export function markdownToTypst(md: string): MdConvertResult {
   const lines = md.split("\n");
   const blocks: string[] = []; // emitted Typst blocks, joined by blank lines
 
-  let i = 0;
+  const frontMatter = readFrontMatter(lines);
+  let hasTitle = false;
+  const pushHeading = (level: number, text: string, lineNo: number): void => {
+    if (level === 1) hasTitle = true;
+    blocks.push("=".repeat(level) + " " + convertInline(text, lineNo, unmapped));
+  };
+
+  let i = frontMatter?.next ?? 0;
   while (i < lines.length) {
     const rawLine = lines[i]!;
     const lineNo = i + 1; // 1-based
@@ -527,9 +649,7 @@ export function markdownToTypst(md: string): MdConvertResult {
     // ATX heading.
     const atx = line.match(ATX_RE);
     if (atx) {
-      const level = atx[1]!.length;
-      const content = convertInline(atx[2]!.replace(/\s+#+\s*$/, "").trim(), lineNo, unmapped);
-      blocks.push("=".repeat(level) + " " + content);
+      pushHeading(atx[1]!.length, atx[2]!.replace(/\s+#+\s*$/, "").trim(), lineNo);
       i++;
       continue;
     }
@@ -588,7 +708,7 @@ export function markdownToTypst(md: string): MdConvertResult {
       const inner = quoteLines
         .map((q, k) => convertInline(q, lineNo + k, unmapped))
         .join("\n");
-      blocks.push(`#quote[${inner}]`);
+      blocks.push(`#quote(block: true)[${inner}]`);
       i = j;
       continue;
     }
@@ -605,7 +725,7 @@ export function markdownToTypst(md: string): MdConvertResult {
       while (j < lines.length) {
         const cur = lines[j]!.replace(/\r$/, "");
         const m = cur.match(LIST_ITEM_RE);
-        if (!m) break;
+        if (!m || HR_RE.test(cur.trim())) break;
         const indent = m[1]!.replace(/\t/g, "    ").length; // tabs → 4 cols
         while (indentStack.length > 0 && indent < indentStack[indentStack.length - 1]!) {
           indentStack.pop();
@@ -614,8 +734,8 @@ export function markdownToTypst(md: string): MdConvertResult {
           indentStack.push(indent);
         }
         const level = Math.min(indentStack.length - 1, MAX_LIST_DEPTH);
-        const ordered = m[2]!.endsWith(".");
-        const marker = ordered ? (j === i && m[2] !== "1." ? m[2]! : "+") : "-";
+        const number = /^\d+/.exec(m[2]!)?.[0];
+        const marker = number ? (j === i && number !== "1" ? `${number}.` : "+") : "-";
         items.push("  ".repeat(level) + marker + " " + convertInline(m[3]!, j + 1, unmapped));
         j++;
       }
@@ -627,18 +747,32 @@ export function markdownToTypst(md: string): MdConvertResult {
     // Paragraph — gather consecutive non-blank, non-special lines.
     const paraLines: string[] = [];
     let j = i;
+    let underline = "";
     while (j < lines.length) {
       const cur = lines[j]!.replace(/\r$/, "");
       if (cur.trim() === "") break;
+      if (paraLines.length && UNDERLINE_RE.test(cur)) {
+        underline = cur.trim();
+        break;
+      }
       if (isBlockStart(cur)) break;
       paraLines.push(cur);
       j++;
+    }
+    if (underline) {
+      const text = paraLines.map((l) => l.trim()).join(" ");
+      pushHeading(underline[0] === "=" ? 1 : 2, text, lineNo);
+      i = j + 1;
+      continue;
     }
     blocks.push(convertParagraph(paraLines, lineNo, unmapped));
     i = j;
   }
 
-  return { typst: blocks.join("\n\n"), unmapped };
+  const title = hasTitle ? null : frontMatter?.title;
+  if (title) blocks.unshift("= " + escapeTypstText(title.text));
+  const keys = frontMatter?.keys.filter((key) => key !== title?.key) ?? [];
+  return { typst: blocks.join("\n\n"), unmapped: [...keys, ...unmapped] };
 }
 
 /**
@@ -653,7 +787,8 @@ function isBlockStart(line: string): boolean {
   if (FENCE_RE.test(trimmed)) return true;
   if (DISPLAY_MATH_RE.test(trimmed)) return true;
   if (UL_RE.test(line)) return true;
-  if (OL_RE.test(line)) return true;
+  // `3)` can close a parenthesis that opened on the line above.
+  if (OL_RE.test(line) && !/^(?!1\))\d+\)/.test(line)) return true;
   if (BLOCKQUOTE_RE.test(line)) return true;
   if (TABLE_ROW_RE.test(line)) return true;
   if (HTML_BLOCK_RE.test(line)) return true;

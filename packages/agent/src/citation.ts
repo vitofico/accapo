@@ -273,6 +273,27 @@ export function foldLatexAccents(s: string): string {
   );
 }
 
+const LETTER_AT_RE = new RegExp(
+  `${DOTLESS_ACCENT_RE.source}|${ACCENT_RE.source}`,
+  "y",
+);
+
+/**
+ * Read the accented or special letter written at `at`, for text that is not a
+ * bibliography field. Null when there is none, or when the tables do not carry the
+ * pair, so that the caller can report it instead of losing the accent.
+ */
+export function readLatexLetter(
+  s: string,
+  at: number,
+): { text: string; end: number } | null {
+  LETTER_AT_RE.lastIndex = at;
+  const found = LETTER_AT_RE.exec(s)?.[0];
+  if (!found) return null;
+  const text = foldLatexAccents(found);
+  return /^[A-Za-z]$/.test(text) ? null : { text, end: at + found.length };
+}
+
 /** Collapse internal whitespace/newlines and strip the outer {…} or "…" wrapper. */
 function cleanBibtexValue(raw: string): string {
   let v = raw.trim();

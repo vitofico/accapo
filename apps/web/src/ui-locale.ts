@@ -105,6 +105,7 @@ const italian: Readonly<Record<string, string>> = {
   "Running in “{title}”": "In esecuzione in “{title}”",
   Stop: "Interrompi",
   "Stop that run": "Interrompi quell’esecuzione",
+  "The provider rejected the API key.": "Il provider ha rifiutato la chiave API.",
   Conversation: "Conversazione",
   "You:": "Tu:",
   "Agent:": "Agente:",

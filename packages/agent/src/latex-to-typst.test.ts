@@ -162,7 +162,7 @@ describe("latexToTypst — escaping plain text", () => {
     expect(typst).toContain("x\\_y");
     expect(typst).toContain("\\@ref");
     expect(typst).toContain("a\\<b");
-    expect(typst).toContain("\\`tick\\`");
+    expect(typst).toContain("'tick'");
   });
 });
 
@@ -665,5 +665,108 @@ describe("latexToTypst — figure details", () => {
     expect(unconverted.map((u) => u.snippet)).toEqual([
       "\\includegraphics[width=0.4\\textwidth]",
     ]);
+  });
+});
+
+describe("latexToTypst — ordinary text of a paper", () => {
+  const convert = (tex: string): string => {
+    const { typst, unconverted } = latexToTypst(tex);
+    expect(unconverted).toEqual([]);
+    return typst;
+  };
+
+  it("writes accented and special letters", () => {
+    expect(
+      convert(
+        String.raw`Schr\"odinger, Poincar\'e, Fran\c{c}ois, caf\'{e}, \u{g}, {\"o}l, Stra\ss e, \O{}re`,
+      ),
+    ).toBe("Schrödinger, Poincaré, François, café, ğ, öl, Straße, Øre");
+  });
+
+  it("reports an accent it cannot write, without breaking the document", () => {
+    const { typst, unconverted } = latexToTypst(
+      String.raw`\u{q} \foo{\u{g} a\_b \#set}`,
+    );
+    // In Typst `\u{` opens a Unicode escape, which accepts only a code point.
+    expect(typst).toBe(String.raw`\\u{q} \foo{\\u{g} a\_b \#set}`);
+    expect(unconverted).toHaveLength(2);
+  });
+
+  it("turns TeX quotation marks into quotes", () => {
+    expect(convert("``hello'' and `hi', don't")).toBe(
+      `"hello" and 'hi', don't`,
+    );
+  });
+
+  it("does not split a paragraph at a comment line", () => {
+    expect(convert("First line\n% note\nsecond line")).toBe(
+      "First line\nsecond line",
+    );
+  });
+
+  it("marks a part of a word with the call form", () => {
+    expect(
+      convert(
+        String.raw`\textbf{P}rincipal \textbf{P}\'etat a\emph{b}(c) H\textbf{T}; \textbf{x}(y)`,
+      ),
+    ).toBe("#strong[P]rincipal #strong[P]état a#emph[b];(c) H#strong[T];; *x*(y)");
+  });
+
+  it("keeps two slashes outside a web address as text", () => {
+    expect(convert("a // b /* c */ https://x.org")).toBe(
+      String.raw`a \// b /\* c \*/ https://x.org`,
+    );
+  });
+
+  it("converts links and footnotes", () => {
+    expect(
+      convert(
+        String.raw`\url{https://x.org/a\_b%20c\#d} \href{https://y.org} {the \emph{site}}; now\footnote{A \textbf{note}.}`,
+      ),
+    ).toBe(
+      '#link("https://x.org/a_b%20c#d") #link("https://y.org")[the _site_];; now#footnote[A *note*.]',
+    );
+    expect(convert(String.raw`\url{a"b}`)).toBe(String.raw`#link("a\"b")`);
+  });
+
+  it("drops layout commands and writes the common text ones", () => {
+    expect(
+      convert("\\noindent Start \\ldots{} \\LaTeX\\ is \\TeX{}nical \\copyright{} x\n\\bigskip\ny"),
+    ).toBe("Start ... LaTeX is TeXnical © x\n\ny");
+    expect(convert("\\today")).toMatch(/^#datetime\.today\(\)/);
+    expect(convert("a \\newpage{} b")).toBe("a \n#pagebreak()\nb");
+  });
+
+  it("reports a page break inside a container, where Typst refuses it", () => {
+    const { typst, unconverted } = latexToTypst(
+      "\\begin{itemize}\n\\item a\n\\newpage\n\\end{itemize}",
+    );
+    expect(typst).not.toContain("pagebreak");
+    expect(unconverted.map((u) => u.snippet)).toEqual(["\\newpage"]);
+  });
+});
+
+describe("latexToTypst — headings of longer documents", () => {
+  it("attaches a label written on a line below its heading", () => {
+    expect(
+      latexToTypst("\\section{Intro}\n\n% c\n\\label{sec:intro}\nText").typst,
+    ).toBe("= Intro <sec:intro>\nText");
+  });
+
+  it("moves sections below the chapters", () => {
+    expect(
+      latexToTypst(
+        "\\chapter{One}\\label{ch}\n\\section{Sec}\n\\subsubsection*{Deep}\n\\chapter*[S]{Two}",
+      ),
+    ).toEqual({
+      typst: "= One <ch>\n== Sec\n==== Deep\n= Two",
+      unconverted: [],
+    });
+  });
+
+  it("starts a paragraph with its run-in title", () => {
+    expect(latexToTypst("Text\n\\paragraph{Aim.}We say").typst).toBe(
+      "Text\n\n*Aim.* We say",
+    );
   });
 });

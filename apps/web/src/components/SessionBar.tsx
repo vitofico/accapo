@@ -2,6 +2,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { chatSummary } from "./agent-panel-state.js";
 import { MAX_TITLE_LEN, type AgentSession } from "./agent-sessions.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
+import { ui } from "../ui-locale.js";
 import type { ListModelsResult } from "@galley/agent";
 
 export interface AgentModelPicker {
@@ -352,7 +353,9 @@ export function SessionBar(props: {
                           >
                             {modelList.reason === "unsupported"
                               ? "This connection doesn’t supply a model list. Set the model in Settings."
-                              : "Couldn't list models — check your provider connection."}
+                              : modelList.reason === "unauthorized"
+                                ? ui("The provider rejected the API key.")
+                                : "Couldn't list models — check your provider connection."}
                           </li>
                         )}
                         {!modelLoading && modelList?.ok && "partial" in modelList && !!modelList.partial &&

@@ -64,7 +64,7 @@ describe("real corpus — markdown article", () => {
   });
 
   it("collapses the multi-line blockquote into one #quote", () => {
-    expect(typst).toContain("#quote[Grid refinement does not change the physics");
+    expect(typst).toContain("#quote(block: true)[Grid refinement does not change the physics");
     expect(typst).toContain("— workshop remark, attributed]");
   });
 
@@ -91,7 +91,7 @@ describe("real corpus — markdown article", () => {
     // [^glups] + [^yu] inline refs, [^glups]: + [^yu]: definition lines.
     expect(footnotes).toHaveLength(4);
     expect(footnotes.map((f) => f.snippet)).toContain("[^glups]");
-    expect(typst).toContain("[^glups]"); // passed through, not dropped
+    expect(typst).toContain("\\[^glups\\]"); // passed through, not dropped
     expect(typst).toContain("Giga lattice updates per second.");
   });
 
@@ -99,7 +99,7 @@ describe("real corpus — markdown article", () => {
     const refLinks = unmapped.filter((u) => u.kind === "reference-link");
     // [project page][lbm-site] inline + the [lbm-site]: definition line.
     expect(refLinks).toHaveLength(2);
-    expect(typst).toContain("[project page][lbm-site]");
+    expect(typst).toContain("\\[project page\\]\\[lbm-site\\]");
     expect(typst).toContain("https://example.org/lbm-bench");
   });
 
@@ -632,6 +632,6 @@ describe("markdownToTypst — reference-style images", () => {
     expect(unmapped).toEqual([
       { kind: "reference-image", line: 1, snippet: "![apparatus sketch][fig-setup]" },
     ]);
-    expect(typst).toContain("![apparatus sketch][fig-setup]");
+    expect(typst).toContain("!\\[apparatus sketch\\]\\[fig-setup\\]");
   });
 });

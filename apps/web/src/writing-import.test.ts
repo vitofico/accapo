@@ -56,13 +56,13 @@ describe("workspace conversions", () => {
       "\\caption{A reference figure}",
       "\\caption{Panel A}\n\\includegraphics{plot2}\n\\caption{Panel B}",
     );
-    const r = review(block + "\n\\cite{missing} \\cite[p. 2]{smith}");
+    const r = review(block + "\n\\cite{missing} \\cite[see][p. 2]{smith}");
     const reported = r.report.unconverted.map((m) => m.snippet);
     expect(reported).toEqual(
       expect.arrayContaining([
         block,
         "\\cite{missing}",
-        "\\cite[p. 2]{smith}",
+        "\\cite[see][p. 2]{smith}",
         "\\ref{fig:one}",
       ]),
     );

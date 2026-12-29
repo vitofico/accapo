@@ -31,7 +31,7 @@ const MAX_RESPONSE_BYTES = 2_000_000;
 
 type ListingFailure = {
   ok: false;
-  reason: "unsupported" | "network" | "server" | "malformed";
+  reason: "unsupported" | "unauthorized" | "network" | "server" | "malformed";
 };
 type TextApi = "chat/completions" | "responses" | "messages";
 export type ListModelsResult = { ok: true; models: string[] } | ListingFailure;
@@ -193,7 +193,8 @@ export async function listProviderModels(
   };
   const url = isOllama
     ? `${ollamaHost(config.baseUrl)}/api/tags`
-    : `${config.baseUrl.replace(/\/+$/, "")}/models`;
+    : // Anthropic returns 20 models a page unless asked for more.
+      `${config.baseUrl.replace(/\/+$/, "")}/models${config.kind === "anthropic" ? "?limit=1000" : ""}`;
 
   let res: Response;
   try {
@@ -203,7 +204,11 @@ export async function listProviderModels(
   } catch {
     return { ok: false, reason: "network" };
   }
-  if (!res.ok) return { ok: false, reason: "server" };
+  if (!res.ok)
+    return {
+      ok: false,
+      reason: res.status === 401 || res.status === 403 ? "unauthorized" : "server",
+    };
 
   // Reject a declared oversized body before parsing.
   const declared = Number(res.headers?.get("content-length"));

@@ -84,8 +84,10 @@ outlives its original destination, the file remains available to place separatel
 ## Import and submission limits
 
 The workspace opts into `resolveDocumentLinks` for LaTeX projects. It
-scans reachable sources for bibliography resources and translates simple
-single-key citations and unique literal references. Review unresolved
+scans reachable sources for bibliography resources and translates
+citations whose keys it finds there, with several keys or one page note,
+and unique literal references. A citation with text before it stays a
+marker. A reference to a section turns on heading numbers. Review unresolved
 links, complex figures and reported math against the original. The
 converter handles standalone fractions and square roots with simple
 operands. The title block, abstract, quotations, nested lists, code

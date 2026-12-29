@@ -44,7 +44,7 @@ it("tracks an inserted suffix after the prefix is replaced", () => {
 it("keeps Markdown literal text, balanced destinations and closing-line prose", () => {
   const md = (s: string) => markdownToTypst(s).typst;
   expect(md("C:\\Users\\John")).toContain("\\\\Users");
-  expect(md('[a [b] c](A_(B) "title")')).toBe('#link("A_(B)")[a [b] c]');
+  expect(md('[a [b] c](A_(B) "title")')).toBe('#link("A_(B)")[a \\[b\\] c]');
   expect(md("see ``a*b*c``")).toContain("a*b*c");
   expect(md("7. seven\n8. eight")).toMatch(/^7\./);
   expect(md("# Heading ##")).toBe("= Heading");

@@ -54,12 +54,16 @@ describe("listModels", () => {
 
   it("parses Anthropic /models (data[].id) and sends the version + browser-access headers", async () => {
     let sent: Record<string, string> = {};
-    const fetchImpl = (async (_url: string, init: { headers: Record<string, string> }) => {
+    let requested = "";
+    const fetchImpl = (async (url: string, init: { headers: Record<string, string> }) => {
+      requested = url;
       sent = init.headers;
       return { ok: true, status: 200, json: async () => ({ data: [{ id: "claude-opus-4-8" }] }) } as unknown as Response;
     }) as unknown as typeof fetch;
     const r = await listModels(ANTHROPIC, fetchImpl);
     expect(r).toEqual({ ok: true, models: ["claude-opus-4-8"] });
+    // A page holds 20 models unless asked for more.
+    expect(requested).toMatch(/\/models\?limit=1000$/);
     expect(sent["x-api-key"]).toBe("sk-ant");
     expect(sent["anthropic-version"]).toBe("2023-06-01");
     expect(sent["anthropic-dangerous-direct-browser-access"]).toBe("true");
@@ -74,9 +78,11 @@ describe("listModels", () => {
     expect(r).toEqual({ ok: false, reason: "unsupported" });
   });
 
-  it("fails closed: network throw → network; non-2xx → server; junk body → malformed", async () => {
+  it("fails closed: network throw → network; 401/403 → unauthorized; other non-2xx → server; junk body → malformed", async () => {
     expect(await listModels(OPENAI, throwingFetch)).toEqual({ ok: false, reason: "network" });
-    expect(await listModels(OPENAI, jsonFetch({}, false, 401))).toEqual({ ok: false, reason: "server" });
+    for (const status of [401, 403])
+      expect(await listModels(OPENAI, jsonFetch({}, false, status))).toEqual({ ok: false, reason: "unauthorized" });
+    expect(await listModels(OPENAI, jsonFetch({}, false, 500))).toEqual({ ok: false, reason: "server" });
     expect(await listModels(OPENAI, jsonFetch({ nope: 1 }))).toEqual({ ok: false, reason: "malformed" });
   });
 

@@ -5,8 +5,9 @@
  * HARD SCOPE CAP (Architect ruling): this is NOT a general LaTeX parser. There is
  * no macro expansion, no math-engine ambition, no `\usepackage`-aware behavior.
  * It deterministically converts the COMMON DOCUMENT SUBSET (title block, headings,
- * basic inline markup, nested itemize/enumerate, prose environments, code blocks,
- * image floats, inline + display math, line breaks, comments)
+ * basic inline markup, links, footnotes, accents, nested itemize/enumerate, prose
+ * environments, code blocks, image floats, inline + display math, line breaks,
+ * comments)
  * and HONESTLY REPORTS everything else as an `UnconvertedItem` while passing the
  * raw text through so nothing is silently lost. It is a wedge for the agent loop,
  * which repairs the long tail later — lossy, but honest.
@@ -19,7 +20,7 @@
  * operands) and reports remaining commands against their original lines.
  */
 
-import { foldLatexAccents } from "./citation.js";
+import { foldLatexAccents, readLatexLetter } from "./citation.js";
 
 /** One thing the converter could not faithfully translate (honest reporting). */
 export interface UnconvertedItem {
@@ -44,8 +45,26 @@ export interface LatexConvertResult {
 export interface LatexReview {
   math?: boolean;
   image?: (name:string)=>string;
-  label?: (name:string)=>void;
-  reference?: (name:"cite"|"ref",key:string,line:number)=>string;
+  /** Called for each label written to the output that a reference can name. */
+  label?: (name:string,onHeading:boolean)=>void;
+  reference?: (reference:LatexReference)=>string;
+  /** Marks to write before a starred heading in place of `marks`. */
+  starredHeading?: (marks:string)=>string;
+  /** Whether the project has chapters. Without it, this source alone decides. */
+  chapters?: boolean;
+}
+/** One citation or cross-reference to a key that may exist in another file. */
+export interface LatexReference {
+  kind: "cite" | "ref";
+  key: string;
+  line: number;
+  /** The TeX to report, and the Typst to keep, when nothing defines the key. */
+  snippet: string;
+  fallback: string;
+  /** Converted page note of a citation. */
+  supplement: string;
+  /** The author's name is part of the sentence, as in `\citet`. */
+  prose: boolean;
 }
 interface ConversionLog {
   options:LatexReview;
@@ -70,6 +89,8 @@ interface Source {
   log: ConversionLog;
   /** Rendered title block, written where `\maketitle` stands. */
   title: string | null;
+  /** Chapters take the first heading level, and sections move down by one. */
+  chapters: boolean;
 }
 
 /** Join the code of consecutive lines, keeping the way back to each line. */
@@ -137,8 +158,11 @@ export function latexToTypst(tex: string,options:LatexReview={}): LatexConvertRe
   const envMarkers = new EnvMarkerIndex(
     lines.map(({ code, lineNo }) => ({ text: code, lineNo })),
   );
+  const chapters =
+    options.chapters ??
+    lines.some((line) => HEADING_RE.exec(line.code.trim())?.[1] === "chapter");
   const out = convertBlocks(
-    { lines, envMarkers, log, title },
+    { lines, envMarkers, log, title, chapters },
     0,
     lines.length,
     0,
@@ -218,7 +242,7 @@ function splitBlockMarkers(tex: string): Line[] {
     const lineNo = index + 1;
     const groups = line.includes("{") ? bracePairs(line) : null;
     const marker =
-      /\\(?:(begin|end)\{([^{}]*)\}|(item|maketitle)(?![a-zA-Z])|verb\*?([^\w\s*]))/y;
+      /\\(?:(begin|end)\{([^{}]*)\}|(item|maketitle|newpage|clearpage)(?![a-zA-Z])|verb\*?([^\w\s*]))/y;
     let from = 0;
     let i = 0;
     let codeEnd = line.length;
@@ -267,10 +291,11 @@ function splitBlockMarkers(tex: string): Line[] {
       } else if (command === "item") {
         if (lists > 0) flush(i);
         i = end;
-      } else if (command === "maketitle" || SPLIT_ENVS.has(env!)) {
+      } else if (command || SPLIT_ENVS.has(env!)) {
         flush(i);
         from = i;
         i = edge === "begin" ? markerEnd(line, env!, end) : end;
+        if (command && line.startsWith("{}", i)) i += 2;
         const text = line.slice(from, i);
         out.push({ text, code: text, lineNo });
         if (edge === "begin" && LITERAL_ENVS.has(env!)) {
@@ -330,7 +355,7 @@ function stripPreambleAndDocument(
     });
   }
 
-  const prints = body.some((line) => line.code === "\\maketitle");
+  const prints = body.some((line) => MAKETITLE_RE.test(line.code));
   const parts: Record<string, string> = {};
   for (const name of ["title", "author", "date"]) {
     const command = readCommand(preamble.text, name);
@@ -408,10 +433,26 @@ function plainName(person: string): string {
 const MAX_ENV_DEPTH = 20;
 
 const HEADING_RE =
-  /^\\(section|subsection|subsubsection)\*?\{([\s\S]*?)\}\s*(?:\\label\{([\w.:-]+)\})?\s*$/;
+  /^\\(chapter|section|subsection|subsubsection)(\*?)(?:\[[^\]]*\])?\{([\s\S]*?)\}\s*(?:\\label\{([\w.:-]+)\})?\s*$/;
+const HEADING_MARKS: Readonly<Record<string, string>> = {
+  chapter: "=",
+  section: "=",
+  subsection: "==",
+  subsubsection: "===",
+};
+const LABEL_LINE_RE = /^\\label\{([\w.:-]+)\}$/;
+const MAKETITLE_RE = /^\\maketitle(?:\{\})?$/;
+const PAGE_BREAK_RE = /^\\(?:newpage|clearpage)(?:\{\})?$/;
+const RUN_IN_RE = /^\\paragraph\*?\{/;
 
 function startsBlock(code: string): boolean {
-  return /^\\(?:begin\{|\[|maketitle$)/.test(code) || HEADING_RE.test(code);
+  return (
+    /^\\(?:begin\{|\[)/.test(code) ||
+    MAKETITLE_RE.test(code) ||
+    PAGE_BREAK_RE.test(code) ||
+    RUN_IN_RE.test(code) ||
+    HEADING_RE.test(code)
+  );
 }
 
 /** Convert the lines `[from, to)`: environments, display math, headings, paragraphs. */
@@ -446,7 +487,7 @@ function convertBlocks(
       continue;
     }
 
-    if (trimmed === "\\maketitle" && source.title !== null) {
+    if (MAKETITLE_RE.test(trimmed) && source.title !== null) {
       out.push(source.title);
       source.title = null;
       i++;
@@ -455,18 +496,35 @@ function convertBlocks(
 
     const heading = HEADING_RE.exec(trimmed);
     if (heading) {
-      const prefix =
-        heading[1] === "section"
-          ? "="
-          : heading[1] === "subsection"
-            ? "=="
-            : "===";
-      const label = heading[3];
-      if (label) log.options.label?.(label);
+      const [, name, star, text, sameLine] = heading;
+      const marks =
+        (source.chapters && name !== "chapter" ? "=" : "") +
+        HEADING_MARKS[name!];
+      i++;
+      let label = sameLine;
+      if (!label) {
+        // Authors usually write the label on the line below.
+        let next = i;
+        while (next < to && !lines[next]!.code.trim()) next++;
+        label =
+          next < to
+            ? LABEL_LINE_RE.exec(lines[next]!.code.trim())?.[1]
+            : undefined;
+        if (label) i = next + 1;
+      }
+      // An unnumbered heading has no number to refer to.
+      if (label && !star) log.options.label?.(label, true);
       out.push(
-        `${prefix} ${convertInline(heading[2] ?? "", () => lineNo, log)}` +
+        `${(star && log.options.starredHeading?.(marks)) || marks} ` +
+          convertInline(text ?? "", () => lineNo, log) +
           (label ? ` <${label}>` : ""),
       );
+      continue;
+    }
+
+    // Typst allows a page break only outside of any container.
+    if (depth === 0 && PAGE_BREAK_RE.test(trimmed)) {
+      out.push("#pagebreak()");
       i++;
       continue;
     }
@@ -483,6 +541,7 @@ function convertBlocks(
       if (next) paragraph.push(line);
     }
     const { text, lineAt } = joinCode(paragraph);
+    if (RUN_IN_RE.test(trimmed) && out.at(-1)) out.push("");
     out.push(convertInline(text, lineAt, log));
   }
   return out;
@@ -902,7 +961,7 @@ function renderFloat(
   // a best-effort convenience, not load-bearing for content fidelity.
   const safeLabel =
     label !== undefined && LABEL_SAFE_RE.test(label) ? label : "";
-  if (safeLabel && caption) log.options.label?.(safeLabel);
+  if (safeLabel && caption) log.options.label?.(safeLabel, false);
   return `#figure(\n${parts.join("\n")}\n)${safeLabel && ` <${safeLabel}>`}`;
 }
 
@@ -1015,6 +1074,8 @@ function convertInContent(
  *   - `% …`        → a LaTeX comment; the rest of the line is dropped.
  *   - `$ … $`      → inline math, PASSED THROUGH verbatim (delimiters kept).
  *   - `\\`         → a Typst line break (literal backslash).
+ *   - `\'e`, `\ss`  → the accented or special letter.
+ *   - `` ``a'' ``   → quotation marks, which Typst makes typographic.
  *   - `\cmd{…}`    → a known markup command, or an honestly-reported unknown one.
  *   - plain text   → emitted with Typst-special chars escaped.
  */
@@ -1071,6 +1132,21 @@ function convertInline(
       continue;
     }
 
+    const letter = readLetter(input, i);
+    if (letter) {
+      out += letter.text;
+      i = letter.end;
+      continue;
+    }
+
+    // Quotation marks: ``double'' and `single'.
+    if (ch === "`" || (ch === "'" && input[i + 1] === "'")) {
+      const double = input[i + 1] === ch;
+      out += double ? '"' : "'";
+      i += double ? 2 : 1;
+      continue;
+    }
+
     if (ch === "\\") {
       // Line break: `\\` → a literal backslash (Typst's line break).
       if (input[i + 1] === "\\") {
@@ -1097,7 +1173,15 @@ function convertInline(
       // character, Typst-escaped where required.
       const esc = input[i + 1];
       if (esc !== undefined && /[%&#_${}~^]/.test(esc)) {
-        out += escapeChar(esc);
+        // A bare tilde is a space that does not break, in Typst as in TeX.
+        out += esc === "~" ? "\\~" : escapeChar(esc);
+        i += 2;
+        if ((esc === "~" || esc === "^") && input.startsWith("{}", i)) i += 2;
+        continue;
+      }
+      // A space that TeX must not swallow, as in `\LaTeX\ is`.
+      if (esc !== undefined && /\s/.test(esc)) {
+        out += esc;
         i += 2;
         continue;
       }
@@ -1106,9 +1190,26 @@ function convertInline(
       // argument would be scanned again at each level up to the depth cap.
       if (!braces && input.length > 4096) braces = bracePairs(input);
       const cmd = parseCommand(input, i, braces, offset);
+      if (cmd && Object.hasOwn(TEXT_COMMANDS, cmd.name)) {
+        // These take no argument, so only an empty group belongs to them.
+        i += cmd.name.length + 1;
+        if (input.startsWith("{}", i)) i += 2;
+        const text = TEXT_COMMANDS[cmd.name]!;
+        out += text.startsWith("#") ? inlineCall(text, input, i) : text;
+        if (cmd.name === "noindent" || cmd.name === "centering")
+          while (i < n && /\s/.test(input[i]!)) i++;
+        continue;
+      }
       if (cmd) {
-        out += renderCommand(
+        const runIn = cmd.name === "paragraph";
+        const inWord =
+          /[\p{L}\p{N}]$/u.test(out.slice(-2)) ||
+          (!runIn &&
+            (/^[\p{L}\p{N}]/u.test(input.slice(cmd.end, cmd.end + 2)) ||
+              readLetter(input, cmd.end) !== null));
+        const rendered = renderCommand(
           cmd,
+          inWord,
           lineAt,
           offset + i,
           unconverted,
@@ -1117,6 +1218,10 @@ function convertInline(
           offset,
         );
         i = cmd.end;
+        out += rendered.startsWith("#")
+          ? inlineCall(rendered, input, i)
+          : rendered;
+        if (runIn && cmd.hadArg && i < n && !/\s/.test(input[i]!)) out += " ";
         continue;
       }
 
@@ -1143,12 +1248,36 @@ function convertInline(
   return out;
 }
 
+/** The accented or special letter at `at`, alone or in braces of its own. */
+function readLetter(
+  input: string,
+  at: number,
+): { text: string; end: number } | null {
+  const braced = input[at] === "{";
+  const start = braced ? at + 1 : at;
+  if (input[start] !== "\\") return null;
+  const letter = readLatexLetter(input, start);
+  if (!letter) return null;
+  if (braced)
+    return input[letter.end] === "}"
+      ? { text: letter.text, end: letter.end + 1 }
+      : null;
+  // TeX drops the space that ends a command named with letters: `Stra\ss e`.
+  if (/^\\[A-Za-z]+$/.test(input.slice(start, letter.end))) {
+    if (input.startsWith("{}", letter.end)) letter.end += 2;
+    else while (/\s/.test(input[letter.end] ?? "")) letter.end++;
+  }
+  return letter;
+}
+
 interface ParsedCommand {
   name: string;
   /** The brace argument body (empty string if the command took none). */
   arg: string;
   /** True if the command had a `{…}` argument. */
   hadArg: boolean;
+  /** The address of an `\href`, whose text is `arg`. */
+  url?: string;
   /** Index in the source just past the command (and its argument). */
   end: number;
   /** The full raw command text, for honest reporting. */
@@ -1166,29 +1295,55 @@ function parseCommand(input: string, at: number, braces: Uint32Array | undefined
   if (j === nameStart) return null;
   const name = input.slice(nameStart, j);
 
-  // An optional `[...]` argument (e.g. \item[x]) is skipped over for known cmds.
-  // A `{...}` argument is read brace-balanced.
-  if((name==="cite"||name==="ref"||name==="eqref") && input[j]==="["){
+  // The starred forms of these differ from the plain ones only in layout.
+  const cites = CITE_COMMANDS.has(name);
+  if (input[j] === "*" && (cites || name === "paragraph")) j++;
+
+  // A citation or reference keeps its `[...]` options in front of the key.
+  // Any other argument is a `{...}` group, read brace-balanced.
+  if((cites||name==="ref"||name==="eqref") && input[j]==="["){
     const option=/\[[^\]\n]*\](?:\[[^\]\n]*\])?\{[^{}]*\}/y;
     option.lastIndex=j;
     const retained=option.exec(input);
     if(retained)return {name,arg:retained[0],hadArg:true,end:option.lastIndex,raw:input.slice(at,option.lastIndex)};
   }
-  if (input[j] === "{") {
-    const end = braces ? braces[offset + j]! - offset : 0;
-    const body = !braces ? readBraceBalanced(input, j) :
-      end > j && end <= input.length ? { inner: input.slice(j + 1, end - 1), end } : null;
-    if (body) {
+  const group = readGroup(input, j, braces, offset);
+  if (group && name === "href") {
+    let k = group.end;
+    while (/\s/.test(input[k] ?? "")) k++;
+    const text = readGroup(input, k, braces, offset);
+    if (text)
       return {
         name,
-        arg: body.inner,
+        url: group.inner,
+        arg: text.inner,
         hadArg: true,
-        end: body.end,
-        raw: input.slice(at, body.end),
+        end: text.end,
+        raw: input.slice(at, text.end),
       };
-    }
   }
-  return { name, arg: "", hadArg: false, end: j, raw: input.slice(at, j) };
+  return {
+    name,
+    arg: group?.inner ?? "",
+    hadArg: group !== null,
+    end: group?.end ?? j,
+    raw: input.slice(at, group?.end ?? j),
+  };
+}
+
+/** The `{…}` group that opens at `at`, from the index of pairs when there is one. */
+function readGroup(
+  input: string,
+  at: number,
+  braces: Uint32Array | undefined,
+  offset: number,
+): { inner: string; end: number } | null {
+  if (input[at] !== "{") return null;
+  if (!braces) return readBraceBalanced(input, at);
+  const end = braces[offset + at]! - offset;
+  return end > at && end <= input.length
+    ? { inner: input.slice(at + 1, end - 1), end }
+    : null;
 }
 
 // Each opening brace points back to its parent until paired, then records
@@ -1225,13 +1380,67 @@ function readBraceBalanced(input: string, open: number): { inner: string; end: n
   return null;
 }
 
-/** The inline markup commands we translate, each wrapping its (inline) argument. */
-const WRAP_COMMANDS: Record<string, { open: string; close: string }> = {
-  textbf: { open: "*", close: "*" },
-  textit: { open: "_", close: "_" },
-  emph: { open: "_", close: "_" },
+/**
+ * The inline markup commands we translate, each wrapping its (inline) argument.
+ * Typst reads a short marker between two letters as text, so inside a word the
+ * `call` opens the wrap instead.
+ */
+const WRAP_COMMANDS: Record<
+  string,
+  { open: string; close: string; call?: string }
+> = {
+  textbf: { open: "*", close: "*", call: "#strong[" },
+  textit: { open: "_", close: "_", call: "#emph[" },
+  emph: { open: "_", close: "_", call: "#emph[" },
   texttt: { open: "`", close: "`" },
+  paragraph: { open: "*", close: "*", call: "#strong[" },
+  footnote: { open: "#footnote[", close: "]" },
 };
+
+/** Commands without an argument that only stand for text, or for nothing here. */
+const TEXT_COMMANDS: Readonly<Record<string, string>> = {
+  noindent: "",
+  centering: "",
+  bigskip: "",
+  medskip: "",
+  smallskip: "",
+  ldots: "...",
+  dots: "...",
+  textellipsis: "...",
+  LaTeX: "LaTeX",
+  TeX: "TeX",
+  copyright: "©",
+  textregistered: "®",
+  today: '#datetime.today().display("[month repr:long] [day], [year]")',
+};
+
+/** Citation commands; true for those that name the author in the sentence. */
+const CITE_COMMANDS: ReadonlyMap<string, boolean> = new Map([
+  ["cite", false],
+  ["citep", false],
+  ["parencite", false],
+  ["autocite", false],
+  ["citet", true],
+  ["textcite", true],
+]);
+
+/** A key that Typst can read after `@`. */
+const REFERENCE_KEY_RE = /^[a-zA-Z](?:[\w.:-]*[\w-])?$/;
+
+/**
+ * End an embedded call so that the source text at `at` stays text. Typst would read
+ * a bracket as one more argument, `.name` as a field, and drop a semicolon.
+ */
+export function inlineCall(call: string, source: string, at: number): string {
+  return /^(?:[([;]|\.[\p{L}_])/u.test(source.slice(at, at + 3))
+    ? `${call};`
+    : call;
+}
+
+/** The address of a link as written, without the escapes TeX needs. */
+function linkAddress(arg: string): string {
+  return escapeTypstString(arg.trim().replace(/\\([%#&_~$])/g, "$1"));
+}
 
 /**
  * Render a parsed command. Known wrapping commands recurse on their argument;
@@ -1241,6 +1450,7 @@ const WRAP_COMMANDS: Record<string, { open: string; close: string }> = {
  */
 function renderCommand(
   cmd: ParsedCommand,
+  inWord: boolean,
   lineAt: LineAt,
   at: number,
   unconverted: ConversionLog,
@@ -1248,7 +1458,11 @@ function renderCommand(
   braces: Uint32Array | undefined,
   offset: number,
 ): string {
-  const wrap = WRAP_COMMANDS[cmd.name];
+  if (cmd.name === "url" && cmd.arg.trim())
+    return `#link("${linkAddress(cmd.arg)}")`;
+  const wrap = cmd.url?.trim()
+    ? { open: `#link("${linkAddress(cmd.url)}")[`, close: "]" }
+    : WRAP_COMMANDS[cmd.name];
   if (wrap && cmd.hadArg) {
     // Depth guard (#22.2): a hostile nest like \textbf{\textbf{…}} recurses per
     // level and would overflow the stack. Past the cap, stop recursing — keep the
@@ -1273,7 +1487,9 @@ function renderCommand(
       braces,
       start,
     );
-    return `${wrap.open}${body}${wrap.close}`;
+    return inWord && wrap.call
+      ? `${wrap.call}${body}]`
+      : `${wrap.open}${body}${wrap.close}`;
   }
 
   // Citation/reference: leave a visible TODO marker and report, keeping the key.
@@ -1281,16 +1497,52 @@ function renderCommand(
   // crafted cite/ref arg containing `*/` would close the comment early and let
   // the remainder become syntactically-active Typst. Neutralize `*/` (and `/*`)
   // in the emitted comment body so the marker can never break out.
-  if (cmd.name === "cite" || cmd.name === "ref" || cmd.name === "eqref") {
-    if (
-      cmd.name !== "eqref" &&
-      unconverted.options.reference &&
-      /^[a-zA-Z][\w.:-]*$/.test(cmd.arg) &&
-      !/[.:]$/.test(cmd.arg)
-    )
-      return unconverted.options.reference(cmd.name, cmd.arg, lineAt(at));
-    unconverted.push({ kind: cmd.name, line: lineAt(at), snippet: cmd.raw });
-    return `/* TODO ${cmd.name}: ${escapeTypstComment(cmd.arg)} */`;
+  const prose = CITE_COMMANDS.get(cmd.name);
+  if (prose !== undefined || cmd.name === "ref" || cmd.name === "eqref") {
+    const kind = prose === undefined ? cmd.name : "cite";
+    const line = lineAt(at);
+    const { reference } = unconverted.options;
+    if (!reference || kind === "eqref")
+      return keepReference(kind, cmd.arg, cmd.raw, line, unconverted);
+    if (kind === "ref")
+      return REFERENCE_KEY_RE.test(cmd.arg)
+        ? reference({
+            kind: "ref",
+            key: cmd.arg,
+            line,
+            snippet: cmd.raw,
+            fallback: referenceTodo(kind, cmd.arg),
+            supplement: "",
+            prose: false,
+          })
+        : keepReference(kind, cmd.arg, cmd.raw, line, unconverted);
+
+    // One option is the page note, which belongs to the last key. The text in
+    // front of a citation, the first of two options, has no counterpart.
+    const [, note = "", list = ""] =
+      /^(?:\[([^\]]*)\]\{)?([^[{}]*)\}?$/.exec(cmd.arg) ?? [];
+    const keys = list.split(",").map((key) => key.trim()).filter(Boolean);
+    if (!keys.length)
+      return keepReference(kind, cmd.arg, cmd.raw, line, unconverted);
+    return keys
+      .map((key, n) => {
+        const page = n === keys.length - 1 ? note.trim() : "";
+        const source = page ? `[${page}]{${key}}` : key;
+        const snippet = `\\${cmd.name}${page ? source : `{${key}}`}`;
+        if (!REFERENCE_KEY_RE.test(key))
+          return keepReference(kind, source, snippet, line, unconverted);
+        return reference({
+          kind: "cite",
+          key,
+          line,
+          snippet,
+          fallback: referenceTodo(kind, source),
+          supplement:
+            page && convertInline(page, () => line, unconverted, depth + 1),
+          prose: prose === true,
+        });
+      })
+      .join(prose ? ", " : " ");
   }
 
   // Any other command is unconverted: report it and pass the raw text through as
@@ -1301,6 +1553,23 @@ function renderCommand(
     snippet: cmd.raw,
   });
   return escapePlain(cmd.raw);
+}
+
+/** A visible marker that keeps the key of a citation or reference. */
+function referenceTodo(kind: string, source: string): string {
+  return `/* TODO ${kind}: ${escapeTypstComment(source)} */`;
+}
+
+/** Report a citation or reference that stays in the source as a marker. */
+function keepReference(
+  kind: string,
+  source: string,
+  snippet: string,
+  line: number,
+  log: ConversionLog,
+): string {
+  log.push({ kind, line, snippet });
+  return referenceTodo(kind, source);
 }
 
 // ---------------------------------------------------------------------------
@@ -1366,10 +1635,19 @@ function escapeCharAt(s: string, i: number): string {
   return escapeChar(s[i]!);
 }
 
-/** Escape every Typst-special character in a plain string. */
+/**
+ * Escape every Typst-special character in raw TeX. A character TeX already escapes
+ * is escaped once, and `\u{` must not start a Unicode escape.
+ */
 function escapePlain(s: string): string {
   let out = "";
-  for (let i = 0; i < s.length; i++) out += escapeCharAt(s, i);
+  for (let i = 0; i < s.length; i++) {
+    const next = s[i + 1];
+    if (s[i] === "\\" && next !== undefined) {
+      if (TYPST_SPECIAL.has(next) || next === "\\") out += `\\${s[++i]!}`;
+      else out += s.startsWith("u{", i + 1) ? "\\\\" : "\\";
+    } else out += escapeCharAt(s, i);
+  }
   return out;
 }
 

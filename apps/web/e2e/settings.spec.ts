@@ -527,9 +527,16 @@ test("available models come from the chosen endpoint and discovery failures allo
   );
   await page.getByTestId("provider-load-models").click();
   await expect(page.getByTestId("provider-model-status")).toContainText(
-    "Could not load models",
+    "The provider rejected the API key.",
   );
   await expect(page.getByTestId("provider-model")).toHaveValue("private-model");
+  await page.route("https://models.example/v1/models", (route) =>
+    route.fulfill({ status: 500, body: "" }),
+  );
+  await page.getByTestId("provider-load-models").click();
+  await expect(page.getByTestId("provider-model-status")).toContainText(
+    "Could not load models",
+  );
   await page.getByTestId("provider-kind").selectOption("anthropic");
   await expect(page.getByTestId("provider-model-status")).toHaveCount(0);
   await expect(page.getByTestId("provider-text-model")).toHaveCount(0);

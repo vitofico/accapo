@@ -105,6 +105,23 @@ test("model picker under a proxy says listing isn't available (no models endpoin
   await expect(page.getByTestId("agent-model-error")).toContainText("Set the model in Settings");
 });
 
+test("model picker says when the provider rejects the key", async ({ page }) => {
+  await page.addInitScript((cfg) => {
+    localStorage.setItem("galley.provider", JSON.stringify(cfg));
+  }, DIRECT_PROVIDER);
+  await page.route(/api\.example\.test\/v1\/models/, (route) =>
+    route.fulfill({ status: 401, body: "" }),
+  );
+
+  await gotoEditor(page);
+  await openAgentPanel(page);
+  await page.getByTestId("agent-overflow-button").click();
+  await page.getByTestId("agent-model-button").click();
+  await expect(page.getByTestId("agent-model-error")).toHaveText(
+    "The provider rejected the API key.",
+  );
+});
+
 test("switches text API to the selected model's advertised surface", async ({
   page,
 }) => {
