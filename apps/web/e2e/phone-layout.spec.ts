@@ -68,6 +68,12 @@ test("phone: a proposal survives a tab switch and Accept is reachable", async ({
   await bootPhone(page);
 
   await tab(page, "agent").click();
+  // A touch keyboard has no Shift+Enter: Enter adds a line, the button sends.
+  const request = page.getByTestId("agent-request");
+  await request.fill("Add a demo section");
+  await request.press("Enter");
+  await expect(request).toHaveValue("Add a demo section\n");
+  await expect(page.getByTestId("agent-stop")).toHaveCount(0);
   await page.getByTestId("agent-send").click();
   const entry = page.getByTestId("proposal-review-open");
   await expect(entry).toBeVisible({ timeout: 90_000 });

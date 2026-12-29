@@ -30,6 +30,8 @@ test("@-mention: typing @ offers project files and picking one inserts its path"
   await expect(list).toBeVisible();
   const option = page.getByTestId("agent-mention-option-/main.typ");
   await expect(option).toBeVisible();
+  // The listbox owns options only, so screen readers can announce the position.
+  await expect(list.getByRole("listitem")).toHaveCount(0);
 
   // Picking a file inserts its canonical path + a trailing space, which closes the
   // mention (the list hides again). The composer keeps the user's raw prompt.

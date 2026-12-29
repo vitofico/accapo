@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
 // A small hook driver exercises the real checkpoint continuation without a DOM
@@ -15,15 +15,17 @@ const harness = vi.hoisted(() => ({
       blocks: { search: string; replace: string }[];
     },
     baseSource: "Original",
-    events: [] as { type: string }[],
+    events: [] as { type: string; text?: string }[],
     running: false,
     stopped: false,
-    error: null,
+    error: null as string | null,
     usage: { totalTokens: 0 },
     run: vi.fn(),
     clear: vi.fn(),
     cancel: vi.fn(),
   },
+  activeId: "session",
+  appendMessage: vi.fn(),
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -34,7 +36,7 @@ vi.mock("react", async (original) => ({
   },
   useState: (initial: unknown) => {
     const i = harness.cursor++;
-    if (!(i in harness.slots)) harness.slots[i] = initial;
+    if (!(i in harness.slots)) harness.slots[i] = typeof initial === "function" ? initial() : initial;
     return [
       harness.slots[i],
       (next: unknown) => {
@@ -55,35 +57,98 @@ vi.mock("react", async (original) => ({
 vi.mock("../useAgent.js", () => ({ useAgent: () => harness.agent }));
 vi.mock("./useAgentSessions.js", () => ({
   useAgentSessions: () => ({
-    activeId: "session",
+    activeId: harness.activeId,
     active: { messages: [] },
     sessions: [],
-    appendMessage: vi.fn(),
+    appendMessage: harness.appendMessage,
   }),
 }));
 vi.mock("../in-app-audit.js", () => ({ appendInAppAudit: vi.fn() }));
 import { AgentPanel, type InAppAutoSeam } from "./AgentPanel.js";
 import { AgentComposer } from "./AgentComposer.js";
 
-function composer(node: unknown): ReactElement<{ onSend: () => void }> | null {
+interface ComposerProps {
+  request: string;
+  onRequestChange: (text: string) => void;
+  onSend: () => void;
+}
+
+/** Child components stay unmounted elements, so a test drives their props. */
+function find(node: unknown, match: (element: ReactElement) => boolean): ReactElement | null {
   if (!node || typeof node !== "object") return null;
   const element = node as ReactElement<{ children?: unknown }>;
-  if (element.type === AgentComposer)
-    return element as ReactElement<{ onSend: () => void }>;
+  if (match(element)) return element;
   for (const child of [element.props?.children].flat(Infinity)) {
-    const found = composer(child);
+    const found = find(child, match);
     if (found) return found;
   }
   return null;
 }
+const composer = (tree: unknown) =>
+  find(tree, (element) => element.type === AgentComposer)!.props as ComposerProps;
+const proposal = (tree: unknown) =>
+  find(tree, (element) => "onRefine" in (element.props ?? {}))?.props as
+    | { onRefine: (instruction: string) => boolean }
+    | undefined;
+const textOf = (tree: unknown, testId: string): string | undefined =>
+  find(tree, (element) => (element.props as Record<string, unknown>)?.["data-testid"] === testId)
+    ?.props.children;
+
+function autoSeam(overrides: Partial<InAppAutoSeam> = {}): InAppAutoSeam {
+  return {
+    projectId: "project",
+    mode: () => "auto",
+    canMutate: true,
+    revision: () => "1",
+    checkpoint: async () => "checkpoint",
+    commit: () => true,
+    restore: vi.fn(),
+    ...overrides,
+  };
+}
+
+function render(props: Partial<Parameters<typeof AgentPanel>[0]> = {}) {
+  harness.cursor = 0;
+  const tree = AgentPanel({
+    model: {} as never,
+    source: "Original",
+    reviewWorkspace: {
+      entry: null,
+      surface: null,
+      projectRevision: 0,
+      assetRevision: 0,
+      readProject: () => null,
+      accept: () => true,
+      restoreFocus: vi.fn(),
+    },
+    ...props,
+  });
+  for (const effect of harness.effects.splice(0)) {
+    const cleanup = effect();
+    if (cleanup) harness.cleanups.push(cleanup);
+  }
+  return tree;
+}
+
+const changedResult = (outcome = "compiled_clean") => ({
+  outcome,
+  finalSource: "Changed",
+  blocks: [{ search: "Original", replace: "Changed" }],
+});
+const recorded = () => harness.appendMessage.mock.calls.map(([, message]) => message.text);
 
 beforeEach(() => {
+  vi.clearAllMocks();
   harness.cursor = 0;
   harness.slots = [];
   harness.effects = [];
   harness.cleanups = [];
-  harness.agent.result = null;
-  vi.clearAllMocks();
+  harness.activeId = "session";
+  Object.assign(harness.agent, { result: null, events: [], running: false, stopped: false, error: null });
+});
+afterEach(() => {
+  for (const cleanup of harness.cleanups) cleanup();
+  vi.useRealTimers();
 });
 
 describe("AgentPanel checkpoint lifetime", () => {
@@ -95,54 +160,127 @@ describe("AgentPanel checkpoint lifetime", () => {
         resolveCheckpoint = resolve;
       });
       const commit = vi.fn(() => true);
-      const seam: InAppAutoSeam = {
-        projectId: "project",
-        mode: () => "auto",
-        canMutate: true,
-        revision: () => "1",
-        checkpoint: () => checkpoint,
-        commit,
-        restore: vi.fn(),
-      };
-      const render = () => {
-        harness.cursor = 0;
-        const tree = AgentPanel({
-          model: {} as never,
-          source: "Original",
-          reviewWorkspace: {
-            entry: null,
-            surface: null,
-            projectRevision: 0,
-            assetRevision: 0,
-            readProject: () => null,
-            accept: () => true,
-            restoreFocus: vi.fn(),
-          },
-          autoAccept: seam,
-        });
-        for (const effect of harness.effects.splice(0)) {
-          const cleanup = effect();
-          if (cleanup) harness.cleanups.push(cleanup);
-        }
-        return tree;
-      };
-      composer(render())!.props.onSend();
-      harness.agent.result = {
-        outcome: "compiled_clean",
-        finalSource: "Changed",
-        blocks: [{ search: "Original", replace: "Changed" }],
-      };
-      const finished = render();
+      const autoAccept = autoSeam({ checkpoint: () => checkpoint, commit });
+      composer(render({ autoAccept })).onSend();
+      harness.agent.result = changedResult();
+      render({ autoAccept });
       if (action === "unmount") {
         for (const cleanup of harness.cleanups) cleanup();
       } else if (action === "new request") {
-        composer(finished)!.props.onSend();
+        // The finished draft blocks its own chat; another chat can still start.
+        harness.activeId = "other";
+        composer(render({ autoAccept })).onRequestChange("Another request");
+        composer(render({ autoAccept })).onSend();
       }
       resolveCheckpoint("checkpoint");
       await checkpoint;
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(commit).toHaveBeenCalledTimes(action === "unchanged" ? 1 : 0);
-      for (const cleanup of harness.cleanups) cleanup();
     },
   );
+
+  it("reveals the review when saving the restore point hangs", async () => {
+    vi.useFakeTimers();
+    const commit = vi.fn(() => true);
+    const autoAccept = autoSeam({ checkpoint: () => new Promise<string>(() => {}), commit });
+    composer(render({ autoAccept })).onSend();
+    harness.agent.result = changedResult();
+    render({ autoAccept });
+    const saving = render({ autoAccept });
+    expect(proposal(saving)).toBeUndefined();
+    expect(textOf(saving, "agent-auto-saving")).toMatch(/restore point/);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    const settled = render({ autoAccept });
+    expect(proposal(settled)).toBeDefined();
+    expect(textOf(settled, "agent-auto-saving")).toBeUndefined();
+    expect(textOf(settled, "agent-auto-fallback")).toMatch(/took too long/);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<InAppAutoSeam>, string?]>([
+    ["restore point could not be saved", { checkpoint: async () => null }],
+    ["restore point could not be saved", { checkpoint: () => Promise.reject(new Error("quota")) }],
+    ["project changed", { revision: vi.fn().mockReturnValueOnce("1").mockReturnValue("2") }],
+    ["overlaps a newer edit", { commit: () => false }],
+    ["did not compile cleanly", {}, "max_iters_reached"],
+  ])("says why Auto left the draft for review: %s", async (reason, overrides, outcome) => {
+    const autoAccept = autoSeam(overrides);
+    composer(render({ autoAccept })).onSend();
+    harness.agent.result = changedResult(outcome);
+    render({ autoAccept });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const settled = render({ autoAccept });
+    expect(proposal(settled)).toBeDefined();
+    expect(textOf(settled, "agent-auto-fallback")).toContain(reason);
+  });
+});
+
+describe("AgentPanel notices", () => {
+  it("keeps the reason of a refused Send until a run starts, unlike a success", () => {
+    vi.useFakeTimers();
+    composer(render()).onSend();
+    harness.agent.result = changedResult();
+    render();
+    composer(render()).onRequestChange("Next request");
+    composer(render()).onSend();
+    const shown = (kind: string) => textOf(render(), `agent-toast-${kind}`) !== undefined;
+    expect([shown("finished"), shown("error")]).toEqual([true, true]);
+    vi.advanceTimersByTime(5_000);
+    expect([shown("finished"), shown("error")]).toEqual([false, true]);
+    harness.activeId = "other";
+    composer(render()).onRequestChange("Next request");
+    composer(render()).onSend();
+    expect(shown("error")).toBe(false);
+  });
+});
+
+describe("AgentPanel composer text", () => {
+  const send = (text: string) => {
+    composer(render()).onRequestChange(text);
+    composer(render()).onSend();
+    return composer(render()).request;
+  };
+
+  it.each([
+    ["stopped", { stopped: true }, "Partial answer\n\nStopped by you"],
+    ["failed", { error: "Offline" }, "Partial answer\n\nOffline"],
+  ])("returns the prompt and keeps the partial answer of a %s run", (_, end, message) => {
+    expect(send("Paid question")).toBe("");
+    Object.assign(harness.agent, { events: [{ type: "assistant_text", text: "Partial answer" }], ...end });
+    render();
+    expect(composer(render()).request).toBe("Paid question");
+    expect(recorded()).toEqual(["Paid question", message]);
+  });
+
+  it("does not replace text typed while the stopped run was active", () => {
+    send("First question");
+    composer(render()).onRequestChange("Next question");
+    harness.agent.stopped = true;
+    render();
+    expect(composer(render()).request).toBe("Next question");
+  });
+
+  it("keeps the text of each chat, also when a diagnostic action starts a run", () => {
+    composer(render()).onRequestChange("Longer request");
+    harness.activeId = "other";
+    expect(composer(render()).request).toBe("");
+    harness.activeId = "session";
+    render({ pendingRun: { request: "Explain the error", nonce: 1 } });
+    expect(harness.agent.run.mock.lastCall![0]).toBe("Explain the error");
+    expect(composer(render()).request).toBe("Longer request");
+  });
+
+  it("records a refinement in the chat and refuses one while another run is active", () => {
+    send("Write it");
+    harness.agent.result = changedResult();
+    render();
+    const review = proposal(render())!;
+    expect(review.onRefine("make it shorter")).toBe(true);
+    expect(recorded().at(-1)).toBe("Refine: make it shorter");
+    harness.agent.run.mockClear();
+    harness.agent.running = true;
+    expect(review.onRefine("more formal")).toBe(false);
+    expect(harness.agent.run).not.toHaveBeenCalled();
+  });
 });

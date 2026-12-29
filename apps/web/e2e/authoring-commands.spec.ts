@@ -110,12 +110,9 @@ test("Review limits the agent to feedback on the captured passage", async ({
   await expect(
     page.locator(".agent-context-controls summary").first(),
   ).toContainText("Selected passage only");
-  await expect(
-    page
-      .getByTestId("agent-transcript")
-      .locator(".agent-turn-assistant")
-      .last(),
-  ).toContainText("tailored feedback");
+  await expect(page.getByTestId("agent-transcript")).toContainText(
+    "tailored feedback",
+  );
   await expect(page.getByTestId("accept")).toHaveCount(0);
   await expect(editor).toHaveText("Keep my original words.");
 });

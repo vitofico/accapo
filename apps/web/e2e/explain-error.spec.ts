@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * #18.4 explain-error: a second one-click action on a located diagnostic
@@ -37,10 +37,12 @@ test("#18.4 single-file: Explain on a diagnostic streams advice — no diff, no 
   const explain = page.getByTestId("explain-error").first();
   await expect(explain).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("quick-fix").first()).toBeVisible();
+  await openAgentPanel(page);
+  await page.getByTestId("agent-request").fill("My unsent request");
   await explain.click();
 
   // The request is the scoped explanation instruction and a run starts.
-  await expect(page.getByTestId("agent-request")).toHaveValue(/Explain the Typst error/i);
+  await expect(page.locator(".agent-turn-user")).toContainText(/Explain the Typst error/i);
   await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
 
   // The response streams into the panel as text and the run finishes with NO
@@ -54,6 +56,13 @@ test("#18.4 single-file: Explain on a diagnostic streams advice — no diff, no 
   await expect(page.getByTestId("agent-trace")).toContainText("finished: no_edits", {
     timeout: 90_000,
   });
+
+  // The finished answer is read once: the trace shows it, so its chat entry waits.
+  const answer = (await page.getByTestId("agent-stream").first().innerText()).trim();
+  const transcript = await page.getByTestId("agent-transcript").innerText();
+  expect(transcript.split(answer)).toHaveLength(2);
+  // The shortcut leaves text the author was still writing alone.
+  await expect(page.getByTestId("agent-request")).toHaveValue("My unsent request");
 
   // Advice only: no diff review, no Accept/Reject gate.
   await expect(page.getByTestId("diff-review")).toHaveCount(0);
@@ -78,7 +87,7 @@ test("#18.4 project shell: Explain is offered on a located diagnostic and runs a
   await expect(explain).toBeVisible({ timeout: 30_000 });
   await explain.click();
 
-  await expect(page.getByTestId("agent-request")).toHaveValue(/Explain the Typst error/i);
+  await expect(page.locator(".agent-turn-user")).toContainText(/Explain the Typst error/i);
   await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
   // The run-outcome line lives among the collapsed-by-default tool steps — expand.
   const steps = page.getByTestId("agent-steps-toggle");

@@ -431,6 +431,19 @@
   border-radius: var(--radius-sm);
 }
 
+.agent-input .agent-running-elsewhere,
+.agent-input .agent-running-elsewhere:hover:not(:disabled) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-color: transparent;
+  background: transparent;
+  color: var(--agent);
+  text-align: left;
+  text-decoration: underline;
+}
+
 @media (max-width: 819.98px) {
   /* Destination stays beside Send so it remains visible at decision time. */
   .tabbed .agent-input {
@@ -439,7 +452,7 @@
     align-items: center;
     gap: var(--space-1) var(--space-2);
   }
-  .tabbed .agent-input > :is(textarea, .composer-tools, .galley-stop) {
+  .tabbed .agent-input > :is(textarea, .composer-tools, .galley-stop, .agent-running-elsewhere) {
     grid-column: 1 / -1;
   }
   .tabbed .agent-input [data-testid="agent-send"] { grid-column: 2; }

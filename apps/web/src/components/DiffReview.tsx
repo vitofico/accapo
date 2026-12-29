@@ -36,10 +36,11 @@ export function DiffReview({
   onReject: () => void;
   /**
    * Optional (11.8c): iterate on this pending proposal. Receives the trimmed,
-   * non-empty refine instruction; the caller starts a chained run. Absent → no
+   * non-empty refine instruction; the caller starts a chained run. Returning
+   * false means no run started, so the typed instruction stays. Absent → no
    * Refine affordance.
    */
-  onRefine?: (instruction: string) => void;
+  onRefine?: (instruction: string) => boolean | void;
   /** Dedicated review can arrange the shared source view beside its preview. */
   renderBody?: (body: ReactNode) => ReactNode;
   actionNote?: ReactNode;
@@ -55,7 +56,7 @@ export function DiffReview({
 
   const submitRefine = () => {
     if (!onRefine || trimmed === "") return;
-    onRefine(trimmed);
+    if (onRefine(trimmed) === false) return;
     // The chained run resets the agent state and unmounts this DiffReview when it
     // completes; reset our local affordance so a re-mount starts clean.
     setRefining(false);

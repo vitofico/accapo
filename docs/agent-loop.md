@@ -157,7 +157,10 @@ The in-app driver assigns a unique run ID and captures the text dependencies,
 images and fonts before starting. Its isolated scratch compiler uses the selected
 local/server/auto policy, including trusted package routing; local mode never
 falls back to a server. A server check is identified in the trace. Stop cancels
-only that run's compiler and immediately releases the composer.
+only that run's compiler and immediately releases the composer. The chat keeps
+the text a stopped or failed run already produced, and the prompt returns to the
+composer unless something else was typed there. Unsent text stays with its chat,
+in memory only.
 
 Project reads and searches use the captured dependency snapshot with the active
 scratch file overlaid, so they agree with `read_document`. Retrieval pins spans
@@ -184,7 +187,12 @@ Conversation history is opt-in and reviewable: at most six prior messages and
 12000 characters are resent to the currently selected model destination. New
 sessions begin with no history. Private sessions remain in memory; per-project
 retention and clearing affect optional conversation text, while audit and Undo
-records remain in their separate stores.
+records remain in their separate stores. The token cap and the choice to include
+recent conversation are remembered per project on this device.
+
+In Auto mode a finished run waits at most 15 seconds for its restore point. When
+that fails, or the draft did not compile cleanly or no longer fits the document,
+the panel says why and leaves the draft for manual review.
 
 An explicit project-editing opt-in additionally advertises `propose_files` for
 bounded text `edit` and `create` operations. The tool stages an atomic batch in an

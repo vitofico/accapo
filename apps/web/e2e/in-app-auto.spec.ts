@@ -105,10 +105,6 @@ test("switching files while an Auto checkpoint is pending never redirects the ed
       releaseCheckpoint?: () => void;
     };
     const put = IDBObjectStore.prototype.put;
-    const success = Object.getOwnPropertyDescriptor(
-      IDBRequest.prototype,
-      "onsuccess",
-    )!;
     IDBObjectStore.prototype.put = function (value, key) {
       const request =
         key === undefined ? put.call(this, value) : put.call(this, value, key);
@@ -116,14 +112,14 @@ test("switching files while an Auto checkpoint is pending never redirects the ed
         this.name === "versions" &&
         String(value.name).startsWith("Agent (auto):")
       ) {
-        Object.defineProperty(request, "onsuccess", {
-          set(handler) {
-            success.set!.call(request, function (event: Event) {
-              state.checkpointWaiting = true;
-              state.releaseCheckpoint = () => handler.call(request, event);
-            });
-          },
-        });
+        // Hold back only the outcome: blocking a request inside the transaction
+        // would abort it and fail the checkpoint instead.
+        const transaction = request.transaction!;
+        const complete = transaction.oncomplete!;
+        transaction.oncomplete = (event) => {
+          state.checkpointWaiting = true;
+          state.releaseCheckpoint = () => complete.call(transaction, event);
+        };
       }
       return request;
     };
@@ -162,6 +158,7 @@ test("switching files while an Auto checkpoint is pending never redirects the ed
       ),
     )
     .toBe(true);
+  await expect(page.getByTestId("agent-auto-saving")).toBeVisible();
   await other.click();
   await expect(page.getByTestId("agent-target")).toContainText("/other.typ");
   await page.evaluate(() =>

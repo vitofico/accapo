@@ -54,7 +54,7 @@ test("#11.4b quick-fix: a diagnostic launches a scoped, reviewable agent run", a
 
   // The agent request is filled with the scoped quick-fix instruction and a run
   // starts (a trace appears) — the human still reviews the resulting diff.
-  await expect(page.getByTestId("agent-request")).toHaveValue(/Fix the Typst/i);
+  await expect(page.locator(".agent-turn-user")).toContainText(/Fix the Typst/i);
   await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
 });
 
