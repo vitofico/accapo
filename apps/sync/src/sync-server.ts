@@ -1141,14 +1141,15 @@ export function startSyncServer(
    *
    * With a quota it is also folded once it exceeds max(floor, 2× the exact content
    * size). The fresh exact is re-checked before that fold is scheduled so a large
-   * single write does not spuriously compact. As much log as that, over any number
-   * of routine folds, still earns a hosted room one saved version.
+   * single write does not spuriously compact. That size includes the snapshot, so
+   * a hosted room also earns one saved version for each floor, or content size when
+   * that is larger, of new log written over any number of routine folds.
    */
   const maybeCompact = (name: string, room: Room): void => {
     if (room.store === undefined || room.compacting) return;
     const floor = quota?.compactionFloorBytes ?? DEFAULT_COMPACTION_FLOOR_BYTES;
     if (room.appendsSinceCompaction > COMPACTION_MAX_LOG_ENTRIES) {
-      const due = Math.max(floor, 2 * room.lastExactContentBytes);
+      const due = Math.max(floor, room.lastExactContentBytes);
       scheduleCompaction(name, room, room.bytesSinceVersion <= due);
       return;
     }

@@ -16,6 +16,8 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  access,
+  link,
   mkdir,
   readFile,
   readdir,
@@ -62,6 +64,27 @@ async function readJson<T>(path: string): Promise<T | null> {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
+}
+
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+/** Two instances may write the same folder, so many tries mean something is wrong. */
+const MAX_APPEND_TRIES = 20;
+/** What a filesystem without hard links answers. */
+const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+
+/** Give a finished file its name, or fail with EEXIST. Never replaces a file. */
+async function publishNew(tmp: string, path: string): Promise<void> {
+  try {
+    await link(tmp, path);
+  } catch (error) {
+    if (!NO_HARD_LINKS.has(errorCode(error) ?? "")) throw error;
+    const taken = await access(path).then(() => true, () => false);
+    if (taken) throw Object.assign(new Error("name taken"), { code: "EEXIST" });
+    await rename(tmp, path);
+    return;
+  }
+  await rm(tmp);
 }
 
 const writeJsonAtomic = (path: string, value: unknown): Promise<void> =>
@@ -268,8 +291,9 @@ export class FsCrdtStore implements CrdtStore {
   private readonly lock = new KeyedMutex();
   /**
    * The next log number of each room this instance appended to, read and changed
-   * only under the room's lock. An entry is dropped before anything that could
-   * leave the folder in another state, so the next append reads the folder again.
+   * only under the room's lock. A guess: another instance may have taken it. An
+   * entry is dropped before anything that could leave the folder in another state,
+   * so the next append reads the folder again.
    */
   private readonly nextSeq = new Map<ProjectId, number>();
   constructor(private readonly root: string) {}
@@ -343,7 +367,11 @@ export class FsCrdtStore implements CrdtStore {
       dir = parent;
     }
   }
-  private async atomicBytes(path: string, bytes: Uint8Array): Promise<void> {
+  private async atomicBytes(
+    path: string,
+    bytes: Uint8Array,
+    publish: (tmp: string, path: string) => Promise<void> = rename,
+  ): Promise<void> {
     const tmp = `${path}.tmp-${randomUUID()}`;
     try {
       const file = await open(tmp, "wx", 0o600);
@@ -353,7 +381,7 @@ export class FsCrdtStore implements CrdtStore {
       } finally {
         await file.close();
       }
-      await rename(tmp, path);
+      await publish(tmp, path);
       await this.syncParents(path);
     } finally {
       await rm(tmp, { force: true });
@@ -422,15 +450,24 @@ export class FsCrdtStore implements CrdtStore {
       await this.assertLive(projectId);
       const dir = this.updatesDir(projectId);
       await mkdir(dir, { recursive: true });
-      const next =
-        this.nextSeq.get(projectId) ??
-        ((await this.seqs(projectId)).at(-1) ?? -1) + 1;
-      // A write that fails may or may not have left its file: look again then.
-      this.nextSeq.delete(projectId);
-      // Zero-pad for tidy listings; parsing is numeric so width is cosmetic.
-      const name = `${String(next).padStart(12, "0")}.bin`;
-      await this.atomicBytes(join(dir, name), bytes);
-      this.nextSeq.set(projectId, next + 1);
+      for (let tries = 1; ; tries++) {
+        const next =
+          this.nextSeq.get(projectId) ??
+          ((await this.seqs(projectId)).at(-1) ?? -1) + 1;
+        // A write that fails may or may not have left its file: look again then.
+        this.nextSeq.delete(projectId);
+        // Zero-pad for tidy listings; parsing is numeric so width is cosmetic.
+        const name = `${String(next).padStart(12, "0")}.bin`;
+        try {
+          await this.atomicBytes(join(dir, name), bytes, publishNew);
+        } catch (error) {
+          // Another instance took this number. The folder shows what is free now.
+          if (errorCode(error) === "EEXIST" && tries < MAX_APPEND_TRIES) continue;
+          throw error;
+        }
+        this.nextSeq.set(projectId, next + 1);
+        return;
+      }
     });
   }
 

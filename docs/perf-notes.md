@@ -42,7 +42,8 @@ structure in the snapshot; a long single-transaction edit run compacts far more.
   the log outgrows `GALLEY_SYNC_COMPACT_FLOOR_BYTES`. A fold by count alone is
   marked `routine`: a hosted store takes no history checkpoint for it, because
   each checkpoint prunes the oldest and frequent folding would evict saved
-  versions. A checkpoint still follows every floor's worth of written log.
+  versions. A checkpoint still follows once more new log than the floor, or than
+  the content itself when that is larger, was written since the last one.
 - **The version store** holds materialized file trees per version, not CRDT
   updates, so there is no log to compact.
 

@@ -14,6 +14,7 @@ const steps: string[] = [];
 /** How often a folder was listed, and which sync fails if any does. */
 let listings = 0;
 let failSync: ((path: string) => boolean) | undefined;
+let hardLinks = true;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
@@ -34,6 +35,11 @@ vi.mock("node:fs/promises", async (original) => {
       steps.push("rename");
       await real.rename(from, to);
     },
+    link: async (from: string, to: string) => {
+      steps.push("link");
+      if (!hardLinks) throw Object.assign(new Error("no hard links"), { code: "EPERM" });
+      await real.link(from, to);
+    },
     readdir: (...args: Parameters<typeof real.readdir>) => {
       listings++;
       return real.readdir(...args);
@@ -47,6 +53,7 @@ beforeEach(async () => {
   steps.length = 0;
   listings = 0;
   failSync = undefined;
+  hardLinks = true;
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -127,7 +134,32 @@ it("lists a room's log once however many edits follow", async () => {
   expect(listings).toBe(1);
   // Another instance over the same folder continues the numbering.
   await new FsCrdtStore(root).appendUpdate("room", update(50));
-  expect(await first(store)).toEqual(Array.from({ length: 51 }, (_, i) => i));
+  // And the first one, whose remembered number is now taken, does not write over it.
+  await store.appendUpdate("room", update(51));
+  expect(await first(store)).toEqual(Array.from({ length: 52 }, (_, i) => i));
+});
+
+it.each([true, false])("keeps every edit of two instances that share a folder (hard links: %s)", async (links) => {
+  hardLinks = links;
+  const stores = [new FsCrdtStore(root), new FsCrdtStore(root)] as const;
+  for (let i = 0; i < 10; i++) await stores[i % 2]!.appendUpdate("room", update(i));
+  expect(await first(stores[0])).toEqual(Array.from({ length: 10 }, (_, i) => i));
+  expect((await log()).every((name) => name.endsWith(".bin"))).toBe(true);
+});
+
+it("keeps every edit when two instances append at the same moment", async () => {
+  const stores = [new FsCrdtStore(root), new FsCrdtStore(root)] as const;
+  await Promise.all(
+    Array.from({ length: 40 }, (_, i) => stores[i % 2]!.appendUpdate("room", update(i))),
+  );
+  expect((await first(stores[0])).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 40 }, (_, i) => i));
+});
+
+it("syncs an edit before giving it its name, and the folder after", async () => {
+  const store = new FsCrdtStore(root);
+  await store.appendUpdate("room", update(0));
+  expect(steps.slice(0, 3)).toEqual(["sync file", "link", "sync folder"]);
+  expect(steps.slice(3).every((step) => step === "sync folder")).toBe(true);
 });
 
 it("keeps edits whose folder sync failed, and never reuses their number", async () => {
