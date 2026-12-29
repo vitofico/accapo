@@ -1,4 +1,5 @@
 import { openDocumentTools } from "./document-tools.js";
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { expect, test, type Page } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 async function replaceSource(page: Page, source: string) {
@@ -164,4 +165,36 @@ test("saved submission profile inspects the exact exported PDF after reopening",
   await expect(checks).toContainText("Pages: 2");
   await expect(checks).toContainText("passed: PDF embedded font streams");
   await expect(checks).toContainText("unavailable: PDF accessibility");
+});
+
+test("a PDF inspected while the tools are closed is not downloaded once the document has changed", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/pdf-inspect.worker-*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await gotoEditor(page, { id: "closed-pdf-inspection" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await openDocumentTools(page);
+  const panel = page.getByTestId("before-send");
+  await panel.locator(":scope > summary").click();
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  const parser = page.waitForRequest("**/pdf-inspect.worker-*.js");
+  await panel.getByRole("button", { name: "Inspect and download PDF", exact: true }).click();
+  await parser;
+  await chooseWorkspaceAction(page, "outline");
+  await expect(panel).toBeHidden();
+  await replaceSource(page, "Another document.");
+  await expect(page.locator('[data-testid="editor"] .cm-content')).toHaveText("Another document.");
+  release();
+  // Checked while still closed: opening the tools would bring them up to date.
+  await expect(panel.getByText("changed during inspection")).toHaveCount(1);
+  await expect(panel).toBeHidden();
+  expect(downloads).toBe(0);
 });

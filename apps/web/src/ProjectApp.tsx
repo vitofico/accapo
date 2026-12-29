@@ -1512,6 +1512,9 @@ export function ProjectApp({
   // a separate `binaryTick` bump does that once new bytes land.
   const binaryCacheRef = useRef<ResolvedBinaryCache>(new Map());
   const [binaryTick, setBinaryTick] = useState(0);
+  const inputRevision = `${projectRevision}:${refreshTick}:${binaryTick}`;
+  const inputRevisionRef = useRef(inputRevision);
+  inputRevisionRef.current = inputRevision;
   const [binaryArrivalTick, setBinaryArrivalTick] = useState(0);
   useEffect(() => {
     const notify = () => setBinaryArrivalTick((n) => n + 1);
@@ -7230,7 +7233,8 @@ export function ProjectApp({
         exportStem={exportStem}
         onExport={runPdfExport}
         onExportBytes={exportPdfBytes}
-        inputRevision={`${projectRevision}:${refreshTick}:${binaryTick}`}
+        inputRevision={inputRevision}
+        liveInputRevision={() => inputRevisionRef.current}
         canMutate={canMutate}
         metadataText={workbenchText}
         onSaveProfile={saveWorkbench}
