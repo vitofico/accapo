@@ -16,9 +16,7 @@ import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
-  writeFile,
   readdir,
-  rename,
   rm,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,6 +27,7 @@ import type {
   GroupRole,
   GroupStore,
 } from "@galley/shared";
+import { writeAtomic } from "./atomic-write.js";
 import type { IdGenerator } from "./in-memory.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 import { FsSessionStore } from "./fs-auth-stores.js";
@@ -54,12 +53,8 @@ async function readJson<T>(path: string): Promise<T | null> {
   }
 }
 
-/** Atomic JSON write: write a temp sibling then rename (no torn reads). */
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.tmp-${randomUUID()}`;
-  await writeFile(tmp, JSON.stringify(value, null, 2));
-  await rename(tmp, path);
-}
+const writeJsonAtomic = (path: string, value: unknown): Promise<void> =>
+  writeAtomic(path, JSON.stringify(value, null, 2));
 
 /** Count of members holding the `admin` role (the last-admin invariant hinges on this). */
 function adminCount(roles: Record<string, GroupRole>): number {
@@ -207,12 +202,20 @@ export class FsGroupStore implements GroupStore {
     }
     const out: Group[] = [];
     for (const id of ids.sort()) {
-      const roles = await readJson<Record<string, GroupRole>>(
-        join(this.dir(id), "members.json"),
-      );
-      if (roles && Object.hasOwn(roles, userId)) {
-        const g = await this.getGroup(id);
-        if (g) out.push(g);
+      if (!SAFE_KEY.test(id)) continue; // a stray folder entry such as .DS_Store
+      try {
+        const roles = await readJson<Record<string, GroupRole>>(
+          join(this.dir(id), "members.json"),
+        );
+        if (roles && Object.hasOwn(roles, userId)) {
+          const g = await this.getGroup(id);
+          if (g) out.push(g);
+        }
+      } catch (error) {
+        // Closing an account relies on this list, so a group is never left out of it.
+        if (error instanceof SyntaxError)
+          throw new Error(`Group folder ${id} is damaged. Repair or remove it, then try again.`);
+        throw error;
       }
     }
     return out;

@@ -491,6 +491,19 @@ describe("toHayagriva", () => {
     expect(yaml).toContain('    doi: "10.1000/xyz123"');
   });
 
+  it("nests the container with its publisher, volume and issue, as Typst requires", () => {
+    const fields = { key: "k", journal: "Nature", publisher: "Springer", volume: "12", number: "3", pages: "1-9" };
+    expect(toHayagriva({ ...fields, type: "article" })).toBe(
+      'k:\n  type: article\n  parent:\n    type: periodical\n    title: Nature\n    publisher: Springer\n' +
+        '    volume: "12"\n    issue: "3"\n  page-range: 1-9\n',
+    );
+    expect(toHayagriva({ ...fields, type: "inproceedings" })).toContain("    type: proceedings\n");
+    expect(toHayagriva({ ...fields, type: "incollection" })).toContain("    type: book\n");
+    const alone = toHayagriva({ key: "k", type: "book", publisher: "Springer", volume: "12" });
+    expect(alone).toContain('\n  publisher: Springer\n  volume: "12"\n');
+    expect(alone).not.toContain("parent");
+  });
+
   it("renders a single author inline (no list)", () => {
     const yaml = toHayagriva({ key: "k", type: "book", author: ["Knuth, Donald"] });
     // Inline (not a YAML sequence); quoted because of the comma.

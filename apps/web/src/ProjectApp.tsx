@@ -250,6 +250,7 @@ import { GitSyncPanel } from "./components/GitSyncPanel.js";
 import {
   pushGitRemote,
   materializeProjectForPush,
+  pathClashMessage,
   fetchGitRemote,
   pushGithubSnapshot,
   fetchGithubSnapshot,
@@ -3521,7 +3522,7 @@ export function ProjectApp({
       const recovery = await buildRecoveryBackup(saved, (hash) => Promise.resolve(blobs.get(hash)));
       const { exportProjectAsGitRepo } = await import("@galley/persistence/browser-git");
       const result = await exportProjectAsGitRepo(saved, { timestampSec: Math.floor(Date.now() / 1000), blobsByHash: blobs });
-      if (!("bytes" in result)) throw new Error(result.error);
+      if (!("bytes" in result)) throw new Error(result.clash ? pathClashMessage(result.clash) : result.error);
       const download = () => { downloadBytes(result.bytes, result.filename); setBackupProblem(null); };
       if (recovery.missing.length) setBackupProblem({ missing: recovery.missing, download, retry: onExportGitRepo });
       else download();
@@ -4809,11 +4810,14 @@ export function ProjectApp({
     return outcome.applied;
   };
 
+  const noticeAlreadyDecided = () =>
+    setNotice(infoNotice(ui("This proposal was already decided. Nothing changed.")));
+
   const onRejectProposal = (p: ProposalRecord) => {
     setNotice(null);
     // SEC: recording a reject verdict writes to the shared proposal mailbox.
     if (!canMutate) return;
-    resolveProposal(project, p.id, "rejected", HUMAN);
+    if (!resolveProposal(project, p.id, "rejected", HUMAN)) noticeAlreadyDecided();
   };
 
   // Accept a MULTI-FILE proposal (`propose_files`) ATOMICALLY through the SAME
@@ -4838,7 +4842,7 @@ export function ProjectApp({
   const onRejectFileProposal = (p: FileProposalRecord) => {
     setNotice(null);
     if (!canMutate) return;
-    resolveFileProposal(project, p.id, "rejected", HUMAN);
+    if (!resolveFileProposal(project, p.id, "rejected", HUMAN)) noticeAlreadyDecided();
   };
 
   // Accept EVERY record of a run in publish-`seq` order (ADR-0025 §5), each
@@ -4874,9 +4878,10 @@ export function ProjectApp({
     setNotice(null);
     if (!canMutate) return;
     for (const record of group.records) {
-      if ("ops" in record)
-        resolveFileProposal(project, record.id, "rejected", HUMAN);
-      else resolveProposal(project, record.id, "rejected", HUMAN);
+      const recorded = "ops" in record
+        ? resolveFileProposal(project, record.id, "rejected", HUMAN)
+        : resolveProposal(project, record.id, "rejected", HUMAN);
+      if (!recorded) noticeAlreadyDecided();
     }
   };
 

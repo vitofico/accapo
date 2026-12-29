@@ -372,6 +372,10 @@ const italian: Readonly<Record<string, string>> = {
   "Keep current destination": "Mantieni la destinazione attuale",
   "The branch already matches this project. Nothing to push.":
     "Il branch corrisponde già a questo progetto. Non c'è nulla da inviare.",
+  "“{file}” is a file, but “{inside}” needs a folder with that name. Rename one of them, then try again.":
+    "“{file}” è un file, ma “{inside}” richiede una cartella con quel nome. Rinomina uno dei due, poi riprova.",
+  "This proposal was already decided. Nothing changed.":
+    "Questa proposta era già stata decisa. Non è cambiato nulla.",
   "{modified} modified, {added} added, {removed} removed, {unchanged} unchanged":
     "{modified} modificati, {added} aggiunti, {removed} rimossi, {unchanged} invariati",
   "Could not save in this browser.": "Impossibile salvare in questo browser.",

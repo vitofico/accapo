@@ -62,6 +62,11 @@ export class InMemoryOidcLoginStateStore implements OidcLoginStateStore {
     if (!found || found.expiresAtMs <= nowMs) return null;
     return found;
   }
+
+  async deleteExpired(nowMs: number): Promise<void> {
+    for (const [state, found] of this.states)
+      if (found.expiresAtMs <= nowMs) this.states.delete(state);
+  }
 }
 
 /** Share one backing state to model independent registry clients in policy tests. */

@@ -9,6 +9,9 @@
  * from a request cookie / callback query). It is used as a filename, so we reject
  * anything that isn't a base64url token (no `.`/`/`/`\`/NUL → no path traversal)
  * BEFORE touching the disk.
+ *
+ * A session is filed under the SHA-256 of its id, never the id: the id is the
+ * cookie, so a listing or a backup of the folder must not be a set of logins.
  */
 import { randomBytes, createHash } from "node:crypto";
 import {
@@ -17,15 +20,16 @@ import {
   rm,
   readdir,
   rename,
-  open,
+  stat,
 } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import type {
   OidcLoginState,
   OidcLoginStateStore,
   SessionRecord,
   SessionStore,
 } from "@galley/shared";
+import { tempSibling, writeAtomic } from "./atomic-write.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 
 /** Session/state ids are high-entropy base64url tokens — anything else is rejected. */
@@ -44,25 +48,57 @@ async function readJson<T>(path: string): Promise<T | null> {
   }
 }
 
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
+const writeJsonAtomic = (path: string, value: unknown): Promise<void> =>
+  writeAtomic(path, JSON.stringify(value));
+
+const sha256 = (value: string): string =>
+  createHash("sha256").update(value).digest("hex");
+
+/** One record, or null when the file is missing or does not hold a record. */
+async function readRecord<T extends object>(path: string): Promise<T | null> {
   try {
-    const file = await open(tmp, "wx", 0o600);
-    try {
-      await file.writeFile(JSON.stringify(value));
-      await file.sync();
-    } finally {
-      await file.close();
+    const value = await readJson<unknown>(path);
+    return typeof value === "object" && value !== null ? (value as T) : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+/**
+ * Fail closed on a MALFORMED expiry (#1 slice 2 session re-audit): a record
+ * whose `expiresAtMs` is missing, non-numeric, NaN, or INFINITE (JSON `1e999`
+ * parses to Infinity, security round M3) would otherwise compare its way past
+ * every `nowMs` and stay valid FOREVER. Only a FINITE, still-future number is live.
+ */
+const isLive = (record: { expiresAtMs: number }, nowMs: number): boolean =>
+  Number.isFinite(record.expiresAtMs) && record.expiresAtMs > nowMs;
+
+/** The names in a folder; none when it does not exist yet. */
+async function list(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+/** A write takes moments, so a temporary file this old belongs to nobody. */
+const STALE_TEMP_MS = 60 * 60 * 1000;
+
+/** Delete every record that is expired or damaged, and old temporary files. */
+async function sweep(dir: string, nowMs: number): Promise<void> {
+  for (const name of await list(dir)) {
+    const path = join(dir, name);
+    if (name.includes(".json.tmp-")) {
+      const info = await stat(path).catch(() => null);
+      if (info && nowMs - info.mtimeMs > STALE_TEMP_MS)
+        await rm(path, { force: true });
+    } else if (name.endsWith(".json")) {
+      const record = await readRecord<{ expiresAtMs: number }>(path);
+      if (!record || !isLive(record, nowMs)) await rm(path, { force: true });
     }
-    await rename(tmp, path);
-    const dir = await open(dirname(path), "r");
-    try {
-      await dir.sync();
-    } finally {
-      await dir.close();
-    }
-  } finally {
-    await rm(tmp, { force: true });
   }
 }
 
@@ -74,8 +110,36 @@ export class FsSessionStore implements SessionStore {
     private readonly accountFenceRoot?: string,
   ) {}
 
+  private dir(): string {
+    return join(this.root, "sessions");
+  }
+
   private file(id: string): string {
-    return join(this.root, "sessions", `${id}.json`);
+    return join(this.dir(), `${sha256(id)}.json`);
+  }
+
+  /**
+   * Where earlier versions filed this session: under the id itself. Null for an
+   * id that looks like a hash, or the name of a new file would open its session.
+   */
+  private earlierFile(id: string): string | null {
+    return /^[0-9a-f]{64}$/i.test(id) ? null : join(this.dir(), `${id}.json`);
+  }
+
+  private async read(id: string): Promise<SessionRecord | null> {
+    const path = this.file(id);
+    const record = await readRecord<SessionRecord>(path);
+    const earlier = this.earlierFile(id);
+    if (record || !earlier) return record;
+    try {
+      await rename(earlier, path);
+    } catch (error) {
+      // ENOENT: there is none, or another process just moved it. Anything else,
+      // such as a read-only volume: the session is still where it was.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        return readRecord<SessionRecord>(earlier);
+    }
+    return readRecord<SessionRecord>(path);
   }
 
   async create(
@@ -84,7 +148,7 @@ export class FsSessionStore implements SessionStore {
     if (await this.isUserClosed(record.userId))
       throw new Error("Account is closed");
     const id = this.newId();
-    await mkdir(join(this.root, "sessions"), { recursive: true });
+    await mkdir(this.dir(), { recursive: true, mode: 0o700 });
     await this.lock.run(id, () => writeJsonAtomic(this.file(id), record));
     if (await this.isUserClosed(record.userId)) {
       await this.delete(id);
@@ -95,24 +159,18 @@ export class FsSessionStore implements SessionStore {
 
   async get(id: string): Promise<SessionRecord | null> {
     if (!SAFE_KEY.test(id)) return null; // untrusted → reject before any fs access
-    return readJson<SessionRecord>(this.file(id));
+    return this.read(id);
   }
 
   async getValid(id: string, nowMs: number): Promise<SessionRecord | null> {
     if (!SAFE_KEY.test(id)) return null;
-    const rec = await readJson<SessionRecord>(this.file(id));
+    const rec = await this.read(id);
     if (!rec) return null;
     if (await this.isUserClosed(rec.userId)) {
       await this.delete(id);
       return null;
     }
-    // Fail closed on a MALFORMED expiry (#1 slice 2 session re-audit): a record
-    // whose `expiresAtMs` is missing, non-numeric, NaN, or INFINITE (JSON
-    // `1e999` parses to Infinity — security round M3) would otherwise compare
-    // its way past every `nowMs` and validate FOREVER — an immortal session
-    // minted by a corrupt/foreign file on the shared volume. Only a FINITE,
-    // still-future number validates.
-    if (!Number.isFinite(rec.expiresAtMs) || rec.expiresAtMs <= nowMs) {
+    if (!isLive(rec, nowMs)) {
       await this.delete(id); // reap on access
       return null;
     }
@@ -121,38 +179,21 @@ export class FsSessionStore implements SessionStore {
 
   async delete(id: string): Promise<void> {
     if (!SAFE_KEY.test(id)) return;
-    await this.lock.run(id, () => rm(this.file(id), { force: true }));
+    await this.lock.run(id, async () => {
+      const earlier = this.earlierFile(id);
+      if (earlier) await rm(earlier, { force: true });
+      await rm(this.file(id), { force: true });
+    });
   }
 
   async deleteExpired(nowMs: number): Promise<void> {
-    let names: string[];
-    try {
-      names = await readdir(join(this.root, "sessions"));
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw err;
-    }
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      const rec = await readJson<SessionRecord>(this.file(id));
-      // Mirror `getValid`'s predicate exactly: a non-finite expiry (JSON `1e999`
-      // → Infinity, or a corrupt/hand-placed file on the shared volume) is inert
-      // — `getValid` rejects it on every access — but the sweep used to skip it,
-      // so it lingered forever. Reap it too.
-      if (
-        rec &&
-        (!Number.isFinite(rec.expiresAtMs) || rec.expiresAtMs <= nowMs)
-      ) {
-        await this.delete(id);
-      }
-    }
+    await sweep(this.dir(), nowMs);
   }
   private accountFile(userId: string, root = this.root): string {
     return join(
       root,
       "closed-accounts",
-      `${createHash("sha256").update(userId).digest("hex")}.json`,
+      `${sha256(userId)}.json`,
     );
   }
   async isUserClosed(userId: string): Promise<boolean> {
@@ -177,7 +218,7 @@ export class FsSessionStore implements SessionStore {
       mode: 0o700,
     });
     await this.lock.run(
-      `account:${createHash("sha256").update(userId).digest("hex")}`,
+      `account:${sha256(userId)}`,
       async () => {
         const prior = await this.accountClosure(userId);
         if (prior && prior.operationId !== record.operationId)
@@ -188,19 +229,12 @@ export class FsSessionStore implements SessionStore {
     await this.revokeUser(userId);
   }
   async revokeUser(userId: string): Promise<void> {
-    let names: string[];
-    try {
-      names = await readdir(join(this.root, "sessions"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    for (const name of names) {
-      if (!name.endsWith(".json") || !SAFE_KEY.test(name.slice(0, -5)))
-        continue;
-      const id = name.slice(0, -5);
-      const record = await readJson<SessionRecord>(this.file(id));
-      if (record?.userId === userId) await this.delete(id);
+    for (const name of await list(this.dir())) {
+      if (!name.endsWith(".json")) continue;
+      const path = join(this.dir(), name);
+      const record = await readRecord<SessionRecord>(path);
+      // A damaged file admits nobody; it must not hold back the sessions after it.
+      if (!record || record.userId === userId) await rm(path, { force: true });
     }
   }
 }
@@ -208,21 +242,39 @@ export class FsSessionStore implements SessionStore {
 export class FsOidcLoginStateStore implements OidcLoginStateStore {
   constructor(private readonly root: string) {}
 
+  private dir(): string {
+    return join(this.root, "login-state");
+  }
+
   private file(state: string): string {
-    return join(this.root, "login-state", `${state}.json`);
+    return join(this.dir(), `${state}.json`);
   }
 
   async put(state: OidcLoginState): Promise<void> {
-    await mkdir(join(this.root, "login-state"), { recursive: true });
+    await mkdir(this.dir(), { recursive: true, mode: 0o700 });
     await writeJsonAtomic(this.file(state.state), state);
   }
 
   async consume(state: string, nowMs: number): Promise<OidcLoginState | null> {
     if (!SAFE_KEY.test(state)) return null; // untrusted callback param
-    const found = await readJson<OidcLoginState>(this.file(state));
-    // ALWAYS burn (even if expired/missing) — a state can never be replayed.
-    await rm(this.file(state), { force: true });
-    if (!found || found.expiresAtMs <= nowMs) return null;
-    return found;
+    // ALWAYS burn (even if expired). Moving the file is what claims it: of two
+    // simultaneous callbacks, in one process or two, only one can.
+    const claimed = tempSibling(this.file(state));
+    try {
+      await rename(this.file(state), claimed);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    try {
+      const found = await readRecord<OidcLoginState>(claimed);
+      return found && isLive(found, nowMs) ? found : null;
+    } finally {
+      await rm(claimed, { force: true });
+    }
+  }
+
+  async deleteExpired(nowMs: number): Promise<void> {
+    await sweep(this.dir(), nowMs);
   }
 }

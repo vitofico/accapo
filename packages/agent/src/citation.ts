@@ -960,6 +960,16 @@ const HAYAGRIVA_TYPE_MAP: Record<string, string> = {
   unpublished: "manuscript",
 };
 
+// What an entry appears in. Typst accepts a parent only as a mapping with a type,
+// and prints the container only when that type fits the entry.
+const HAYAGRIVA_PARENT_TYPE_MAP: Record<string, string> = {
+  article: "periodical",
+  inproceedings: "proceedings",
+  conference: "proceedings",
+  web: "web",
+  online: "web",
+};
+
 // A STRICT plain-scalar allowlist: starts alnum, then alnum/space/_/.//- only.
 // Anything outside (colons, #, newlines, control chars, leading/odd specials,
 // trailing space) is emitted quoted instead — we never try to partially detect
@@ -1026,10 +1036,16 @@ export function toHayagriva(entry: CitationEntry): string {
   // formattable string). Emitted through the same hardened scalar emitter as
   // every other field, so no new YAML-injection surface (G7).
   if (entry.abstract) lines.push(`  abstract: ${yamlScalar(entry.abstract)}`);
-  if (entry.journal) lines.push(`  parent: ${yamlScalar(entry.journal)}`);
-  if (entry.publisher) lines.push(`  publisher: ${yamlScalar(entry.publisher)}`);
-  if (entry.volume) lines.push(`  volume: ${yamlScalar(entry.volume)}`);
-  if (entry.number) lines.push(`  issue: ${yamlScalar(entry.number)}`);
+  // Publisher, volume and issue describe the container when there is one.
+  let indent = "  ";
+  if (entry.journal) {
+    const parentType = HAYAGRIVA_PARENT_TYPE_MAP[entry.type] ?? "book";
+    lines.push(`  parent:`, `    type: ${parentType}`, `    title: ${yamlScalar(entry.journal)}`);
+    indent = "    ";
+  }
+  if (entry.publisher) lines.push(`${indent}publisher: ${yamlScalar(entry.publisher)}`);
+  if (entry.volume) lines.push(`${indent}volume: ${yamlScalar(entry.volume)}`);
+  if (entry.number) lines.push(`${indent}issue: ${yamlScalar(entry.number)}`);
   if (entry.pages) lines.push(`  page-range: ${yamlScalar(entry.pages)}`);
   if (entry.doi) lines.push(`  serial-number:\n    doi: ${yamlScalar(normDoi(entry.doi))}`);
   if (entry.url) lines.push(`  url: ${yamlScalar(entry.url)}`);

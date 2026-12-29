@@ -497,19 +497,33 @@ export function observeProposals(host: DocHost, cb: () => void): () => void {
 
 /**
  * Record the browser's verdict as one author-tagged transaction. Only the
- * `status` field is written (nested map — field-level merge). Throws on an
- * unknown id: resolving a proposal that doesn't exist is a caller bug, never a
- * silent no-op (house style — see `CollabProject.requireMeta`).
+ * `status` field is written (nested map — field-level merge). The first verdict
+ * stands: returns false, writing nothing, when the proposal was already decided.
+ * Throws on an unknown id: resolving a proposal that doesn't exist is a caller
+ * bug, never a silent no-op (house style — see `CollabProject.requireMeta`).
  */
 export function resolveProposal(
   host: DocHost,
   id: string,
   status: "accepted" | "rejected",
   author: Author,
-): void {
+): boolean {
   const record = mailbox(host).get(id);
   if (!(record instanceof Y.Map)) throw new Error(`resolveProposal: unknown proposal ${id}`);
-  host.doc.transact(() => record.set("status", status), authorOrigin(author));
+  return recordVerdict(host, record, status, author);
+}
+
+function recordVerdict(
+  host: DocHost,
+  record: Y.Map<unknown>,
+  status: "accepted" | "rejected",
+  author: Author,
+): boolean {
+  return host.doc.transact(() => {
+    if (record.get("status") !== "pending") return false;
+    record.set("status", status);
+    return true;
+  }, authorOrigin(author));
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,17 +1070,18 @@ export function observeFileProposals(host: DocHost, cb: () => void): () => void 
 
 /**
  * Record the browser's verdict for a multi-file proposal as one author-tagged
- * transaction (only the `status` field). Throws on an unknown id (house style).
+ * transaction (only the `status` field). The first verdict stands: returns false
+ * when it was already decided. Throws on an unknown id (house style).
  */
 export function resolveFileProposal(
   host: DocHost,
   id: string,
   status: "accepted" | "rejected",
   author: Author,
-): void {
+): boolean {
   const record = fileMailbox(host).get(id);
   if (!(record instanceof Y.Map)) throw new Error(`resolveFileProposal: unknown proposal ${id}`);
-  host.doc.transact(() => record.set("status", status), authorOrigin(author));
+  return recordVerdict(host, record, status, author);
 }
 
 // ---------------------------------------------------------------------------

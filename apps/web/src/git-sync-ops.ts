@@ -19,13 +19,14 @@ import {
   type RemoteSync,
   type RemoteSyncError,
 } from "@galley/persistence/browser";
-import { CollabProject, materializeProject } from "@galley/collab";
+import { CollabProject, findPathClash, materializeProject, type PathClash } from "@galley/collab";
 import type { VersionedFile } from "@galley/shared";
 import { readSavedProjectSnapshot } from "./saved-project-text.js";
 import type { ProjectSnapshot } from "@galley/collab";
 import type { GitSyncPushOutcome, GitSyncFetchOutcome } from "./git-sync-types.js";
 import { loadGithubConnection, type GithubConnection } from "./github-connect.js";
 import type { GithubRepoSelection } from "./github-repo-target.js";
+import { uiFill } from "./ui-locale.js";
 import { GithubApiError, fetchSnapshot, pushSnapshot, type GithubFetch } from "./github-api.js";
 
 /** A materialize step that yields the project's current git-shaped tree, or an error. */
@@ -33,9 +34,20 @@ export type Materialize = () =>
   | { ok: true; files: VersionedFile[] }
   | { ok: false; reason: string };
 
+/** Paths of a materialized tree have no leading slash; the file list shows them with one. */
+export function pathClashMessage({ file, inside }: PathClash): string {
+  return uiFill(
+    "“{file}” is a file, but “{inside}” needs a folder with that name. Rename one of them, then try again.",
+    { file: `/${file}`, inside: `/${inside}` },
+  );
+}
+
 /** The UI and saved-project push callbacks share one exact portable-content policy. */
 export function materializeProjectForPush(project: CollabProject): ReturnType<Materialize> {
-  return materializeSnapshotForPush(project.snapshot());
+  const tree = materializeSnapshotForPush(project.snapshot());
+  // Only a push needs this check: an agent may still read a saved project with a clash.
+  const clash = tree.ok ? findPathClash(tree.files.map((file) => file.path)) : null;
+  return clash ? { ok: false, reason: pathClashMessage(clash) } : tree;
 }
 
 function materializeSnapshotForPush(snapshot: ProjectSnapshot): ReturnType<Materialize> {

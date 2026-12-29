@@ -10,16 +10,14 @@
  * entries. Dropping old entries is safe here: the trail is a record for a
  * person to read, not a replay guard.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   open,
   readFile,
   readdir,
-  rename,
   rm,
   stat,
-  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -28,6 +26,7 @@ import {
   parseConnectorActivityEntry,
   type ConnectorActivityEntry,
 } from "@galley/shared";
+import { writeAtomic } from "./atomic-write.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 
 const SAFE_ROOM = /^[A-Za-z0-9_-]{1,128}$/;
@@ -76,9 +75,15 @@ export class FsConnectorActivityLog {
     const path = this.file(room);
     await locks.run(`${this.root}:${room}`, async () => {
       await mkdir(this.dir(), { recursive: true, mode: 0o700 });
-      const handle = await open(path, "a", 0o600);
+      const handle = await open(path, "a+", 0o600);
       try {
-        await handle.appendFile(`${JSON.stringify(entry)}\n`);
+        // An append cut short leaves a line without its end. Close it first, so
+        // that the fragment costs only itself.
+        const { size } = await handle.stat();
+        const last = Buffer.alloc(1);
+        if (size > 0) await handle.read(last, 0, 1, size - 1);
+        const torn = size > 0 && last[0] !== 0x0a;
+        await handle.appendFile(`${torn ? "\n" : ""}${JSON.stringify(entry)}\n`);
         await handle.sync();
       } finally {
         await handle.close();
@@ -88,7 +93,6 @@ export class FsConnectorActivityLog {
   }
 
   private async compact(room: string): Promise<void> {
-    const path = this.file(room);
     let kept = (await this.read(room)).slice(
       -CONNECTOR_ACTIVITY_LIMITS.maxEntries,
     );
@@ -99,9 +103,7 @@ export class FsConnectorActivityLog {
       kept = kept.slice(Math.ceil(kept.length / 2));
       text = render();
     }
-    const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
-    await writeFile(tmp, text, { mode: 0o600 });
-    await rename(tmp, path);
+    await writeAtomic(this.file(room), text);
   }
 }
 
@@ -155,16 +157,7 @@ export class FsConnectorCheckpoints {
         Number(existing[0]?.slice(0, 13) ?? 0) + 1,
       );
       const id = `${String(at).padStart(13, "0")}-${createHash("sha256").update(bytes).digest("hex")}`;
-      const path = join(dir, `${id}.json`);
-      const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
-      const handle = await open(tmp, "wx", 0o600);
-      try {
-        await handle.writeFile(bytes);
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await rename(tmp, path);
+      await writeAtomic(join(dir, `${id}.json`), bytes);
       const keep = this.options.keep ?? 50;
       for (const old of existing.slice(Math.max(0, keep - 1)))
         await rm(join(dir, `${old}.json`), { force: true });
@@ -192,7 +185,8 @@ export class FsConnectorCheckpoints {
  * Erase the trail and checkpoints of every project that is no longer
  * connected. Disconnecting promises that the server's copy goes away, and a
  * checkpoint is a copy. `isConnected` must answer true when it cannot tell:
- * nothing is erased on doubt.
+ * nothing is erased on doubt. A project that cannot be erased does not hold back
+ * the others: the call goes through them all, then throws with the count.
  */
 export async function eraseDisconnectedConnectorState(
   root: string,
@@ -206,17 +200,32 @@ export async function eraseDisconnectedConnectorState(
       throw err;
     }
   };
-  const rooms = new Set([
-    ...(await names("checkpoints")),
-    ...(await names("activity"))
-      .filter((n) => n.endsWith(".jsonl"))
-      .map((n) => n.slice(0, -6)),
-  ]);
-  for (const room of rooms) {
-    if (!SAFE_ROOM.test(room) || (await isConnected(room))) continue;
-    await locks.run(`${root}:${room}`, async () => {
-      await rm(join(root, "checkpoints", room), { recursive: true, force: true });
-      await rm(join(root, "activity", `${room}.jsonl`), { force: true });
-    });
+  // A trail, or what an interrupted rewrite of it left behind.
+  const trails = new Map<string, string[]>();
+  for (const name of await names("activity")) {
+    const room = /^(.+?)\.jsonl(?:\.tmp-.*)?$/.exec(name)?.[1];
+    if (room) trails.set(room, [...(trails.get(room) ?? []), name]);
   }
+  let failures = 0;
+  let code: string | undefined;
+  for (const room of new Set([...(await names("checkpoints")), ...trails.keys()])) {
+    if (!SAFE_ROOM.test(room)) continue;
+    try {
+      if (await isConnected(room)) continue;
+      await locks.run(`${root}:${room}`, async () => {
+        await rm(join(root, "checkpoints", room), { recursive: true, force: true });
+        for (const name of new Set([`${room}.jsonl`, ...(trails.get(room) ?? [])]))
+          await rm(join(root, "activity", name), { force: true });
+      });
+    } catch (error) {
+      failures++;
+      code ??= (error as NodeJS.ErrnoException | null)?.code;
+    }
+  }
+  // Only a count and a code: a room name is a way into the project.
+  if (failures > 0)
+    throw Object.assign(
+      new Error(`Could not erase the state of ${failures} disconnected project(s)`),
+      { failures, ...(code === undefined ? {} : { code }) },
+    );
 }

@@ -122,7 +122,14 @@ describe("FsCapabilityRoomRegistry", () => {
   it("reports an unavailable record without logging its credential path", async () => {
     const registry = new FsCapabilityRoomRegistry(dir);
     await mkdir(join(dir, "capability-rooms", `${ROOM}.json`), { recursive: true });
-    await expect(registry.get(ROOM)).rejects.toThrow(/^Capability registry unavailable$/);
+    await expect(registry.get(ROOM)).rejects.toThrow(/^Capability registry unavailable \(EISDIR\)$/);
+  });
+
+  it("names the storage fault that stopped a write, and nothing else about it", async () => {
+    await writeFile(join(dir, "capability-rooms"), ""); // a file where the folder belongs
+    const failure = await new FsCapabilityRoomRegistry(dir).put(record()).catch((error: Error) => error);
+    expect(failure).toMatchObject({ message: "Project sharing registry unavailable (EEXIST)" });
+    expect((failure as Error).cause).toBeUndefined();
   });
 
   it("list() skips malformed files and foreign filenames (they never become records)", async () => {

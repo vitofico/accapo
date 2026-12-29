@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   mkdtemp,
+  readdir,
   rm,
   writeFile,
   readFile,
@@ -241,6 +242,32 @@ it("never acknowledges a same-state checkpoint retry from a corrupt stored file"
     await expect(store.checkpoint("room", bytes)).rejects.toThrow(
       "checkpoint integrity mismatch",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("clears what a crash left half written before the first write, and gives its space back", async () => {
+  const root = await mkdtemp(join(tmpdir(), "hosted-leftovers-"));
+  const events: string[] = [];
+  const store = new FsHostedStorage(root, {
+    reserve: async (_room, n) => {
+      events.push(`reserve ${n}`);
+      return () => {};
+    },
+    release: (_room, n) => events.push(`release ${n}`),
+  });
+  try {
+    for (const kind of ["assets", "history"])
+      await mkdir(join(root, kind, "room"), { recursive: true });
+    const assets = join(root, "assets", "room");
+    await writeFile(join(assets, `${"a".repeat(64)}.bin.tmp-1`), new Uint8Array(7));
+    await writeFile(join(root, "history", "room", "1.bin.tmp-2"), new Uint8Array(5));
+    const files = [new Uint8Array([1]), new Uint8Array([2, 2])];
+    await Promise.all(files.map((bytes) => store.putAsset("room", hash(bytes), bytes)));
+    expect(events).toEqual(["release 7", "release 5", "reserve 1", "reserve 2"]);
+    expect((await readdir(assets)).sort()).toEqual(files.map((b) => `${hash(b)}.bin`).sort());
+    expect(await readdir(join(root, "history", "room"))).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

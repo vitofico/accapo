@@ -547,6 +547,41 @@ describe("BlobTransport — lifecycle (§B5/B7)", () => {
     }
   });
 
+  it("keeps backing off while the relay opens each socket only to refuse it", () => {
+    type Emitter = { _emit: (type: string, event: unknown) => void };
+    const sockets: Emitter[] = [];
+    const delays: number[] = [];
+    let reconnect = (): void => {};
+    const transport = new BlobTransport(
+      () => {
+        const { a } = makePair();
+        sockets.push(a as unknown as Emitter);
+        return a;
+      },
+      {
+        random: () => 1,
+        idleTransferMs: 1e9,
+        scheduler: {
+          setTimeout: (fn, ms) => {
+            if (ms === 1e9) return;
+            delays.push(ms);
+            reconnect = fn;
+          },
+          clearTimeout() {},
+        },
+      },
+    );
+    transport.connect();
+    for (let i = 0; i < 4; i++) {
+      sockets[i]!._emit("open", {});
+      if (i === 3) sockets[i]!._emit("message", { data: new Uint8Array([0]) });
+      sockets[i]!._emit("close", { code: 1013 });
+      reconnect();
+    }
+    expect(delays).toEqual([500, 1000, 2000, 500]);
+    transport.disconnect();
+  });
+
   it("frees all per-transfer state, timers, and expectations on disconnect", async () => {
     const { a, b, flush } = makePair();
     const receiver = new BlobTransport(() => b, { onBlob: () => {} });

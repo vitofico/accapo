@@ -28,6 +28,7 @@
  */
 
 import {
+  linkWorked,
   reconnectDelay,
   type WebSocketLike,
   type SchedulerLike,
@@ -332,6 +333,8 @@ export class BlobTransport {
   private wantConnected = false;
   private reconnectTimer: unknown;
   private attempt = 0;
+  private openedAt: number | undefined;
+  private received = false;
   private sweepTimer: unknown;
 
   private readonly requests = new Map<string, RequestFrame>();
@@ -572,8 +575,10 @@ export class BlobTransport {
   private openSocket(): void {
     const socket = this.factory();
     socket.binaryType = "arraybuffer";
+    this.openedAt = undefined;
+    this.received = false;
     const open = (): void => {
-      this.attempt = 0;
+      this.openedAt = Date.now();
       if (this.requestRetryMs === 0)
         for (const request of this.requests.values()) this.send_(request);
       else {
@@ -593,6 +598,7 @@ export class BlobTransport {
       }
     };
     const message = (event: unknown): void => {
+      this.received = true;
       const data = asBytes((event as { data?: unknown }).data);
       if (data !== undefined) this.onFrameBytes(data);
     };
@@ -618,6 +624,7 @@ export class BlobTransport {
       this.failAllOutbound(new Error("blob channel disconnected"));
       return;
     }
+    if (linkWorked(this.openedAt, this.received)) this.attempt = 0;
     const delay = reconnectDelay(this.opts, this.attempt, this.random);
     this.attempt += 1;
     this.reconnectTimer = this.scheduler.setTimeout(() => {

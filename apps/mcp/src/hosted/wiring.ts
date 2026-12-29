@@ -31,8 +31,10 @@ function faultLog(step: string) {
   let failing = false;
   return {
     failed(error: unknown) {
-      const code = (error as NodeJS.ErrnoException | null)?.code ?? errorClass(error);
-      if (!failing) console.error(`galley connector: ${step} fails (${code})`);
+      const fault = error as (NodeJS.ErrnoException & { failures?: number }) | null;
+      const code = fault?.code ?? errorClass(error);
+      const count = fault?.failures === undefined ? "" : `, ${fault.failures} not done`;
+      if (!failing) console.error(`galley connector: ${step} fails (${code}${count})`);
       failing = true;
     },
     succeeded() {

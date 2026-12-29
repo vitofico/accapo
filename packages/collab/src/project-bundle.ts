@@ -21,7 +21,7 @@
  * tar implementation. `bundleProject`'s output bytes are unchanged.
  */
 import type { ProjectSnapshot } from "./collab-project.js";
-import { materializeProject, materializeProjectBinaries } from "./materialize.js";
+import { findPathClash, materializeProject, materializeProjectBinaries } from "./materialize.js";
 
 /** A finished bundle: the suggested download filename + the raw archive bytes. */
 export interface ProjectBundle {
@@ -47,7 +47,7 @@ const utf8 = new TextEncoder();
  *
  * Returns `{ error }` if the project can't be cleanly projected (duplicate or
  * unsafe path) or has no main file — we refuse to ship a bundle that can't be
- * compiled or re-imported faithfully. Otherwise returns the archive bytes and a
+ * unpacked, compiled or re-imported faithfully. Otherwise returns the archive bytes and a
  * suggested `<name>.tar` filename.
  */
 export function bundleProject(
@@ -82,6 +82,9 @@ export function bundleProject(
     ...binaries.files.map((f) => ({ type: "file" as const, path: f.path, bytes: f.bytes })),
   ];
   entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const clash = findPathClash(entries.map((entry) => entry.path));
+  if (clash)
+    return { error: `cannot bundle: /${clash.file} is a file, but /${clash.inside} needs a folder with that name` };
 
   const bytes = writeUstar(entries);
   return {

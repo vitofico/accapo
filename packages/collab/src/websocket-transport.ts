@@ -82,6 +82,17 @@ export function reconnectDelay(
   return nominal * (0.5 + 0.5 * random());
 }
 
+/** A link that stays open this long counts as working, even without a message. */
+const STABLE_LINK_MS = 5_000;
+
+/**
+ * Whether a link that just dropped had been of use. A relay that refuses a client
+ * can only say so after the socket opened, so an open socket alone proves nothing.
+ */
+export function linkWorked(openedAt: number | undefined, received: boolean): boolean {
+  return received || (openedAt !== undefined && Date.now() - openedAt >= STABLE_LINK_MS);
+}
+
 function asBytes(data: unknown): Uint8Array | undefined {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) {
@@ -112,6 +123,8 @@ export class WebSocketTransport implements Transport {
   private reconnectTimer: unknown;
   /** Consecutive failed-link count, for exponential backoff. */
   private attempt = 0;
+  private openedAt: number | undefined;
+  private received = false;
   private readonly opts: Required<ReconnectOptions>;
 
   constructor(
@@ -174,14 +187,17 @@ export class WebSocketTransport implements Transport {
   private openSocket(): void {
     const socket = this.factory();
     socket.binaryType = "arraybuffer";
+    this.openedAt = undefined;
+    this.received = false;
     const open = (): void => {
-      this.attempt = 0; // a clean open resets the backoff
+      this.openedAt = Date.now();
       for (const frame of this.outbox.splice(0)) {
         if (socket.readyState === OPEN) socket.send(frame);
       }
       this.emitStatus("open");
     };
     const message = (event: unknown): void => {
+      this.received = true;
       const data = asBytes((event as { data?: unknown }).data);
       if (data !== undefined) for (const h of [...this.handlers]) h(data);
     };
@@ -218,6 +234,7 @@ export class WebSocketTransport implements Transport {
     }
     this.emitStatus("closed");
     if (!this.wantConnected || !this.opts.enabled || policyDenied) return;
+    if (linkWorked(this.openedAt, this.received)) this.attempt = 0;
     const delay = reconnectDelay(this.opts, this.attempt, this.random);
     this.attempt += 1;
     this.reconnectTimer = this.scheduler.setTimeout(() => {

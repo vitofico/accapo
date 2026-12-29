@@ -40,6 +40,7 @@ export type {
 export {
   materializeProject,
   materializeProjectBinaries,
+  findPathClash,
   projectInstructionsFromTree,
   PROJECT_MANIFEST_PATH,
   PROJECT_INSTRUCTIONS_PATH,
@@ -58,6 +59,7 @@ export type {
   MaterializeResult,
   MaterializeOutcome,
   MaterializeOptions,
+  PathClash,
 } from "./materialize.js";
 export {
   CollabConnection,

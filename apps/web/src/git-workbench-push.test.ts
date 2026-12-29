@@ -54,6 +54,15 @@ describe("the UI push materialization callback preserves workbench", () => {
     expect(serialized).not.toContain("private-key-value");
     project.destroy();
   });
+  it("refuses a file that shares its name with a folder before anything is sent", () => {
+    const project = projectWithMetadata();
+    project.create("/notes", "", author);
+    expect(materializeProjectForPush(project).ok).toBe(true);
+    project.create("/notes/ch1.typ", "", author);
+    const tree = materializeProjectForPush(project);
+    expect(tree).toMatchObject({ ok: false, reason: expect.stringContaining("“/notes” is a file, but “/notes/ch1.typ”") });
+    project.destroy();
+  });
   it("includes metadata in actual GitHub blob and replacement-tree request bodies", async () => {
     const project = projectWithMetadata();
     const bodies: unknown[] = [],

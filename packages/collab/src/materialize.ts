@@ -138,6 +138,28 @@ function toTreePath(canonicalPath: string): string {
 
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** A file whose path is also a folder of the same tree, and one file in that folder. */
+export interface PathClash {
+  file: string;
+  inside: string;
+}
+
+/**
+ * Find a file such as `notes` next to `notes/ch1.typ`. The editor can hold both,
+ * but a git tree and an unpacked archive cannot, so check before a tree leaves the
+ * app. Projection itself stays permissive: saved versions and checkpoints of such
+ * a project must keep working.
+ */
+export function findPathClash(paths: Iterable<string>): PathClash | null {
+  const all = new Set(paths);
+  for (const inside of all)
+    for (let i = inside.indexOf("/", 1); i > 0; i = inside.indexOf("/", i + 1)) {
+      const file = inside.slice(0, i);
+      if (all.has(file)) return { file, inside };
+    }
+  return null;
+}
+
 /**
  * Project a CRDT project snapshot into a git-shaped working tree + manifest.
  *

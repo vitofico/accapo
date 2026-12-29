@@ -34,6 +34,7 @@ import type {
   ProjectStore,
   UserId,
 } from "@galley/shared";
+import { writeAtomic } from "./atomic-write.js";
 import { applyProjectPatch } from "./project-patch.js";
 import { compactUpdates } from "@galley/collab";
 import type { IdGenerator } from "./in-memory.js";
@@ -63,28 +64,8 @@ async function readJson<T>(path: string): Promise<T | null> {
   }
 }
 
-/** Atomic JSON write: write a temp sibling then rename (no torn reads). */
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const tmp = `${path}.tmp-${randomUUID()}`;
-  try {
-    const file = await open(tmp, "wx", 0o600);
-    try {
-      await file.writeFile(JSON.stringify(value, null, 2));
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(tmp, path);
-    const dir = await open(dirname(path), "r");
-    try {
-      await dir.sync();
-    } finally {
-      await dir.close();
-    }
-  } finally {
-    await rm(tmp, { force: true });
-  }
-}
+const writeJsonAtomic = (path: string, value: unknown): Promise<void> =>
+  writeAtomic(path, JSON.stringify(value, null, 2));
 
 export class FsProjectStore implements ProjectStore {
   private static readonly locks = new KeyedMutex();
@@ -170,12 +151,20 @@ export class FsProjectStore implements ProjectStore {
     }
     const out: Project[] = [];
     for (const id of ids.sort()) {
-      const roles = await readJson<Record<UserId, ProjectRole>>(
-        join(this.dir(id), "members.json"),
-      );
-      if (roles && Object.hasOwn(roles, userId)) {
-        const p = await this.getProject(id);
-        if (p) out.push(p);
+      if (!SAFE_KEY.test(id)) continue; // a stray folder entry such as .DS_Store
+      try {
+        const roles = await readJson<Record<UserId, ProjectRole>>(
+          join(this.dir(id), "members.json"),
+        );
+        if (roles && Object.hasOwn(roles, userId)) {
+          const p = await this.getProject(id);
+          if (p) out.push(p);
+        }
+      } catch (error) {
+        // A damaged file costs its own project. A read fault still stops the listing.
+        if (!(error instanceof SyntaxError)) throw error;
+        // eslint-disable-next-line no-console
+        console.warn(`[galley/persistence] skipped damaged project folder ${id}`);
       }
     }
     return out;

@@ -265,6 +265,20 @@ describe("exportProjectAsGitRepo — fail-closed outcomes (house style of bundle
     if ("error" in out) expect(out.error).toContain("dup.typ");
   });
 
+  it("fails closed on a file that shares its name with a folder", async () => {
+    const out = await exportProjectAsGitRepo(
+      snap(
+        [
+          { fileId: "f0", path: "/main.typ", text: "" },
+          { fileId: "f1", path: "/notes", text: "" },
+          { fileId: "f2", path: "/notes/ch1.typ", text: "" },
+        ],
+        "f0",
+      ),
+    );
+    expect(out).toMatchObject({ clash: { file: "notes", inside: "notes/ch1.typ" } });
+  });
+
   it("fails closed on an unsafe path", async () => {
     const out = await exportProjectAsGitRepo(
       snap([{ fileId: "f0", path: "/../escape.typ", text: "x" }], "f0"),

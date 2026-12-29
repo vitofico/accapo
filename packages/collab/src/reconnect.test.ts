@@ -4,7 +4,7 @@
  * These cover the WebSocketTransport backoff/reconnect machinery and the
  * CollabConnection re-handshake + status signal it drives.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Doc } from "yjs";
 import { createEncoder, toUint8Array, writeVarUint } from "lib0/encoding";
 import { writeSyncStep2 } from "y-protocols/sync";
@@ -187,14 +187,33 @@ describe("WebSocketTransport reconnection", () => {
     }
   });
 
-  it("resets the backoff after a successful open", () => {
+  it("keeps backing off while the relay opens each socket only to refuse it", () => {
+    const sched = new ManualScheduler();
+    const { t, sockets } = makeTransport({ scheduler: sched });
+    t.connect();
+    for (let i = 0; i < 5; i++) {
+      sockets[i]!.open();
+      sockets[i]!.drop(1013);
+      sched.runNext();
+    }
+    expect(sched.delays).toEqual([500, 1000, 2000, 4000, 8000]);
+    sockets[5]!.open();
+    sockets[5]!.receive(bytes(1)); // the link works
+    sockets[5]!.drop();
+    expect(sched.delays.at(-1)).toBe(500);
+  });
+
+  it("starts the backoff again after a silent link that stayed open", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
     const sched = new ManualScheduler();
     const { t, sockets } = makeTransport({ scheduler: sched, reconnect: { baseDelayMs: 100 } });
     t.connect();
     sockets[0]!.drop(); // → 100
     sched.runNext();
-    sockets[1]!.open(); // clean open resets attempt
-    sockets[1]!.drop(); // attempt back to 0 → 100 again
+    sockets[1]!.open();
+    now.mockReturnValue(6_000);
+    sockets[1]!.drop(); // open for five seconds → 100 again
+    now.mockRestore();
     expect(sched.delays).toEqual([100, 100]);
   });
 
