@@ -175,6 +175,10 @@ describe("unwrapTypst", () => {
       "a longer fence, with remarks",
       "Here it is:\n\n````typst\n" + paper + "\n````\nIt compiles now.",
     ],
+    [
+      "a fence that is announced and followed by notes",
+      "Here it is:\n\n```typst\n" + paper + "\n```\n\nNotes:\n- one\n- two",
+    ],
     ["a fence without a language", "````\n" + paper + "\n````"],
   ])("returns the whole document from %s", (_name, reply) => {
     expect(unwrapTypst(reply)).toBe(paper);

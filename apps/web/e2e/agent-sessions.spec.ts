@@ -263,14 +263,18 @@ test("the chat list tells chats apart, closes on an outside click and undoes a d
   await expect(id("agent-session-rename-input")).toHaveValue("x".repeat(60));
   await page.keyboard.press("Escape");
   await expect(id("agent-session-switcher")).toBeVisible();
+  // A click elsewhere closes the list and keeps the name typed so far.
+  await id("agent-session-rename").nth(2).click();
+  await id("agent-session-rename-input").fill("Gamma renamed");
   await id("agent-request").click();
   await expect(id("agent-session-switcher")).toHaveCount(0);
 
   await id("agent-session-title").click();
+  await expect(items.nth(2)).toHaveAccessibleName("Gamma renamed");
   await page.getByRole("button", { name: "Delete Beta", exact: true }).click();
   await expect(items).toHaveCount(2);
   await expect(items.nth(1)).toBeFocused();
-  await expect(items.nth(1)).toHaveAccessibleName("Gamma");
+  await expect(items.nth(1)).toHaveAccessibleName("Gamma renamed");
   await id("agent-undo-delete").click();
   await expect(id("agent-undo-delete")).toHaveCount(0);
   await id("agent-session-title").click();
@@ -279,7 +283,7 @@ test("the chat list tells chats apart, closes on an outside click and undoes a d
 
   // Cleared text must not come back through Undo.
   await id("agent-session-title").click();
-  await page.getByRole("button", { name: "Delete Gamma", exact: true }).click();
+  await page.getByRole("button", { name: "Delete Gamma renamed", exact: true }).click();
   await expect(id("agent-undo-delete")).toBeVisible();
   await page.getByRole("button", { name: "Clear project conversation text" }).click();
   await expect(id("agent-undo-delete")).toHaveCount(0);

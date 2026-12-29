@@ -85,6 +85,26 @@ const italian: Readonly<Record<string, string>> = {
   "Use template": "Usa modello",
   Cancel: "Annulla",
   Undo: "Annulla",
+  "Saving a restore point…": "Salvataggio di un punto di ripristino…",
+  "Agent proposal ready.": "Proposta dell’agente pronta.",
+  "Auto did not apply this change: {reason}. Review it before accepting.":
+    "Auto non ha applicato questa modifica: {reason}. Controllala prima di accettarla.",
+  "the restore point could not be saved":
+    "non è stato possibile salvare il punto di ripristino",
+  "saving the restore point took too long":
+    "il salvataggio del punto di ripristino ha richiesto troppo tempo",
+  "the project changed while the restore point was being saved":
+    "il progetto è cambiato durante il salvataggio del punto di ripristino",
+  "it overlaps a newer edit, or Auto or editing was turned off":
+    "si sovrappone a una modifica più recente, oppure Auto o la modifica sono stati disattivati",
+  "the draft did not compile cleanly":
+    "la bozza non è stata compilata senza problemi",
+  "Enter for a new line": "Invio per andare a capo",
+  "Shift+Enter for a new line": "Maiusc+Invio per andare a capo",
+  "Open the chat this run belongs to": "Apri la chat di questa esecuzione",
+  "Running in “{title}”": "In esecuzione in “{title}”",
+  Stop: "Interrompi",
+  "Stop that run": "Interrompi quell’esecuzione",
   Conversation: "Conversazione",
   "You:": "Tu:",
   "Agent:": "Agente:",

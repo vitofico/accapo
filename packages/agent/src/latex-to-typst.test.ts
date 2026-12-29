@@ -530,6 +530,24 @@ describe("latexToTypst — title block", () => {
     );
   });
 
+  it("keeps the end of a title, name or caption from escaping its bracket", () => {
+    const { typst } = latexToTypst(
+      "\\title{Left // right \\\\}\n\\author{Ann}\n\\begin{document}\n\\maketitle\n" +
+        "\\begin{figure}\\includegraphics{a}\\caption{Dots\\ }\\end{figure}\n\\end{document}",
+    );
+    expect(typst).toContain("title: [Left \\// right \\ ]");
+    expect(typst).toContain("caption: [Dots\\ ]");
+  });
+
+  it("keeps slashes that are no web address, and math delimiters in a sentence", () => {
+    expect(latexToTypst("a // b, https://x.org/a//b").typst).toBe(
+      "a \\// b, https://x.org/a//b",
+    );
+    expect(latexToTypst("so \\[ a \\] holds").typst).toBe(
+      "so \\\\\\[ a \\\\\\] holds",
+    );
+  });
+
   it("reports them when nothing prints them", () => {
     const { typst, unconverted } = latexToTypst(paper("Hi"));
     expect(typst).toBe("Hi");

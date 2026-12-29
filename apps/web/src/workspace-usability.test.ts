@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { displayCounts } from "./components/manuscript-count.js";
 import { examples, lessonSource, mappedLesson } from "./authoring-lesson.js";
@@ -25,6 +26,18 @@ it("keeps English fallback strings, plural labels and language tags consistent",
   expect(statusCount(5, "page", "it")).toBe("5 pagine");
   expect(statusCount(1, "error", "en")).toBe("1 error");
   expect(statusCount(2, "error", "en")).toBe("2 errors");
+});
+
+it("translates every message the assistant panel and composer look up", () => {
+  const source = ["AgentPanel", "AgentComposer"]
+    .map((name) => readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8"))
+    .join("\n");
+  const messages = Array.from(
+    source.matchAll(/\b(?:ui\((?:\w+ \? "[^"]+" : )?|fallBack\(|explainFallback\(target, )"([^"]+)"/g),
+    (match) => match[1]!,
+  );
+  expect(messages).toContain("saving the restore point took too long");
+  expect(messages.filter((message) => ui(message, "it") === message)).toEqual([]);
 });
 
 it("normalizes pasted names and sorts in the reader's alphabet", () => {

@@ -80,8 +80,10 @@ export function SessionBar(props: {
       return;
     }
     if (reason === "escape") (switcherOpen ? trigger : overflowButton).current?.focus();
+    // The field goes away before it can blur, so its name is saved here.
+    else if (renamingId && renameValue.trim()) onRename(renamingId, renameValue.trim());
     closePopups();
-  }, [modelMenuOpen, switcherOpen]);
+  }, [modelMenuOpen, switcherOpen, renamingId, renameValue, onRename]);
   useDismissable(switcherOpen || overflowOpen, bar, dismiss);
 
   const toggleSwitcher = () => {

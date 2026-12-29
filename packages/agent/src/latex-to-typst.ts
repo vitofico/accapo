@@ -345,7 +345,7 @@ function stripPreambleAndDocument(
         .split(/\s*\\(?:and|And|AND)(?![a-zA-Z])\s*/)
         .filter(Boolean);
       const shown = people.map((person) =>
-        convertInline(person, () => line, log),
+        convertInContent(person, line, log),
       );
       parts.author = shown.join(
         shown.some((person) => person.includes("\\ ")) ? "\n\n  " : ", ",
@@ -355,7 +355,7 @@ function stripPreambleAndDocument(
       const list = names.map((n) => `"${escapeTypstString(n)}"`).join(", ");
       if (list) parts.names = `(${list}${names.length === 1 ? "," : ""})`;
     } else {
-      parts[name] = convertInline(value, () => line, log);
+      parts[name] = convertInContent(value, line, log);
     }
   }
   if (!parts.title && !parts.author) return { lines: body, title: null };
@@ -891,7 +891,7 @@ function renderFloat(
     // content block it is interpolated in. Its line breaks are only wrapping.
     const text = caption.arg.trim().replace(/\s*\n\s*/g, " ");
     parts.push(
-      `  caption: [${convertInline(text, () => lineAt(caption.at), log)}],`,
+      `  caption: [${convertInContent(text, lineAt(caption.at), log)}],`,
     );
   }
   if (spansColumns) parts.push(`  scope: "parent",`, `  placement: auto,`);
@@ -1000,6 +1000,15 @@ const TYPST_SPECIAL = new Set([
  * below the stack limit.
  */
 const MAX_INLINE_DEPTH = 200;
+
+/** Convert text that stands inside `[…]`: its end must not escape the bracket. */
+function convertInContent(
+  text: string,
+  line: number,
+  log: ConversionLog,
+): string {
+  return convertInline(text, () => line, log, 1);
+}
 
 /**
  * Convert an inline run. Walks the string segment by segment:
@@ -1119,13 +1128,15 @@ function convertInline(
         line: lineAt(offset + i),
         snippet: snippetExcerpt(input.slice(i, i + MAX_SNIPPET_CHARS + 1)),
       });
-      out += "\\";
+      // The backslash must not take the escape of a special character after it.
+      out += TYPST_SPECIAL.has(esc ?? "") ? "\\\\" : "\\";
       i++;
+      if (i === n && depth > 0) out += " ";
       continue;
     }
 
     // Plain character: escape if Typst-special.
-    out += escapeChar(ch);
+    out += escapeCharAt(input, i);
     i++;
   }
 
@@ -1341,10 +1352,24 @@ function escapeChar(ch: string): string {
   return TYPST_SPECIAL.has(ch) ? `\\${ch}` : ch;
 }
 
+/**
+ * Escape the character at `i` of a plain string. Two slashes outside a web address
+ * would start a Typst comment and hide the rest of the line.
+ */
+function escapeCharAt(s: string, i: number): string {
+  if (
+    s[i] === "/" &&
+    s[i + 1] === "/" &&
+    !/https?:\S*$/.test(s.slice(Math.max(0, i - 200), i))
+  )
+    return "\\/";
+  return escapeChar(s[i]!);
+}
+
 /** Escape every Typst-special character in a plain string. */
 function escapePlain(s: string): string {
   let out = "";
-  for (const ch of s) out += escapeChar(ch);
+  for (let i = 0; i < s.length; i++) out += escapeCharAt(s, i);
   return out;
 }
 

@@ -20,6 +20,7 @@ import {
   SLASH_ACTIONS,
 } from "./agent-slash.js";
 import { ProviderDestination } from "./ProviderDestination.js";
+import { ui } from "../ui-locale.js";
 
 /** Touch keyboards have no usable Shift+Enter, so Enter cannot mean Send there. */
 const touchFirst = () =>
@@ -280,7 +281,7 @@ export function AgentComposer(props: {
             }}>Hide suggestions</button>}
             {request && !request.trim() ? <span role="status">Type more than spaces to send.</span>
               : suggestionCount ? <span>{selectedSuggestion + 1}/{suggestionCount} · PgUp/PgDn first/last · Esc dismiss</span>
-              : <span className="composer-key-hint">{touch ? "Enter for a new line" : "Shift+Enter for a new line"}</span>}
+              : <span className="composer-key-hint">{ui(touch ? "Enter for a new line" : "Shift+Enter for a new line")}</span>}
           </div>
         )}
         {provider !== undefined && (
@@ -293,10 +294,10 @@ export function AgentComposer(props: {
             type="button"
             className="agent-running-elsewhere"
             data-testid="agent-running-elsewhere"
-            title="Open the chat this run belongs to"
+            title={ui("Open the chat this run belongs to")}
             onClick={(e) => { keepPlace(e); runningElsewhere.onOpen(); }}
           >
-            Running in “{runningElsewhere.title}”
+            {ui("Running in “{title}”").replace("{title}", () => runningElsewhere.title)}
           </button>
         )}
         <button
@@ -323,7 +324,7 @@ export function AgentComposer(props: {
             onClick={(e) => { keepPlace(e); onStop(); }}
             data-testid="agent-stop"
           >
-            {runningElsewhere ? "Stop that run" : "Stop"}
+            {ui(runningElsewhere ? "Stop that run" : "Stop")}
           </button>
         )}
       </div>

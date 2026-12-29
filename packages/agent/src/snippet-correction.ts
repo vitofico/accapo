@@ -30,11 +30,11 @@ export function unwrapTypst(reply: string): string {
   if (!close) return text;
   const before = text.slice(0, open.index);
   const after = text.slice(start + close.index + close[0].length);
+  // "Here is the figure:" announces the code, so notes of any length can follow it.
+  const announced =
+    isRemark(before) && (/:\s*$/.test(before) || isRemark(after));
   // Without a language the fence may be the document's own first code block.
-  if (
-    tagged ? before && !(isRemark(before) && isRemark(after)) : before || after
-  )
-    return text;
+  if (tagged ? before && !announced : before || after) return text;
   return text.slice(start, start + close.index).trim();
 }
 

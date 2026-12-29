@@ -10,13 +10,14 @@
 const UNSPACED_RUN_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
 
+let segmenter: Intl.Segmenter | undefined;
+
 /** Words of one run; overlapping character pairs where the runtime has no segmenter. */
 function wordsOf(run: string): string[] {
   if (typeof Intl.Segmenter === "function") {
-    const segments = new Intl.Segmenter(undefined, {
-      granularity: "word",
-    }).segment(run);
-    return Array.from(segments, (part) => part.segment);
+    // One per run would take most of the time in a long document.
+    segmenter ??= new Intl.Segmenter(undefined, { granularity: "word" });
+    return Array.from(segmenter.segment(run), (part) => part.segment);
   }
   const chars = [...run];
   return chars.length < 3

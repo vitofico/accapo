@@ -968,7 +968,7 @@ export function AgentPanel({
   function explainFallback(session: string, reason: string) {
     setHeld(previous => {
       const record = previous[session];
-      return record ? { ...previous, [session]: { ...record, autoFallback: `Auto did not apply this change: ${reason}. Review it before accepting.` } } : previous;
+      return record ? { ...previous, [session]: { ...record, autoFallback: ui("Auto did not apply this change: {reason}. Review it before accepting.").replace("{reason}", ui(reason)) } } : previous;
     });
   }
   function finishReview() {
@@ -1091,14 +1091,14 @@ export function AgentPanel({
       <div className="sr-only" role="status" aria-atomic="false" data-testid="agent-status">
         {latestNotice && <p key={latestNotice.id}>{latestNotice.message}</p>}
         {agent.running && runIsHere && <p>{currentStep(agent.events)}</p>}
-        {savingRestorePoint && <p>Saving a restore point…</p>}
-        {reviewReady && <p>Agent proposal ready. {draft.autoFallback}</p>}
+        {savingRestorePoint && <p>{ui("Saving a restore point…")}</p>}
+        {reviewReady && <p>{ui("Agent proposal ready.")} {draft.autoFallback}</p>}
       </div>
       <div className="sr-only" role="alert" data-testid="agent-alert">
         {latestError && <p key={latestError.id}>{latestError.message}</p>}
       </div>
       {!(agent.running && runIsHere) && pendingProposal}
-      {savingRestorePoint && <p data-testid="agent-auto-saving">Saving a restore point…</p>}
+      {savingRestorePoint && <p data-testid="agent-auto-saving">{ui("Saving a restore point…")}</p>}
       {reviewReady && draft.autoFallback && <p data-testid="agent-auto-fallback">{draft.autoFallback}</p>}
       {draft && draft.protectedChanges.length > 0 && <p role="alert">Manual review required. Protected content changed — {draft.protectedChanges.join(", ")}.</p>}
       {Object.keys(held).length > 0 && <small>Pending drafts stay in memory while this file is open. {sx.sessions.filter(session => held[session.id] && session.id !== sx.activeId).map(session => <button key={session.id} type="button" onClick={() => sx.select(session.id)}>Review in {session.title}</button>)}</small>}
