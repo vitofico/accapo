@@ -63,10 +63,9 @@ describe("the UI push materialization callback preserves workbench", () => {
     expect(tree).toMatchObject({ ok: false, reason: expect.stringContaining("“/notes” is a file, but “/notes/ch1.typ”") });
     project.destroy();
   });
-  it("includes metadata in actual GitHub blob and replacement-tree request bodies", async () => {
+  it("includes metadata in the actual GitHub replacement-tree request body", async () => {
     const project = projectWithMetadata();
-    const bodies: unknown[] = [],
-      blobs: string[] = [];
+    const bodies: unknown[] = [];
     const fetchImpl: GithubFetch = async (url, init) => {
       const path = new URL(url).pathname;
       const response = (body: unknown) => ({
@@ -77,10 +76,6 @@ describe("the UI push materialization callback preserves workbench", () => {
       if (init.method === "GET") return response({ object: { sha: "base" } });
       const body = JSON.parse(String(init.body));
       bodies.push(body);
-      if (path.endsWith("/git/blobs")) {
-        blobs.push(body.content);
-        return response({ sha: `blob-${blobs.length}` });
-      }
       if (path.endsWith("/git/trees")) return response({ sha: "tree" });
       if (path.endsWith("/git/commits"))
         return response({ sha: "c".repeat(40) });
@@ -95,16 +90,18 @@ describe("the UI push materialization callback preserves workbench", () => {
       },
     );
     expect(result.ok).toBe(true);
-    expect(blobs).toContain(JSON.stringify(emptyWorkbench()));
     const treeBody = bodies.find(
       (body) =>
         !!body &&
         typeof body === "object" &&
         "tree" in body &&
         Array.isArray(body.tree),
-    ) as { tree: { path: string }[] };
-    expect(treeBody.tree.map((entry) => entry.path)).toContain(
-      ".galley/workbench.json",
+    ) as { tree: { path: string; content?: string }[] };
+    expect(treeBody.tree).toContainEqual(
+      expect.objectContaining({
+        path: ".galley/workbench.json",
+        content: JSON.stringify(emptyWorkbench()),
+      }),
     );
     expect(JSON.stringify(bodies)).not.toContain("private-device-value");
     expect(JSON.stringify(bodies)).not.toContain("private-key-value");

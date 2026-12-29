@@ -27,9 +27,11 @@ API** instead:
    The browser first previews a full file list, including removals and metadata.
    A new branch starts without a parent. For an empty repository the Contents
    API creates an initial commit, whose SHA becomes the parent.
-2. `POST …/git/blobs` — one UTF-8 blob per file.
-3. `POST …/git/trees` — one full tree (no `base_tree`: the snapshot replaces
-   the branch; nested paths are plain `a/b.typ` entries).
+2. `POST …/git/blobs` — one UTF-8 blob for each empty file, and for each file
+   that would take the text inside step 3 over 1 MiB. Most pushes send none.
+3. `POST …/git/trees` — one full tree, with the other files as text inside it
+   (no `base_tree`: the snapshot replaces the branch; nested paths are plain
+   `a/b.typ` entries).
 4. `POST …/git/commits` — parented on (1) when it existed. Exactly
    `{message, tree, parents}`: no author/committer is sent, so GitHub attributes
    both to the token owner (see *Attribution* below).

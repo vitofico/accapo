@@ -400,7 +400,10 @@ test("a push review counts the changes, lists removals first and stops when noth
         content: Buffer.from(blobs.get(sha!)!).toString("base64"),
       });
     }
-    const body = route.request().postDataJSON() as { content: string; tree: typeof tree };
+    const body = route.request().postDataJSON() as {
+      content: string;
+      tree: ((typeof tree)[number] & { content?: string })[];
+    };
     if (kind === "blobs") {
       blobs.set(`b${next}`, body.content);
       return fulfillJson(route, 201, { sha: `b${next++}` });
@@ -410,7 +413,12 @@ test("a push review counts the changes, lists removals first and stops when noth
       if (publish === "drop") return route.abort("connectionreset");
       tree = pending;
     }
-    if (kind === "trees") pending = body.tree;
+    if (kind === "trees")
+      pending = body.tree.map(({ content, ...entry }) => {
+        if (content === undefined) return entry;
+        blobs.set(`b${next}`, content);
+        return { ...entry, sha: `b${next++}` };
+      });
     return fulfillJson(route, 200, { sha: kind });
   });
   let pending = tree;

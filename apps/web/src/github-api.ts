@@ -83,6 +83,8 @@ export const MAX_BODY_CHARS = 64_000;
 /** Caps on a pushed snapshot — beyond these we fail CLOSED with `too-large`. */
 export const MAX_SNAPSHOT_FILES = 500;
 export const MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024; // 10 MiB of UTF-8 text
+/** UTF-8 text sent inside the tree request itself; what does not fit gets its own request. */
+export const MAX_INLINE_TREE_BYTES = 1024 * 1024;
 
 async function responseText(res: GithubResponseLike, path: string, method: string) {
   const ok = res.status >= 200 && res.status < 300;
@@ -466,8 +468,10 @@ function assertSafeSnapshotPath(path: string): void {
  *      with a first commit (the Contents API works where the Git Data API does
  *      not), then re-read the ref for its parent — the placeholder is replaced
  *      by the snapshot tree in step 4 (no base_tree);
- *   2. `POST /git/blobs` per file (utf-8 text);
- *   3. `POST /git/trees` — one full tree (nested paths allowed; NO base_tree:
+ *   2. `POST /git/blobs` for each file that does not fit in the tree request
+ *      (see {@link MAX_INLINE_TREE_BYTES}), and for each empty file;
+ *   3. `POST /git/trees` — one full tree, the other files as text inside it
+ *      (nested paths allowed; NO base_tree:
  *      the snapshot REPLACES the branch contents, because the CRDT is the
  *      source of truth and git is a one-way projection);
  *   4. `POST /git/commits` — parented on (1) when it existed;
@@ -493,10 +497,12 @@ export async function pushSnapshot(
   }
   const encoder = new TextEncoder();
   let totalBytes = 0;
-  for (const f of req.files) {
+  const sizes = req.files.map((f) => {
     assertSafeSnapshotPath(f.path);
-    totalBytes += encoder.encode(f.text).length;
-  }
+    const size = encoder.encode(f.text).length;
+    totalBytes += size;
+    return size;
+  });
   if (totalBytes > MAX_SNAPSHOT_BYTES) {
     throw new GithubApiError(
       "too-large",
@@ -516,7 +522,7 @@ export async function pushSnapshot(
   //    empty" — a WHOLLY empty repo, where the Git Data API (blobs/trees/
   //    commits) 409s on every call until an initial commit exists; that repo
   //    must be bootstrapped (step 1b) before we can push.
-  //    A missing REPO also 404s here; that surfaces clearly at the blob step.
+  //    A missing REPO also 404s here; that surfaces clearly at the next step.
   let parentSha: string | null = null;
   let repoEmpty = false;
   try {
@@ -556,26 +562,29 @@ export async function pushSnapshot(
     parentSha = stringField((init as {commit?: unknown})?.commit, "sha", "bootstrap");
   }
 
-  // 2. Blobs — sequential, so the call order is deterministic and we stop at
-  //    the first failure instead of spraying requests.
-  const blobShas: string[] = [];
-  for (const f of req.files) {
+  // 2. The tree entries, in the order given. Files travel as text inside the tree
+  //    request while they fit. The rest become blobs — sequential, so the call
+  //    order is deterministic and we stop at the first failure instead of
+  //    spraying requests. GitHub documents no inline form for an empty file.
+  const entries: Record<string, string>[] = [];
+  let inlineBytes = 0;
+  for (const [i, f] of req.files.entries()) {
+    const entry = { path: f.path, mode: "100644", type: "blob" };
+    const size = sizes[i]!;
+    if (size > 0 && inlineBytes + size <= MAX_INLINE_TREE_BYTES) {
+      inlineBytes += size;
+      entries.push({ ...entry, content: f.text });
+      continue;
+    }
     const blob = await request(o, "POST", `${repoPath}/git/blobs`, {
       content: f.text,
       encoding: "utf-8",
     });
-    blobShas.push(stringField(blob, "sha", "blob"));
+    entries.push({ ...entry, sha: stringField(blob, "sha", "blob") });
   }
 
   // 3. One full tree (no base_tree — the projection replaces the branch).
-  const tree = await request(o, "POST", `${repoPath}/git/trees`, {
-    tree: req.files.map((f, i) => ({
-      path: f.path,
-      mode: "100644",
-      type: "blob",
-      sha: blobShas[i],
-    })),
-  });
+  const tree = await request(o, "POST", `${repoPath}/git/trees`, { tree: entries });
   const treeSha = stringField(tree, "sha", "tree");
 
   // 4. The snapshot commit. ALWAYS exactly {message, tree, parents}: no author
