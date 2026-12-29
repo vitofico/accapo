@@ -263,3 +263,27 @@ test("Continue working returns to the opted-in writing position", async ({
   await page.keyboard.insertText(" here");
   await expect(editor).toContainText("A short line here.");
 });
+
+test("naming a new project keeps focus while its editor loads", async ({ page }) => {
+  await page.addInitScript(() => {
+    // Open the name field as soon as the name becomes editable.
+    const observer = new MutationObserver(() => {
+      const name = document.querySelector<HTMLElement>('[data-testid="project-name"][role="button"]');
+      if (!name) return;
+      observer.disconnect();
+      name.click();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await skipDemoSeed(page);
+  await suppressCoachOverlay(page);
+  await page.goto("/library");
+  await page.getByTestId("library-new-project").click();
+  await expect(page.locator('[data-testid="editor"] .cm-content')).toBeVisible();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const input = page.getByTestId("project-name-input");
+  await expect(input).toBeFocused();
+  await input.fill("Field notes");
+  await input.press("Enter");
+  await expect(page.getByTestId("project-name")).toHaveText("Field notes");
+});

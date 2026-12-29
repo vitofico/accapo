@@ -6793,7 +6793,8 @@ export function ProjectApp({
           requestAnimationFrame(() => {
             if (editorViewRef.current === view && focusNewDraft.current) {
               focusNewDraft.current = false;
-              view.focus();
+              // Leave focus where the writer already put it, such as the project name.
+              if (document.activeElement === document.body) view.focus();
             }
           });
         }
