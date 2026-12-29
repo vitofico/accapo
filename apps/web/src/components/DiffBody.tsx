@@ -13,11 +13,14 @@ export function DiffBody({
   base,
   next,
   context,
+  counts,
 }: {
   base: string;
   next: string;
   /** Maximum unchanged lines to show on either side of an edit. */
   context?: number;
+  /** Say how many lines were added and removed. */
+  counts?: boolean;
 }) {
   const [showAll, setShowAll] = useState(false);
   const [words, setWords] = useState(true);
@@ -34,8 +37,15 @@ export function DiffBody({
       return { ...part, lines, leading, trailing, hidden };
     });
   }, [base, next, context]);
+  const total = (kind: "added" | "removed") =>
+    parts.reduce((sum, part) => sum + (part[kind] ? part.lines.length : 0), 0);
   return (
     <>
+      {counts && (
+        <small>
+          {total("added")} lines added · {total("removed")} removed
+        </small>
+      )}
       <button type="button" className="diff-context-toggle" aria-pressed={words} onClick={() => setWords(value => !value)}>
         {words ? "Word highlights on" : "Line diff only"}
       </button>
@@ -49,7 +59,7 @@ export function DiffBody({
           {showAll ? "Hide unchanged lines" : "Show unchanged lines"}
         </button>
       )}
-      <pre className="diff-body">
+      <pre tabIndex={0} className="diff-body">
         {parts.map((part, i) => {
           const cls = part.added
             ? "diff-add"

@@ -193,7 +193,19 @@ test("editor prefs reachable in ≤2 interactions (⌘K → Editor settings…) 
   await expect(page.getByTestId("editor-prefs")).toBeVisible();
 
   // Change the font size; it persists (same storage the editors read at mount).
-  await page.getByTestId("editor-prefs-font-size").fill("20");
+  // A size can be typed digit by digit, and an emptied field keeps the old one.
+  const fontSize = page.getByTestId("editor-prefs-font-size");
+  await fontSize.clear();
+  await fontSize.pressSequentially("14");
+  await fontSize.blur();
+  await expect(fontSize).toHaveValue("14");
+  await fontSize.clear();
+  await fontSize.blur();
+  await expect(fontSize).toHaveValue("14");
+  await fontSize.fill("99");
+  await fontSize.press("Enter");
+  await expect(fontSize).toHaveValue("32");
+  await fontSize.fill("20");
   await expect
     .poll(async () => page.evaluate(() => localStorage.getItem("galley.editor.prefs.v1") ?? ""))
     .toContain("20");

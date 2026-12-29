@@ -47,6 +47,13 @@ function hasHistory(ydoc: Y.Doc): boolean {
   return Y.decodeStateVector(Y.encodeStateVector(ydoc)).size > 0;
 }
 
+/** A file's metadata map. Every peer can write the entry, so a value of any
+ * other type reads as absent. */
+function fileEntry(entries: Y.Map<Y.Map<unknown>>, id: string): Y.Map<unknown> | undefined {
+  const entry: unknown = entries.get(id);
+  return entry instanceof Y.Map ? entry : undefined;
+}
+
 /** A unique, collision-free-across-peers file id. Injectable for tests. */
 export type FileIdGenerator = () => string;
 
@@ -200,7 +207,7 @@ export class CollabProject {
   }
 
   private requireMeta(fileId: string, op: string): Y.Map<unknown> {
-    const meta = this.fileMeta.get(fileId);
+    const meta = fileEntry(this.fileMeta, fileId);
     if (!meta) throw new Error(`${op}: unknown fileId ${fileId}`);
     return meta;
   }
@@ -247,14 +254,14 @@ export class CollabProject {
   }
 
   private requireBinaryMeta(fileId: string, op: string): Y.Map<unknown> {
-    const meta = this.binaryMeta.get(fileId);
+    const meta = fileEntry(this.binaryMeta, fileId);
     if (!meta) throw new Error(`${op}: unknown binary fileId ${fileId}`);
     return meta;
   }
 
   /** A binary file's flattened current state, or undefined if unknown. */
   getBinary(fileId: string): BinaryFileSnapshot | undefined {
-    const meta = this.binaryMeta.get(fileId);
+    const meta = fileEntry(this.binaryMeta, fileId);
     if (!meta) return undefined;
     return {
       fileId,
@@ -316,7 +323,7 @@ export class CollabProject {
   /** Discovery must not flatten every Y.Text just to locate the entrypoint. */
   projectMetadata(): { empty: boolean; mainPath: string | null } {
     const id = this.mainFileId();
-    const meta = id === null ? undefined : this.fileMeta.get(id);
+    const meta = id === null ? undefined : fileEntry(this.fileMeta, id);
     const path = meta?.get("path");
     return {
       empty: this.fileMeta.size === 0 && this.binaryMeta.size === 0,
@@ -327,12 +334,13 @@ export class CollabProject {
 
   /** A file's flattened current state, or undefined if unknown. */
   getFile(fileId: string): ProjectFileSnapshot | undefined {
-    const meta = this.fileMeta.get(fileId);
+    const meta = fileEntry(this.fileMeta, fileId);
     if (!meta) return undefined;
+    const text: unknown = this.fileTexts.get(fileId);
     return {
       fileId,
       path: canonicalizePath(String(meta.get("path") ?? "")),
-      text: this.fileTexts.get(fileId)?.toString() ?? "",
+      text: text instanceof Y.Text ? text.toString() : "",
       deleted: meta.get("deleted") === true,
     };
   }

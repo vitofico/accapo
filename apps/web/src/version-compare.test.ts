@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { VersionedFile } from "@galley/shared";
+import { VersionCompare } from "./components/VersionCompare.js";
 import {
   compareVersionTrees,
-  diffLines,
   PROJECT_MANIFEST_PATHS,
   type VersionComparison,
   type VersionFileDiff,
   type VersionFileStatus,
-  type LineDiffOp,
 } from "./version-compare.js";
 
 const f = (path: string, text: string): VersionedFile => ({ path, text });
@@ -127,67 +128,18 @@ describe("compareVersionTrees", () => {
   });
 });
 
-describe("diffLines", () => {
-  const types = (ops: LineDiffOp[]): string => ops.map((o) => o.type[0]).join("");
-
-  it("returns all context for identical text", () => {
-    const ops = diffLines("a\nb\nc", "a\nb\nc");
-    expect(ops.every((o) => o.type === "ctx")).toBe(true);
-    expect(ops.map((o) => o.text)).toEqual(["a", "b", "c"]);
-  });
-
-  it("returns all adds against empty base", () => {
-    const ops = diffLines("", "x\ny");
-    // "" splits to one empty line; treat as del of "" then adds — assert adds present
-    expect(ops.some((o) => o.type === "add" && o.text === "x")).toBe(true);
-    expect(ops.some((o) => o.type === "add" && o.text === "y")).toBe(true);
-  });
-
-  it("returns all dels against empty other", () => {
-    const ops = diffLines("x\ny", "");
-    expect(ops.some((o) => o.type === "del" && o.text === "x")).toBe(true);
-    expect(ops.some((o) => o.type === "del" && o.text === "y")).toBe(true);
-  });
-
-  it("detects a single middle-line change", () => {
-    const ops = diffLines("a\nb\nc", "a\nB\nc");
-    expect(ops.some((o) => o.type === "del" && o.text === "b")).toBe(true);
-    expect(ops.some((o) => o.type === "add" && o.text === "B")).toBe(true);
-    expect(ops.some((o) => o.type === "ctx" && o.text === "a")).toBe(true);
-    expect(ops.some((o) => o.type === "ctx" && o.text === "c")).toBe(true);
-  });
-
-  it("preserves order: shared prefix as ctx, then del block, then add block, then ctx suffix", () => {
-    const ops = diffLines("a\nb\nc\nd", "a\nx\ny\nd");
-    // common prefix "a", common suffix "d" → middle b,c deleted; x,y added
-    expect(types(ops).startsWith("c")).toBe(true); // ctx a
-    expect(types(ops).endsWith("c")).toBe(true); // ctx d
-    const middle = ops.slice(1, -1);
-    const dels = middle.filter((o) => o.type === "del").map((o) => o.text);
-    const adds = middle.filter((o) => o.type === "add").map((o) => o.text);
-    expect(dels).toEqual(["b", "c"]);
-    expect(adds).toEqual(["x", "y"]);
-  });
-
-  it("recovers a common middle line via LCS (not just prefix/suffix)", () => {
-    // base: A K B   other: X K Y  → K is the only common line, in the middle
-    const ops = diffLines("A\nK\nB", "X\nK\nY");
-    expect(ops.some((o) => o.type === "ctx" && o.text === "K")).toBe(true);
-    expect(ops.filter((o) => o.type === "del").map((o) => o.text)).toEqual(["A", "B"]);
-    expect(ops.filter((o) => o.type === "add").map((o) => o.text)).toEqual(["X", "Y"]);
-  });
-
-  it("reconstructs base from ctx+del and other from ctx+add", () => {
-    const base = "one\ntwo\nthree\nfour";
-    const other = "one\n2\nthree\n4\nfive";
-    const ops = diffLines(base, other);
-    const rebuiltBase = ops.filter((o) => o.type !== "add").map((o) => o.text).join("\n");
-    const rebuiltOther = ops.filter((o) => o.type !== "del").map((o) => o.text).join("\n");
-    expect(rebuiltBase).toBe(base);
-    expect(rebuiltOther).toBe(other);
-  });
+it("shows a small edit in a long file with a few lines around it", () => {
+  const lines = Array.from({ length: 500 }, (_, i) => `line ${i}`);
+  const base = lines.join("\n");
+  lines[250] = "edited";
+  const comparison = compareVersionTrees([f("a.typ", base)], [f("a.typ", lines.join("\n"))]);
+  const html = renderToStaticMarkup(
+    createElement(VersionCompare, { comparison, baseLabel: "Old", otherLabel: "New" }),
+  );
+  expect(html.match(/class="diff-(add|del|ctx)"/g)).toHaveLength(8); // 3 + removed + added + 3
+  expect(html).toContain("1 lines added · 1 removed");
+  expect(html).toContain("Show unchanged lines");
 });
-
 
 it("compares complete-version figures by their paths without exposing the internal envelope", () => {
   const tree = (hash: string) => [{ path: ".galley/version.json", text: JSON.stringify({ schema: "accapo.version/v1", binaries: [{ path: "/figure.png", size: 12, mime: "image/png", hash }] }) }];

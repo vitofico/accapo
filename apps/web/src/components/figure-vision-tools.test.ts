@@ -149,13 +149,33 @@ describe("runSuggestAltText (alt-text)", () => {
       "Alt text: A bar chart of quarterly revenue.",
     );
     const text = await runSuggestAltText({
-      image: { data: "data:image/png;base64,AAAA", mimeType: "image/png" },
+      previewSvg: "proof",
+      pageNumber: 3,
       context: "= Results\nRevenue grew each quarter.",
       model,
+      capturePages: async (_svg, pages) =>
+        pages.map((pageNumber) => ({ pageNumber, png: new Uint8Array([pageNumber]) })),
     });
     // The core strips the "Alt text:" label and returns the bare line.
     expect(text).toBe("A bar chart of quarterly revenue.");
     expect(model.calls).toBe(1);
+    // Only the chosen page is sent.
+    expect(model.seen[0]!.messages[0]!.content).toEqual([
+      { type: "text", text: expect.stringContaining("page 3") },
+      { type: "image", image: new Uint8Array([3]), mimeType: "image/png" },
+    ]);
+  });
+
+  it("asks nothing of the model when the page cannot be captured", async () => {
+    const request = { pageNumber: 1, context: "= Results", model: new NeverCalledModel() };
+    expect(await runSuggestAltText({ ...request, previewSvg: undefined })).toBeNull();
+    expect(
+      await runSuggestAltText({
+        ...request,
+        previewSvg: "proof",
+        capturePages: () => Promise.reject(new Error("tainted canvas")),
+      }),
+    ).toBeNull();
   });
 });
 

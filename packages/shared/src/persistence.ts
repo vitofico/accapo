@@ -106,8 +106,9 @@ export interface VersionedFile {
  * ADR-0018)? Project paths are user-controlled (file create/rename), and the
  * version stores write them into real directories — so a path must be a clean,
  * leading-slash, in-tree path: no empty/`.`/`..` segments (traversal), no
- * backslash/NUL/control chars, and not under the reserved `/.galley` namespace
- * (where the `project.json` manifest lives). The projection (`materializeProject`)
+ * backslash/NUL/control chars, no `.git` folder at any depth (it would land in
+ * the exported archive and the tree pushed to a git remote), and not under the
+ * reserved `/.galley` namespace (where the `project.json` manifest lives). The projection (`materializeProject`)
  * fails closed on an unsafe path, and the version store containment-checks again.
  */
 export function isSafeProjectPath(path: string): boolean {
@@ -117,6 +118,8 @@ export function isSafeProjectPath(path: string): boolean {
     const seg = segments[i] as string;
     if (seg === "" || seg === "." || seg === "..") return false;
     if (seg.includes("\\")) return false;
+    // Any case, and with the trailing dots or spaces that Windows drops.
+    if (/^\.git[. ]*$/i.test(seg)) return false;
     for (let j = 0; j < seg.length; j++) {
       const code = seg.charCodeAt(j);
       if (code <= 0x1f || code === 0x7f) return false;

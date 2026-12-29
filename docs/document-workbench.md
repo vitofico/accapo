@@ -98,8 +98,8 @@ duplicate metadata entries and malformed/over-limit records fail closed. Other
 reserved/device/secret paths remain excluded; lookalike or normalized aliases do
 not gain metadata admission. Complete named versions now retain selected configuration while legacy versions retain their config-free
 projection and a restore omitting workbench records leaves current records intact.
-Only the bounded regular-file ustar format emitted by Galley's source bundle is
-supported (`.tar.gz`, Git-repository archives and general tar extensions are not).
+Only the bounded regular-file ustar format emitted by Galley's source bundle,
+with a PAX path record before a path ustar cannot hold, is supported (`.tar.gz`, Git-repository archives and general tar extensions are not).
 The separate response letter download is portable Markdown. No automatic claim
 checking, implicit data replacement, provider-based response generation or
 unlinked dependency discovery is implied.

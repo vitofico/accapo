@@ -54,7 +54,7 @@ test("einstein showcase: fresh boot → four 1905 versions → June ↔ Septembe
 
   // The diff highlights the added mass–energy content as ADDITIONS: the
   // addendum heading, Einstein's original m = L/V², and the E = mc² restatement.
-  const added = relativity.locator(".vcompare-line-add");
+  const added = relativity.locator(".diff-add");
   await expect(
     added.filter({ hasText: "Does the Inertia of a Body Depend upon its Energy-Content?" }),
   ).toBeVisible();

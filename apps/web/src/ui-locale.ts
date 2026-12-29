@@ -144,6 +144,17 @@ const italian: Readonly<Record<string, string>> = {
     "Al modello vengono inviate solo le immagini di queste pagine. Scrivi le pagine come 1-3, 5; al massimo 20.",
   "Choose up to 20 existing pages, such as 1-3, 5. This document has {pages}.":
     "Scegli al massimo 20 pagine esistenti, ad esempio 1-3, 5. Questo documento ha {pages}.",
+  "Page with the figure": "Pagina con la figura",
+  "The image of this page and the text of the current file will be sent to the model.":
+    "Al modello vengono inviati l’immagine di questa pagina e il testo del file aperto.",
+  "Choose one existing page. This document has {pages}.":
+    "Scegli una pagina esistente. Questo documento ha {pages}.",
+  "Couldn’t capture the page. Open the preview and try again.":
+    "Impossibile acquisire la pagina. Apri l’anteprima e riprova.",
+  "The image is ready to review.": "L’immagine è pronta da controllare.",
+  "Cancelled.": "Annullato.",
+  "Written for the previous image. Check that it still fits.":
+    "Scritto per l’immagine precedente. Controlla che sia ancora adatto.",
   "This browser had no room for more chats. The oldest ones were removed.":
     "Il browser non aveva più spazio per le chat. Le più vecchie sono state rimosse.",
   "New messages are not saved: this browser has no room for them or blocks storage. Delete old chats to keep them after a reload.":

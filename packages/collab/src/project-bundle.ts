@@ -106,7 +106,8 @@ export type UstarEntry =
  *
  * For each regular file: a 512-byte header (name, mode 0644, uid/gid, octal
  * size, mtime, typeflag '0', ustar magic, checksum) followed by the file bytes
- * padded to a 512 multiple. A directory is a header-only entry (typeflag '5',
+ * padded to a 512 multiple. A path over 100 bytes is split into the ustar name
+ * and prefix fields, or preceded by a PAX header when it does not fit there. A directory is a header-only entry (typeflag '5',
  * mode 0755, size 0, trailing-slash name). The archive ends with two 512-byte
  * zero blocks. All numeric header fields and mtime are fixed (mtime=0) so
  * output is fully deterministic. Entry order is the caller's (callers sort).
@@ -116,13 +117,11 @@ export function writeUstar(entries: UstarEntry[]): Uint8Array {
   for (const e of entries) {
     if (e.type === "dir") {
       const name = e.path.endsWith("/") ? e.path : `${e.path}/`;
-      chunks.push(tarHeader(name, 0, "5", 0o755));
+      pushHeader(chunks, name, 0, "5", 0o755);
       continue;
     }
-    chunks.push(tarHeader(e.path, e.bytes.length, "0", 0o644));
-    chunks.push(e.bytes);
-    const pad = (BLOCK - (e.bytes.length % BLOCK)) % BLOCK;
-    if (pad > 0) chunks.push(new Uint8Array(pad));
+    pushHeader(chunks, e.path, e.bytes.length, "0", 0o644);
+    pushBody(chunks, e.bytes);
   }
   // Two trailing zero blocks mark end-of-archive.
   chunks.push(new Uint8Array(BLOCK * 2));
@@ -136,6 +135,56 @@ export function writeUstar(entries: UstarEntry[]): Uint8Array {
     off += c.length;
   }
   return out;
+}
+
+/** File bytes, padded to a whole number of blocks. */
+function pushBody(chunks: Uint8Array[], bytes: Uint8Array): void {
+  chunks.push(bytes);
+  const pad = (BLOCK - (bytes.length % BLOCK)) % BLOCK;
+  if (pad > 0) chunks.push(new Uint8Array(pad));
+}
+
+/** The header of one entry, after a PAX path record when ustar cannot hold the path. */
+function pushHeader(
+  chunks: Uint8Array[],
+  path: string,
+  size: number,
+  typeflag: "0" | "5",
+  mode: number,
+): void {
+  const bytes = utf8.encode(path);
+  let fields = splitPath(bytes);
+  if (fields === undefined) {
+    const record = paxRecord("path", path);
+    chunks.push(tarHeader(utf8.encode("PaxHeaders/path"), NO_PREFIX, record.length, "x", 0o644));
+    pushBody(chunks, record);
+    // Only a reader without PAX support sees this name; keep its letters whole.
+    let end = NAME_BYTES;
+    while ((bytes[end]! & 0xc0) === 0x80) end--;
+    fields = { name: bytes.subarray(0, end), prefix: NO_PREFIX };
+  }
+  chunks.push(tarHeader(fields.name, fields.prefix, size, typeflag, mode));
+}
+
+const NAME_BYTES = 100;
+const PREFIX_BYTES = 155;
+const NO_PREFIX = new Uint8Array();
+
+/** Fit a path into ustar's name and prefix, which readers join with a slash. */
+function splitPath(path: Uint8Array): { name: Uint8Array; prefix: Uint8Array } | undefined {
+  if (path.length <= NAME_BYTES) return { name: path, prefix: NO_PREFIX };
+  const slash = path.indexOf(0x2f, path.length - NAME_BYTES - 1);
+  // A trailing slash (a directory) cannot be the split: its name would be empty.
+  if (slash <= 0 || slash > PREFIX_BYTES || slash === path.length - 1) return undefined;
+  return { name: path.subarray(slash + 1), prefix: path.subarray(0, slash) };
+}
+
+/** A PAX record is `<length> <key>=<value>\n`, where the length counts itself. */
+function paxRecord(key: string, value: string): Uint8Array {
+  const body = utf8.encode(` ${key}=${value}\n`);
+  let length = body.length;
+  while (length !== body.length + String(length).length) length = body.length + String(length).length;
+  return utf8.encode(`${length} ${key}=${value}\n`);
 }
 
 /** Write `value` as ASCII into `block` starting at `off` (NUL fill is implicit). */
@@ -154,14 +203,16 @@ function octalField(block: Uint8Array, off: number, width: number, value: number
   // block[off + digits] stays 0 (NUL terminator) — array is zero-initialized.
 }
 
-function tarHeader(treePath: string, size: number, typeflag: "0" | "5", mode: number): Uint8Array {
+function tarHeader(
+  name: Uint8Array,
+  prefix: Uint8Array,
+  size: number,
+  typeflag: "0" | "5" | "x",
+  mode: number,
+): Uint8Array {
   const h = new Uint8Array(BLOCK);
 
-  // name[100]. Paths here are short repo-relative paths (project trees and git
-  // loose-object paths); ustar's 100-byte limit is ample, so deep prefixing
-  // into the prefix[155] field remains out of scope.
-  const nameBytes = utf8.encode(treePath);
-  h.set(nameBytes.subarray(0, 100), 0);
+  h.set(name, 0); // name[100]
 
   octalField(h, 100, 7, mode); // mode → e.g. "000644\0" (6 octal digits)
   octalField(h, 108, 8, 0); // uid    → 0
@@ -172,14 +223,15 @@ function tarHeader(treePath: string, size: number, typeflag: "0" | "5", mode: nu
   // chksum[8]: filled with spaces while computing, then written as octal below.
   for (let i = 148; i < 156; i++) h[i] = 0x20;
 
-  h[156] = typeflag.charCodeAt(0); // '0' = regular file, '5' = directory
+  h[156] = typeflag.charCodeAt(0); // '0' = regular file, '5' = directory, 'x' = PAX record
   // linkname[100] @157 stays zero.
 
   putAscii(h, 257, "ustar"); // magic[6] = "ustar\0"
   h[263] = 0; // explicit NUL after magic (already 0)
   putAscii(h, 263, "00"); // version[2] = "00"
 
-  // uname/gname left empty; devmajor/devminor zero; prefix[155] zero.
+  // uname/gname left empty; devmajor/devminor zero.
+  h.set(prefix, 345); // prefix[155]
 
   // Header checksum = unsigned sum of all 512 header bytes, with the checksum
   // field taken as 8 spaces (we set it above). Stored as a 6-digit octal value

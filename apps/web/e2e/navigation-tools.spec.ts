@@ -40,6 +40,41 @@ test("search selections survive folding, and scope and selection reset independe
   await expect(input).toBeFocused();
 });
 
+test("search shows a late match in a long line and keeps files folded while the text changes", async ({
+  page,
+}) => {
+  await gotoEditor(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    `${"Plain words. ".repeat(40)}A rare needle ${"and more. ".repeat(40)}`,
+  );
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const panel = page.getByTestId("search-panel");
+  const input = panel.getByTestId("search-input");
+  await input.fill("needle");
+  const row = panel.getByTestId("search-result");
+  await expect(row).toContainText("rare needle and more");
+  const shown = await row.locator("mark").evaluate((mark) => {
+    const hit = mark.getBoundingClientRect();
+    const box = mark.parentElement!.getBoundingClientRect();
+    return hit.left >= box.left && hit.right <= box.right;
+  });
+  expect(shown).toBe(true);
+
+  const group = panel.locator(".search-file-path");
+  await group.click();
+  await expect(row).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("Another needle.");
+  await expect(group).toContainText("(2)");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await input.fill("needl");
+  await expect(row).toHaveCount(2);
+});
+
 test("outline filters and diagnostic filters recover to the full list", async ({
   page,
 }) => {

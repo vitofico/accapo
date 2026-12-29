@@ -69,6 +69,19 @@ const defaultScheduler: SchedulerLike = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/**
+ * The next reconnect delay: capped exponential growth, shortened by up to half
+ * at random so that clients dropped together do not all come back together.
+ */
+export function reconnectDelay(
+  opts: { baseDelayMs: number; maxDelayMs: number; factor: number },
+  attempt: number,
+  random: () => number,
+): number {
+  const nominal = Math.min(opts.maxDelayMs, opts.baseDelayMs * opts.factor ** attempt);
+  return nominal * (0.5 + 0.5 * random());
+}
+
 function asBytes(data: unknown): Uint8Array | undefined {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) {
@@ -103,13 +116,20 @@ export class WebSocketTransport implements Transport {
 
   constructor(
     private readonly factory: WebSocketFactory,
-    options?: { reconnect?: ReconnectOptions; scheduler?: SchedulerLike },
+    options?: {
+      reconnect?: ReconnectOptions;
+      scheduler?: SchedulerLike;
+      /** Source of reconnect jitter, from 0 to 1 (tests). Defaults to Math.random. */
+      random?: () => number;
+    },
   ) {
     this.opts = { ...DEFAULTS, ...(options?.reconnect ?? {}) };
     this.scheduler = options?.scheduler ?? defaultScheduler;
+    this.random = options?.random ?? Math.random;
   }
 
   private readonly scheduler: SchedulerLike;
+  private readonly random: () => number;
 
   send(data: Uint8Array): void {
     if (this.policyDenied) return;
@@ -198,10 +218,7 @@ export class WebSocketTransport implements Transport {
     }
     this.emitStatus("closed");
     if (!this.wantConnected || !this.opts.enabled || policyDenied) return;
-    const delay = Math.min(
-      this.opts.maxDelayMs,
-      this.opts.baseDelayMs * this.opts.factor ** this.attempt,
-    );
+    const delay = reconnectDelay(this.opts, this.attempt, this.random);
     this.attempt += 1;
     this.reconnectTimer = this.scheduler.setTimeout(() => {
       this.reconnectTimer = undefined;

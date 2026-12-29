@@ -5,7 +5,7 @@
  * `none`/HMAC alg-confusion attacks, an unknown kid, wrong nonce/iss/aud, and
  * expiry. Discovery is validated against an injected fetch (HTTPS-only, exact iss).
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import * as jose from "jose";
 import { verifyIdToken, discoverOidcProvider, type JwksGetter } from "./index.js";
 
@@ -143,8 +143,43 @@ describe("discoverOidcProvider", () => {
     await expect(discoverOidcProvider("http://idp.example.com", fakeFetch(wellKnown))).rejects.toThrow(/https/);
   });
 
-  it("throws on a non-2xx discovery response", async () => {
-    await expect(discoverOidcProvider(ISSUER, fakeFetch({}, 404))).rejects.toThrow();
+  it("names the address of a non-2xx discovery response", async () => {
+    await expect(discoverOidcProvider(ISSUER, fakeFetch({}, 404))).rejects.toThrow(
+      `HTTP 404 from ${ISSUER}/.well-known/openid-configuration`,
+    );
+  });
+
+  it("names both issuers of a mismatch and points out a trailing slash", async () => {
+    const attempts = vi.fn(fakeFetch({ ...wellKnown, issuer: `${ISSUER}/` }));
+    await expect(discoverOidcProvider(ISSUER, attempts)).rejects.toThrow(
+      `configured ${ISSUER}, provider reports ${ISSUER}/ (they differ only by a trailing slash)`,
+    );
+    expect(attempts).toHaveBeenCalledTimes(1);
+  });
+
+  describe("with a provider that is slow or still starting", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("gives up on a provider that never answers", async () => {
+      const silent = vi.fn(() => new Promise<Response>(() => {}));
+      const result = expect(discoverOidcProvider(ISSUER, silent)).rejects.toThrow(
+        `discovery timed out after 10 s: ${ISSUER}/.well-known/openid-configuration`,
+      );
+      await vi.runAllTimersAsync();
+      await result;
+      expect(silent).toHaveBeenCalledTimes(3);
+    });
+
+    it("succeeds on the third try after a network error and a 503", async () => {
+      const recovering = vi
+        .fn(fakeFetch(wellKnown))
+        .mockRejectedValueOnce(new TypeError("fetch failed"))
+        .mockImplementationOnce(fakeFetch({}, 503));
+      const result = discoverOidcProvider(ISSUER, recovering);
+      await vi.runAllTimersAsync();
+      expect((await result).issuer).toBe(ISSUER);
+    });
   });
 });
 

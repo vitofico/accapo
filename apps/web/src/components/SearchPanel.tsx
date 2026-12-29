@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { searchProjectFiles, type SearchInputFile } from "../project-search.js";
+import { searchProjectFiles, splitSnippet, type SearchInputFile } from "../project-search.js";
 import {
   planSearchResults,
   matchKey,
@@ -74,19 +74,6 @@ export interface SearchPanelHandle {
 
 const READ_ONLY_TIP = "Read-only — a viewer can't replace";
 
-/** Split a snippet around a [start,end) match so the match can be emphasised. */
-function splitSnippet(
-  snippet: string,
-  start: number,
-  end: number,
-): { before: string; hit: string; after: string } {
-  return {
-    before: snippet.slice(0, start),
-    hit: snippet.slice(start, end),
-    after: snippet.slice(end),
-  };
-}
-
 export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
   function SearchPanel(
     { files, onJump, canMutate, onReplace, undo, onUndo },
@@ -133,8 +120,14 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
       () => planSearchResults(files, result, replacement, excluded),
       [files, result, replacement, excluded],
     );
-    const [folds, setFolds] = useState<{ result: typeof result; ids: Set<string> } | null>(null);
-    const folded = folds?.result === result ? folds.ids : new Set<string>();
+    // Folding changes no replacement, so unlike exclusions it outlives an edit.
+    const search = JSON.stringify([query, wholeWord, caseSensitive, pathContains, extension]);
+    const [folds, setFolds] = useState<{ search: string; ids: Set<string> } | null>(null);
+    const folded = new Set(
+      folds?.search === search
+        ? result.files.map((file) => file.fileId).filter((id) => folds.ids.has(id))
+        : [],
+    );
     const filters = [wholeWord, caseSensitive, pathContains.trim(), extension.trim()].filter(Boolean).length;
     const resetScope = () => {
       setWholeWord(false);
@@ -378,7 +371,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
 
         {result.files.length > 0 && <div className="nav-tools">
           {result.files.length > 1 && <button type="button" className="nav-action" onClick={() =>
-            setFolds({ result, ids: folded.size ? new Set() : new Set(result.files.map(file => file.fileId)) })
+            setFolds({ search, ids: folded.size ? new Set() : new Set(result.files.map(file => file.fileId)) })
           }>{folded.size ? "Expand all" : "Collapse all"}</button>}
           {replacing && canMutate && <>
             <span role="status">{plan.totalReplacements} selected{identical ? " · No text would change" : !replacement && plan.totalReplacements ? " · Empty replacement deletes selected text" : ""}</span>
@@ -400,7 +393,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
                       const ids = new Set(folded);
                       if (ids.has(group.fileId)) ids.delete(group.fileId);
                       else ids.add(group.fileId);
-                      setFolds({ result, ids });
+                      setFolds({ search, ids });
                     }}>
                   {folded.has(group.fileId) ? "▸" : "▾"} {group.path} ({group.matches.length})
                   {group.truncated && (

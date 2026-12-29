@@ -85,6 +85,21 @@ describe("parseLayoutFeedback — degradation", () => {
     expect(fb.suggestedEdits).toBeUndefined();
   });
 
+  it.each([
+    ["plain labels", "SUMMARY:", "OBSERVATIONS:", "SUGGESTED EDITS:"],
+    ["bold labels", "**SUMMARY:**", "**OBSERVATIONS**:", "**SUGGESTED EDITS:**"],
+    ["heading labels", "## Summary:", "## Observations:", "## Suggested edits:"],
+  ])("keeps a list of suggested edits whole and out of the observations (%s)", (_, summary, observations, edits) => {
+    const fb = parseLayoutFeedback(
+      [`${summary} One wide line.`, observations, "- Line 3 is overfull.", edits, "- Rewrap line 3.", "- Shrink the figure."].join("\n"),
+    );
+    expect(fb).toEqual({
+      summary: "One wide line.",
+      observations: ["Line 3 is overfull."],
+      suggestedEdits: "- Rewrap line 3.\n- Shrink the figure.",
+    });
+  });
+
   it("falls back to first-line summary when the template is ignored", () => {
     const fb = parseLayoutFeedback("The margins feel cramped.\nConsider widening them.");
     expect(fb.summary).toBe("The margins feel cramped.");

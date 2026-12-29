@@ -7,9 +7,9 @@
  * coordinator materializes both version trees and hands the comparison in; this
  * component holds no store/CRDT logic.
  */
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import type { VersionComparison, VersionFileDiff } from "../version-compare.js";
-import { diffLines } from "../version-compare.js";
+import { DiffBody } from "./DiffBody.js";
 
 export interface VersionCompareProps {
   comparison: VersionComparison;
@@ -34,13 +34,6 @@ function FileDiff({
   open: boolean;
   toggle: () => void;
 }) {
-  const ops = useMemo(
-    () =>
-      open && diff.status === "modified"
-        ? diffLines(diff.baseText ?? "", diff.otherText ?? "")
-        : [],
-    [open, diff],
-  );
   const content = diff.otherText ?? diff.baseText;
   return (
     <li
@@ -71,26 +64,14 @@ function FileDiff({
           <small>Empty file</small>
         ))}
       {open && diff.status === "modified" && (
-        <>
-          <small>
-            {ops.filter((op) => op.type === "add").length} lines added ·{" "}
-            {ops.filter((op) => op.type === "del").length} removed
-          </small>
-          <pre
-            tabIndex={0}
-            className="vcompare-diff"
-            data-testid="vcompare-diff"
-          >
-            {ops.map((op, i) => (
-              <div key={i} className={`vcompare-line vcompare-line-${op.type}`}>
-                <span className="vcompare-gutter">
-                  {op.type === "add" ? "+" : op.type === "del" ? "−" : " "}
-                </span>
-                {op.text}
-              </div>
-            ))}
-          </pre>
-        </>
+        <div className="vcompare-changes" data-testid="vcompare-diff">
+          <DiffBody
+            base={diff.baseText ?? ""}
+            next={diff.otherText ?? ""}
+            context={3}
+            counts
+          />
+        </div>
       )}
     </li>
   );

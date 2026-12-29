@@ -264,7 +264,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.vcompare-diff {
+.vcompare-diff,
+.vcompare-changes .diff-body {
   margin: 0.2rem 0 0;
   padding: 0.4rem 0.5rem;
   background: color-mix(in srgb, var(--ink, #1c140d) 3%, transparent);
@@ -276,15 +277,8 @@
   max-height: 18rem;
   white-space: pre;
 }
-.vcompare-line { display: block; }
-.vcompare-gutter {
-  display: inline-block;
-  width: 1ch;
-  margin-right: 0.5ch;
-  color: var(--ink-faint, #6b675f);
-}
-.vcompare-line-add { background: color-mix(in srgb, var(--ok, #1f7a4d) 16%, transparent); }
-.vcompare-line-del { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.vcompare-changes .diff-add { color: inherit; background: color-mix(in srgb, var(--ok, #1f7a4d) 16%, transparent); }
+.vcompare-changes .diff-del { color: inherit; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
 .history-tools,
 .history-version,
@@ -345,7 +339,7 @@
   overflow-wrap: anywhere;
 }
 
-.vcompare-files[data-wrap="true"] .vcompare-diff {
+.vcompare-files[data-wrap="true"] :is(.vcompare-diff, .diff-body) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

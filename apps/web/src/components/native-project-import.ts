@@ -21,7 +21,8 @@ import {
   ZipImportError,
 } from "./import-project.js";
 
-/** Decode ONLY the bounded regular-file ustar format emitted by bundleProject. */
+/** Decode ONLY the bounded regular-file ustar format emitted by bundleProject,
+ * including the PAX path record it writes for a path ustar cannot hold. */
 export function readNativeProjectTar(
   input: ArrayBuffer | Uint8Array,
 ): ImportLatexProjectInput {
@@ -34,7 +35,8 @@ export function readNativeProjectTar(
   const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const files: LatexProjectInputFile[] = [];
   let offset = 0,
-    ended = false;
+    ended = false,
+    paxPath: string | undefined;
   const text = (block: Uint8Array, start: number, length: number) =>
     decode.decode(block.subarray(start, start + length)).split("\0")[0]!;
   while (offset + 512 <= bytes.length) {
@@ -49,7 +51,7 @@ export function readNativeProjectTar(
         "too-many-entries",
         "Source bundle has too many files",
       );
-    if (text(header, 257, 6) !== "ustar" || text(header, 345, 155))
+    if (text(header, 257, 6) !== "ustar")
       throw new ZipImportError(
         "bad-data",
         "Only native Accapo ustar source bundles are supported",
@@ -70,9 +72,19 @@ export function readNativeProjectTar(
         "bad-data",
         "Source bundle header checksum does not match",
       );
-    const path = text(header, 0, 100),
-      size = numeric(124, 12),
+    const size = numeric(124, 12),
       type = header[156];
+    if (type === 120) {
+      if (size > MAX_PAX_BYTES || offset + size > bytes.length)
+        throw new ZipImportError("bad-data", "Invalid tar path record");
+      paxPath = readPaxPath(decode.decode(bytes.subarray(offset, offset + size)));
+      offset += Math.ceil(size / 512) * 512;
+      continue;
+    }
+    const prefix = text(header, 345, 155),
+      name = text(header, 0, 100),
+      path = paxPath ?? (prefix ? `${prefix}/${name}` : name);
+    paxPath = undefined;
     if (
       sanitizePath(path) !== path ||
       path.split("/").some((part) => !part || part === ".")
@@ -131,6 +143,17 @@ export function readNativeProjectTar(
     }
   }
   return { files };
+}
+
+/** Room for the longest project path, 1,024 characters of up to 4 bytes. */
+const MAX_PAX_BYTES = 8 * 1024;
+
+/** The writer emits exactly one record, `<length> path=<path>\n`. */
+function readPaxPath(record: string): string {
+  const path = /^\d+ path=([^\n]+)\n$/.exec(record)?.[1];
+  if (path === undefined)
+    throw new ZipImportError("bad-data", "Invalid tar path record");
+  return path;
 }
 
 /** Validate metadata before conversion can normalize/deduplicate paths. */

@@ -147,7 +147,7 @@ test("#12.6 project shell: comparing two saved versions shows a read-only diff",
   await expect(page.getByTestId("version-compare")).toContainText("draft two");
   // The appended text must render as an ADDITION (older→newer). An inverted
   // base/other would have shown it as a deletion — this pins the ordering fix.
-  await expect(page.locator(".vcompare-line-add").filter({ hasText: "added for compare" })).toBeVisible();
+  await expect(page.locator(".diff-add").filter({ hasText: "added for compare" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("compare-overlay")).toHaveCount(0);
   await expect(page.getByTestId("compare-versions")).toBeFocused();

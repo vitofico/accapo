@@ -31,6 +31,19 @@ describe("isSafeProjectPath stays unchanged (still rejects .galley + unsafe)", (
     expect(isSafeProjectPath("/a/b.typ")).toBe(false); // control char
   });
 
+  it("rejects a .git folder at any depth, in every form a disk reads as .git", () => {
+    for (const path of [
+      "/.git/config",
+      "/a/.GIT/x",
+      "/a/.git",
+      "/.git./x",
+      "/.git /x",
+    ])
+      expect(isSafeProjectPath(path), path).toBe(false);
+    for (const path of ["/.gitignore", "/my.git/x", "/.github/x"])
+      expect(isSafeProjectPath(path), path).toBe(true);
+  });
+
   it("accepts ordinary in-tree paths", () => {
     expect(isSafeProjectPath("/main.typ")).toBe(true);
     expect(isSafeProjectPath("/chapters/one.typ")).toBe(true);

@@ -9,6 +9,7 @@ import { Doc } from "yjs";
 import { createEncoder, toUint8Array, writeVarUint } from "lib0/encoding";
 import { writeSyncStep2 } from "y-protocols/sync";
 import { CollabConnection } from "./collab-connection.js";
+import { DURABLE_DELIVERY_MESSAGE, decodeDurableDelivery, encodeDurableDelivery } from "./durable-delivery.js";
 import type { ConnectionStatus } from "./collab-connection.js";
 import { WebSocketTransport } from "./websocket-transport.js";
 import type { WebSocketLike, SchedulerLike } from "./websocket-transport.js";
@@ -80,7 +81,7 @@ function makeTransport(opts?: ConstructorParameters<typeof WebSocketTransport>[1
     const s = new FakeSocket();
     sockets.push(s);
     return s;
-  }, opts);
+  }, { random: () => 1, ...opts });
   return { t, sockets };
 }
 
@@ -169,6 +170,21 @@ describe("WebSocketTransport reconnection", () => {
     sched.runNext();
     sockets[2]!.drop(); // attempt 2 → 400, capped to 350
     expect(sched.delays).toEqual([100, 200, 350]);
+  });
+
+  it("spreads reconnects between half and the full delay", () => {
+    for (const [random, delay] of [[0, 50], [1, 100]] as const) {
+      const sched = new ManualScheduler();
+      const { t, sockets } = makeTransport({
+        scheduler: sched,
+        random: () => random,
+        reconnect: { baseDelayMs: 100 },
+      });
+      t.connect();
+      sockets[0]!.drop();
+      expect(sched.delays).toEqual([delay]);
+      t.disconnect();
+    }
   });
 
   it("resets the backoff after a successful open", () => {
@@ -305,6 +321,61 @@ describe("CollabConnection reconnect handshake", () => {
     tr.emit("closed");
     tr.emit("open"); // reconnect: re-handshake
     expect(tr.sent.length).toBeGreaterThan(afterConnect);
+    conn.destroy();
+  });
+
+  it("keeps the cursor and image requests of other code when presence changes or the link returns", () => {
+    const tr = new FakeTransport();
+    const author = { kind: "human" as const, userId: "u", name: "Ada" };
+    const conn = new CollabConnection({ doc: new Doc() }, tr, { author });
+    const state = () => conn.awareness.getLocalState();
+    const others = { galleyBlobWants: ["hash"], cursor: { anchor: 3 } };
+    conn.connect();
+    tr.emit("open");
+    for (const [field, value] of Object.entries(others)) conn.awareness.setLocalStateField(field, value);
+
+    conn.setLocalFocusedThread("t");
+    expect(state()).toEqual({ author, focusedThreadId: "t", ...others });
+    conn.setLocalFocusedThread(null);
+    expect(state()).toEqual({ author, ...others });
+    conn.setLocalAuthorName("Grace");
+    expect(state()).toMatchObject({ author: { name: "Grace" }, ...others });
+    tr.emit("closed");
+    tr.emit("open");
+    expect(state()).toMatchObject({ author: { name: "Grace" }, ...others });
+
+    conn.disconnect();
+    conn.connect();
+    expect(state()).not.toHaveProperty("cursor"); // a deliberate departure starts clean
+    conn.destroy();
+  });
+
+  it("asks again for a save confirmation whose answer was lost in a drop", async () => {
+    const { t, sockets } = makeTransport({ scheduler: { setTimeout: (fn) => fn(), clearTimeout() {} } });
+    const conn = new CollabConnection({ doc: new Doc() }, t);
+    const requests = (socket: FakeSocket) => socket.sent.filter((d) => d[0] === DURABLE_DELIVERY_MESSAGE);
+    conn.connect();
+    sockets[0]!.open();
+    const confirmed = conn.confirmPersisted(1_000);
+    const [request] = requests(sockets[0]!);
+    sockets[0]!.drop();
+    sockets[1]!.open();
+    expect(requests(sockets[1]!)).toEqual([request]);
+    const { token } = decodeDurableDelivery(request!);
+    sockets[1]!.receive(encodeDurableDelivery({ kind: "complete", token }));
+    expect(await confirmed).toBe(true);
+    conn.destroy();
+  });
+
+  it("stops waiting for a save confirmation when access is denied", async () => {
+    const { t, sockets } = makeTransport({ reconnect: { stopOnPolicyViolation: true } });
+    const conn = new CollabConnection({ doc: new Doc() }, t);
+    conn.connect();
+    sockets[0]!.open();
+    const waiting = conn.confirmPersisted(60_000);
+    sockets[0]!.drop(1008);
+    expect(await waiting).toBe(false);
+    expect(await conn.confirmPersisted(60_000)).toBe(false);
     conn.destroy();
   });
 

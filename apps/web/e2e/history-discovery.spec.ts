@@ -28,6 +28,7 @@ test("compare a filtered pair in chronological order and narrow the diff", async
   await expect(diff.getByTestId("vcompare-diff")).toHaveCount(0);
   await diff.getByText("Expand visible").click();
   await expect(diff.getByTestId("vcompare-diff")).toBeVisible();
+  await expect(diff.getByTestId("vcompare-diff")).toContainText("lines added");
   await diff.getByLabel("Filter by file path").fill("missing");
   await expect(diff.getByText("No files match")).toBeVisible();
   await diff.getByText("Reset filters").click();

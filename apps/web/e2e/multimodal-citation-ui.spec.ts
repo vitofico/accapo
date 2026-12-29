@@ -116,8 +116,8 @@ test("a sketch can be retried, a refused insert says so and page ranges are chec
   const illustrate = page.getByTestId("generated-image-panel");
   await illustrate.getByRole("button", { name: "Check vision for captions" }).click();
   await expect(illustrate.getByRole("checkbox", { name: "Draft caption and alt text" })).toBeVisible();
+  // Nothing was written, so closing asks nothing.
   await illustrate.getByRole("button", { name: "Close image generator" }).click();
-  await illustrate.getByRole("button", { name: "Discard draft" }).click();
   await expect(illustrate).toHaveCount(0);
 
   await chooseWorkspaceAction(page, "insert-tools");
@@ -156,6 +156,14 @@ test("a sketch can be retried, a refused insert says so and page ranges are chec
   await expect(page.getByTestId("insert-failed")).toBeVisible();
   await visitor.close();
   await expect(page.getByTestId("figure-vision-sketch-snippet")).toBeVisible();
+
+  const altRun = page.getByTestId("figure-vision-alt-run");
+  await page.getByLabel("Page with the figure").fill("99");
+  await expect(page.getByTestId("figure-vision-alt-page-invalid")).toBeVisible();
+  await expect(altRun).toBeDisabled();
+  await page.getByLabel("Page with the figure").fill("1");
+  await altRun.click();
+  await expect(page.getByTestId("figure-vision-alt-text")).toHaveText("white");
 
   const pages = page.getByLabel("Pages to review");
   const run = page.getByTestId("figure-vision-judge-run");

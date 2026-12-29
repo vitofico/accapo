@@ -238,8 +238,20 @@ export class CollabConnection {
 
   /** Set / replace this peer's presence (persists across reconnects). */
   setPresence(presence: Presence): void {
+    const previous = this.desiredPresence;
     this.desiredPresence = presence;
-    this.awareness.setLocalState(presence);
+    this.publishPresence(presence, previous);
+  }
+
+  /**
+   * Advertise `presence` without losing the fields other code keeps in the same
+   * awareness state (the editor's cursor, the list of images this peer still
+   * needs). Only a field the previous presence set, and this one does not, goes.
+   */
+  private publishPresence(presence: Presence, previous: Presence | null = null): void {
+    const state = { ...this.awareness.getLocalState() };
+    for (const field of Object.keys(previous ?? {})) delete state[field];
+    this.awareness.setLocalState({ ...state, ...presence });
   }
 
   /**
@@ -295,7 +307,7 @@ export class CollabConnection {
     this.resyncRequested = options?.freshRelayReplica === true;
     this.rehandshakeOnOpen = false;
     // Re-announce our presence (a prior disconnect cleared local state).
-    if (this.desiredPresence !== null) this.awareness.setLocalState(this.desiredPresence);
+    if (this.desiredPresence !== null) this.publishPresence(this.desiredPresence);
 
     // Reconnect-aware transports re-open the link after a drop. The FIRST "open"
     // merely flushes the handshake we queue synchronously below; every LATER
@@ -306,7 +318,7 @@ export class CollabConnection {
       if (status === "open") {
         if (this.rehandshakeOnOpen) {
           this.resyncRequested = false;
-          if (this.desiredPresence !== null) this.awareness.setLocalState(this.desiredPresence);
+          if (this.desiredPresence !== null) this.publishPresence(this.desiredPresence);
           this.sendHandshake();
         }
         this.rehandshakeOnOpen = true;
@@ -425,9 +437,11 @@ export class CollabConnection {
   }
 
   /** Confirm that persistent storage includes the current snapshot, including
-   * delete-only edits that do not advance the Yjs state vector. */
+   * delete-only edits that do not advance the Yjs state vector. A link that drops
+   * while waiting takes the answer with it, so the request goes out again on the
+   * reconnect. Resolves false at once when the relay denies access. */
   async confirmPersisted(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
-    if (signal?.aborted) return false;
+    if (signal?.aborted || this.policyDenied) return false;
     let token: string;
     let request: Uint8Array;
     try {
@@ -457,6 +471,8 @@ export class CollabConnection {
         clearTimeout(retry);
         signal?.removeEventListener("abort", abort);
         unsubscribe();
+        unsubscribeStatus?.();
+        unsubscribePolicyDenied?.();
         resolve(ok);
       };
       const deadline = setTimeout(() => finish(false), timeoutMs);
@@ -472,6 +488,12 @@ export class CollabConnection {
           }
         } catch { /* Ignore a malformed acknowledgement. */ }
       });
+      let dropped = false;
+      const unsubscribeStatus = this.transport.onStatus?.((status) => {
+        if (status === "closed") dropped = true;
+        else if (dropped) send();
+      });
+      const unsubscribePolicyDenied = this.transport.onPolicyDenied?.(abort);
       signal?.addEventListener("abort", abort, { once: true });
       send();
     });

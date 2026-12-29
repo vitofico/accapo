@@ -26,9 +26,29 @@
  *     newline, so an unmatched markup quote can at worst mask one line.
  *   - String content is optionally blanked for reference/label scanning; the
  *     default preserves it for callers that only need comment stripping.
+ *   - `http://` and `https://` start a bare web address, as in markup, never a
+ *     comment. The address is blanked up to where Typst ends the link, because
+ *     an `@` or a bracket inside it is not markup either.
  *
  * No React, no DOM, no I/O — a deterministic function over a string.
  */
+
+/** Characters Typst accepts in a bare web address, besides balanced brackets. */
+const ADDRESS_CHAR = /[0-9A-Za-z!#$%&*+,\-./:;=?@_~']/;
+
+/** End offset of the bare web address that continues at `from`. */
+function addressEnd(source: string, from: number): number {
+  const open: string[] = [];
+  let i = from;
+  for (; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === "(" || ch === "[") open.push(ch === "(" ? ")" : "]");
+    else if (ch === ")" || ch === "]") {
+      if (open.pop() !== ch) break;
+    } else if (!ADDRESS_CHAR.test(ch)) break;
+  }
+  return i;
+}
 
 /**
  * Blank Typst comments and raw-block content with spaces, preserving the
@@ -125,6 +145,11 @@ export function stripTypstComments(
       continue;
     }
     if (ch === "/" && source[i + 1] === "/") {
+      if (/https?:$/.test(source.slice(Math.max(0, i - 6), i))) {
+        const end = addressEnd(source, i);
+        while (i < end) blank(i++);
+        continue;
+      }
       while (i < n && source[i] !== "\n") {
         blank(i);
         i++;

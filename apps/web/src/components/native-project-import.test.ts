@@ -253,6 +253,41 @@ describe("native source bundle workbench roundtrip", () => {
   });
 });
 
+it("exports and imports long and non-Latin paths under their exact names", () => {
+  const letters = "è".repeat(60); // 120 bytes; two chapters share the first 100
+  const paths = [
+    "main.typ",
+    `${"a".repeat(97)}.typ`, // 101 bytes in one name: no slash to split at
+    `${"part/".repeat(20)}${"b".repeat(90)}.typ`, // fits the ustar name and prefix
+    `${letters}-one.typ`,
+    `${letters}-two.typ`,
+    `${"d".repeat(155)}/${"e".repeat(100)}`, // the longest split
+    `${"chapter/".repeat(40)}${letters}.typ`, // over 255 bytes
+  ];
+  const bytes = writeUstar(
+    paths.map((path) => ({ type: "file" as const, path, bytes: new TextEncoder().encode(path) })),
+  );
+  const files = readNativeProjectTar(bytes).files;
+  expect(files.map((file) => file.path)).toEqual(paths);
+  expect(files.map((file) => new TextDecoder().decode(file.bytes))).toEqual(paths);
+});
+
+it("lists a planted .git folder as skipped", () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const manifest = { schema: "galley.project/v1", main: "/main.typ", files: [{ path: "/main.typ" }] };
+  const bytes = writeUstar([
+    { type: "file", path: ".galley/project.json", bytes: encode(JSON.stringify(manifest)) },
+    { type: "file", path: ".git/config", bytes: encode("[core]") },
+    { type: "file", path: "main.typ", bytes: encode("Text") },
+  ]);
+  const result = prepareProjectImport(readNativeProjectTar(bytes), true);
+  expect(result.files.map((file) => file.path)).toEqual(["/main.typ"]);
+  expect(result.binaryFiles).toEqual([]);
+  expect(result.report.outcomes).toContainEqual(
+    expect.objectContaining({ sourcePath: "/.git/config", action: "skipped" }),
+  );
+});
+
 it("native read() and evidence assets retain .tex/.cls/.sty names, exact text and binary bytes", async () => {
   const project = new CollabProject();
   const appendix =
