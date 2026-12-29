@@ -53,7 +53,7 @@ test("#18.4 single-file: Explain on a diagnostic streams advice — no diff, no 
   const steps = page.getByTestId("agent-steps-toggle");
   await expect(steps).toBeVisible({ timeout: 90_000 });
   await steps.click();
-  await expect(page.getByTestId("agent-trace")).toContainText("finished: no_edits", {
+  await expect(page.getByTestId("agent-trace")).toContainText("finished: no changes proposed", {
     timeout: 90_000,
   });
 
@@ -93,7 +93,7 @@ test("#18.4 project shell: Explain is offered on a located diagnostic and runs a
   const steps = page.getByTestId("agent-steps-toggle");
   await expect(steps).toBeVisible({ timeout: 90_000 });
   await steps.click();
-  await expect(page.getByTestId("agent-trace")).toContainText("finished: no_edits", {
+  await expect(page.getByTestId("agent-trace")).toContainText("finished: no changes proposed", {
     timeout: 90_000,
   });
   await expect(page.getByTestId("diff-review")).toHaveCount(0);

@@ -119,13 +119,8 @@ test("a failed search surfaces a source-aware error (OpenAlex rate limit)", asyn
   await expect(err).toContainText("OpenAlex");
 });
 
-test("late DOI response cannot displace a reviewed search hit", async ({page}) => {
-  let release!: () => void;
-  const delayed = new Promise<void>(resolve => { release = resolve; });
-  await page.route(/api\.crossref\.org/, async route => {
-    await delayed;
-    await route.fulfill({ status: 429, json: {} });
-  });
+test("leaving a DOI lookup for a search stops it and keeps the reviewed search hit", async ({page}) => {
+  await page.route(/api\.crossref\.org/, () => {});
   await page.route(/api\.openalex\.org/, route => route.fulfill({json: OPENALEX_ENVELOPE}));
   await gotoEditor(page);
   await waitReady(page);
@@ -136,17 +131,46 @@ test("late DOI response cannot displace a reviewed search hit", async ({page}) =
   const pending = page.waitForRequest(/api\.crossref\.org/);
   await page.getByTestId("citation-resolve").click();
   await pending;
+  const stopped = page.waitForEvent("requestfailed", request => request.url().includes("api.crossref.org"));
   await page.getByTestId("citation-mode-search").click();
+  await stopped;
   await page.getByTestId("citation-search-source-openalex").click();
   await page.getByTestId("citation-search-input").fill("attention");
   await page.getByTestId("citation-search-run").click();
   await page.locator('[data-testid^="citation-search-select-"]').first().click();
-  const finished = page.waitForResponse(/api\.crossref\.org/);
-  release();
-  await (await finished).finished();
   await expect(page.getByTestId("citation-result")).toContainText("Attention Is All You Need");
   await expect(input).toBeHidden();
   await page.getByRole("button", {name: "Back to pasted citation"}).click();
   await expect(input).toHaveValue("10.5555/earlier");
   await expect(page.getByTestId("citation-error")).toHaveCount(0);
+});
+
+test("a search that gets no answer can be cancelled, and composing text keeps the tool open", async ({ page }) => {
+  await page.route(/api\.crossref\.org/, () => {});
+  await gotoEditor(page);
+  await waitReady(page);
+  await chooseWorkspaceAction(page, "insert-tools");
+  await page.getByTestId("add-citation").click();
+  await page.getByTestId("citation-mode-search").click();
+  await page.getByTestId("citation-search-input").fill("attention");
+  const search = page.getByTestId("citation-search-run");
+  await search.click();
+  await expect(search).toHaveText("Searching…");
+  await page.getByTestId("citation-cancel").focus();
+  await page.keyboard.press("Enter");
+  await expect(search).toHaveText("Search Crossref");
+  await expect(search).toBeEnabled();
+  await expect(page.getByTestId("citation-search-input")).toBeFocused();
+  await expect(page.getByTestId("citation-search-error")).toHaveCount(0);
+
+  const escape = (isComposing: boolean) =>
+    page.evaluate((composing) => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: composing }),
+      );
+    }, isComposing);
+  await escape(true);
+  await expect(page.getByTestId("citation-panel")).toBeVisible();
+  await escape(false);
+  await expect(page.getByTestId("citation-panel")).toBeHidden();
 });

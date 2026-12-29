@@ -486,3 +486,26 @@ test("a viewer sees a synced row but no ops, receives the image bytes over D1 bl
     await ctxViewer.close();
   }
 });
+
+test("a slow upload says that files are being added until their rows appear", async ({ page }) => {
+  await bootEditor(page, "bin-progress");
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    const held = new Promise<void>((resolve) => {
+      (window as unknown as { releaseUpload: () => void }).releaseUpload = resolve;
+    });
+    File.prototype.arrayBuffer = async function () {
+      await held;
+      return read.call(this);
+    };
+  });
+  await page.getByTestId("upload-binary-input").setInputFiles(
+    ["one.png", "two.png"].map((name) => ({ name, mimeType: "image/png", buffer: PNG })),
+  );
+  const progress = page.getByTestId("upload-progress");
+  await expect(progress).toContainText("Adding 2 files…");
+  await expect(binaryRow(page, "/one.png")).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { releaseUpload: () => void }).releaseUpload());
+  await expect(binaryRow(page, "/two.png")).toBeVisible();
+  await expect(progress).toHaveCount(0);
+});

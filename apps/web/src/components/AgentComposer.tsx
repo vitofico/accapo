@@ -40,6 +40,10 @@ export function AgentComposer(props: {
   /** Set when the active run belongs to a chat other than the one on screen. */
   runningElsewhere?: { title: string; onOpen(): void };
   mentionFiles?: () => MentionableFile[];
+  /** The files the next run may read. */
+  contextPaths: readonly string[];
+  /** A file was picked from the suggestions. */
+  onMention(path: string): void;
   usage: UsageEstimate;
   showCost: boolean;
   tokenBudget?: number;
@@ -55,6 +59,8 @@ export function AgentComposer(props: {
     running,
     runningElsewhere,
     mentionFiles,
+    contextPaths,
+    onMention,
     usage,
     showCost,
     tokenBudget,
@@ -108,6 +114,7 @@ export function AgentComposer(props: {
     if (q === null) return;
     const next = `${request.slice(0, request.length - (q.length + 1))}${mentionToken(path)} `;
     onRequestChange(next);
+    onMention(path);
   };
 
   // Choosing a quick-action EXPANDS its prompt into the composer and stops there:
@@ -227,6 +234,7 @@ export function AgentComposer(props: {
                   onClick={() => { insertMention(f.path); textareaRef.current?.focus(); }}
                 >
                   {f.path}
+                  {!contextPaths.includes(f.path) && <small> · {ui("not in context")}</small>}
                 </button>
               </li>
             ))}

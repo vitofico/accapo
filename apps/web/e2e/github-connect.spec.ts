@@ -448,9 +448,43 @@ test("the destination cannot change while a review is loading", async ({ page })
   await chooseWorkspaceAction(page, "git-sync");
   await page.getByTestId("git-sync-push").click();
   await expect(page.getByTestId("git-dest-change")).toBeDisabled();
+  // Closing the panel would abort the request.
+  await page.keyboard.press("Escape");
   answer();
   await expect(page.getByTestId("git-push-review")).toBeVisible();
   await expect(page.getByTestId("git-dest-change")).toBeEnabled();
+  // An Escape in the editor belongs to the editor; one in the panel closes it.
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("git-sync-panel")).toBeVisible();
+  await page.getByTestId("git-dest-change").focus();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("git-sync-panel")).toHaveCount(0);
+});
+
+test("a repository is created only under the connected account, on a valid branch", async ({ page }) => {
+  await seedConnection(page);
+  const created: string[] = [];
+  await page.route(`${API}/**`, (route) => {
+    if (handlePreflight(route)) return;
+    created.push(route.request().url());
+    return fulfillJson(route, 500, {});
+  });
+  await gotoEditor(page, { id: "create-owner" });
+  await chooseWorkspaceAction(page, "git-sync");
+  await page.getByTestId("git-dest-github").click();
+  const owner = page.getByTestId("github-repo-owner");
+  const create = page.getByTestId("github-repo-create");
+  await page.getByTestId("github-repo-name").fill("new-paper");
+  await owner.fill("my-org");
+  await expect(create).toBeDisabled();
+  await expect(page.getByTestId("github-owner-note")).toContainText("created under octocat");
+  await owner.fill("OctoCat");
+  await expect(page.getByTestId("github-owner-note")).toHaveCount(0);
+  await page.getByTestId("github-repo-branch").fill("my branch");
+  await create.click();
+  await expect(page.getByTestId("git-sync-status")).toHaveText("That is not a valid branch name.");
+  expect(created).toEqual([]);
 });
 
 test("a repository created on GitHub but not saved here is named in the error", async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect, type MutableRefObject } from "react";
 import type { SyncDestinationKind } from "../sync-destination.js";
 import type { PushReview } from "../git-review.js";
 import type { GitSyncFetchOutcome } from "../git-sync-types.js";
@@ -32,6 +32,8 @@ export interface ConfiguredDestinationProps {
   /** Return to the destination chooser. The saved destination stays until another is saved. */
   onChange: () => void;
   setStatus: (status: { ok: boolean; text: string } | null) => void;
+  /** Holds the running push or fetch, which leaving this step aborts. */
+  active: MutableRefObject<AbortController | null>;
 }
 
 type FileStatus = keyof PlannedPush["comparison"]["summary"];
@@ -54,11 +56,11 @@ export function ConfiguredDestination({
   onFetch,
   onChange,
   setStatus,
+  active,
 }: ConfiguredDestinationProps) {
   const [busy, setBusy] = useState<null | "push" | "fetch">(null);
 
   const [review, setReview] = useState<PlannedPush | null>(null);
-  const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const start = () => {
     const controller = new AbortController();

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "./use-focus-trap.js";
+import { isFreeEscape } from "./escape-key.js";
 import { DEFAULT_PREFS, type EditorPrefs as EditorPrefsValue } from "../editor-prefs.js";
 import "./editor-prefs-panel.css";
 
@@ -102,7 +103,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
   useEffect(() => {
     if (!open || embedded) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isFreeEscape(e)) {
         e.preventDefault();
         onClose();
       }

@@ -91,3 +91,39 @@ test("a version saved in the background leaves the open History panel as it was"
     rows.filter({ hasText: "Baseline" }).getByTestId("select-version"),
   ).toBeChecked();
 });
+
+test("a comparison that fails after another one started shows no error", async ({ page }) => {
+  await page.goto("/?seed=einstein");
+  await expect(page.getByTestId("status")).toContainText("page(s)", { timeout: 60000 });
+  await chooseWorkspaceAction(page, "version-history");
+  await page.getByTestId("select-version").nth(0).check();
+  await page.getByTestId("select-version").nth(1).check();
+  await page.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    const held: (() => void)[] = [];
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "trees" && held.length < 2) {
+        // The first comparison waits here, and fails when the test says so.
+        const { transaction } = this;
+        const fail = transaction.onabort!;
+        transaction.oncomplete = null;
+        held.push(() => fail.call(transaction, new Event("abort")));
+      }
+      return get.call(this, key);
+    };
+    Object.assign(window, {
+      heldLoads: held,
+      failFirst: () => held.forEach((fail) => fail()),
+    });
+  });
+  const compare = page.getByTestId("compare-versions");
+  await compare.click();
+  await page.waitForFunction(() => (window as unknown as { heldLoads: unknown[] }).heldLoads.length === 2);
+  await compare.click();
+  await expect(page.getByTestId("version-compare")).toBeVisible();
+  const failed = page.waitForEvent("console", (message) => message.text().includes("version compare failed"));
+  await page.evaluate(() => (window as unknown as { failFirst: () => void }).failFirst());
+  await failed;
+  await expect(page.getByTestId("version-compare")).toBeVisible();
+  await expect(page.getByTestId("accept-notice")).toHaveCount(0);
+});

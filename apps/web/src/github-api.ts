@@ -275,7 +275,7 @@ function stringField(value: unknown, field: string, context: string): string {
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
-function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
+export function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
   const v = value.trim();
   if (!v || !OWNER_REPO_RE.test(v) || v === "." || v === "..") {
     throw new GithubApiError("invalid", `That is not a valid GitHub ${what} name.`);
@@ -283,7 +283,7 @@ function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
   return v;
 }
 
-function assertBranch(value: string): string {
+export function assertBranch(value: string): string {
   const v = value.trim();
   // `.` and `..` segments are rejected: they would URL-normalize the ref path
   // onto a DIFFERENT branch (`release/./main` → `release/main`), and a

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 
 /**
  * #H7 — the narrow pane TabBar is a real WAI-ARIA tablist: roving `tabIndex`
@@ -73,4 +74,34 @@ test("Insert catalog supports search, arrow navigation, activation and return", 
   await expect(page.locator(".tool-action").first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("insert-dock")).toBeHidden();
+});
+
+test("citation tabs: arrow keys move focus and each tab controls the visible panel", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await chooseWorkspaceAction(page, "insert-tools");
+  await page.getByTestId("add-citation").click();
+  const paste = page.getByTestId("citation-mode-paste");
+  const search = page.getByTestId("citation-mode-search");
+  await expect(page.getByTestId("citation-input")).toBeFocused();
+  await paste.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(search).toBeFocused();
+  await expect(paste).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tabpanel", { name: "Search" })).toBeVisible();
+  await expect(search).toHaveAttribute("tabindex", "0");
+
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  const library = page.getByTestId("citation-mode-library");
+  const panel = page.getByRole("tabpanel", { name: "Import library" });
+  await expect(panel).toBeVisible();
+  await expect(panel).toHaveId((await library.getAttribute("aria-controls"))!);
+  await library.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("citation-mode-dedup")).toBeFocused();
+  // Where a library comes from is a choice, not another row of tabs.
+  await page.getByTestId("citation-library-source-zotero").click();
+  await expect(page.getByTestId("citation-library-source-zotero")).toHaveAttribute("aria-pressed", "true");
 });

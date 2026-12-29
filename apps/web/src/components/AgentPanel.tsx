@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import type {
   AgentInstructions,
@@ -20,7 +20,7 @@ import {
   type ProposalRun,
 } from "../proposal-review.js";
 import { adviceOnlyModel } from "./explain-error.js";
-import { coalesce, currentStep } from "./agent-trace.js";
+import { coalesce, currentStep, outcomeLabel } from "./agent-trace.js";
 import { DiffBody } from "./DiffBody.js";
 import { ui } from "../ui-locale.js";
 import {
@@ -44,7 +44,7 @@ import { makeMessage } from "./agent-sessions.js";
 import { SessionBar, type AgentModelPicker } from "./SessionBar.js";
 import { AgentTranscript } from "./AgentTranscript.js";
 import { AgentComposer } from "./AgentComposer.js";
-import { composeAgentRequest, type MentionableFile } from "./agent-mentions.js";
+import { composeAgentRequest, resolveFileMentions, type MentionableFile } from "./agent-mentions.js";
 import { decideInAppAuto } from "../in-app-auto.js";
 import { appendInAppAudit } from "../in-app-audit.js";
 import type { AgentAcceptanceMode } from "../agent-acceptance-mode.js";
@@ -281,6 +281,9 @@ interface HeldDraft {
 export function AgentPanel({
   model,
   scope, onScope, switchGuard,
+  contextPaths, onContextPaths: setContextPaths,
+  projectEditing, onProjectEditing: setProjectEditing,
+  savedDrafts,
   provider,
   source,
   reviewWorkspace,
@@ -306,6 +309,16 @@ export function AgentPanel({
   switchGuard?: {current:boolean};
   scope?: "active" | "files" | "selection";
   onScope?: (scope:"active" | "files" | "selection")=>void;
+  /** The files chosen as context, kept by the host while other files are opened. */
+  contextPaths: readonly string[];
+  onContextPaths: Dispatch<SetStateAction<string[]>>;
+  projectEditing: boolean;
+  onProjectEditing: (allowed: boolean) => void;
+  /**
+   * Unsent text per chat, kept by the host while other files are opened. In
+   * memory only: a private chat's draft must never reach storage.
+   */
+  savedDrafts: MutableRefObject<Record<string, string>>;
   provider?: ProviderConfig | null;
   source: string;
   reviewWorkspace: ReviewWorkspace;
@@ -402,11 +415,16 @@ export function AgentPanel({
   autoAccept?: InAppAutoSeam;
 }) {
   const sx = useAgentSessions(threadId, () => new Set([...chatsInUse(), ...chatsWithText()]));
-  // Unsent text per chat, in memory only: a private chat's draft must never
-  // reach storage. A project without conversations starts with an example.
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => ({
+  // A project without conversations starts with an example.
+  const [drafts, showDrafts] = useState(() => (savedDrafts.current = {
     [sx.activeId]: initialRequest(sx.sessions),
+    ...savedDrafts.current,
   }));
+  const setDrafts = (change: (old: Record<string, string>) => Record<string, string>) =>
+    showDrafts(savedDrafts.current = change(savedDrafts.current));
+  // The panel this one replaces gives back the prompt of a run it stopped after
+  // this one first read the drafts.
+  useEffect(() => showDrafts(savedDrafts.current), [savedDrafts]);
   const request = drafts[sx.activeId] ?? "";
   const setRequest = (text: string) => setDrafts((old) => ({ ...old, [sx.activeId]: text }));
   /** The composer text the current run was sent with; null for other run starts. */
@@ -436,7 +454,6 @@ export function AgentPanel({
     setValues([]);
     setProtect(false);
   };
-  const [projectEditing, setProjectEditing] = useState(false);
   // Kept per project on this device: the panel remounts for every opened file,
   // and a spending cap must not lapse silently.
   const [includeHistory, setIncludeHistory] = useState(
@@ -448,12 +465,18 @@ export function AgentPanel({
   const [localScope, setLocalScope] = useState<"active" | "files" | "selection">("active");
   const contextScope = scope ?? localScope;
   const setContextScope = onScope ?? setLocalScope;
-  const [contextPaths, setContextPaths] = useState<string[]>([]);
   const [contextOpen,setContextOpen] = useState(false);
   const previewTools = useMemo(() => contextOpen ? projectTools?.snapshot?.() ?? projectTools : undefined,
     [contextOpen, projectTools, reviewWorkspace.projectRevision]);
   const availableContextFiles = previewTools?.listFiles() ?? [];
   const allowedPaths = contextScope === "files" ? [...new Set([...(activeFilePath ? [activeFilePath] : []), ...contextPaths])] : activeFilePath ? [activeFilePath] : [];
+  /** Attach a file the author picked, without bringing back an earlier choice. */
+  const addToContext = (path: string) => {
+    if (contextScope === "selection" || allowedPaths.includes(path)) return;
+    setContextPaths(contextScope === "files" ? [...contextPaths, path] : [path]);
+    setContextScope("files");
+  };
+  const addedPaths = contextScope === "files" ? contextPaths.filter((path) => path !== activeFilePath) : [];
   const history = includeHistory ? conversationContext(sx.active.messages) : [];
   const inventory = historyInventory({ sessions: sx.sessions });
   const scopedTools = (selection?: string) => scopedAgentTools(projectTools, allowedPaths, activeFilePath, selection);
@@ -687,7 +710,11 @@ export function AgentPanel({
     sentDraft.current = request;
     blockedSend.current = null;
     setRequest("");
-    const sent = composeAgentRequest(request, (mentionFiles?.() ?? []).filter(file => allowedPaths.includes(file.path)).map(file => selection && file.path === activeFilePath ? { ...file, text: selection.text } : file));
+    const files = mentionFiles?.() ?? [];
+    const skipped = resolveFileMentions(request, files).filter(file => !allowedPaths.includes(file.path));
+    if (skipped.length)
+      pushToast("error", ui("Not attached, because outside the document context: {files}").replace("{files}", () => skipped.map(file => file.path).join(", ")));
+    const sent = composeAgentRequest(request, files.filter(file => allowedPaths.includes(file.path)).map(file => selection && file.path === activeFilePath ? { ...file, text: selection.text } : file));
     void agent.run(
       sent,
       source,
@@ -794,7 +821,7 @@ export function AgentPanel({
 
   useEffect(() => {
     if (agent.result && agent.result !== lastResult.current) {
-      pushToast("finished", `Run finished: ${agent.result.outcome}`);
+      pushToast("finished", ui("Run finished: {outcome}").replace("{outcome}", outcomeLabel(agent.result.outcome)));
       // #15: record the completed run as an assistant message in the run's TARGET
       // session (display-only). The streamed assistant text IS the body; the run's
       // outcome + tool-step count annotate it.
@@ -1044,7 +1071,7 @@ export function AgentPanel({
           <span>
             {appliedSummary.undone
               ? "Reverted the auto-applied change"
-              : `Applied automatically (${appliedSummary.outcome})`}
+              : `Applied automatically (${outcomeLabel(appliedSummary.outcome)})`}
           </span>
           {autoAccept && !appliedSummary.undone && (
             <span className="diff-actions">
@@ -1197,11 +1224,20 @@ export function AgentPanel({
           sx.setRetentionDays(Number(event.target.value), new Set([...chatsInUse(), ...chatsWithText()]));
         }}><option value="0">Keep until cleared</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
         <p>This project has {inventory.sessions} conversations, {inventory.messages} messages, {inventory.characters} text characters. Auto retains an audit and a document checkpoint for Undo. Private runs use a neutral audit title. Clearing conversation text does not erase checkpoints or earlier audit titles.</p>
-        <button type="button" disabled={agent.running} onClick={() => {neutralize(); setDrafts({}); forgetDeletedChats(); sx.purgeText(chatsInUse());}}>{sx.clearState === "failed" ? "Retry clearing project conversations" : "Clear project conversation text"}</button>
+        <button type="button" disabled={agent.running} onClick={() => {neutralize(); setDrafts(() => ({})); forgetDeletedChats(); sx.purgeText(chatsInUse());}}>{sx.clearState === "failed" ? "Retry clearing project conversations" : "Clear project conversation text"}</button>
         {sx.clearState === "cleared" && <p role="status">Saved conversation text cleared on this device.</p>}
         </>}
       </details>
 
+      {addedPaths.length > 0 && <ul className="agent-context-files" aria-label={ui("Files in context")} data-testid="agent-context-files">
+        {addedPaths.map((path) => <li key={path}>{path}<button type="button"
+          aria-label={ui("Remove {path} from the context").replace("{path}", () => path)}
+          onClick={(event) => {
+            setContextPaths((paths) => paths.filter((other) => other !== path));
+            // This button goes with its file; a keyboard needs a next place.
+            if (event.detail === 0) composerRef.current?.focus();
+          }}>×</button></li>)}
+      </ul>}
       <AgentComposer
         textareaRef={composerRef}
         request={request}
@@ -1215,6 +1251,8 @@ export function AgentPanel({
         usage={agent.usage}
         showCost={showCostMeter}
         {...(mentionFiles ? { mentionFiles } : {})}
+        contextPaths={allowedPaths}
+        onMention={addToContext}
         {...(tokenBudget !== undefined ? { tokenBudget } : {})}
       />
 

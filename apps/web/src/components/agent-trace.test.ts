@@ -1,11 +1,12 @@
 import { describe as suite, it, expect } from "vitest";
 import { ANSWER_CUT_NOTE } from "@galley/agent";
-import type { AgentEvent } from "@galley/shared";
+import type { AgentEvent, AgentRunOutcome } from "@galley/shared";
 import { ui } from "../ui-locale.js";
 import {
   coalesce,
   describe,
   describeArgs,
+  outcomeLabel,
   stepRole,
   loadShowSteps,
   saveShowSteps,
@@ -109,6 +110,7 @@ suite("describe — one-line step summaries (unchanged contract)", () => {
     expect(describe(diagErr() as never)).toBe("⚠ 1 error(s)");
     expect(describe(diagClean() as never)).toBe("✓ compiled clean");
     expect(describe({ type: "error", message: "boom" })).toBe("error: boom");
+    expect(describe({ type: "run_finished", runId: "r", outcome: "no_edits" })).toBe("■ finished: no changes proposed");
   });
 
   it("appends a compact args rendering to a tool_call line", () => {
@@ -231,5 +233,16 @@ suite("currentStep — what a run is doing now", () => {
     events.push({ type: "tool_call", tool: "propose_edit", args: { search: "secret" } } as AgentEvent);
     events.push({ type: "assistant_text", text: "Working" });
     expect(currentStep(events)).toBe("🔧 propose_edit");
+  });
+});
+
+suite("outcomeLabel", () => {
+  it("says every run outcome in words and keeps other review names", () => {
+    const outcomes: AgentRunOutcome[] = ["compiled_clean", "max_iters_reached", "no_edits", "cancelled", "error"];
+    for (const outcome of outcomes) {
+      expect(outcomeLabel(outcome)).not.toBe(outcome);
+      expect(outcomeLabel(outcome)).not.toContain("_");
+    }
+    expect(outcomeLabel("citation")).toBe("citation");
   });
 });

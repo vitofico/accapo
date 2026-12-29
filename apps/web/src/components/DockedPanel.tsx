@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { dialogUsesEscape, isFreeEscape, usesEscape } from "./escape-key.js";
 import "./rail-and-pills.css";
 
 /**
@@ -51,28 +52,23 @@ export function DockedPanel({
   //
   // Escape must close the INNERMOST thing first: the Files dock has its own
   // Escape interactions (cancel a rename / new-folder input, close the file
-  // context menu). So defer when the event was already handled, or focus sits on
-  // an editable control or inside an open menu — let that inner control take the
-  // Escape; the dock only closes when nothing inner claims it.
+  // context menu). So defer when the event was already handled, a dialog is open,
+  // or focus sits on an editable control or inside an open menu — let that inner
+  // control take the Escape; the dock only closes when nothing inner claims it.
   useEffect(() => {
     if (!active || !closeOnEscape) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
       // Use the event TARGET (fixed at dispatch), not `document.activeElement`:
       // an inner Escape handler (cancel a rename) re-renders and UNMOUNTS its
       // input synchronously (React 18 flushes discrete keydowns), so by the time
       // this window listener runs the active element is already gone — but
       // `e.target` still points at the control that owned the Escape.
-      const t = e.target as HTMLElement | null;
       if (
-        t &&
-        (t.tagName === "INPUT" ||
-          t.tagName === "TEXTAREA" ||
-          t.isContentEditable ||
-          t.closest('[role="menu"]'))
-      ) {
+        !isFreeEscape(e) ||
+        usesEscape(e.target) ||
+        dialogUsesEscape(e.target)
+      )
         return;
-      }
       e.preventDefault();
       closeAndRestoreFocus();
     };

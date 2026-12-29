@@ -10,6 +10,7 @@ import type {
 import type { Compiler } from "@galley/compiler";
 import { initCompiler } from "../compiler-assets.js";
 import { DiffReview } from "./DiffReview.js";
+import { isFreeEscape } from "./escape-key.js";
 import { appendSnippet } from "./authoring-insert.js";
 import type {
   FigureVerifyState,
@@ -147,7 +148,7 @@ export function FigurePanel({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
+      if (isFreeEscape(e) && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         onClose();
       }
@@ -430,7 +431,11 @@ export function FigurePanel({
               onAccept={() => {
                 const inserted = onInsert(snippet);
                 setInsertFailed(!inserted);
-                if (inserted) onClose();
+                if (!inserted) return;
+                // The panel stays mounted: do not offer the same figure again.
+                reset();
+                setDescription("");
+                onClose();
               }}
               onReject={reset}
             />

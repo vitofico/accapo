@@ -32,6 +32,12 @@ const harness = vi.hoisted(() => ({
   remove: vi.fn(),
   restore: vi.fn(),
   purgeText: vi.fn(),
+  // What the host keeps while the panel is replaced for another file.
+  host: {
+    contextPaths: [] as string[],
+    scope: "active" as "active" | "files" | "selection",
+    savedDrafts: { current: {} as Record<string, string> },
+  },
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -81,6 +87,8 @@ import { SessionBar } from "./SessionBar.js";
 import { makeMessage, makeSession, MAX_SESSIONS } from "./agent-sessions.js";
 
 interface ComposerProps {
+  contextPaths: readonly string[];
+  onMention: (path: string) => void;
   request: string;
   onRequestChange: (text: string) => void;
   onSend: () => void;
@@ -121,8 +129,13 @@ function autoSeam(overrides: Partial<InAppAutoSeam> = {}): InAppAutoSeam {
 }
 
 function render(props: Partial<Parameters<typeof AgentPanel>[0]> = {}) {
+  const tree = draw(props);
+  commit();
+  return tree;
+}
+function draw(props: Partial<Parameters<typeof AgentPanel>[0]> = {}) {
   harness.cursor = 0;
-  const tree = AgentPanel({
+  return AgentPanel({
     model: {} as never,
     source: "Original",
     reviewWorkspace: {
@@ -134,13 +147,23 @@ function render(props: Partial<Parameters<typeof AgentPanel>[0]> = {}) {
       accept: () => true,
       restoreFocus: vi.fn(),
     },
+    scope: harness.host.scope,
+    onScope: (scope) => { harness.host.scope = scope; },
+    contextPaths: harness.host.contextPaths,
+    onContextPaths: (next) => {
+      harness.host.contextPaths = typeof next === "function" ? next(harness.host.contextPaths) : next;
+    },
+    projectEditing: false,
+    onProjectEditing: vi.fn(),
+    savedDrafts: harness.host.savedDrafts,
     ...props,
   });
+}
+function commit() {
   for (const effect of harness.effects.splice(0)) {
     const cleanup = effect();
     if (cleanup) harness.cleanups.push(cleanup);
   }
-  return tree;
 }
 
 const changedResult = (outcome = "compiled_clean") => ({
@@ -158,6 +181,7 @@ beforeEach(() => {
   harness.cleanups = [];
   harness.activeId = "session";
   harness.sessions = [];
+  harness.host = { contextPaths: [], scope: "active", savedDrafts: { current: {} } };
   Object.assign(harness.agent, { result: null, events: [], running: false, stopped: false, error: null });
 });
 afterEach(() => {
@@ -286,6 +310,34 @@ describe("AgentPanel composer text", () => {
     expect(composer(render()).request).toBe("Longer request");
   });
 
+  /** Opening another file replaces the panel: the old one goes after the new one rendered. */
+  const openOtherFile = () => {
+    const leave = harness.cleanups.splice(0);
+    Object.assign(harness, { slots: [], effects: [], cursor: 0 });
+    draw();
+    for (const cleanup of leave) cleanup();
+    harness.agent.running = false;
+    commit();
+  };
+
+  it("keeps the text of every chat when another file is opened", () => {
+    composer(render()).onRequestChange("Longer request");
+    harness.activeId = "other";
+    composer(render()).onRequestChange("Other request");
+    openOtherFile();
+    expect(composer(render()).request).toBe("Other request");
+    harness.activeId = "session";
+    expect(composer(render()).request).toBe("Longer request");
+  });
+
+  it("gives the prompt of a run back that opening another file stopped", () => {
+    send("Paid question");
+    harness.agent.running = true;
+    render();
+    openOtherFile();
+    expect(composer(render()).request).toBe("Paid question");
+  });
+
   it("records a refinement in the chat and refuses one while another run is active", () => {
     send("Write it");
     harness.agent.result = changedResult();
@@ -297,6 +349,44 @@ describe("AgentPanel composer text", () => {
     harness.agent.running = true;
     expect(review.onRefine("more formal")).toBe(false);
     expect(harness.agent.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentPanel document context", () => {
+  const files = ["/main.typ", "/notes.typ", "/data.typ"].map((path) => ({ path, text: `text of ${path}` }));
+  const props = { activeFilePath: "/main.typ", mentionFiles: () => files };
+  const send = (text: string) => {
+    composer(render(props)).onRequestChange(text);
+    composer(render(props)).onSend();
+    return harness.agent.run.mock.lastCall![0] as string;
+  };
+
+  it("attaches a file picked from the suggestions and offers to remove it", () => {
+    expect(composer(render(props)).contextPaths).toEqual(["/main.typ"]);
+    composer(render(props)).onMention("/notes.typ");
+    expect(composer(render(props)).contextPaths).toEqual(["/main.typ", "/notes.typ"]);
+    expect(send("Use @/notes.typ")).toContain("text of /notes.typ");
+    expect(textOf(render(props), "agent-toast-error")).toBeUndefined();
+    expect(textOf(render(props), "agent-context-files")).toHaveLength(1);
+  });
+
+  it("does not bring back files chosen before the scope went back to the active file", () => {
+    harness.host.contextPaths = ["/data.typ"];
+    composer(render(props)).onMention("/notes.typ");
+    expect(composer(render(props)).contextPaths).toEqual(["/main.typ", "/notes.typ"]);
+  });
+
+  it("names a mentioned file that was not attached", () => {
+    expect(send("Compare @/main.typ with @/notes.typ")).not.toContain("text of /notes.typ");
+    const alert = find(render(props), (element) =>
+      (element.props as Record<string, unknown>)?.["data-testid"] === "agent-toast-error");
+    expect(JSON.stringify(alert)).toMatch(/Not attached[^"]*: \/notes\.typ"/);
+  });
+
+  it("does not widen a run that may read the selection only", () => {
+    harness.host.scope = "selection";
+    composer(render(props)).onMention("/notes.typ");
+    expect(harness.host).toMatchObject({ scope: "selection", contextPaths: [] });
   });
 });
 

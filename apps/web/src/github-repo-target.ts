@@ -14,6 +14,7 @@
  * No secret lives in this store — so, unlike the git-remote / connect stores, it
  * needs no redacted view: there is nothing to keep out of the DOM.
  */
+import { assertBranch, assertOwnerRepo } from "./github-api.js";
 
 /** Where a project's snapshot push lands: owner/repo on a branch. */
 export interface GithubRepoSelection {
@@ -90,7 +91,8 @@ export interface SaveResult {
 
 /**
  * Persist a project's push target. Owner + name are required (a blank branch
- * defaults to "main"). Best-effort persist: a storage failure surfaces as
+ * defaults to "main") and must be names GitHub can have, so a pasted address is
+ * refused here and not at the first push. Best-effort persist: a storage failure surfaces as
  * `{ ok:false }` rather than throwing.
  */
 export function saveRepoTarget(
@@ -103,6 +105,13 @@ export function saveRepoTarget(
   const name = input.name.trim();
   if (!owner || !name) return { ok: false, error: "Enter the repository owner and name." };
   const branch = input.branch?.trim() || "main";
+  try {
+    assertOwnerRepo(owner, "owner");
+    assertOwnerRepo(name, "repository");
+    assertBranch(branch);
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
   try {
     storage.setItem(githubRepoKey(projectId), JSON.stringify({ owner, name, branch }));
     return { ok: true };

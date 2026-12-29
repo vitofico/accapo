@@ -79,3 +79,26 @@ test("Escape leaves pinned Contents open and pinned", async ({ page }) => {
   });
   await expect(page.getByTestId("contents-drawer")).toHaveCount(0);
 });
+
+test("Escape closes the dialog over Contents, not Contents behind it", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__GALLEY_CONFIG__", {
+      value: { managedProvider: { label: "Images" } },
+    });
+  });
+  await page.route("**/auth/managed-models", (route) =>
+    route.fulfill({ json: { partial: false, models: [] } }),
+  );
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.getByTestId("contents-toggle").click();
+  await expect(page.getByTestId("contents-drawer")).toBeVisible();
+  await chooseWorkspaceAction(page, "generate-image");
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("contents-drawer")).toBeVisible();
+});

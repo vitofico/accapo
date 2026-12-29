@@ -13,6 +13,7 @@ import { DestinationChooser } from "./DestinationChooser.js";
 import { GithubDestination } from "./GithubDestination.js";
 import { GenericGitDestination } from "./GenericGitDestination.js";
 import { ConfiguredDestination, type ConfiguredSummary } from "./ConfiguredDestination.js";
+import { dialogUsesEscape, isFreeEscape, usesEscape } from "./escape-key.js";
 import "./authoring-panels.css";
 import "./git-sync-panel.css";
 
@@ -101,6 +102,7 @@ export function GitSyncPanel({
   const [generation, invalidate] = useState(0);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const operation = useRef<AbortController | null>(null);
   // Set by a step the user makes, so opening the panel does not take focus.
   const moved = useRef(false);
 
@@ -200,14 +202,17 @@ export function GitSyncPanel({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
+      // Closing would abort a running push or fetch.
+      if (!isFreeEscape(e) || operation.current) return;
+      // A dock stays open while an open dialog or the editor uses the key.
+      const inside = bodyRef.current?.contains(e.target as Node | null);
+      if (docked && (dialogUsesEscape(e.target) || (!inside && usesEscape(e.target)))) return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, docked]);
 
   if (!open) return null;
 
@@ -261,6 +266,7 @@ export function GitSyncPanel({
             onFetch={onFetch}
             onChange={showChooser}
             setStatus={setStatus}
+            active={operation}
           />
         ) : null;
       case "chooser":

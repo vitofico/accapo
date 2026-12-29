@@ -306,6 +306,17 @@ button.brand:hover {
   min-width: 0;
 }
 
+/* Over the page, so a quick upload does not move the text being written. */
+.upload-progress {
+  position: fixed;
+  z-index: 60;
+  bottom: 4.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--paper-hi);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
 .durability-dismiss {
   flex: none;
   border: none;

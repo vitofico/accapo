@@ -448,6 +448,24 @@ const italian: Readonly<Record<string, string>> = {
     "Chi ha questo link e ha effettuato l'accesso può",
   "Signed-in people with this link can join:":
     "Chi ha effettuato l'accesso può entrare con questo link:",
+  "compiles cleanly": "si compila senza errori",
+  "stopped at the step limit, may not compile": "interrotto al limite dei passaggi, potrebbe non compilarsi",
+  "no changes proposed": "nessuna modifica proposta",
+  stopped: "interrotto",
+  failed: "non riuscito",
+  "Run finished: {outcome}": "Esecuzione terminata: {outcome}",
+  "not in context": "fuori dal contesto",
+  "Files in context": "File nel contesto",
+  "Remove {path} from the context": "Togli {path} dal contesto",
+  "Not attached, because outside the document context: {files}": "Non allegati, perché fuori dal contesto del documento: {files}",
+  "Adding 1 file…": "Aggiunta di 1 file…",
+  "Adding {n} files…": "Aggiunta di {n} file…",
+  "Browsers cannot use SSH remotes. Paste the HTTPS address of the repository.": "I browser non possono usare remoti SSH. Incolla l’indirizzo HTTPS del repository.",
+  "Enter the full address of the repository, starting with https://.": "Inserisci l’indirizzo completo del repository, che inizia con https://.",
+  "That is not a valid GitHub owner name.": "Questo non è un nome valido di proprietario su GitHub.",
+  "That is not a valid GitHub repository name.": "Questo non è un nome valido di repository su GitHub.",
+  "That is not a valid branch name.": "Questo non è un nome valido di branch.",
+  "New repositories are created under {login}. Create organisation repositories on GitHub, then enter them here.": "I nuovi repository vengono creati nell’account {login}. Crea su GitHub i repository di un’organizzazione, poi inseriscili qui.",
 };
 const descriptions: Readonly<Record<string, string>> = {
   "einstein-1905":

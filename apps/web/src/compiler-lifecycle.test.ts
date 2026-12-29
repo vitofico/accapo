@@ -413,6 +413,42 @@ function panel(overrides: Partial<FigurePanelProps> = {}) {
   };
 }
 
+/** The review of the generated figure; its component is a stub here. */
+function review(node: unknown): { onAccept: () => void } | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = review(child);
+      if (hit) return hit;
+    }
+  } else if (node && typeof node === "object" && "props" in node) {
+    const { props } = node as { props: { children?: unknown; onAccept?: () => void } };
+    return props.onAccept ? { onAccept: props.onAccept } : review(props.children);
+  }
+  return undefined;
+}
+
+describe("figure draft", () => {
+  it.each([
+    ["stays when the panel is closed without inserting", undefined, true],
+    ["stays when it could not be inserted", false, true],
+    ["is gone after it was inserted", true, false],
+  ])("%s", async (_, inserted, kept) => {
+    init.mockResolvedValue(worker() as unknown as Compiler);
+    const onClose = vi.fn();
+    const view = panel({ onClose, onInsert: () => inserted === true });
+    view.click("figure-generate");
+    await settle();
+    view.render();
+    if (inserted !== undefined) review(view.get("figure-panel"))!.onAccept();
+    expect(onClose).toHaveBeenCalledTimes(inserted ? 1 : 0);
+    view.render({ open: false });
+    view.render({ open: true });
+    view.render();
+    expect(review(view.get("figure-panel")) !== undefined).toBe(kept);
+    expect((view.get("figure-description")!.props as { value?: string }).value).toBe(kept ? "diagram" : "");
+  });
+});
+
 describe("figure compiler ownership", () => {
   it.each(["close", "unmount"])(
     "disposes a late generate compiler after %s without calling the provider",

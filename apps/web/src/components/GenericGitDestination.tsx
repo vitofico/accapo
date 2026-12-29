@@ -10,6 +10,7 @@ import {
 import { saveSyncDestination } from "../sync-destination.js";
 import { clearRepoTarget } from "../github-repo-target.js";
 import { TECHNICAL_FIELD } from "./technical-field.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * Generic git destination — the self-contained URL / branch / token form for any
@@ -76,7 +77,7 @@ export function GenericGitDestination({
       // Validation failure (e.g. credentials in the URL) — keep inputs, show why.
       // Still clear the token field so a secret never lingers in the DOM.
       setToken("");
-      setStatus({ ok: false, text: result.error ?? "Could not save." });
+      setStatus({ ok: false, text: ui(result.error ?? "Could not save.") });
       return;
     }
     setToken(""); // clear the secret from component state after persisting

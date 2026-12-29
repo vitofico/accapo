@@ -9,6 +9,7 @@ import {
   type ReviewSide,
 } from "../proposal-change-location.js";
 import { DiffReview } from "./DiffReview.js";
+import { outcomeLabel } from "./agent-trace.js";
 import { Preview } from "./Preview.js";
 import "./proposal-review.css";
 import { reviewChangeGroups, stageReviewChanges } from "../review-change-groups.js";
@@ -515,7 +516,7 @@ export function ProposalReview({
               {source}
               <details className="proposal-review-run-details">
                 <summary>Run details</summary>
-                <p>Outcome: {outcome}</p>
+                <p>Outcome: {outcomeLabel(outcome)}</p>
                 <p>Current: {renderSummary(current)}</p>
                 <p>Proposed: {renderSummary(proposed)}</p>
                 <p>Compiled on this device</p>

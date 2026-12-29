@@ -151,6 +151,14 @@ export function loadRedactedConfig(
   return cfg ? redactedView(cfg) : null;
 }
 
+function isHttpUrl(url: string): boolean {
+  try {
+    return /^https?:$/.test(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
 /** Outcome of {@link saveRemoteConfig}: `ok`, or a user-facing validation `error`. */
 export interface SaveResult {
   ok: boolean;
@@ -161,6 +169,8 @@ export interface SaveResult {
  * Persist a project's config.
  *  - A URL carrying `user[:pass]@` userinfo is REJECTED with a validation error
  *    (HIGH-1) — credentials go in the token field, not the URL.
+ *  - Only http(s) addresses work in a browser; self-hosted servers may use plain
+ *    http. Stored configs are not checked, so an older one still loads.
  *  - A blank/whitespace token PRESERVES any already-stored token (REC-4): only a
  *    non-blank token overwrites it; {@link clearRemoteConfig} is the explicit way
  *    to remove a stored token. A first save with a blank token simply stores none.
@@ -177,10 +187,25 @@ export function saveRemoteConfig(
     return { ok: false, error: "Storage is unavailable in this browser." };
   const url = input.url.trim();
   if (url.length === 0) return { ok: false, error: "Enter a remote URL." };
+  // `git@host:me/paper.git` is no URL, but the usual way to write an SSH address.
+  if (/^(ssh:\/\/|[^/\s@]+@[^/\s:]+:)/i.test(url)) {
+    return {
+      ok: false,
+      error:
+        "Browsers cannot use SSH remotes. Paste the HTTPS address of the repository.",
+    };
+  }
   if (urlHasUserinfo(url)) {
     return {
       ok: false,
       error: "Put your access token in the token field, not the URL.",
+    };
+  }
+  if (!isHttpUrl(url)) {
+    return {
+      ok: false,
+      error:
+        "Enter the full address of the repository, starting with https://.",
     };
   }
   const cfg: RemoteConfig = { url };

@@ -97,7 +97,7 @@ import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
 import { exportFailureNotice } from "./export-notice.js";
 import { versionErrorNotice } from "./version-error-notice.js";
-import { ui, statusCount } from "./ui-locale.js";
+import { ui, plural, statusCount } from "./ui-locale.js";
 import { useDocumentTitle } from "./use-document-title.js";
 import { useEditorPrefs } from "./use-editor-prefs.js";
 import { detectMac, formatKeys } from "./use-shortcuts.js";
@@ -1730,6 +1730,10 @@ export function ProjectApp({
   );
   const agentSwitchGuard=useRef(false);
   const [agentScope,setAgentScope]=useState<"active"|"files"|"selection">("active");
+  // The agent panel starts afresh with every opened file; these choices stay.
+  const [agentContextPaths,setAgentContextPaths]=useState<string[]>([]);
+  const [agentProjectEditing,setAgentProjectEditing]=useState(false);
+  const agentDrafts=useRef<Record<string,string>>({});
   const [previousProvider, setPreviousProvider] = useState<ProviderConfig>();
   const model = useMemo(
     () => activeProvider ? createModelClient(activeProvider) : demoModel,
@@ -2038,7 +2042,10 @@ export function ProjectApp({
   // existing awareness "change" stream. Local-only (no connection) is a no-op:
   // `setLocalFocusedThread` short-circuits with no presence, and the count stays 0.
   useEffect(() => {
-    if (!connection) return;
+    if (!connection) {
+      setThreadViewers(0);
+      return;
+    }
     const focusedId = activeThread?.id ?? null;
     connection.setLocalFocusedThread(focusedId);
     if (focusedId === null) {
@@ -3825,13 +3832,14 @@ export function ProjectApp({
   // File.size, pre-`arrayBuffer`) + de-duplicates paths first. Returns the
   // accepted paths (post-suffix) so the insert flows can reference them. Dual
   // viewer gate; degrades to a no-op when there is no BlobStore.
+  const [addingFiles, setAddingFiles] = useState(0);
   const uploadBinaryFiles = (
     files: File[],
     folderPrefix?: string,
     figure?: {valid: () => boolean; apply: (path: string) => void},
   ): Promise<{ path: string; mime: string }[]> => {
+    if (isViewer || !blobStore || files.length === 0) return Promise.resolve([]);
     const run = async (): Promise<{ path: string; mime: string }[]> => {
-      if (isViewer || !blobStore || files.length === 0) return [];
       const snap = project.snapshot();
       const taken = new Set<string>();
       for (const f of snap.files) if (!f.deleted) taken.add(f.path);
@@ -3923,7 +3931,10 @@ export function ProjectApp({
     };
     // Serialize: each gesture runs only after the previous one's pointers are
     // committed, so its snapshot is never stale. Runs even if a prior run threw.
-    const result = uploadChainRef.current.then(run, run);
+    setAddingFiles((n) => n + files.length);
+    const result = uploadChainRef.current
+      .then(run, run)
+      .finally(() => setAddingFiles((n) => n - files.length));
     uploadChainRef.current = result.catch(() => undefined);
     return result;
   };
@@ -4465,6 +4476,7 @@ export function ProjectApp({
       })
       .catch((err) => {
         console.error("version compare failed:", err);
+        if (run !== comparisonRun.current) return;
         setNotice(errorNotice(versionErrorNotice("compare")));
       });
   };
@@ -5886,8 +5898,13 @@ export function ProjectApp({
   };
   // Open the 1905 demo as a NEW project (same path as the picker's Einstein entry).
   const onFirstRunDemo = () => {
-    dismissFirstRun();
-    void createProject(einsteinSeed());
+    void createProject(einsteinSeed(), {
+      // Only once the project exists, and before its editor asks about the chooser.
+      navigate: (href) => { dismissFirstRun(); navigate(href); },
+    }).catch((err) => {
+      console.error("creating the example failed:", err);
+      setNotice(errorNotice(ui("Could not create this project. Check available browser storage and try again.")));
+    });
   };
   const paletteShortcuts = useMemo<Shortcut[]>(
     () => [
@@ -7343,6 +7360,9 @@ export function ProjectApp({
       {canMutate ? (
         <AgentPanel
           switchGuard={agentSwitchGuard} scope={agentScope} onScope={setAgentScope}
+          contextPaths={agentContextPaths} onContextPaths={setAgentContextPaths}
+          projectEditing={agentProjectEditing} onProjectEditing={setAgentProjectEditing}
+          savedDrafts={agentDrafts}
           key={activeFileId}
           model={model}
           provider={activeProvider}
@@ -8236,6 +8256,12 @@ export function ProjectApp({
       {backupWorking && (
         <div className="durability-bar">
           <Notice severity="info" testId="backup-progress" message={ui("Preparing recovery copy…")} />
+        </div>
+      )}
+      {addingFiles > 0 && (
+        <div className="upload-progress">
+          <Notice severity="info" testId="upload-progress"
+            message={plural(addingFiles, "Adding 1 file…", "Adding {n} files…")} />
         </div>
       )}
       {png.controls}

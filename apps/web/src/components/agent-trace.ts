@@ -10,7 +10,7 @@
  * function with unit tests (the repo's test layer is the `node` env, no jsdom).
  */
 
-import type { AgentEvent } from "@galley/shared";
+import type { AgentEvent, AgentRunOutcome } from "@galley/shared";
 import { ANSWER_CUT_NOTE } from "@galley/agent";
 import { ui } from "../ui-locale.js";
 
@@ -141,6 +141,19 @@ export function describeArgs(args: unknown): string {
   return clean.length > ARGS_MAX_LEN ? clean.slice(0, ARGS_MAX_LEN - 1) + "…" : clean;
 }
 
+const OUTCOME_LABELS: Record<AgentRunOutcome, string> = {
+  compiled_clean: "compiles cleanly",
+  max_iters_reached: "stopped at the step limit, may not compile",
+  no_edits: "no changes proposed",
+  cancelled: "stopped",
+  error: "failed",
+};
+
+/** How a run ended, in words. A review that is no agent run names its source itself. */
+export function outcomeLabel(outcome: string): string {
+  return ui((OUTCOME_LABELS as Record<string, string>)[outcome] ?? outcome);
+}
+
 /** One-line summary of a non-text step event for the live trace. */
 export function describe(event: StepEvent): string {
   switch (event.type) {
@@ -168,7 +181,7 @@ export function describe(event: StepEvent): string {
     case "usage":
       return `Usage: ${event.totalTokens} reported tokens (${event.inputTokens} in / ${event.outputTokens} out)`;
     case "run_finished":
-      return `■ finished: ${event.outcome}`;
+      return `■ finished: ${outcomeLabel(event.outcome)}`;
     case "error":
       return `error: ${event.message}`;
   }

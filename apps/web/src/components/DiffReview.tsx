@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { meaningChanges } from "../meaning-changes.js";
 import { DiffBody } from "./DiffBody.js";
+import { outcomeLabel } from "./agent-trace.js";
 
 /**
  * The diff review UI (docs/editing-and-diff.md): a unified line diff from base →
@@ -104,7 +105,7 @@ export function DiffReview({
     >
       {renderBody?.(sourceBody)}
       <div className="diff-head">
-        <span>{actionNote ?? `Proposed changes (${outcome})`}</span>
+        <span>{actionNote ?? `Proposed changes (${outcomeLabel(outcome)})`}</span>
         <span className="diff-actions">
           {/* B13(8): Accept applies immediately (single-click contract kept — the
               edit is reversible via version history), but the title spells out

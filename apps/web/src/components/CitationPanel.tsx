@@ -13,6 +13,10 @@ import {
 } from "@galley/agent";
 import type { CitationEntry, CitationInputKind } from "@galley/agent";
 import { DiffReview } from "./DiffReview.js";
+import { CitationTabs, citationTabPanel } from "./CitationTabs.js";
+import { isFreeEscape } from "./escape-key.js";
+import { useLookup } from "./use-lookup.js";
+import { ui } from "../ui-locale.js";
 import { appendSnippet } from "./authoring-insert.js";
 import {
   importLibrary,
@@ -285,6 +289,27 @@ export function citationInBibliography(
   return false;
 }
 
+function CancelLookup({ onCancel }: { onCancel: () => void }) {
+  return (
+    <button
+      type="button"
+      className="authoring-secondary"
+      data-testid="citation-cancel"
+      onClick={(event) => {
+        onCancel();
+        // This button goes with the lookup; a keyboard needs a next place.
+        if (event.detail === 0)
+          event.currentTarget
+            .closest(".citation-source-pane, .authoring-body")
+            ?.querySelector<HTMLElement>("input, textarea")
+            ?.focus();
+      }}
+    >
+      {ui("Cancel")}
+    </button>
+  );
+}
+
 export function CitationPanel({
   review,
   open,
@@ -299,7 +324,6 @@ export function CitationPanel({
   docked,
 }: CitationPanelProps) {
   const [mode, setMode] = useState<CitationMode>("paste");
-  const lookup = useRef(0);
   const [reviewSource, setReviewSource] = useState("");
   const pasteRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -311,7 +335,6 @@ export function CitationPanel({
   const [input, setInput] = useState("");
   const [resolved, setResolved] = useState<ResolvedCitation | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [resolving, setResolving] = useState(false);
 
   // #17.1 reference-library import: a pasted BibTeX/RIS export -> reviewable list.
   const [libraryText, setLibraryText] = useState("");
@@ -323,7 +346,6 @@ export function CitationPanel({
   // #17.4 literature search: a query -> a results list (fail-closed to empty).
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ResolvedCitation[] | null>(null);
-  const [searching, setSearching] = useState(false);
   // Which backend the Search tab queries (Crossref default). Switching sources
   // clears any prior results/error so a stale list never sits under a new header.
   const [searchSource, setSearchSource] = useState<CitationSearchSource>("crossref");
@@ -344,7 +366,6 @@ export function CitationPanel({
   const [zoteroId, setZoteroId] = useState("");
   const [zoteroKey, setZoteroKey] = useState("");
   const [zoteroResult, setZoteroResult] = useState<ZoteroImportResult | null>(null);
-  const [zoteroConnecting, setZoteroConnecting] = useState(false);
   const [zoteroAdded, setZoteroAdded] = useState<Set<string>>(new Set());
 
   // #17.1 Mendeley pull: read-only Web API → the SAME reviewable library list.
@@ -354,7 +375,6 @@ export function CitationPanel({
   // `mendeleyResult` holds the typed pull outcome.
   const [mendeleyToken, setMendeleyToken] = useState("");
   const [mendeleyResult, setMendeleyResult] = useState<MendeleyImportResult | null>(null);
-  const [mendeleyConnecting, setMendeleyConnecting] = useState(false);
   const [mendeleyAdded, setMendeleyAdded] = useState<Set<string>>(new Set());
 
   // Which source the "Import library" tab is pulling from: a pasted .bib/.ris
@@ -376,11 +396,19 @@ export function CitationPanel({
   // and the search/resolve fails closed as a phantom "network" error. Bind it to
   // the window once. Tests still inject their own fake fetch via `injectedFetch`.
   const defaultFetch: typeof fetch = injectedFetch ?? globalThis.fetch.bind(globalThis);
+  const resolution = useLookup(defaultFetch);
+  const search = useLookup(defaultFetch);
+  const zotero = useLookup(defaultFetch);
+  const mendeley = useLookup(defaultFetch);
+  // A closed panel waits for nothing.
+  useEffect(() => () => {
+    for (const lookup of [resolution, search, zotero, mendeley]) lookup.cancel();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isFreeEscape(e)) {
         e.preventDefault();
         onClose();
       }
@@ -402,25 +430,21 @@ export function CitationPanel({
     .filter(row => !hideSearchAdded || !citationInBibliography(row.key, existingKeys, searchAdded));
 
   const resolve = async () => {
-    if (input.trim().length === 0 || resolving) return;
-    const request = ++lookup.current;
-    setResolving(true);
+    if (input.trim().length === 0 || resolution.busy) return;
     setError(null);
     setResolved(null);
     try {
-      const result = await resolveCitation({
+      const result = await resolution.run((fetch) => resolveCitation({
         input,
         // Omit when absent (exactOptionalPropertyTypes: the target is `existingKeys?`, not `| undefined`).
         ...(existingKeys !== undefined ? { existingKeys } : {}),
-        // Default to the global fetch; the DOI/URL path is the only consumer.
-        fetch: defaultFetch,
-      });
-      if (request === lookup.current) setResolved(result);
+        // The DOI/URL path is the only consumer.
+        fetch,
+      }));
+      if (result) setResolved(result);
     } catch (err) {
       // Fail-closed: a visible message, and `onInsert` is never reached.
-      if (request === lookup.current) setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (request === lookup.current) setResolving(false);
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -533,26 +557,22 @@ export function CitationPanel({
   // discriminated outcome so a FAILED request surfaces a distinct, actionable
   // message instead of masquerading as an empty "no results".
   const runSearch = async () => {
-    if (query.trim().length === 0 || searching) return;
-    setSearching(true);
+    if (query.trim().length === 0 || search.busy) return;
     setSubmitted(query.trim());
     setResultFilter("");
     setHideSearchAdded(false);
     setResults(null);
     setSearchError(null);
     setSearchAdded(new Set());
-    try {
-      const outcome = await searchCitationsDetailed({
-        query,
-        fetch: defaultFetch,
-        source: searchSource,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      if (outcome.ok) setResults(outcome.results);
-      else setSearchError(outcome.reason);
-    } finally {
-      setSearching(false);
-    }
+    const outcome = await search.run((fetch) => searchCitationsDetailed({
+      query,
+      fetch,
+      source: searchSource,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (!outcome) return;
+    if (outcome.ok) setResults(outcome.results);
+    else setSearchError(outcome.reason);
   };
 
   // Switch the search backend, clearing any prior results/error/added-state so a
@@ -572,23 +592,18 @@ export function CitationPanel({
   // handed to the helper (header-only inside the core) and never persisted/echoed.
   const zoteroRows = zoteroResult?.ok ? zoteroResult.result : null;
   const runZoteroConnect = async () => {
-    if (zoteroId.trim().length === 0 || zoteroKey.trim().length === 0 || zoteroConnecting) {
+    if (zoteroId.trim().length === 0 || zoteroKey.trim().length === 0 || zotero.busy) {
       return;
     }
-    setZoteroConnecting(true);
     setZoteroResult(null);
     setZoteroAdded(new Set());
-    try {
-      const res = await connectZoteroLibrary({
-        library: { kind: zoteroKind, id: zoteroId.trim() },
-        apiKey: zoteroKey,
-        fetch: defaultFetch,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      setZoteroResult(res);
-    } finally {
-      setZoteroConnecting(false);
-    }
+    const res = await zotero.run((fetch) => connectZoteroLibrary({
+      library: { kind: zoteroKind, id: zoteroId.trim() },
+      apiKey: zoteroKey,
+      fetch,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (res) setZoteroResult(res);
   };
 
   // Add ONE pulled Zotero row to the bibliography (same seam as the paste-library
@@ -618,22 +633,17 @@ export function CitationPanel({
   // handed to the helper (header-only inside the core) and never persisted/echoed.
   const mendeleyRows = mendeleyResult?.ok ? mendeleyResult.result : null;
   const runMendeleyConnect = async () => {
-    if (mendeleyToken.trim().length === 0 || mendeleyConnecting) {
+    if (mendeleyToken.trim().length === 0 || mendeley.busy) {
       return;
     }
-    setMendeleyConnecting(true);
     setMendeleyResult(null);
     setMendeleyAdded(new Set());
-    try {
-      const res = await connectMendeleyLibrary({
-        apiToken: mendeleyToken,
-        fetch: defaultFetch,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      setMendeleyResult(res);
-    } finally {
-      setMendeleyConnecting(false);
-    }
+    const res = await mendeley.run((fetch) => connectMendeleyLibrary({
+      apiToken: mendeleyToken,
+      fetch,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (res) setMendeleyResult(res);
   };
 
   // Add ONE pulled Mendeley row to the bibliography (same seam as the paste-library
@@ -658,10 +668,7 @@ export function CitationPanel({
   };
 
   const switchMode = (m: CitationMode) => {
-    if (m !== mode) {
-      lookup.current++;
-      setResolving(false);
-    }
+    if (m !== mode) resolution.cancel();
     setMode(m);
     setError(null);
   };
@@ -707,64 +714,22 @@ export function CitationPanel({
           </button>
         </header>
 
-        <div
-          className="citation-tabs"
-          role="tablist"
-          aria-label="How to add a citation"
-          data-testid="citation-modes"
-        >
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-paste"
-            aria-selected={mode === "paste"}
-            onClick={() => switchMode("paste")}
-          >
-            Paste
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-search"
-            aria-selected={mode === "search"}
-            onClick={() => switchMode("search")}
-          >
-            Search
-          </button>
-          <button type="button" role="tab" className="citation-tab" data-testid="manage-sources"
-            aria-selected={mode === "library" || mode === "dedup"} onClick={()=>switchMode("library")}>
-            Manage sources
-          </button>
-        </div>
-        {(mode === "library" || mode === "dedup") && <div className="citation-tabs" role="tablist" aria-label="Manage sources">
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-library"
-            aria-selected={mode === "library"}
-            onClick={() => switchMode("library")}
-          >
-            Import library
-          </button>
-          {dedupAvailable && (
-            <button
-              type="button"
-              role="tab"
-              className="citation-tab"
-              data-testid="citation-mode-dedup"
-              aria-selected={mode === "dedup"}
-              onClick={() => switchMode("dedup")}
-            >
-              Deduplicate
-            </button>
-          )}
-        </div>}
+        <CitationTabs label="How to add a citation" testId="citation-modes"
+          onSelect={(tab) => switchMode(tab === "sources" ? "library" : tab)}
+          tabs={[
+            { id: "paste", label: "Paste", testId: "citation-mode-paste", selected: mode === "paste" },
+            { id: "search", label: "Search", testId: "citation-mode-search", selected: mode === "search" },
+            { id: "sources", label: "Manage sources", testId: "manage-sources", selected: mode === "library" || mode === "dedup" },
+          ]} />
+        {(mode === "library" || mode === "dedup") && <CitationTabs label="Manage sources"
+          onSelect={switchMode}
+          tabs={[
+            { id: "library", label: "Import library", testId: "citation-mode-library", selected: mode === "library" },
+            ...(dedupAvailable ? [{ id: "dedup", label: "Deduplicate", testId: "citation-mode-dedup", selected: mode === "dedup" } as const] : []),
+          ]} />}
 
         {mode === "paste" && (
-        <div className="authoring-body">
+        <div className="authoring-body" {...citationTabPanel("paste")}>
           {reviewSource ? (
             <div className="authoring-actions">
               <span>Reviewing a result from {reviewSource}</span>
@@ -791,7 +756,7 @@ export function CitationPanel({
             aria-label="Citation to add"
             rows={5}
             ref={pasteRef}
-            readOnly={resolving}
+            readOnly={resolution.busy}
             onChange={(e) => { setInput(e.target.value); reset(); }}
           />
 
@@ -804,17 +769,18 @@ export function CitationPanel({
               type="button"
               className="authoring-primary"
               data-testid="citation-resolve"
-              disabled={input.trim().length === 0 || kind === "unknown" || resolving}
+              disabled={input.trim().length === 0 || kind === "unknown" || resolution.busy}
               onClick={() => void resolve()}
             >
-              {resolving ? "Resolving…" : "Resolve"}
+              {resolution.busy ? "Resolving…" : "Resolve"}
             </button>
+            {resolution.busy && <CancelLookup onCancel={resolution.cancel} />}
             {(input || resolved || error) && (
               <button
                 type="button"
                 className="authoring-secondary"
                 data-testid="citation-reset"
-                disabled={resolving}
+                disabled={resolution.busy}
                 onClick={() => {
                   reset();
                   setInput("");
@@ -869,39 +835,36 @@ export function CitationPanel({
         )}
 
         {mode === "library" && (
-          <div className="authoring-body" data-testid="citation-library-body">
+          <div className="authoring-body" data-testid="citation-library-body" {...citationTabPanel("library")}>
             <div
               className="citation-library-source"
-              role="tablist"
+              role="group"
               aria-label="Library source"
               data-testid="citation-library-source"
             >
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-paste"
-                aria-selected={librarySource === "paste"}
+                aria-pressed={librarySource === "paste"}
                 onClick={() => setLibrarySource("paste")}
               >
                 Paste file
               </button>
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-zotero"
-                aria-selected={librarySource === "zotero"}
+                aria-pressed={librarySource === "zotero"}
                 onClick={() => setLibrarySource("zotero")}
               >
                 Zotero
               </button>
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-mendeley"
-                aria-selected={librarySource === "mendeley"}
+                aria-pressed={librarySource === "mendeley"}
                 onClick={() => setLibrarySource("mendeley")}
               >
                 Mendeley
@@ -1139,12 +1102,13 @@ export function CitationPanel({
                     disabled={
                       !/^\d+$/.test(zoteroId.trim()) ||
                       zoteroKey.trim().length === 0 ||
-                      zoteroConnecting
+                      zotero.busy
                     }
                     onClick={() => void runZoteroConnect()}
                   >
-                    {zoteroConnecting ? "Connecting…" : "Connect"}
+                    {zotero.busy ? "Connecting…" : "Connect"}
                   </button>
+                  {zotero.busy && <CancelLookup onCancel={zotero.cancel} />}
                   {zoteroResult && (
                     <button
                       type="button"
@@ -1210,11 +1174,12 @@ export function CitationPanel({
                     type="button"
                     className="authoring-primary"
                     data-testid="citation-mendeley-connect"
-                    disabled={mendeleyToken.trim().length === 0 || mendeleyConnecting}
+                    disabled={mendeleyToken.trim().length === 0 || mendeley.busy}
                     onClick={() => void runMendeleyConnect()}
                   >
-                    {mendeleyConnecting ? "Connecting…" : "Connect"}
+                    {mendeley.busy ? "Connecting…" : "Connect"}
                   </button>
+                  {mendeley.busy && <CancelLookup onCancel={mendeley.cancel} />}
                   {mendeleyResult && (
                     <button
                       type="button"
@@ -1247,7 +1212,7 @@ export function CitationPanel({
         )}
 
         {mode === "search" && (
-          <div className="authoring-body" data-testid="citation-search-body">
+          <div className="authoring-body" data-testid="citation-search-body" {...citationTabPanel("search")}>
             <p className="authoring-status">
               Search the literature by title, author, or keywords. Insert a result
               straight into your document (it's added to the bibliography too), add
@@ -1256,7 +1221,7 @@ export function CitationPanel({
 
             <div
               className="citation-library-source"
-              role="tablist"
+              role="group"
               aria-label="Search source"
               data-testid="citation-search-source"
             >
@@ -1264,11 +1229,10 @@ export function CitationPanel({
                 <button
                   key={s.id}
                   type="button"
-                  role="tab"
                   className="citation-source-tab"
                   data-testid={`citation-search-source-${s.id}`}
-                  disabled={searching}
-                  aria-selected={searchSource === s.id}
+                  disabled={search.busy}
+                  aria-pressed={searchSource === s.id}
                   onClick={() => switchSearchSource(s.id)}
                 >
                   {s.label}
@@ -1297,14 +1261,15 @@ export function CitationPanel({
                 type="button"
                 className="authoring-primary"
                 data-testid="citation-search-run"
-                disabled={query.trim().length === 0 || searching}
+                disabled={query.trim().length === 0 || search.busy}
                 onClick={() => void runSearch()}
               >
-                {searching ? "Searching…" : `${searchError && submitted === query.trim() ? "Retry" : "Search"} ${searchSourceLabel(searchSource)}`}
+                {search.busy ? "Searching…" : `${searchError && submitted === query.trim() ? "Retry" : "Search"} ${searchSourceLabel(searchSource)}`}
               </button>
+              {search.busy && <CancelLookup onCancel={search.cancel} />}
             </div>
 
-            {(query || results || searchError) && !searching && (
+            {(query || results || searchError) && !search.busy && (
               <button type="button" className="authoring-secondary" onClick={() => {
                 setQuery("");
                 setResults(null);
@@ -1404,7 +1369,7 @@ export function CitationPanel({
         )}
 
         {mode === "dedup" && dedupAvailable && (
-          <div className="authoring-body" data-testid="citation-dedup-body">
+          <div className="authoring-body" data-testid="citation-dedup-body" {...citationTabPanel("dedup")}>
             <p className="authoring-status">
               Find and remove duplicate entries already in your bibliography — the
               same work added twice (matched by DOI, else title + year). The first
