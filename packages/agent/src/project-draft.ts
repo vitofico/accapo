@@ -1,5 +1,6 @@
 import type { CheckResult, EditBlock } from "@galley/shared";
 import { applyEdits } from "./apply-edits.js";
+import { searchProjectFiles } from "./project-search.js";
 import {
   formatFailuresForModel,
   sanitizeEcho,
@@ -35,29 +36,11 @@ export function createProjectDraft(options: ProjectDraftOptions) {
         .filter((path) => allowed.has(path))
         .map((path) => ({ path, fileId: path })),
     readFile: (path) => (allowed.has(path) ? (files.get(path) ?? null) : null),
-    search: (query) => {
-      const needle = query.trim().toLowerCase();
-      if (!needle) return { files: [], totalMatches: 0 };
-      const results = [...files]
-        .filter(([path]) => allowed.has(path))
-        .map(([path, text]) => ({
-          path,
-          matches: text
-            .split("\n")
-            .map((snippet, index) => ({ line: index + 1, snippet }))
-            .filter((match) => match.snippet.toLowerCase().includes(needle))
-            .slice(0, 10),
-        }))
-        .filter((file) => file.matches.length)
-        .slice(0, 10);
-      return {
-        files: results,
-        totalMatches: results.reduce(
-          (count, file) => count + file.matches.length,
-          0,
-        ),
-      };
-    },
+    search: (query) =>
+      searchProjectFiles(
+        rows().filter(({ path }) => allowed.has(path)).map((file) => ({ ...file, fileId: file.path })),
+        query,
+      ),
   };
   return {
     tools,

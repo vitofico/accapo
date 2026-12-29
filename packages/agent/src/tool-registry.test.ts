@@ -28,6 +28,7 @@ import {
   type ProjectToolsSeam,
   type ToolSeams,
 } from "./tool-registry.js";
+import { searchProjectFiles } from "./project-search.js";
 import { SYSTEM_PROMPT } from "./tools.js";
 import { runAgent } from "./run-agent.js";
 import type { ModelStep } from "./model.js";
@@ -498,6 +499,20 @@ describe("tool registry — project tool output caps", () => {
     }
     expect(result.resultText).toContain("(results truncated — refine the query to see more)");
     expect(result.summary).toContain("(truncated)");
+  });
+
+  it("search_project shows each matching line once, around its first match", async () => {
+    const line = `  ${"x".repeat(400)} needle needle needle needle needle ${"y".repeat(400)}`;
+    const text = `${line}\none more needle`;
+    const seams = bareSeams({
+      projectTools: { listFiles: () => [], readFile: () => null, search: (query) => searchProjectFiles([{ fileId: "f", path: "/a.typ", text }], query) },
+    });
+    const { result } = await runEntry("search_project", seams, { query: "needle" });
+    const [head, first, second, ...rest] = result.resultText.split("\n");
+    expect(head).toBe("Found 6 match(es); showing 2 line(s):");
+    expect(first).toMatch(/^\/a\.typ:1: …x+ needle needle needle needle needle y+…$/);
+    expect(second).toBe("/a.typ:2: one more needle");
+    expect(rest).toEqual([]); // nothing was left out, so no truncation note
   });
 
   it("search_project reports a no-match result plainly", async () => {

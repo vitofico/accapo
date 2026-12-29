@@ -242,6 +242,28 @@ it("edits project files under any name, and creates files in any script", async 
     expect((await create(path)).ok, path).toBe(false);
 });
 
+it("tells a multi-file run how many matches there are, not how many it is shown", async () => {
+  const model = new FakeModel([
+    { text: "", toolCalls: [{ id: "s", name: "search_project", args: { query: "Needle" } }] },
+    finalAnswer("done"),
+  ]);
+  await finish({
+    userRequest: "find", baseSource: "main", baseRevision: 0, compiler: compiler(), model, activeFilePath: "/main.typ",
+    projectEditing: {
+      files: [
+        { path: "/main.typ", text: "main" },
+        { path: "/long.typ", text: "a needle\n".repeat(30) },
+        { path: "/private.typ", text: "needle" },
+      ],
+      activePath: "/main.typ",
+      allowedPaths: ["/main.typ", "/long.typ"],
+      check: async () => ({ ok: true, diagnostics: [], pageCount: 1, durationMs: 1 }),
+    },
+  });
+  expect(toolReply(model)).toMatch(/^Found 30 match\(es\); showing 10 line\(s\):\n\/long\.typ:1: a needle\n[^]*\(results truncated/);
+  expect(toolReply(model)).not.toContain("private");
+});
+
 it("tells the model and the reader that a reply was cut at the output limit", async () => {
   const cut = { text: "", toolCalls: [{ id: "c", name: "propose_edit" as const, args: '{"edits":[{"sea' }], truncated: true as const };
   const model = new FakeModel([cut, { text: "Half an ans", toolCalls: [], truncated: true }]);
