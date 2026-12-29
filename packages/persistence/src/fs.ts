@@ -11,8 +11,9 @@
  * Layout under `root/`:
  *   projects/<id>/project.json        { id, name, ownerId }
  *   projects/<id>/members.json        { "<userId>": "<role>" }
- *   crdt/<id>/snapshot.bin            compacted state (optional)
- *   crdt/<id>/updates/<seq>.bin       append-only update log (numeric seq)
+ *   crdt/<id>/updates/<seq>.bin       update log (numeric seq); compaction appends
+ *                                     the folded state and deletes what it folded
+ *   crdt/<id>/snapshot.bin            folded state of earlier releases (optional)
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -68,19 +69,24 @@ async function readJson<T>(path: string): Promise<T | null> {
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
-/** Two instances may write the same folder, so many tries mean something is wrong. */
-const MAX_APPEND_TRIES = 20;
+/** Two instances may use the same folder, so many tries mean something is wrong. */
+const MAX_TRIES = 20;
 /** What a filesystem without hard links answers. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
 
-/** Give a finished file its name, or fail with EEXIST. Never replaces a file. */
+const exists = (path: string) => access(path).then(() => true, () => false);
+
+/**
+ * Give a finished file its name, or fail with EEXIST. Where the filesystem has no
+ * hard links it can only look first: two instances that publish the same name at the
+ * same moment can then still replace one another's file.
+ */
 async function publishNew(tmp: string, path: string): Promise<void> {
   try {
     await link(tmp, path);
   } catch (error) {
     if (!NO_HARD_LINKS.has(errorCode(error) ?? "")) throw error;
-    const taken = await access(path).then(() => true, () => false);
-    if (taken) throw Object.assign(new Error("name taken"), { code: "EEXIST" });
+    if (await exists(path)) throw Object.assign(new Error("name taken"), { code: "EEXIST" });
     await rename(tmp, path);
     return;
   }
@@ -390,7 +396,7 @@ export class FsCrdtStore implements CrdtStore {
   flush(projectId: ProjectId, previouslyFlushed = false): Promise<void> {
     return this.lock.run(projectId, async () => {
       await this.assertLive(projectId);
-      // Appends and compactions sync the new file and its parent directories
+      // Appends, folded state included, sync the new file and its parent directories
       // before they finish. Only the first barrier needs to audit older writes.
       if (previouslyFlushed) return;
       const dir = this.dir(projectId);
@@ -400,9 +406,7 @@ export class FsCrdtStore implements CrdtStore {
       // Include logs written by older adapters before this stronger barrier existed.
       const paths = [
         join(dir, "snapshot.bin"),
-        ...seqs.map((seq) =>
-          join(updatesDir, `${String(seq).padStart(12, "0")}.bin`),
-        ),
+        ...seqs.map((seq) => this.updatePath(projectId, seq)),
       ];
       for (const path of paths) {
         let file;
@@ -448,76 +452,95 @@ export class FsCrdtStore implements CrdtStore {
     const bytes = new Uint8Array(update);
     return this.lock.run(projectId, async () => {
       await this.assertLive(projectId);
-      const dir = this.updatesDir(projectId);
-      await mkdir(dir, { recursive: true });
-      for (let tries = 1; ; tries++) {
-        const next =
-          this.nextSeq.get(projectId) ??
-          ((await this.seqs(projectId)).at(-1) ?? -1) + 1;
-        // A write that fails may or may not have left its file: look again then.
-        this.nextSeq.delete(projectId);
-        // Zero-pad for tidy listings; parsing is numeric so width is cosmetic.
-        const name = `${String(next).padStart(12, "0")}.bin`;
-        try {
-          await this.atomicBytes(join(dir, name), bytes, publishNew);
-        } catch (error) {
-          // Another instance took this number. The folder shows what is free now.
-          if (errorCode(error) === "EEXIST" && tries < MAX_APPEND_TRIES) continue;
-          throw error;
-        }
-        this.nextSeq.set(projectId, next + 1);
-        return;
-      }
+      await this.appendUnlocked(projectId, bytes);
     });
+  }
+
+  private updatePath(id: ProjectId, seq: number): string {
+    // Zero-pad for tidy listings; parsing is numeric so width is cosmetic.
+    return join(this.updatesDir(id), `${String(seq).padStart(12, "0")}.bin`);
+  }
+
+  private async appendUnlocked(
+    projectId: ProjectId,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    await mkdir(this.updatesDir(projectId), { recursive: true });
+    for (let tries = 1; ; tries++) {
+      const next =
+        this.nextSeq.get(projectId) ??
+        ((await this.seqs(projectId)).at(-1) ?? -1) + 1;
+      // A write that fails may or may not have left its file: look again then.
+      this.nextSeq.delete(projectId);
+      try {
+        await this.atomicBytes(this.updatePath(projectId, next), bytes, publishNew);
+      } catch (error) {
+        // Another instance took this number. The folder shows what is free now.
+        if (errorCode(error) === "EEXIST" && tries < MAX_TRIES) continue;
+        throw error;
+      }
+      // Folding deletes in ascending order. If the file before this one is gone, this
+      // number may have been used and freed, and another instance still folding may
+      // delete it again. Store the edit once more, after the newest file.
+      if (next > 0 && tries < MAX_TRIES && !(await exists(this.updatePath(projectId, next - 1))))
+        continue;
+      this.nextSeq.set(projectId, next + 1);
+      return;
+    }
   }
 
   loadUpdates(projectId: ProjectId): Promise<Uint8Array[]> {
     return this.lock.run(projectId, async () => {
       await this.assertLive(projectId);
-      return this.loadUpdatesUnlocked(projectId);
+      return (await this.loadUnlocked(projectId)).updates;
     });
   }
 
+  /**
+   * Append the folded state, then delete exactly the files it holds. Another instance
+   * may append or fold meanwhile: nothing it wrote is replaced or deleted unread, and
+   * the newest file always stays, so numbers only go up. Folded files that a crash
+   * leaves behind are harmless, because applying an update twice changes nothing.
+   */
   compact(projectId: ProjectId): Promise<void> {
     return this.lock.run(projectId, async () => {
-      this.nextSeq.delete(projectId);
       await this.assertLive(projectId);
-      const all = await this.loadUpdatesUnlocked(projectId);
-      if (all.length === 0) return;
-      const merged = compactUpdates(all);
-      const dir = this.dir(projectId);
-      await mkdir(dir, { recursive: true });
-      // Write the new snapshot atomically, THEN drop the now-folded-in update log.
-      const snapPath = join(dir, "snapshot.bin");
-      await this.atomicBytes(snapPath, merged);
-      await rm(this.updatesDir(projectId), { recursive: true, force: true });
-      await this.syncParents(snapPath);
+      const { updates, paths } = await this.loadUnlocked(projectId);
+      if (updates.length === 0) return;
+      this.nextSeq.delete(projectId);
+      await this.appendUnlocked(projectId, compactUpdates(updates));
+      for (const path of paths) await rm(path, { force: true }); // ascending, see appendUnlocked
     });
   }
 
-  /** The body of loadUpdates without the lock — for use inside an already-locked op. */
-  private async loadUpdatesUnlocked(
+  /** What is stored, and the files it came from in log order. Needs the room's lock. */
+  private async loadUnlocked(
     projectId: ProjectId,
-  ): Promise<Uint8Array[]> {
-    const out: Uint8Array[] = [];
-    const snap = await this.readBin(join(this.dir(projectId), "snapshot.bin"));
-    if (snap) out.push(snap);
+    tries = 1,
+  ): Promise<{ updates: Uint8Array[]; paths: string[] }> {
+    const updates: Uint8Array[] = [];
+    const paths: string[] = [];
+    const snapPath = join(this.dir(projectId), "snapshot.bin");
+    const snap = await this.readBin(snapPath);
+    if (snap) {
+      updates.push(snap);
+      paths.push(snapPath);
+    }
     const seqs = await this.seqs(projectId);
     // One file per update: read a bounded group at a time, keeping log order.
     for (let i = 0; i < seqs.length; i += 32) {
-      const group = await Promise.all(
-        seqs.slice(i, i + 32).map((seq) =>
-          this.readBin(
-            join(
-              this.updatesDir(projectId),
-              `${String(seq).padStart(12, "0")}.bin`,
-            ),
-          ),
-        ),
-      );
-      for (const u of group) if (u) out.push(u);
+      const group = seqs.slice(i, i + 32).map((seq) => this.updatePath(projectId, seq));
+      const read = await Promise.all(group.map((path) => this.readBin(path)));
+      // Another instance folded this file since the listing. Read what replaced it.
+      if (read.includes(null) && tries < MAX_TRIES)
+        return this.loadUnlocked(projectId, tries + 1);
+      read.forEach((bytes, at) => {
+        if (!bytes) return;
+        updates.push(bytes);
+        paths.push(group[at]!);
+      });
     }
-    return out;
+    return { updates, paths };
   }
 
   private async readBin(path: string): Promise<Uint8Array | null> {

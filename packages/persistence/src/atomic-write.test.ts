@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CollabDocument, restoreDoc } from "@galley/collab";
+import { CollabDocument, compactUpdates, restoreDoc } from "@galley/collab";
 import { writeAtomic } from "./atomic-write.js";
 import { FsConnectorCheckpoints } from "./fs-connector-activity.js";
 import { FsCrdtStore } from "./fs.js";
@@ -15,6 +15,9 @@ const steps: string[] = [];
 let listings = 0;
 let failSync: ((path: string) => boolean) | undefined;
 let hardLinks = true;
+/** Runs once, just before a file gets its name or a log file is read. */
+let beforeLink: (() => Promise<unknown>) | undefined;
+let beforeRead: (() => Promise<unknown>) | undefined;
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
@@ -37,8 +40,19 @@ vi.mock("node:fs/promises", async (original) => {
     },
     link: async (from: string, to: string) => {
       steps.push("link");
+      const meanwhile = beforeLink;
+      beforeLink = undefined;
+      await meanwhile?.();
       if (!hardLinks) throw Object.assign(new Error("no hard links"), { code: "EPERM" });
       await real.link(from, to);
+    },
+    readFile: async (...args: Parameters<typeof real.readFile>) => {
+      if (String(args[0]).endsWith("0.bin")) {
+        const meanwhile = beforeRead;
+        beforeRead = undefined;
+        await meanwhile?.();
+      }
+      return real.readFile(...args);
     },
     readdir: (...args: Parameters<typeof real.readdir>) => {
       listings++;
@@ -54,6 +68,7 @@ beforeEach(async () => {
   listings = 0;
   failSync = undefined;
   hardLinks = true;
+  beforeLink = beforeRead = undefined;
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
@@ -179,18 +194,68 @@ it("keeps edits whose folder sync failed, and never reuses their number", async 
   );
 });
 
-it("numbers a log from the folder again after a compaction, finished or not", async () => {
+const files = (...numbers: number[]) => numbers.map((n) => `${String(n).padStart(12, "0")}.bin`);
+
+it("never uses a log number again after a compaction, finished or not", async () => {
   const { store, text } = await typedRoom();
   await store.compact("room");
   await store.appendUpdate("room", text.edit("c"));
-  expect(await log()).toEqual(["000000000000.bin"]);
-  // The snapshot is written, but the folded log stays.
+  expect(await log()).toEqual(files(2, 3));
+  // The folded state is written but not confirmed, so the files it holds stay.
   failSync = (path) => path.endsWith("room");
   await expect(store.compact("room")).rejects.toThrow("sync failed");
   failSync = undefined;
   await store.appendUpdate("room", text.edit("d"));
-  expect(await log()).toHaveLength(2);
+  expect(await log()).toEqual(files(2, 3, 4, 5));
   expect(text.read(await store.loadUpdates("room"))).toBe("abcd");
+});
+
+it("folds the snapshot of an earlier release into the log", async () => {
+  const { store, text } = await typedRoom();
+  const snapshot = join(root, "crdt/room/snapshot.bin");
+  await writeFile(snapshot, compactUpdates(await store.loadUpdates("room")));
+  await rm(join(root, "crdt/room/updates"), { recursive: true });
+  const next = new FsCrdtStore(root);
+  await next.appendUpdate("room", text.edit("c"));
+  await next.compact("room");
+  expect(await readdir(join(root, "crdt/room"))).toEqual(["updates"]);
+  expect(text.read(await next.loadUpdates("room"))).toBe("abc");
+});
+
+it("loses nothing another instance appends or folds during a compaction", async () => {
+  const { store, text } = await typedRoom();
+  const other = new FsCrdtStore(root);
+  // Appended after this compaction read the log.
+  beforeLink = () => other.appendUpdate("room", text.edit("c"));
+  await store.compact("room");
+  expect(text.read(await other.loadUpdates("room"))).toBe("abc");
+  // Folded, and appended to, while a slower compaction holds the older log.
+  beforeLink = async () => {
+    await other.appendUpdate("room", text.edit("d"));
+    await other.compact("room");
+    await other.appendUpdate("room", text.edit("e"));
+  };
+  await store.compact("room");
+  expect(text.read(await store.loadUpdates("room"))).toBe("abcde");
+});
+
+it("does not leave an edit under a number that a slower compaction will delete", async () => {
+  const { store, text } = await typedRoom(); // its next number is 2
+  const other = new FsCrdtStore(root);
+  const slow = new FsCrdtStore(root);
+  await other.appendUpdate("room", text.edit("c")); // takes 2
+  beforeLink = async () => {
+    await other.compact("room"); // frees 0 to 2
+    await store.appendUpdate("room", text.edit("d"));
+  };
+  await slow.compact("room"); // deletes 0 to 2
+  expect(text.read(await slow.loadUpdates("room"))).toBe("abcd");
+});
+
+it("reads the whole log when another instance folds it meanwhile", async () => {
+  const { store, text } = await typedRoom();
+  beforeRead = () => new FsCrdtStore(root).compact("room");
+  expect(text.read(await store.loadUpdates("room"))).toBe("ab");
 });
 
 it("syncs each folder once in the first durability check, after every file", async () => {
