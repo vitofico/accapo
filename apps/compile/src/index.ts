@@ -16,7 +16,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { bytesToBase64 } from "@galley/compiler";
 import { decodeCompileInput } from "./compile-input-wire.js";
 import { RegistryBusyError } from "./registry-resolver.js";
 import { CompileUnavailableError } from "./isolated-backend.js";
@@ -380,12 +379,12 @@ export function createCompileApp(options: CompileAppOptions): Hono {
         metrics.completed++;
         return c.json(result);
       }
-      const result = await backend.export(input, jobOptions);
+      const { pdf, ...result } = await backend.export(input, jobOptions);
       metrics.completed++;
       const wire: ExportResultWire = {
         ok: result.ok,
         diagnostics: result.diagnostics,
-        pdfBase64: result.pdf === null ? null : bytesToBase64(result.pdf),
+        pdfBase64: pdf && Buffer.from(pdf.buffer, pdf.byteOffset, pdf.byteLength).toString("base64"),
       };
       return c.json(wire);
     } catch (err) {
