@@ -14,6 +14,7 @@
  * handled by the isolated worker-thread backend.
  */
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { bytesToBase64 } from "@galley/compiler";
 import { decodeCompileInput } from "./compile-input-wire.js";
@@ -202,7 +203,6 @@ export function createCachedReadiness(
 }
 
 const OPS = new Set(["check", "render", "export"]);
-const utf8 = new TextEncoder();
 
 /** Validate before the backend sees any untrusted input. */
 function parseRequest(
@@ -244,6 +244,8 @@ export function createCompileApp(options: CompileAppOptions): Hono {
     admitted: 0,
     completed: 0,
     failed: 0,
+    /** `failed` by cause: killed at the time limit, worker crash, internal error. */
+    failures: { timeout: 0, fault: 0, error: 0 },
     cancelled: 0,
     rejected: 0,
     totalDurationMs: 0,
@@ -322,21 +324,20 @@ export function createCompileApp(options: CompileAppOptions): Hono {
     return ready ? c.json({ ready: true }) : c.json({ ready: false }, 503);
   });
 
-  app.post("/compile", async (c) => {
+  app.post("/compile", bodyLimit({
+    maxSize: limits.maxRequestBytes,
+    onError: (c) => c.json({ error: "request too large" }, 413),
+  }), async (c) => {
     if (options.isDraining?.()) {
       metrics.rejected++;
       c.header("Retry-After", "1");
       return c.json({ error: "server draining" }, 503);
     }
-    // Cap the raw body BEFORE parsing, so a huge payload can't exhaust memory.
     let raw: string;
     try {
       raw = await c.req.text();
     } catch {
       return c.json({ error: "could not read body" }, 400);
-    }
-    if (utf8.encode(raw).length > limits.maxRequestBytes) {
-      return c.json({ error: "request too large" }, 413);
     }
     let body: unknown;
     try {
@@ -400,7 +401,16 @@ export function createCompileApp(options: CompileAppOptions): Hono {
         c.header("Retry-After", "1");
         return c.json({ error: "server busy" }, 503);
       }
+      const reason =
+        err instanceof CompileUnavailableError && err.reason !== "capacity"
+          ? err.reason
+          : "error";
       metrics.failed++;
+      metrics.failures[reason]++;
+      // Never the error's message: it can quote the document.
+      console.error(
+        `[galley/compile] ${op} failed: reason=${reason} ms=${Math.round(performance.now() - started)} bytes=${Buffer.byteLength(raw)}`,
+      );
       // A killed/faulted isolated worker (timeout or thread crash) is an
       // availability failure, not a bad document → 503 so clients can retry while
       // the service stays up. Everything else is an opaque 500 (never leak the

@@ -234,13 +234,9 @@ export class HostedBlobHandler {
     cleanups.add(cleanup);
     ws.once("close", cleanup);
     ws.on("error", cleanup);
+    // The transport aborts an upload that stops sending (BLOB_IDLE_TRANSFER_MS) and
+    // settles it, so a silent one cannot retain the memory reservation forever.
     transport.connect();
-    // A silent/incomplete upload cannot retain the global memory reservation forever.
-    const timer = setInterval(() => {
-      if (inbound.size) ws.terminate();
-    }, 60000);
-    timer.unref();
-    ws.once("close", () => clearInterval(timer));
   }
   closeRoom(room: string): void {
     for (const close of [...(this.rooms.get(room) ?? [])]) close();

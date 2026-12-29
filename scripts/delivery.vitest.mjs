@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -221,3 +221,16 @@ it.each(["SIGTERM", "SIGINT", "stall"])(
     }
   },
 );
+
+it.each([
+  ["deploy/k8s", "ghcr.io/test/image:latest", /pinned by digest.*image:latest/],
+  ["deploy/nowhere", digest, /deployment in this checkout.*deploy\/nowhere/],
+])("render-deployment says why it refuses %s %s", (target, image, reason) => {
+  const run = spawnSync("scripts/render-deployment", [target, image], {
+    encoding: "utf8",
+  });
+  expect(run.status).toBe(2);
+  expect(run.stdout).toBe("");
+  expect(run.stderr).toMatch(reason);
+  expect(run.stderr).toMatch(/Usage:/);
+});

@@ -41,7 +41,9 @@ IMAGE=""            # explicit prebuilt image to trivy-scan
 BUILD_IMAGE=0       # build galley-runtime before the trivy scan
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --image) IMAGE="${2:-}"; shift 2 ;;
+    --image)
+      [[ -n "${2:-}" ]] || { echo "--image needs an image name (try --help)" >&2; exit 2; }
+      IMAGE="$2"; shift 2 ;;
     --build-image) BUILD_IMAGE=1; shift ;;
     -h|--help)
       sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'

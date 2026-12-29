@@ -145,8 +145,8 @@ long as the hatch is on. One thing it will **not** do is downgrade a real IdP: a
 production Keycloak behind a proxy with a misconfigured `KC_HOSTNAME` still fails
 at startup instead of quietly exchanging the authorization code in plaintext.
 
-The runtime image runs each service by exec'ing its package-local `tsx` directly,
-so **container startup performs no network fetch** (offline-first / air-gapped OK).
+The runtime image runs each service as one `node` process that loads its
+package-local `tsx`, so stop signals reach the service itself and **container startup performs no network fetch** (offline-first / air-gapped OK).
 
 ### Authentication (optional, fail-closed)
 

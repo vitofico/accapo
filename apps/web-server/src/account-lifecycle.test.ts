@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -239,5 +239,39 @@ describe("account lifecycle", () => {
       (await post(JSON.stringify({ subject: "a", operationId: "other" }), auth))
         .status,
     ).toBe(409);
+  });
+  it("logs an unfinished account action by its cause, without the account", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await new FsProjectStore(root).createProject({
+        id: "p",
+        name: "P",
+        ownerId: "alice",
+      });
+      const key = new Uint8Array(32).fill(3);
+      const app = createAccountLifecycleRouter(
+        service(async () => {
+          throw Object.assign(new Error("connect http://sync.internal"), {
+            code: "ECONNREFUSED",
+          });
+        }),
+        key,
+      );
+      const post = (action: string) =>
+        app.request(`http://test/${action}`, {
+          method: "POST",
+          body: JSON.stringify({ subject: "alice", operationId: "op" }),
+          headers: {
+            authorization: `Bearer ${Buffer.from(key).toString("base64url")}`,
+          },
+        });
+      expect((await post("close")).status).toBe(200);
+      expect((await post("purge")).status).toBe(503);
+      expect(log.mock.calls).toEqual([
+        ["[galley/web-server] account purge failed: Error ECONNREFUSED"],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

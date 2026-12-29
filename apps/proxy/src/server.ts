@@ -6,6 +6,7 @@
 
 import { Server as HttpServer } from "node:http";
 import { serve } from "@hono/node-server";
+import { drainOnSignal } from "../../../scripts/drain.mjs";
 import { createProxyHandler, loadUpstreams } from "./index.js";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -21,8 +22,10 @@ const upstreams = loadUpstreams(process.env);
 // Optional defense-in-depth bearer gate (fails closed if an exposed deployment
 // forgets its edge auth). Unset/blank → no gate (default localhost-only posture).
 const accessToken = process.env.PROXY_ACCESS_TOKEN?.trim() || undefined;
+let draining = false;
 const app = createProxyHandler(upstreams, {
   allowedOrigins,
+  isDraining: () => draining,
   ...(accessToken ? { accessToken } : {}),
 });
 
@@ -60,11 +63,9 @@ if (server instanceof HttpServer) {
   server.requestTimeout = REQUEST_TIMEOUT_MS;
 }
 
-// Graceful shutdown on SIGTERM/SIGINT (k8s / `docker stop`): drain in-flight
-// requests then exit; safety timeout forces exit if close hangs.
-for (const sig of ["SIGTERM", "SIGINT"]) {
-  process.on(sig, () => {
-    setTimeout(() => process.exit(0), 10_000).unref();
-    server.close(() => process.exit(0));
-  });
-}
+// Graceful shutdown on SIGTERM/SIGINT (k8s / `docker stop`): let running model
+// answers finish. The deployments' grace periods (70 s) must stay above this.
+drainOnSignal((done) => {
+  draining = true;
+  server.close(done);
+}, 60_000);

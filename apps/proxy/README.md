@@ -30,7 +30,10 @@ proxy:   browser ──► @galley/proxy ──► provider          (key server
 - **Streaming.** `POST`/`GET /forward/*` preserve the API path and query after
   `/forward`; response bodies pass through without buffering.
 - **Key handling.** Client authentication is stripped before the configured
-  upstream header is injected. Request bodies and keys are never logged.
+  upstream header is injected. Of the client's other headers only the content
+  type and encoding, `Accept`, `User-Agent` and the `anthropic-*` and `openai-*`
+  protocol headers are forwarded. Request bodies and keys are never logged; a
+  failed upstream is logged by its id and error code.
 - **Bounds.** Requests have a 16 MiB default body cap, streaming size checks and
   inbound request timeouts. Allowed browser origins are configured explicitly.
 - **Optional bearer gate.** With `PROXY_ACCESS_TOKEN` set, `/forward/*` requires
@@ -38,7 +41,8 @@ proxy:   browser ──► @galley/proxy ──► provider          (key server
   injected. This is defense in depth alongside edge authentication, not account
   management. The Kubernetes auth overlay configures web/sync, not this gate.
 - **Stateless.** No document storage, sessions or database. `GET /healthz`
-  provides liveness. Local development uses port 8787 by default.
+  provides liveness, `GET /readyz` answers 503 once shutdown began, and running
+  answers get 60 seconds to finish. Local development uses port 8787 by default.
 
 ## Configure and run
 

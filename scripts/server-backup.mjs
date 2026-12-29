@@ -15,7 +15,7 @@ import {
   writeFile,
   chmod,
 } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const ROLES = new Set(["data", "crdt", "connector", "sessions"]);
@@ -78,14 +78,36 @@ function storesOf(config) {
     .map(([role, path]) => [role, resolve(path)])
     .sort(([a], [b]) => a.localeCompare(b));
 }
+/** Success is only reported for bytes a power loss cannot take back. */
+async function syncPath(path) {
+  const handle = await open(path, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+async function writeSynced(path, text, flag = "w") {
+  await writeFile(path, text, { mode: 0o600, flag });
+  await syncPath(path);
+}
 async function copyEntries(source, target, files) {
   await mkdir(target, { recursive: true, mode: 0o700 });
+  const directories = new Set([target]);
   for (const file of files) {
     const destination = join(target, file.path);
-    await mkdir(resolve(destination, ".."), { recursive: true, mode: 0o700 });
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
     await copyFile(join(source, file.path), destination);
     await chmod(destination, 0o600);
+    await syncPath(destination);
+    for (
+      let path = dirname(destination);
+      !directories.has(path);
+      path = dirname(path)
+    )
+      directories.add(path);
   }
+  for (const directory of directories) await syncPath(directory);
 }
 export async function createBackup(config, destination, writersStopped) {
   if (!writersStopped)
@@ -113,12 +135,14 @@ export async function createBackup(config, destination, writersStopped) {
       if (JSON.stringify(files) !== JSON.stringify(await inventory(root)))
         throw Error("Store changed during backup; keep all writers stopped");
     }
-    await writeFile(
+    await writeSynced(
       join(target, "manifest.json"),
       JSON.stringify(manifest, null, 2) + "\n",
-      { mode: 0o600, flag: "wx" },
+      "wx",
     );
     await verifyBackup(target);
+    await syncPath(target);
+    await syncPath(dirname(target));
     return manifest;
   } catch (error) {
     await rm(target, { recursive: true, force: true });
@@ -189,16 +213,18 @@ export async function restoreBackup(source, destination, writersStopped) {
       )
         throw Error("Restored content verification failed");
       // Existing startup guards require reconciliation of deletion/revocation state first.
-      await writeFile(
+      await writeSynced(
         join(target, role, "RESTORE-QUARANTINE.json"),
         JSON.stringify({
           format: 1,
           restoredAt: new Date().toISOString(),
           backupCreatedAt: manifest.createdAt,
         }) + "\n",
-        { mode: 0o600 },
       );
+      await syncPath(join(target, role));
     }
+    await syncPath(target);
+    await syncPath(dirname(target));
     return manifest;
   } catch (error) {
     await rm(target, { recursive: true, force: true });
@@ -272,14 +298,6 @@ export async function activateRestore(directory, report, writersStopped) {
     throw Error(
       "Recorded reconciliation store set does not match this restore",
     );
-  const syncDirectory = async (directory) => {
-    const handle = await open(directory, "r");
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  };
   if (!existing) {
     // Publish a fully written/fsynced attestation atomically before deleting ANY fence.
     const temporary = join(
@@ -311,16 +329,11 @@ export async function activateRestore(directory, report, writersStopped) {
       await unlink(temporary);
     }
   }
-  const record = await open(recordPath, "r");
-  try {
-    await record.sync();
-  } finally {
-    await record.close();
-  }
-  await syncDirectory(root);
+  await syncPath(recordPath);
+  await syncPath(root);
   for (const role of roles) {
     await rm(join(root, role, "RESTORE-QUARANTINE.json"), { force: true });
-    await syncDirectory(join(root, role));
+    await syncPath(join(root, role));
   }
   return {
     stores: Object.fromEntries(roles.map((role) => [role, 0])),

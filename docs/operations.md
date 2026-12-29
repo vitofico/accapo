@@ -72,7 +72,7 @@ requests. Repeated signals cannot bypass that drain. The default compile deadlin
 at least 30 seconds or its configured worker timeout plus five seconds; connector gets
 95 seconds. Forced expiry exits nonzero. Kubernetes grace periods and Compose stop
 deadlines exceed the application deadlines; increase both when increasing compile
-budgets. A request interrupted by a hard deadline remains an uncertain outcome: read
+budgets. The model proxy gives running answers 60 seconds to finish. A request interrupted by a hard deadline remains an uncertain outcome: read
 the project/proposal/checkpoint status before retrying an applying operation.
 
 ## Take and rehearse an offline backup

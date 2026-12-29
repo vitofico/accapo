@@ -103,7 +103,10 @@ deployment layer:
   out of scope until an isolation substrate is chosen (ADR-0015).
 - **Logging**: the service returns generic failures and logs only canonical
   package IDs + reason codes + byte counts — never document/response bodies, URLs
-  with credentials, or secrets.
+  with credentials, or secrets. A failed compile logs its operation, reason
+  (`timeout`, `fault` or `error`), duration and input size. A package the document
+  needs but the service could not use logs its ID and why; the author only sees
+  "package not found".
 
 ## Running locally
 
@@ -141,7 +144,8 @@ unclassified availability failures are not retried automatically.
 
 When `GALLEY_METRICS_TOKEN` is configured, operator-authenticated `GET /metrics`
 returns aggregate admission/completion/failure/cancellation counters, active jobs
-and fixed latency buckets. Send `Authorization: Bearer <operator token>`. There
+and fixed latency buckets. `failures` splits the failures by the same reasons as
+the log. Send `Authorization: Bearer <operator token>`. There
 are no document, project, path or source labels, and no metrics route is registered
 by default. Draining makes readiness fail and refuses new compiles while existing
 work can finish.
@@ -158,7 +162,9 @@ and hard timeouts remain in effect. Admission slots are released after a worker
 has been reaped. The cache survives worker turnover within one service process;
 it is not durable across service restarts or shared across replicas. Cancellation
 may leave an already-started coalesced artifact fetch running until its bounded
-fetch deadline, allowing other active jobs to reuse it.
+fetch deadline, allowing other active jobs to reuse it. A failed fetch is
+remembered for 30 seconds, so a slow or unreachable registry does not hold up every
+compile that needs the package.
 
 The remote render callback `onBusyChange` exposes retry attempts and backoff delay;
 the workspace shows “Server busy — retrying…” until completion, error or cancellation.

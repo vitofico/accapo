@@ -18,6 +18,8 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: galley, app.kubernetes.io/component: proxy }
     spec:
+      # Above the 60 s the proxy gives running model answers to finish.
+      terminationGracePeriodSeconds: 70
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -28,7 +30,7 @@ spec:
         - name: proxy
           image: galley-runtime:latest
           imagePullPolicy: IfNotPresent
-          command: ["apps/proxy/node_modules/.bin/tsx", "apps/proxy/src/server.ts"]
+          command: ["node", "--import", "./apps/proxy/node_modules/tsx/dist/loader.mjs", "apps/proxy/src/server.ts"]
           env:
             - { name: PORT, value: "8787" }
             - { name: ALLOWED_ORIGINS, value: "https://galley.example.com" }
@@ -44,7 +46,7 @@ spec:
           ports:
             - { name: http, containerPort: 8787 }
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: { path: /readyz, port: http }
             initialDelaySeconds: 3
             periodSeconds: 10
           livenessProbe:

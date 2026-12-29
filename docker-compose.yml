@@ -15,7 +15,7 @@
 #
 # ONE shared runtime image (galley-runtime, built by the `web` service from the
 # Dockerfile `runtime` target) runs every service; each overrides `command:` to
-# exec its own package's tsx entry. The web app is STANDALONE by default
+# run its own entry with its package's tsx loader. The web app is STANDALONE by default
 # (in-browser worker compile, local CRDT); proxy/sync/compile are opt-in from the
 # browser (query params / settings), so `web` alone is a complete Galley.
 #
@@ -31,7 +31,7 @@ services:
       target: runtime
     image: galley-runtime
     # (default CMD = the web-server; stated here for clarity)
-    command: ["apps/web-server/node_modules/.bin/tsx", "apps/web-server/src/server.ts"]
+    command: ["node", "--import", "./apps/web-server/node_modules/tsx/dist/loader.mjs", "apps/web-server/src/server.ts"]
     environment:
       PORT: "8080"
       # No CSP override needed: the web-server's DEFAULT_CSP already grants the
@@ -88,10 +88,12 @@ services:
   # solves CORS. Configure upstreams via UPSTREAM_<ID>_* env (none by default).
   proxy:
     image: galley-runtime
-    command: ["apps/proxy/node_modules/.bin/tsx", "apps/proxy/src/server.ts"]
+    command: ["node", "--import", "./apps/proxy/node_modules/tsx/dist/loader.mjs", "apps/proxy/src/server.ts"]
     environment:
       PORT: "8787"
       ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
+    # Above the 60 s the proxy gives running model answers to finish.
+    stop_grace_period: 70s
     ports:
       - "127.0.0.1:8787:8787"
     depends_on:
@@ -111,7 +113,7 @@ services:
   sync:
     stop_grace_period: 35s
     image: galley-runtime
-    command: ["apps/sync/node_modules/.bin/tsx", "apps/sync/src/server.ts"]
+    command: ["node", "--import", "./apps/sync/node_modules/tsx/dist/loader.mjs", "apps/sync/src/server.ts"]
     environment:
       PORT: "1234"
       # Room authorization (default OFF — open rooms). To enable, uncomment these
@@ -157,7 +159,7 @@ services:
   compile:
     stop_grace_period: 35s
     image: galley-runtime
-    command: ["apps/compile/node_modules/.bin/tsx", "apps/compile/src/server.ts"]
+    command: ["node", "--import", "./apps/compile/node_modules/tsx/dist/loader.mjs", "apps/compile/src/server.ts"]
     profiles: ["compile"]
     environment:
       PORT: "3001"

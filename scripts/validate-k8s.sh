@@ -6,13 +6,13 @@
 #
 #   ./scripts/validate-k8s.sh
 #
-# Tooling (all OFFLINE — no API server contact):
+# Tooling (no API server contact):
 #   - Renderer:  `kustomize` if present, else `kubectl kustomize`.
-#   - Validator: `kubeconform` if present (schema-aware, fully offline), else
-#                `kubectl apply --dry-run=client` (client-side; needs no cluster).
-# If neither a renderer nor a validator is available, the script SKIPS with a
-# clear message and exits 0 (so environments without the tools don't break) — but
-# if a validator IS present and validation fails, it exits NON-ZERO.
+#   - Validator: `kubeconform` (schema-aware). `kubectl apply --dry-run=client` is
+#                no substitute: it downloads its schema from the current context.
+# Without a renderer the script SKIPS and exits 0. Without kubeconform it still
+# renders every target and checks the image pins, and reports the schema check as
+# skipped. Any check that runs and fails exits NON-ZERO.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -46,34 +46,19 @@ else
 fi
 
 # --- pick a validator --------------------------------------------------------
-# kubeconform is preferred (schema-aware, fully offline, no kube-context needed).
-VALIDATOR=""
-if command -v kubeconform >/dev/null 2>&1; then
-  VALIDATOR="kubeconform"
-elif command -v kubectl >/dev/null 2>&1; then
-  VALIDATOR="kubectl"
-else
-  echo "SKIP: no validator ('kubeconform' or 'kubectl') installed; cannot validate." >&2
-  echo "      Install kubeconform (a single static binary) for offline schema checks." >&2
-  exit 0
+SCHEMAS=1
+if ! command -v kubeconform >/dev/null 2>&1; then
+  SCHEMAS=0
+  echo "SKIP: 'kubeconform' is not installed; manifest schemas are not checked." >&2
+  echo "      Install it (a single static binary): https://github.com/yannh/kubeconform" >&2
 fi
 
 echo "==> renderer:  ${RENDER[*]}"
-echo "==> validator: $VALIDATOR"
+if [[ "$SCHEMAS" == 1 ]]; then echo "==> validator: kubeconform"; fi
 echo
 
-# Validate one already-rendered manifest stream (stdin) for a target.
-validate_stream() {
-  local name="$1"
-  if [[ "$VALIDATOR" == "kubeconform" ]]; then
-    # -strict: reject unknown fields; -summary keeps output terse. Skip the
-    # CRD-less custom kinds we don't ship (none today, but future-proof).
-    kubeconform -strict -summary -ignore-missing-schemas
-  else
-    # Client-side dry-run validates structure/required fields with NO API server.
-    kubectl apply --dry-run=client -f - >/dev/null
-  fi
-}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 fail=0
 declare -a RESULTS=()
@@ -85,9 +70,9 @@ for t in "${TARGETS[@]}"; do
   fi
 
   # Render first; a render error is itself a failure.
-  if ! rendered="$("${RENDER[@]}" "$t" 2>/tmp/validate-k8s.render.err)"; then
+  if ! rendered="$("${RENDER[@]}" "$t" 2>"$work/render.err")"; then
     RESULTS+=("FAIL  $t  (render error)")
-    sed 's/^/        /' /tmp/validate-k8s.render.err >&2
+    sed 's/^/        /' "$work/render.err" >&2
     fail=1
     continue
   fi
@@ -117,11 +102,15 @@ for t in "${TARGETS[@]}"; do
     fail=1
     continue
   fi
-  if printf '%s\n' "$rendered" | validate_stream "$t" 2>/tmp/validate-k8s.val.err; then
+  if [[ "$SCHEMAS" == 0 ]]; then
+    RESULTS+=("PASS  $t  (schema check skipped)")
+  # -strict: reject unknown fields; -summary keeps output terse. Skip the
+  # CRD-less custom kinds we don't ship (none today, but future-proof).
+  elif printf '%s\n' "$rendered" | kubeconform -strict -summary -ignore-missing-schemas 2>"$work/val.err"; then
     RESULTS+=("PASS  $t")
   else
     RESULTS+=("FAIL  $t  (validation error)")
-    sed 's/^/        /' /tmp/validate-k8s.val.err >&2
+    sed 's/^/        /' "$work/val.err" >&2
     fail=1
   fi
 done
@@ -132,7 +121,6 @@ for r in "${RESULTS[@]}"; do
 done
 echo
 
-rm -f /tmp/validate-k8s.render.err /tmp/validate-k8s.val.err
 if [[ "$fail" -ne 0 ]]; then
   echo "K8S VALIDATION FAILED" >&2
   exit 1

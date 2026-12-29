@@ -1,4 +1,5 @@
 import type { Handler } from "hono";
+import { logFailure, UpstreamError } from "./log-failure.js";
 
 const MAX_INPUTS = 16;
 const MAX_INPUT_CHARS = 4000;
@@ -189,7 +190,7 @@ export function createEmbeddingHandler(
             429,
           );
         }
-        throw new Error("Embedding request failed");
+        throw new UpstreamError(`HTTP ${response.status}`, response.status);
       }
       const revision = response.headers.get("x-svincolo-route-revision");
       if (
@@ -199,14 +200,15 @@ export function createEmbeddingHandler(
         (model.revision !== undefined && revision !== model.revision)
       ) {
         await response.body?.cancel();
-        throw new Error("Could not verify the local embedding model");
+        throw new UpstreamError("local embedding model not confirmed");
       }
       return c.json({
         model: model.id,
         revision,
         embeddings: await readVectors(response, input.length),
       });
-    } catch {
+    } catch (error) {
+      if (!c.req.raw.signal.aborted) logFailure("embedding request", error);
       return c.json(
         { error: "Could not get embeddings from Svincolo. Try again." },
         502,

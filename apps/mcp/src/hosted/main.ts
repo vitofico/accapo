@@ -2,7 +2,7 @@
  * Entry point of the hosted connector service (ADR-0033). Run as its own
  * container from the shared image:
  *
- *   apps/mcp/node_modules/.bin/tsx apps/mcp/src/hosted/main.ts
+ *   node --import ./apps/mcp/node_modules/tsx/dist/loader.mjs apps/mcp/src/hosted/main.ts
  */
 import { mkdir } from "node:fs/promises";
 import { drainOnSignal } from "../../../../scripts/drain.mjs";

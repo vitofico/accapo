@@ -27,7 +27,7 @@ spec:
         - name: web
           image: galley-runtime:latest # build from the Dockerfile `runtime` target; push to your registry
           imagePullPolicy: IfNotPresent
-          command: ["apps/web-server/node_modules/.bin/tsx", "apps/web-server/src/server.ts"]
+          command: ["node", "--import", "./apps/web-server/node_modules/tsx/dist/loader.mjs", "apps/web-server/src/server.ts"]
           env:
             - { name: PORT, value: "8080" }
             # tsx/esbuild scratch under the writable /tmp (root FS is read-only).

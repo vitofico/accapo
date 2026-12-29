@@ -6,7 +6,7 @@
  * returnTo (open-redirect guard), one-time state (replay), signature-verified
  * tokens only, and the unauthenticated path.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import * as jose from "jose";
 import type { OidcLoginState, OidcProviderConfig } from "@galley/shared";
 import type { JwksGetter } from "@galley/auth";
@@ -275,16 +275,17 @@ describe("auth router — security", () => {
     const attacker = await login(app, puts);
     const callback = `/callback?code=attacker-code&state=${encodeURIComponent(attacker.state)}`;
     const foreign = await login(app, puts);
-    for (const cookie of [
-      undefined,
-      foreign.cookie,
-      `__Host-galley.sid=${victim.id}`,
-    ]) {
+    for (const [cookie, status] of [
+      [undefined, 400],
+      [foreign.cookie, 400],
+      // Already signed in: back to the app, still as the victim.
+      [`__Host-galley.sid=${victim.id}`, 302],
+    ] as const) {
       const response = await app.request(
         callback,
         cookie ? { headers: { cookie } } : {},
       );
-      expect(response.status).toBe(400);
+      expect(response.status).toBe(status);
       expect(response.headers.get("set-cookie")).toBeNull();
       expect(tokenRequests()).toBe(0);
       expect((await sessionStore.getValid(victim.id, NOW))?.userId).toBe(
@@ -415,6 +416,105 @@ describe("auth router — security", () => {
         })
       ).status,
     ).toBe(502);
+  });
+
+  it("explains a failed callback on a page with a way back, without echoing the query", async () => {
+    const { app, puts } = setup();
+    const read = async (query: string, cookie = "") => {
+      const res = await app.request(`/callback?${query}`, {
+        headers: { cookie },
+      });
+      expect(res.status).toBe(400);
+      expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+      const page = await res.text();
+      expect(page).toContain('<a href="/auth/login">Sign in again</a>');
+      expect(page).not.toMatch(/PRIVATE|access_denied|server_error/);
+      return page;
+    };
+    expect(
+      await read("error=access_denied&error_description=PRIVATE&state=PRIVATE"),
+    ).toContain("Sign-in was cancelled.");
+    expect(
+      await read("error=server_error&error_description=PRIVATE"),
+    ).toContain("did not complete");
+    expect(await read("code=PRIVATE&state=PRIVATE")).toContain("took too long");
+    const { cookie } = await login(app, puts);
+    expect(await read("code=PRIVATE&state=PRIVATE", cookie)).toContain(
+      "another tab",
+    );
+  });
+
+  it("sends a signed-in browser home from a used or replaced callback, without a new session", async () => {
+    const { app, puts, sessionStore, tokenRequests } = setup();
+    const { state, cookie } = await login(app, puts);
+    const callback = `/callback?code=abc&state=${state}`;
+    const signedIn = await app.request(callback, { headers: { cookie } });
+    const session = signedIn.headers.getSetCookie().at(-1)!.split(";")[0]!;
+    const create = vi.spyOn(sessionStore, "create");
+    for (const sent of [session, `${session}; ${cookie}`]) {
+      const again = await app.request(callback, { headers: { cookie: sent } });
+      expect(again.status).toBe(302);
+      expect(again.headers.get("location")).toBe("/");
+    }
+    // A sign-in still pending in another tab keeps its state.
+    const other = await login(app, puts);
+    expect(
+      (
+        await app.request(`/callback?code=x&state=${other.state}`, {
+          headers: { cookie: session },
+        })
+      ).headers.get("location"),
+    ).toBe("/");
+    expect(create).not.toHaveBeenCalled();
+    expect(tokenRequests()).toBe(1);
+    expect(
+      (
+        await app.request(`/callback?code=x&state=${other.state}`, {
+          headers: { cookie: other.cookie },
+        })
+      ).headers.get("location"),
+    ).toBe("/projects/x");
+  });
+
+  it("gives up on a stalled identity provider and logs why, without its address or the code", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stop = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(stop.signal);
+    try {
+      const { app, puts } = setup({
+        fetch: ((_url: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init!.signal!.addEventListener("abort", () =>
+              reject(init!.signal!.reason),
+            );
+            stop.abort(
+              new DOMException(`no answer from ${ISSUER}`, "TimeoutError"),
+            );
+          })) as typeof fetch,
+      });
+      const { state, cookie } = await login(app, puts);
+      const res = await app.request(`/callback?code=PRIVATE&state=${state}`, {
+        headers: { cookie },
+      });
+      expect(res.status).toBe(502);
+      expect(await res.text()).toContain("not answering");
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      const refused = setup({}, { status: 503, body: { error: "PRIVATE" } });
+      const second = await login(refused.app, refused.puts);
+      await refused.app.request(
+        `/callback?code=PRIVATE&state=${second.state}`,
+        { headers: { cookie: second.cookie } },
+      );
+      expect(log.mock.calls).toEqual([
+        ["[galley/web-server] sign-in token exchange failed: TimeoutError"],
+        ["[galley/web-server] sign-in token exchange failed: HTTP 503"],
+      ]);
+    } finally {
+      timeout.mockRestore();
+      log.mockRestore();
+    }
   });
 
   it("/me is 401 without a cookie; /callback with no state is 400", async () => {

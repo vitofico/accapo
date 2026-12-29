@@ -488,3 +488,58 @@ it("bounds LRU entry count as well as payload bytes and returns independent copi
   await cache.load("a", load);
   expect(loads).toBe(3);
 });
+
+it("answers a package that just failed at once, tries again after 30 s, and logs why it was skipped", async () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    let status = 503;
+    let requests = 0;
+    const options = {
+      baseUrl: BASE,
+      integrity: PROBE_INTEGRITY,
+      fetch: (async () => {
+        requests++;
+        return new Response(status === 200 ? PROBE_GZ : new Uint8Array([1]), {
+          status: status === 503 ? 503 : 200,
+        });
+      }) as unknown as typeof fetch,
+    };
+    const resolves = async () =>
+      (await prewarmRegistry([PROBE_SPEC], options)).resolve(PROBE_SPEC) !==
+      null;
+    expect(await resolves()).toBe(false);
+    expect(await resolves()).toBe(false);
+    expect(requests).toBe(1);
+    vi.advanceTimersByTime(30_000);
+    status = 0; // reachable again, but with other bytes than the manifest pins
+    expect(await resolves()).toBe(false);
+    expect(requests).toBe(2);
+    vi.advanceTimersByTime(30_000);
+    status = 200;
+    expect(await resolves()).toBe(true);
+    expect(log.mock.calls).toEqual([
+      [
+        "[galley/compile] package @preview/probe:0.1.0 skipped: package fetch failed: HTTP 503",
+      ],
+      [
+        "[galley/compile] package @preview/probe:0.1.0 skipped: package size mismatch",
+      ],
+    ]);
+  } finally {
+    log.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("does not remember a busy cache as a failed package", async () => {
+  const { RegistryBusyError, ValidatedPackageCache } =
+    await import("./registry-resolver.js");
+  const cache = new ValidatedPackageCache(1024);
+  await expect(
+    cache.load("a", async () => {
+      throw new RegistryBusyError();
+    }),
+  ).rejects.toThrow(/busy/);
+  expect(await cache.load("a", async () => [])).toEqual([]);
+});

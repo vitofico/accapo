@@ -72,6 +72,8 @@ export interface ProxyOptions {
    * this closes. An empty/whitespace token is treated as unset.
    */
   accessToken?: string;
+  /** True once shutdown began: `/readyz` then answers 503. */
+  isDraining?: () => boolean;
 }
 
 /** Constant-time string compare (length-leak is acceptable; value is not). */
@@ -93,17 +95,13 @@ function safeEqual(a: string, b: string): boolean {
  */
 export const DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024;
 
-/** Request headers we must never forward upstream (client-supplied auth/host). */
-const STRIP_REQUEST_HEADERS = new Set([
-  "host",
-  "connection",
-  "content-length",
-  "authorization",
-  "x-api-key",
-  "origin",
-  "referer",
-  GALLEY_UPSTREAM_HEADER,
-]);
+/**
+ * The only request headers that go upstream: what describes the body and the
+ * model-API protocol headers. Cookies, client addresses and client credentials
+ * stay here. A browser can send only what the CORS `allowHeaders` below admits.
+ */
+const FORWARD_REQUEST_HEADERS =
+  /^(?:content-type|content-encoding|accept|user-agent|(?:anthropic|openai)-.+)$/;
 
 /** Response headers we must not pass back (we re-stream the decoded body). */
 const STRIP_RESPONSE_HEADERS = new Set([
@@ -113,7 +111,15 @@ const STRIP_RESPONSE_HEADERS = new Set([
   // Defense-in-depth: a 3xx is already refused below, but never leak a redirect
   // target (internal hostname) even if one slips through on a non-3xx response.
   "location",
+  // A provider must not set cookies on the proxy's own origin.
+  "set-cookie",
 ]);
+
+/** The error code of a failed fetch. Its message can hold the upstream address. */
+function failureCode(error: unknown): string {
+  const { name, cause } = error as { name?: string; cause?: { code?: string; name?: string } };
+  return cause?.code ?? cause?.name ?? name ?? "unknown";
+}
 
 function joinUrl(base: string, subpath: string, search: string): string {
   return base.replace(/\/+$/, "") + subpath + search;
@@ -175,6 +181,10 @@ export function createProxyHandler(
   );
 
   app.get("/healthz", (c) => c.json({ ok: true }));
+  app.get("/readyz", (c) => {
+    const ready = !options.isDraining?.();
+    return c.json({ ready }, ready ? 200 : 503);
+  });
 
   app.all("/forward/*", async (c) => {
     // Defense-in-depth shared-secret gate (opt-in). Checked BEFORE the upstream
@@ -200,7 +210,7 @@ export function createProxyHandler(
 
     const headers = new Headers();
     c.req.raw.headers.forEach((v, k) => {
-      if (!STRIP_REQUEST_HEADERS.has(k.toLowerCase())) headers.set(k, v);
+      if (FORWARD_REQUEST_HEADERS.test(k)) headers.set(k, v);
     });
     headers.set(upstream.authHeader, upstream.key); // inject key server-side
 
@@ -261,11 +271,15 @@ export function createProxyHandler(
         headers,
         ...(hasBody && body ? { body, duplex: "half" } : {}),
         redirect: "manual",
+        // Stop pressed or tab closed: the provider must stop generating too.
+        signal: c.req.raw.signal,
       } as RequestInit);
-    } catch {
+    } catch (error) {
       // An over-cap streamed body aborted the fetch → 413; anything else → 502.
       // Never include the body or key in the error.
       if (overCap) return c.json({ error: "request body too large" }, 413);
+      if (c.req.raw.signal.aborted) return c.json({ error: "request cancelled" }, 408);
+      console.error(`[galley/proxy] upstream ${upstream.id} failed: ${failureCode(error)}`);
       return c.json({ error: "upstream request failed" }, 502);
     }
 
@@ -274,6 +288,8 @@ export function createProxyHandler(
     // an internal hostname to the client (and could drive an open-redirect). Fail
     // closed: refuse any 3xx outright rather than relay it.
     if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
+      console.error(`[galley/proxy] upstream ${upstream.id} redirected: HTTP ${upstreamRes.status}`);
+      await upstreamRes.body?.cancel();
       return c.json({ error: "upstream redirect not supported" }, 502);
     }
 
