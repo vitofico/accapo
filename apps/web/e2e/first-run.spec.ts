@@ -49,3 +49,17 @@ test("the chooser stays, with an explanation, when the demo cannot be created", 
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await expect(page.getByTestId("first-run-chooser")).toHaveCount(0);
 });
+
+test("a double click on the demo creates one project", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.getByTestId("first-run-demo").evaluate((button: HTMLElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(page).toHaveURL(/\/p\//);
+  await expect(page.getByTestId("first-run-chooser")).toHaveCount(0);
+  await page.goto("/library");
+  // The starter project, the demo and the library's own sample.
+  await expect(page.getByTestId("project-card")).toHaveCount(3);
+});

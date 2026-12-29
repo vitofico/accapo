@@ -5897,11 +5897,16 @@ export function ProjectApp({
     setShowCoach(false);
   };
   // Open the 1905 demo as a NEW project (same path as the picker's Einstein entry).
+  // The chooser stays until the project exists, so a second click must not make another.
+  const creatingDemo = useRef(false);
   const onFirstRunDemo = () => {
+    if (creatingDemo.current) return;
+    creatingDemo.current = true;
     void createProject(einsteinSeed(), {
       // Only once the project exists, and before its editor asks about the chooser.
       navigate: (href) => { dismissFirstRun(); navigate(href); },
     }).catch((err) => {
+      creatingDemo.current = false;
       console.error("creating the example failed:", err);
       setNotice(errorNotice(ui("Could not create this project. Check available browser storage and try again.")));
     });

@@ -461,6 +461,42 @@ describe("sync server: connection upkeep", () => {
     }
   }, 20_000);
 
+  it("lets a slow peer join a large document, but not ask for it over and over", async () => {
+    const server = await startSyncServer(0, { operations: { token } });
+    const doc = new CollabDocument("");
+    const writer = client(server, "large", doc, HUMAN);
+    const check = new CollabDocument();
+    const reader = client(server, "large", check, AGENT);
+    try {
+      writer.connect();
+      reader.connect();
+      const chunk = "x".repeat(6 * 1024 * 1024);
+      for (let i = 1; i <= 4; i++) {
+        doc.transact((t) => t.insert(t.length, chunk), HUMAN);
+        await vi.waitFor(() => expect(check.getSource().length).toBe(i * chunk.length), settle);
+      }
+      const askForAll = new Uint8Array([0, 0, 1, 0]); // sync, step 1, empty state vector
+      const slow = await open(server, "large");
+      slow.pause();
+      // A joining client asks twice: when it opens, and when the relay asks for its state.
+      slow.send(askForAll);
+      slow.send(askForAll);
+      for (const word of ["one", "two"]) {
+        doc.transact((t) => t.insert(0, word), HUMAN);
+        await vi.waitFor(() => expect(check.getSource().startsWith(word)).toBe(true), settle);
+      }
+      expect(await metrics(server)).toMatchObject({ closedSlowPeer: 0, connections: 3 });
+      slow.send(askForAll);
+      slow.send(askForAll);
+      await vi.waitFor(async () => expect((await metrics(server)).closedSlowPeer).toBe(1), settle);
+      slow.terminate();
+    } finally {
+      writer.destroy();
+      reader.destroy();
+      await server.close();
+    }
+  }, 20_000);
+
   it("counts refused and cut connections by reason", async () => {
     const server = await startSyncServer(0, {
       operations: { token },

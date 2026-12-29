@@ -213,8 +213,9 @@ const CAPS_RESOLVE_TIMEOUT_MS = 10_000;
 const DEFAULT_COMPACTION_FLOOR_BYTES = 16 * 1024 * 1024;
 
 // Backpressure: past this much unsent data a peer is too slow to follow the room,
-// and holding every later frame for it would exhaust the relay's memory. Its own
-// last sync reply comes on top, so a large document still reaches a slow line.
+// and holding every later frame for it would exhaust the relay's memory. Two of its
+// own sync replies come on top: a joining client asks for the document when it opens
+// and again when the relay asks for its state, and a slow line holds both replies.
 const MAX_PEER_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 // How often each socket is pinged. A peer from which nothing arrived and to which
@@ -742,7 +743,7 @@ export function startSyncServer(
     if (ws.readyState !== 1 /* OPEN */) return;
     if (
       ws.bufferedAmount >
-      MAX_PEER_BUFFERED_BYTES + (syncReplyBytes.get(ws) ?? 0)
+      MAX_PEER_BUFFERED_BYTES + 2 * (syncReplyBytes.get(ws) ?? 0)
     ) {
       drop(ws, "SlowPeer");
       return;
