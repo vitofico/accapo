@@ -327,7 +327,7 @@ import { InsertCatalog, InsertTarget } from "./components/InsertCatalog.js";
 import { slashSource } from "./commands/authoring.js";
 import { useCommandHistory } from "./commands/use-command-history.js";
 import { useFocusTrap } from "./components/use-focus-trap.js";
-import { DockedPanel } from "./components/DockedPanel.js";
+import { DockedPanel, KeptWhileHidden } from "./components/DockedPanel.js";
 import { ExportMenu, type ExportMenuItem } from "./components/ExportMenu.js";
 import { StatusChip } from "./components/StatusChip.js";
 import { SharePopover } from "./components/SharePopover.js";
@@ -7048,7 +7048,29 @@ export function ProjectApp({
     ["Data", "writing-data"], ["Evidence", "writing-evidence"], ["Reviewer responses", "writing-responses"],
     ["Layout", "writing-layout"], ["Preflight", "writing-preflight"],
   ] as const;
-  const documentToolsNode = (
+  const workbenchText = allLiveFiles
+    .filter((f) => f.path === WORKBENCH_PATH)
+    .map((f) => f.text)
+    .join("\n");
+  /** Replace the workbench records, unless they changed since the caller read them. */
+  const saveWorkbench = (next: string, expected: string): boolean => {
+    if (!canMutateRef.current) return false;
+    try {
+      readWorkbench(next);
+    } catch {
+      return false;
+    }
+    const entries = project
+      .snapshot()
+      .files.filter((f) => !f.deleted && f.path === WORKBENCH_PATH);
+    const entry = entries[0];
+    if (entries.length > 1 || (entry?.text ?? "") !== expected) return false;
+    if (entry)
+      project.transactFile(entry.fileId, (text) => applyMinimalDiff(text, next), HUMAN);
+    else project.create(WORKBENCH_PATH, next, HUMAN);
+    return true;
+  };
+  const renderDocumentTools = () => (
     <div className="workspace-document-tools">
       {activeFile && <nav aria-label="Document tools" className="tool-examples">
         {toolSections.map(([title, id]) => <button key={id} type="button" onClick={() => {
@@ -7072,11 +7094,7 @@ export function ProjectApp({
       }}/>}
       {activeFile && (
         <DocumentWorkbench
-          files={allLiveFiles.map((f) => ({
-            fileId: f.fileId,
-            path: f.path,
-            text: project.getFile(f.fileId)?.text ?? "",
-          }))}
+          files={allLiveFiles}
           activePath={activeFile.path}
           activeFileId={activeFile.fileId}
           jumpToPassage={navigateToWritingLocation}
@@ -7094,10 +7112,7 @@ export function ProjectApp({
           captureAnchor={(fileId, from, to) => captureWorkbenchAnchor(project, fileId, from, to)}
           resolveAnchor={(anchor) => resolveWorkbenchAnchor(project, anchor)}
           source={activeFile.text}
-          metadataText={allLiveFiles
-            .filter((f) => f.path === WORKBENCH_PATH)
-            .map((f) => project.getFile(f.fileId)?.text ?? "")
-            .join("\n")}
+          metadataText={workbenchText}
           canMutate={canMutate}
           buildInput={(scratch) =>
             projectInput
@@ -7158,31 +7173,7 @@ export function ProjectApp({
               return false;
             }
           }}
-          onSave={(next, expected) => {
-            if (!canMutateRef.current) return false;
-            try {
-              readWorkbench(next);
-            } catch {
-              return false;
-            }
-            const entries = project
-              .snapshot()
-              .files.filter((f) => !f.deleted && f.path === WORKBENCH_PATH);
-            if (entries.length > 1) return false;
-            const entry = entries[0];
-            const current = entry
-              ? (project.getFile(entry.fileId)?.text ?? "")
-              : "";
-            if (current !== expected) return false;
-            if (entry)
-              project.transactFile(
-                entry.fileId,
-                (text) => applyMinimalDiff(text, next),
-                HUMAN,
-              );
-            else project.create(WORKBENCH_PATH, next, HUMAN);
-            return true;
-          }}
+          onSave={saveWorkbench}
         />
       )}
       {activeFile && (
@@ -7241,17 +7232,8 @@ export function ProjectApp({
         onExportBytes={exportPdfBytes}
         inputRevision={`${projectRevision}:${refreshTick}:${binaryTick}`}
         canMutate={canMutate}
-        metadataText={allLiveFiles.filter((f) => f.path === WORKBENCH_PATH).map((f) => f.text).join("\n")}
-        onSaveProfile={(next, expected) => {
-          if (!canMutateRef.current) return false;
-          try { readWorkbench(next); } catch { return false; }
-          const entries = project.snapshot().files.filter((f) => !f.deleted && f.path === WORKBENCH_PATH);
-          if (entries.length > 1 || (entries[0]?.text ?? "") !== expected) return false;
-          const entry = entries[0];
-          if (entry) project.transactFile(entry.fileId, (text) => applyMinimalDiff(text, next), HUMAN);
-          else project.create(WORKBENCH_PATH, next, HUMAN);
-          return true;
-        }}
+        metadataText={workbenchText}
+        onSaveProfile={saveWorkbench}
       />
       {agentInstructions?.constraints && (
         <WritingGoals
@@ -7631,7 +7613,7 @@ export function ProjectApp({
       )}
       <div hidden={dock !== "tools"} className="workspace-tools-host">
         <DockedPanel title="Document tools" active={dock === "tools"} onClose={() => closePanel("tools")}>
-          {documentToolsNode}
+          <KeptWhileHidden shown={dock === "tools"}>{renderDocumentTools}</KeptWhileHidden>
         </DockedPanel>
       </div>
       <GitSyncPanel

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Compiler } from "@galley/compiler";
 import type { CompileInput, RenderResult } from "@galley/shared";
 import { initCompiler } from "../compiler-assets.js";
@@ -49,7 +49,7 @@ export function LayoutAuditions({
   const [selected, setSelected] = useState<number | null>(null);
   const generation = useRef(0),
     compiler = useRef<Compiler>();
-  const key = compileInputKey(input);
+  const key = useMemo(() => compileInputKey(input), [input]);
   const stale = run !== null && run.key !== key;
   useEffect(
     () => () => {
