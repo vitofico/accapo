@@ -131,8 +131,15 @@ it("logs and counts each failed compile by cause, never its text", async () => {
         method: "POST",
         body: JSON.stringify({ op, input: "PRIVATE_SOURCE é" }),
       });
-    expect((await post("check")).status).toBe(503);
-    expect((await post("render")).status).toBe(503);
+    const stopped = await post("check");
+    expect(stopped.status).toBe(503);
+    expect(await stopped.json()).toEqual({
+      error: "compile unavailable",
+      code: "timeout",
+    });
+    const crashed = await post("render");
+    expect(crashed.status).toBe(503);
+    expect(await crashed.json()).toMatchObject({ code: "fault" });
     expect((await post("export")).status).toBe(500);
     expect(
       log.mock.calls.map(([line]) => String(line).replace(/ms=\d+/, "ms=N")),

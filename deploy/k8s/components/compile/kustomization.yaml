@@ -8,9 +8,7 @@
 # This is a kustomize *Component*: it layers a Deployment+Service plus a web env
 # patch onto whatever overlay references it (see overlays/compile). Want Universe
 # packages? Use the compile-registry component instead — it is this plus the
-# registry-egress policy + integrity ConfigMap, and it sets isolation to `inline`
-# (the two are mutually exclusive today; the compile server throws at startup if
-# REGISTRY_BASE_URL is set while isolation resolves to worker — including unset).
+# registry-egress policy + integrity ConfigMap, with the same worker isolation.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 

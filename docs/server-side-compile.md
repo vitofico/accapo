@@ -17,6 +17,8 @@ worker — same `Compiler` interface, so preview / agent / diff are unchanged.
 ```
 POST /compile   { op: "check"|"render"|"export", input: <source string | ProjectInput> }
                 → CheckResult | RenderResult | ExportResultWire   (PDF base64)
+                → 503 { error, code: "timeout" | "fault" }   (stopped or crashed)
+                → 503 { error } + Retry-After                (busy or draining)
 GET  /healthz   → { ok: true }
 ```
 

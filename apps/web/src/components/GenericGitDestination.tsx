@@ -88,7 +88,15 @@ export function GenericGitDestination({
   };
 
   return (
-    <div className="git-dest-form" data-testid="git-dest-generic-form">
+    <form
+      className="git-dest-form"
+      data-testid="git-dest-generic-form"
+      noValidate // saveRemoteConfig checks the URL and explains what is wrong
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
       <label className="git-sync-field">
         <span className="git-sync-label">Remote URL</span>
         <input
@@ -150,15 +158,14 @@ export function GenericGitDestination({
           ← Back
         </button>
         <button
-          type="button"
+          type="submit"
           className="authoring-primary"
           data-testid="git-sync-save"
           disabled={!canSave}
-          onClick={save}
         >
           Save remote
         </button>
       </div>
-    </div>
+    </form>
   );
 }

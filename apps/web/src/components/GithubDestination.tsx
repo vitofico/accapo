@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   loadGithubConnection,
   loadRedactedGithubConnection,
@@ -13,6 +13,7 @@ import { createRepo } from "../github-api.js";
 import { saveSyncDestination } from "../sync-destination.js";
 import { clearRemoteConfig, type ConfigStorage } from "../git-remote-config.js";
 import { InlineGithubConnect } from "./InlineGithubConnect.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * GitHub destination configuration — inline connect (if the device has no GitHub
@@ -50,6 +51,12 @@ export function GithubDestination({
   const [ghName, setGhName] = useState("");
   const [ghBranch, setGhBranch] = useState("main");
   const [busy, setBusy] = useState<null | "create">(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [justConnected, setJustConnected] = useState(false);
+  // The Connect button is gone: continue at the repository name.
+  useEffect(() => {
+    if (justConnected) nameRef.current?.focus();
+  }, [justConnected]);
 
   // Seed the connection + repo draft once on mount / project change. Owner
   // defaults to the connected login on a first, untargeted project.
@@ -104,14 +111,19 @@ export function GithubDestination({
         name: created.name,
         branch: ghBranch,
       });
-      if (result.ok) {
-        const target = loadRepoTarget(projectId);
-        if (target) {
-          setGhOwner(target.owner);
-          setGhName(target.name);
-          setGhBranch(target.branch);
-          commit(target);
-        }
+      setGhOwner(created.owner);
+      setGhName(created.name);
+      const target = loadRepoTarget(projectId);
+      if (result.ok && target) {
+        setGhBranch(target.branch);
+        commit(target);
+      } else {
+        setStatus({
+          ok: false,
+          text: ui("Created {repo} on GitHub, but it could not be saved here. {reason} Try again with “Use this repository”.")
+            .replace("{repo}", `${created.owner}/${created.name}`)
+            .replace("{reason}", ui(result.error ?? "Could not save in this browser.")),
+        });
       }
     } catch (err) {
       // createRepo's typed error never carries the token; scrub the literal once
@@ -130,6 +142,7 @@ export function GithubDestination({
         <InlineGithubConnect
           onConnected={(v) => {
             setGithub(v);
+            setJustConnected(true);
             // Seed the owner from the just-resolved login (the mount-time effect
             // ran when there was no connection, so it left owner empty) — without
             // clobbering anything the user already typed.
@@ -152,7 +165,14 @@ export function GithubDestination({
   }
 
   return (
-    <div className="git-dest-form" data-testid="git-dest-github-form">
+    <form
+      className="git-dest-form"
+      data-testid="git-dest-github-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        saveGithubRepo();
+      }}
+    >
       <p className="git-sync-label git-dest-identity" data-testid="git-sync-github-identity">
         Connected as <strong>{github.login}</strong>
       </p>
@@ -169,6 +189,7 @@ export function GithubDestination({
         <span className="git-sync-github-sep">/</span>
         <input
           className="authoring-input git-sync-input"
+          ref={nameRef}
           type="text"
           data-testid="github-repo-name"
           aria-label="Repository name"
@@ -206,11 +227,10 @@ export function GithubDestination({
           {busy === "create" ? "Creating…" : "Create new private repo"}
         </button>
         <button
-          type="button"
+          type="submit"
           className="authoring-primary"
           data-testid="github-repo-save"
           disabled={busy !== null || !ghOwner.trim() || !ghName.trim()}
-          onClick={saveGithubRepo}
         >
           Use this repository
         </button>
@@ -219,6 +239,6 @@ export function GithubDestination({
         Your GitHub token is stored in this browser only and is sent to{" "}
         <code>api.github.com</code> directly — never to any Accapo server.
       </p>
-    </div>
+    </form>
   );
 }

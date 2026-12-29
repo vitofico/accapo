@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectInput } from "@galley/shared";
-import { initCompiler } from "../compiler-assets.js";
+import { compileErrorText, initCompiler } from "../compiler-assets.js";
 import {
   createProjectWithBinaries,
   projectProfileGuard,
@@ -65,9 +65,7 @@ export function SaveTemplate({
       }
     } catch (error) {
       if (run.current === id)
-        setMessage(
-          error instanceof Error ? error.message : "Local proof unavailable.",
-        );
+        setMessage(compileErrorText(error) ?? "Local proof unavailable.");
     } finally {
       setBusy(false);
     }

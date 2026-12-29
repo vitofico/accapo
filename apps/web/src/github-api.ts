@@ -37,6 +37,8 @@ export type GithubErrorKind =
 export class GithubApiError extends Error {
   readonly kind: GithubErrorKind;
   readonly status: number | undefined;
+  /** The branch update was sent, but no answer says whether it was applied. */
+  unconfirmed = false;
 
   constructor(kind: GithubErrorKind, message: string, status?: number) {
     super(message);
@@ -240,7 +242,7 @@ async function request(
     text = await responseText(res, path, method);
   } catch (error) {
     if (error instanceof GithubApiError) throw error;
-    throw new GithubApiError("network", "The GitHub response was interrupted. Fetch to verify the branch.");
+    throw new GithubApiError("network", "The GitHub response was interrupted.");
   }
   if (res.status >= 200 && res.status < 300) {
     try {
@@ -555,6 +557,9 @@ export async function pushSnapshot(
     if (error instanceof GithubApiError && error.kind === "conflict") {
       throw new GithubApiError("conflict", "GitHub declined the update. Fetch and review the branch before retrying.", error.status);
     }
+    // Only a 4xx answer says that GitHub refused the update.
+    if (error instanceof GithubApiError)
+      error.unconfirmed = !(error.status && error.status >= 400 && error.status < 500);
     throw error;
   }
 

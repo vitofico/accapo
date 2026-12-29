@@ -545,6 +545,13 @@ const MIN_ANCHOR_LEN = 6;
  */
 const MAX_CANDIDATES_PER_LEAF = 16;
 
+/**
+ * How many rendered runs one source piece may look past between two anchors.
+ * Generated text (numbering, a table of contents) sits there too, so leave room
+ * for it, but keep the cost bounded when a piece is not rendered at all.
+ */
+const MAX_DENSIFY_LOOKAHEAD = 256;
+
 /** Match dense runs with a fixed comparison budget. Exact matches may lie
  * anywhere in a long bucket of similar labels, even after generated text. */
 export function anchorCandidates(
@@ -598,7 +605,7 @@ export function anchorCandidates(
  *     indices, so the global optimum maps each heading to its BODY occurrence.
  *  3. Densify: between consecutive anchors, pair leftover leaves to leftover runs
  *     in order with the local text matcher — bounded to the anchor window so it
- *     can never re-derail.
+ *     can never re-derail. A leaf with no run there (a string argument) is skipped.
  * When NO leaf carries `text` (no source supplied) the legacy positional zip is
  * kept verbatim, so callers that don't thread source text see no change.
  * Complexity: O((|leaves|+|runs|)·MAX_CANDIDATES_PER_LEAF + P·log|runs|), bounded.
@@ -659,22 +666,16 @@ export function alignLeavesToRuns(
   let pi = 0;
   let pj = 0;
   const densify = (iEnd: number, jEnd: number) => {
-    let li = pi;
-    let rj = pj;
-    while (li < iEnd && rj < jEnd) {
+    let next = pj;
+    for (let li = pi; li < iEnd && next < jEnd; li++) {
       const a = lt[li]!;
-      if (a.length === 0 || leaves[li]!.text === undefined) {
-        li++;
-        continue;
-      }
-      const b = rt[rj]!;
-      if (textMatches(a, b)) {
-        push(leaves[li]!, runs[rj]!);
-        li++;
-        rj++;
-      } else {
-        rj++; // generated run between anchors → skip
-      }
+      if (a.length === 0 || leaves[li]!.text === undefined) continue;
+      const stop = Math.min(jEnd, next + MAX_DENSIFY_LOOKAHEAD);
+      let rj = next;
+      while (rj < stop && !textMatches(a, rt[rj]!)) rj++; // generated run → skip
+      if (rj === stop) continue; // not rendered: keep the runs for the next leaf
+      push(leaves[li]!, runs[rj]!);
+      next = rj + 1;
     }
   };
   for (const p of chain) {

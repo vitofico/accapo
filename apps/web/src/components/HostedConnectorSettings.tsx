@@ -17,11 +17,13 @@ import {
 import {
   connectKeepingCopy,
   disconnectKeepingCopy,
+  isLocalOnly,
   serverCopyEnabled,
 } from "../server-copy.js";
 import { IdbProjectStore } from "../idb-project-store.js";
 import { loadLocalProfile } from "../local-profile.js";
 import { navigate, routeHref } from "../router.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * "Hosted connector" settings (ADR-0033 §1, §3) — where a person connects a
@@ -163,7 +165,7 @@ export function HostedConnectorSettings() {
                 <input
                   type="text"
                   readOnly
-                  aria-label="Project name"
+                  aria-label={`Project name: ${p.name}`}
                   value={p.name}
                 />
                 {grant === undefined ? (
@@ -172,6 +174,7 @@ export function HostedConnectorSettings() {
                     className="settings-primary"
                     data-testid="hosted-connector-connect"
                     data-project-id={p.id}
+                    aria-label={`Connect ${p.name}`}
                     disabled={busy !== null}
                     onClick={() =>
                       void run(p.id, () => connectKeepingCopy(p.id, p.name))
@@ -204,6 +207,7 @@ export function HostedConnectorSettings() {
                         type="button"
                         className="settings-back"
                         data-testid="hosted-connector-open"
+                        aria-label={`Open ${p.name}`}
                         data-project-id={p.id}
                         onClick={() =>
                           navigate(routeHref({ kind: "connected", id: p.id }))
@@ -216,13 +220,19 @@ export function HostedConnectorSettings() {
                       type="button"
                       className="settings-back"
                       data-testid="hosted-connector-disconnect"
+                      aria-label={`Disconnect ${p.name}`}
                       data-project-id={p.id}
                       disabled={busy !== null}
-                      onClick={() =>
+                      onClick={() => {
+                        const erasesCopy = !serverCopyEnabled() || isLocalOnly(p.id);
+                        if (erasesCopy && !window.confirm(
+                          ui("Disconnect “{name}”? Its copy on this server, with any checkpoints and the record of changes, will be erased. The project on this device stays.")
+                            .replace("{name}", p.name),
+                        )) return;
                         void run(p.id, () =>
                           disconnectKeepingCopy(grant.roomId, p.id),
-                        )
-                      }
+                        );
+                      }}
                     >
                       Disconnect
                     </button>
@@ -445,22 +455,34 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
             <input
               type="text"
               readOnly
-              aria-label="Token name"
+              aria-label={`Token name: ${t.name}`}
               value={`${t.name}${t.createProjects ? " · Can create Auto projects" : ""} (expires ${new Date(t.expiresAtMs).toLocaleDateString()})`}
             />
             <button
               type="button"
               className="settings-back"
               data-testid="connector-token-revoke"
+              aria-label={`Revoke ${t.name}`}
               disabled={busy}
-              onClick={() => void run(() => revokeConnectorToken(t.tokenId))}
+              onClick={() => {
+                if (window.confirm(
+                  ui("Revoke the token “{name}”? The client that uses it loses access at once. This cannot be undone.")
+                    .replace("{name}", t.name),
+                )) void run(() => revokeConnectorToken(t.tokenId));
+              }}
             >
               Revoke
             </button>
           </div>
         ))}
       </div>
-      <div className="settings-identity-row">
+      <form
+        className="settings-identity-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void create();
+        }}
+      >
         <input
           type="text"
           aria-label="New token name"
@@ -483,15 +505,14 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
           ))}
         </select>
         <button
-          type="button"
+          type="submit"
           className="settings-primary"
           data-testid="connector-token-create"
           disabled={busy || name.trim().length === 0}
-          onClick={() => void create()}
         >
           Create token
         </button>
-      </div>
+      </form>
       {secret !== null && (
         <>
           <div

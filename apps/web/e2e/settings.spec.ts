@@ -257,8 +257,20 @@ test("a provider saved on /settings reaches the editor's agent panel (the headli
   // "Use Demo" clears it again, shared the same way.
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByTestId("settings-page")).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByTestId("provider-use-demo").click();
+  await expect(page.getByTestId("settings-provider-current")).toContainText("test-model");
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByTestId("provider-use-demo").click();
   await expect(page.getByTestId("settings-provider-current")).toContainText("Demo");
+  // Nothing is saved now, so nothing is asked (no dialog opens).
+  let asked = false;
+  page.once("dialog", (dialog) => {
+    asked = true;
+    void dialog.dismiss();
+  });
+  await page.getByTestId("provider-use-demo").click();
+  expect(asked).toBe(false);
 });
 
 test("AI provider: an OpenAI-compatible provider can opt into the Responses API", async ({

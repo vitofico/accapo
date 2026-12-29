@@ -33,15 +33,23 @@ export function serveWorker(scope: WorkerScope): void {
 
   scope.onmessage = async ({ data }) => {
     if (data.type === "init") {
+      let reported = 0;
+      const onProgress = () => {
+        const now = Date.now();
+        if (now - reported < 1000) return;
+        reported = now;
+        scope.postMessage({ type: "init_progress" });
+      };
       enginePromise = (async () => {
         // Start both downloads before font registration. Keep the renderer
         // inside the ready handshake even though rendering itself is lazy.
-        const compiler = fetchModule(data.wasmUrl);
-        const renderer = fetchModule(data.rendererUrl);
+        const compiler = fetchModule(data.wasmUrl, onProgress);
+        const renderer = fetchModule(data.rendererUrl, onProgress);
         const [engine] = await Promise.all([
           TypstEngine.create({
             compilerModule: () => compiler,
             rendererModule: () => renderer,
+            onProgress,
             ...(data.fontAssetPrefix ? { fontAssetPrefix: data.fontAssetPrefix } : {}),
           }),
           compiler,

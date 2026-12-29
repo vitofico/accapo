@@ -62,7 +62,7 @@ bare source string or a multi-file `ProjectInput`.
 
 | Request                                           | Response                           |
 | ------------------------------------------------- | ---------------------------------- |
-| `init { wasmUrl, rendererUrl, fontAssetPrefix? }` | `ready` / `init_error`             |
+| `init { wasmUrl, rendererUrl, fontAssetPrefix? }` | `init_progress`…, then `ready` / `init_error` |
 | `check { jobId, input }`                          | `check_result { jobId, result }`   |
 | `render { jobId, input, sourceMap? }`             | `render_result { jobId, result }`  |
 | `export { jobId, input }`                         | `export_result { jobId, result }`  |
@@ -72,6 +72,10 @@ bare source string or a multi-file `ProjectInput`.
   preview doesn't render an out-of-date document.
 - **Timeout / hang:** a compile that exceeds its budget terminates and restarts
   the worker; the caller gets an error result.
+- **Loading:** the first worker has no total limit. It fails after 30 s without a
+  byte of its WASM or fonts, or at once if its script cannot load.
+- **Lost worker:** a restarted worker that cannot load its files ends the waiting
+  jobs. The next request starts another one.
 - **Concurrency:** the worker processes one job at a time; the main thread is
   responsible for debouncing preview requests and for not interleaving a live
   render with an agent's scratch check in a way that confuses results (each call

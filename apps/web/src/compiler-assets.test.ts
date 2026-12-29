@@ -21,6 +21,12 @@ import {
   serverConfigured,
 } from "./components/compiler-mode.js";
 import {
+  COMPILER_LOST_MESSAGE,
+  CompileTimeoutError,
+  REMOTE_COMPILE_MESSAGES,
+} from "@galley/compiler";
+import {
+  compileErrorText,
   compilerAssetUrls,
   gatherServerUrlInputs,
   readServerUrlInputs,
@@ -153,5 +159,19 @@ describe("compilerAssetUrls: the public/ assets the worker loads", () => {
       rendererUrl: "/galley/typst_ts_renderer_bg.wasm",
       fontAssetPrefix: "/galley/fonts/",
     });
+  });
+});
+
+describe("compileErrorText", () => {
+  it("puts every compile failure in the reader's language", () => {
+    const messages = [COMPILER_LOST_MESSAGE, ...Object.values(REMOTE_COMPILE_MESSAGES)];
+    for (const message of messages) {
+      expect(compileErrorText(new Error(message), "en")).toBe(message);
+      expect(compileErrorText(new Error(message), "it")).not.toBe(message);
+    }
+    const timeout = new CompileTimeoutError(20_000);
+    expect(compileErrorText(timeout, "en")).toContain("longer than 20 s");
+    expect(compileErrorText(timeout, "it")).toContain("superato 20 s");
+    expect(compileErrorText("not an error")).toBeNull();
   });
 });

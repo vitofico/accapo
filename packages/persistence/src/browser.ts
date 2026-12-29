@@ -17,7 +17,7 @@ export {
   redactRemoteError,
   base64Utf8,
 } from "./git-remote-shared.js";
-export type { RemoteConfig, PushResult, RemoteSync } from "./git-remote-shared.js";
+export type { RemoteConfig, PushResult, RemoteSync, RemoteSyncError } from "./git-remote-shared.js";
 // The shared commit-message encoder and trailer helpers use only strings.
 export {
   encodeMessage,

@@ -13,7 +13,6 @@
 import { describe, expect, it } from "vitest";
 import {
   SYNC_DESTINATION_KEY_PREFIX,
-  clearSyncDestination,
   deriveSyncDestinationKind,
   loadSyncDestination,
   saveSyncDestination,
@@ -27,7 +26,6 @@ function fakeStore(): SyncDestinationStorage & { map: Map<string, string> } {
     map,
     getItem: (k) => map.get(k) ?? null,
     setItem: (k, v) => void map.set(k, v),
-    removeItem: (k) => void map.delete(k),
   };
 }
 
@@ -51,14 +49,6 @@ describe("save/load round-trip", () => {
   it("returns null when nothing is stored", () => {
     expect(loadSyncDestination("missing", fakeStore())).toBeNull();
   });
-
-  it("clears a project's marker", () => {
-    const store = fakeStore();
-    saveSyncDestination("alpha", "git", store);
-    clearSyncDestination("alpha", store);
-    expect(loadSyncDestination("alpha", store)).toBeNull();
-    expect(store.map.size).toBe(0);
-  });
 });
 
 describe("fail-soft loading", () => {
@@ -76,23 +66,18 @@ describe("fail-soft loading", () => {
         throw new Error("blocked");
       },
       setItem: () => {},
-      removeItem: () => {},
     };
     expect(loadSyncDestination("p", throwing)).toBeNull();
   });
 
-  it("never throws on a failed save or clear", () => {
+  it("never throws on a failed save", () => {
     const throwing: SyncDestinationStorage = {
       getItem: () => null,
       setItem: () => {
         throw new Error("quota");
       },
-      removeItem: () => {
-        throw new Error("blocked");
-      },
     };
     expect(() => saveSyncDestination("p", "github", throwing)).not.toThrow();
-    expect(() => clearSyncDestination("p", throwing)).not.toThrow();
   });
 });
 

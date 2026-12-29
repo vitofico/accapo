@@ -16,8 +16,7 @@
 
 import {
   CompilerClient,
-  CompileTimeoutError,
-  DEFAULT_TIMEOUT_MS,
+  COMPILER_LOST_MESSAGE,
 } from "./compiler-client.js";
 import type { Compiler, WorkerTransport } from "./compiler-client.js";
 import type { WorkerRequest, WorkerResponse } from "./worker-protocol.js";
@@ -69,6 +68,8 @@ export {
   CompilerClient,
   CompileCancelledError,
   CompileTimeoutError,
+  COMPILE_TIMEOUT_MESSAGE,
+  COMPILER_LOST_MESSAGE,
 } from "./compiler-client.js";
 export type {
   Compiler,
@@ -76,7 +77,10 @@ export type {
   WorkerTransport,
 } from "./compiler-client.js";
 // Remote (server-side) compiler over HTTP — same Compiler interface (ADR-0015).
-export { RemoteCompilerClient } from "./remote-compiler-client.js";
+export {
+  RemoteCompilerClient,
+  REMOTE_COMPILE_MESSAGES,
+} from "./remote-compiler-client.js";
 export type { RemoteCompilerOptions } from "./remote-compiler-client.js";
 // base64 for PDF bytes on the compile-service wire.
 export { bytesToBase64, base64ToBytes } from "./base64.js";
@@ -106,24 +110,37 @@ export interface CompilerAssets {
 export interface CompilerWorkerHandle {
   postMessage(message: unknown): void;
   addEventListener(
-    type: "message",
+    type: "message" | "messageerror" | "error",
     handler: (event: MessageEvent) => void,
   ): void;
   removeEventListener(
-    type: "message",
+    type: "message" | "messageerror" | "error",
     handler: (event: MessageEvent) => void,
   ): void;
   terminate(): void;
 }
 
+/**
+ * How long the first worker may go without a byte of its WASM or fonts. The
+ * download is about 20 MB, so the total time depends on the line.
+ */
+const START_STALL_MS = 30_000;
+
 /** A `WorkerTransport` over a single `CompilerWorkerHandle`. */
 function transportFor(worker: CompilerWorkerHandle): WorkerTransport {
   return {
     post: (message) => worker.postMessage(message),
-    onMessage: (handler) =>
-      worker.addEventListener("message", (event: MessageEvent) =>
+    onMessage: (handler) => {
+      worker.addEventListener("message", (event) =>
         handler(event.data as WorkerResponse),
-      ),
+      );
+      // The script did not load, or an answer could not be read: no job on this
+      // worker will settle, the same as a failed start.
+      const lost = () =>
+        handler({ type: "init_error", message: COMPILER_LOST_MESSAGE });
+      worker.addEventListener("error", lost);
+      worker.addEventListener("messageerror", lost);
+    },
     terminate: () => worker.terminate(),
   };
 }
@@ -156,12 +173,14 @@ export async function connectCompilerWorker(
   };
 
   const first = createWorker();
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const stallMs = options.timeoutMs ?? START_STALL_MS;
   await new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: unknown) => {
       if (timer) clearTimeout(timer);
       first.removeEventListener("message", onReady);
+      first.removeEventListener("error", onLost);
+      first.removeEventListener("messageerror", onLost);
       if (error !== undefined) {
         first.terminate();
         reject(error);
@@ -173,14 +192,17 @@ export async function connectCompilerWorker(
       const data = event.data as WorkerResponse;
       if (data.type === "ready") finish();
       else if (data.type === "init_error") finish(new Error(data.message));
+      else if (data.type === "init_progress") waitForProgress();
+    };
+    const onLost = () => finish(new Error(COMPILER_LOST_MESSAGE));
+    const waitForProgress = () => {
+      clearTimeout(timer);
+      if (stallMs > 0) timer = setTimeout(onLost, stallMs);
     };
     first.addEventListener("message", onReady);
-    if (timeoutMs > 0) {
-      timer = setTimeout(
-        () => finish(new CompileTimeoutError(timeoutMs)),
-        timeoutMs,
-      );
-    }
+    first.addEventListener("error", onLost);
+    first.addEventListener("messageerror", onLost);
+    waitForProgress();
     try {
       first.postMessage(init);
     } catch (error) {

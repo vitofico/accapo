@@ -27,9 +27,9 @@ import { modelDisplayName } from "../model-display-name.js";
  * mount; the in-page nav uses plain `#<id>` anchors (native scroll, no router
  * involvement).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProviderConfig } from "@galley/shared";
-import { navigate } from "../router.js";
+import { navigate, subscribeToRoute } from "../router.js";
 import { withBase } from "../base.js";
 import {
   SETTINGS_SECTIONS,
@@ -108,6 +108,16 @@ function GithubConnectSettings() {
   const [tokenDraft, setTokenDraft] = useState("");
   const [busy, setBusy] = useState<null | "validate">(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const tokenRef = useRef<HTMLInputElement>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
+  // The pressed button is replaced: keep keyboard focus in the card.
+  const connected = view !== null;
+  const shown = useRef(connected);
+  useEffect(() => {
+    if (shown.current === connected) return;
+    shown.current = connected;
+    (connected ? disconnectRef : tokenRef).current?.focus();
+  }, [connected]);
 
   const errorText = (err: unknown) =>
     err instanceof Error ? err.message : String(err);
@@ -164,6 +174,7 @@ function GithubConnectSettings() {
           <label><input type="checkbox" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember GitHub on this device</label>
           <div className="settings-github-row">
             <input
+              ref={tokenRef}
               type="password"
               autoComplete="off"
               data-testid="github-token-input"
@@ -198,6 +209,7 @@ function GithubConnectSettings() {
             Connected as{" "}
             <strong data-testid="github-login">{view.login}</strong>.{" "}
             <button
+              ref={disconnectRef}
               type="button"
               className="settings-secondary"
               data-testid="github-disconnect"
@@ -284,6 +296,10 @@ export function SettingsApp() {
         : `Saved — the agent panel now uses ${label}.`);
     },
     onUseDemo() {
+      if (provider && !window.confirm(
+        ui("Switch to the demo model? The saved connection to {name} and its API key will be removed from this browser.")
+          .replace("{name}", provider.label ?? ui("your provider")),
+      )) return;
       if (!clearStoredProvider().ok) {
         setProvider(loadStoredProvider());
         setProviderNote("Could not confirm removal of the remembered provider. Check browser storage and retry.");
@@ -309,15 +325,18 @@ export function SettingsApp() {
   const [nameSaved, setNameSaved] = useState(false);
 
   // Deep link (#19.7 R8): `/settings#compile` etc. scrolls the section into
-  // view once the page is mounted (a pushState navigation never auto-scrolls).
+  // view (a pushState navigation never auto-scrolls), also from this page.
   useEffect(() => {
-    const section = sectionFromHash(window.location.hash);
-    if (!section) return;
-    const target = document.getElementById(section);
-    if (!target) return;
-    target.tabIndex = -1;
-    target.focus({preventScroll:true});
-    target.scrollIntoView({ block: "start" });
+    const showSection = () => {
+      const section = sectionFromHash(window.location.hash);
+      const target = section && document.getElementById(section);
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({ block: "start" });
+    };
+    showSection();
+    return subscribeToRoute(showSection);
   }, []);
 
   const saveName = () => {

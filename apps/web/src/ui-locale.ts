@@ -323,6 +323,39 @@ const italian: Readonly<Record<string, string>> = {
   "Command palette": "Ricerca dei comandi",
   Commands: "Comandi",
   "No matching commands": "Nessun comando corrispondente",
+  "The document took longer than {n} s to compile and was stopped. Shorten it or look for an endless loop, then try again.":
+    "La compilazione del documento ha superato {n} s ed è stata interrotta. Accorcia il documento o cerca un ciclo infinito, poi riprova.",
+  "The compiler could not be loaded. Check your connection, then try again or reload the page.":
+    "Impossibile caricare il compilatore. Controlla la connessione, poi riprova o ricarica la pagina.",
+  "The compile server stopped this document because it took too long. Shorten it or look for an endless loop, then try again.":
+    "Il server di compilazione ha interrotto questo documento perché richiedeva troppo tempo. Accorcialo o cerca un ciclo infinito, poi riprova.",
+  "The compile server had a fault while working on this document. Try again. If it keeps failing, contact whoever runs the server.":
+    "Il server di compilazione ha avuto un guasto durante l'elaborazione di questo documento. Riprova. Se il problema continua, contatta chi gestisce il server.",
+  "The compile server is busy. Wait a moment, then try again.":
+    "Il server di compilazione è occupato. Attendi un momento, poi riprova.",
+  "The project is too large for the compile server. Remove or shrink its largest files, then try again.":
+    "Il progetto è troppo grande per il server di compilazione. Rimuovi o riduci i file più grandi, poi riprova.",
+  "The compile server could not be reached. Check your connection, then try again.":
+    "Impossibile raggiungere il server di compilazione. Controlla la connessione, poi riprova.",
+  "The compile server could not process this project. Try again. If it keeps failing, contact whoever runs the server.":
+    "Il server di compilazione non è riuscito a elaborare questo progetto. Riprova. Se il problema continua, contatta chi gestisce il server.",
+  "Keep current destination": "Mantieni la destinazione attuale",
+  "The branch already matches this project. Nothing to push.":
+    "Il branch corrisponde già a questo progetto. Non c'è nulla da inviare.",
+  "{modified} modified, {added} added, {removed} removed, {unchanged} unchanged":
+    "{modified} modificati, {added} aggiunti, {removed} rimossi, {unchanged} invariati",
+  "Could not save in this browser.": "Impossibile salvare in questo browser.",
+  "your provider": "il tuo provider",
+  "Switch to the demo model? The saved connection to {name} and its API key will be removed from this browser.":
+    "Passare al modello demo? La connessione salvata a {name} e la sua chiave API saranno rimosse da questo browser.",
+  "Disconnect “{name}”? Its copy on this server, with any checkpoints and the record of changes, will be erased. The project on this device stays.":
+    "Disconnettere “{name}”? La copia su questo server, con i checkpoint e il registro delle modifiche, sarà cancellata. Il progetto su questo dispositivo resta.",
+  "Revoke the token “{name}”? The client that uses it loses access at once. This cannot be undone.":
+    "Revocare il token “{name}”? Il client che lo usa perde subito l'accesso. L'operazione non può essere annullata.",
+  "Revoke Agent Access? The paired client loses access at once, and every file permission ends. To use it again, you must pair it again.":
+    "Revocare l'accesso agente? Il client associato perde subito l'accesso e tutti i permessi sui file terminano. Per usarlo di nuovo dovrai ripetere l'associazione.",
+  "Created {repo} on GitHub, but it could not be saved here. {reason} Try again with “Use this repository”.":
+    "{repo} è stato creato su GitHub, ma non è stato possibile salvarlo qui. {reason} Riprova con “Use this repository”.",
 };
 const descriptions: Readonly<Record<string, string>> = {
   "einstein-1905":

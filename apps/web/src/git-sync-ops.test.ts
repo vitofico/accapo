@@ -66,6 +66,17 @@ describe("pushGitRemote", () => {
     expect(out.ok).toBe(false);
     expect(out.error).not.toContain(SECRET);
     expect(out.error).toContain("[REDACTED]");
+    expect(out.unconfirmed).toBeUndefined();
+  });
+
+  it("passes on that a sent push got no answer", async () => {
+    const sync = fakeSync({
+      pushTree: async () => {
+        throw Object.assign(new Error("Failed to fetch"), { unconfirmed: true });
+      },
+    });
+    const out = await pushGitRemote(sync, cfg, () => ({ ok: true, files: tree(["a.typ", "x"]) }));
+    expect(out).toEqual({ ok: false, error: "Failed to fetch", unconfirmed: true });
   });
 });
 
@@ -161,6 +172,23 @@ describe("pushGithubSnapshot (Connect GitHub v0)", () => {
     expect(out).toEqual({ ok: true, oid: "c".repeat(40) });
     expect(paths[0]).toBe("GET /repos/octocat/paper/git/ref/heads/main");
     expect(paths.at(-1)).toBe("PATCH /repos/octocat/paper/git/refs/heads/main");
+  });
+
+  it.each([
+    ["the branch update gets no answer", "PATCH", null, true],
+    ["GitHub fails during the branch update", "PATCH", 502, true],
+    ["GitHub refuses the branch update", "PATCH", 401, undefined],
+    ["an earlier upload gets no answer", "POST", null, undefined],
+  ])("says whether the branch may have changed when %s", async (_, method, status, expected) => {
+    const happy = happyFetch();
+    const fetchImpl: GithubFetch = async (url, init) => {
+      if (init.method !== method) return happy.fetchImpl(url, init);
+      if (status === null) throw new TypeError("Failed to fetch");
+      return { status, headers: { get: () => null }, text: async () => "{}" };
+    };
+    const out = await pushGithubSnapshot(okTree, { connection: CONN, repo: REPO, fetchImpl });
+    expect(out.ok).toBe(false);
+    expect(out.unconfirmed).toBe(expected);
   });
 
   // --- Attribution on the pushed commit (#12) ---------------------------------

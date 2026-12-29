@@ -72,6 +72,46 @@ it.each([assets.rendererUrl, "/app/fonts/NewCMMath-Regular.otf"])(
   },
 );
 
+it("reports a download that is still running, at most once a second", async () => {
+  const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  const postMessage = vi.fn();
+  const scope: WorkerScope = { onmessage: null, postMessage };
+  serveWorker(scope);
+  let slow!: ReadableStreamDefaultController<Uint8Array>;
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async (url) =>
+      new Response(
+        url === assets.wasmUrl
+          ? new ReadableStream({ start: (controller) => void (slow = controller) })
+          : null,
+      ),
+  );
+  let now = 1_000_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const progress = () =>
+    postMessage.mock.calls.filter(([m]) => m.type === "init_progress").length;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  try {
+    const ready = scope.onmessage!({ data: assets });
+    await settle();
+    expect(progress()).toBe(0);
+    slow.enqueue(wasm.slice(0, 2));
+    slow.enqueue(wasm.slice(2, 4));
+    await settle();
+    expect(progress()).toBe(1);
+    now += 1000;
+    slow.enqueue(wasm.slice(4));
+    await settle();
+    expect(progress()).toBe(2);
+    slow.close();
+    await ready;
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "ready" });
+  } finally {
+    clock.mockRestore();
+    fetcher.mockRestore();
+  }
+});
+
 it("compiles WASM streams and accepts bytes from generic static hosts", async () => {
   const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
   const fetcher = vi

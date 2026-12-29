@@ -63,11 +63,23 @@ export class CompileCancelledError extends Error {
 }
 
 export class CompileTimeoutError extends Error {
+  /** The limit that passed, for a caller that words the message itself. */
+  readonly seconds: number;
   constructor(ms: number) {
-    super(`compile timed out after ${ms}ms`);
+    const seconds = Math.ceil(ms / 1000);
+    super(COMPILE_TIMEOUT_MESSAGE.replace("{n}", String(seconds)));
     this.name = "CompileTimeoutError";
+    this.seconds = seconds;
   }
 }
+
+/** `{n}` is the limit in seconds. */
+export const COMPILE_TIMEOUT_MESSAGE =
+  "The document took longer than {n} s to compile and was stopped. Shorten it or look for an endless loop, then try again.";
+
+/** Shown when the worker itself is gone: its script, WASM or fonts did not load. */
+export const COMPILER_LOST_MESSAGE =
+  "The compiler could not be loaded. Check your connection, then try again or reload the page.";
 
 interface Pending {
   resolve: (value: unknown) => void;
@@ -91,6 +103,7 @@ export interface CompilerClientOptions {
    * it — so the client `terminate()`s that wedged worker and spins a fresh one
    * via this factory. The next compile then starts clean instead of queueing
    * behind the wedged job. Each call must return a brand-new, ready transport.
+   * A transport that reports `init_error` is replaced on the next request.
    *
    * Omitted (the default) keeps the legacy single-transport behavior exactly:
    * the injected `transport` is never torn down or replaced by the client.
@@ -118,6 +131,8 @@ export class CompilerClient implements Compiler {
   private transport: WorkerTransport;
   /** Once disposed, no further respawns (dispose tears the worker down for good). */
   private disposed = false;
+  /** The live worker reported that it cannot run. The next request replaces it. */
+  private lost = false;
   private readonly cacheBinaryAssets: boolean;
   private assetIds = new Map<Uint8Array, number>();
   private assetBytes = 0;
@@ -165,7 +180,14 @@ export class CompilerClient implements Compiler {
     this.createTransport = options.createTransport;
     this.respawnOnCancel = options.respawnOnCancel ?? false;
     this.transport = transport;
-    transport.onMessage((msg) => this.receive(msg));
+    this.listen(transport);
+  }
+
+  /** A replaced worker may still have messages on the way: ignore them. */
+  private listen(transport: WorkerTransport): void {
+    transport.onMessage((msg) => {
+      if (transport === this.transport) this.receive(msg);
+    });
   }
 
   /**
@@ -179,7 +201,28 @@ export class CompilerClient implements Compiler {
     this.assetIds.clear();
     this.assetBytes = 0;
     this.transport = this.createTransport();
-    this.transport.onMessage((msg) => this.receive(msg));
+    this.lost = false;
+    this.listen(this.transport);
+  }
+
+  /** Every job on a worker that is going away ends with it. */
+  private rejectPending(error: Error): void {
+    this.activeRender = null;
+    for (const [jobId, p] of this.pending) {
+      if (p.timer) clearTimeout(p.timer);
+      this.pending.delete(jobId);
+      p.reject(error);
+    }
+  }
+
+  /** Wait for the next request before trying again: a worker whose files are
+   * missing fails at once, so replacing it here would loop. */
+  private loseTransport(): void {
+    if (!this.createTransport || this.disposed) return;
+    this.lost = true;
+    this.transport.terminate();
+    this.rejectPending(new Error(COMPILER_LOST_MESSAGE));
+    this.drainRender();
   }
 
   private settle(jobId: number): Pending | undefined {
@@ -191,7 +234,8 @@ export class CompilerClient implements Compiler {
   }
 
   private receive(msg: WorkerResponse): void {
-    if (msg.type === "ready" || msg.type === "init_error") return;
+    if (msg.type === "ready" || msg.type === "init_progress") return;
+    if (msg.type === "init_error") return this.loseTransport();
     if (msg.type === "render_result" && msg.sourceMapPending) {
       const current = this.pending.get(msg.jobId);
       current?.resolve(msg.result);
@@ -222,6 +266,7 @@ export class CompilerClient implements Compiler {
   ): Promise<T> {
     const jobId = ++this.seq;
     return new Promise<T>((resolve, reject) => {
+      if (this.lost) this.respawn();
       const entry: Pending = {
         resolve: resolve as (v: unknown) => void,
         reject,
@@ -232,7 +277,6 @@ export class CompilerClient implements Compiler {
           // Still pending? (Not already settled by a result/cancel/sibling drain.)
           if (!this.pending.has(jobId)) return;
           if (this.createTransport) {
-            this.activeRender = null;
             // The worker is wedged on a sync WASM compile a `cancel` can't
             // preempt. Terminating it aborts EVERY job running on it — so drain
             // all pending entries (clearing their now-defunct timers so a stale
@@ -240,11 +284,7 @@ export class CompilerClient implements Compiler {
             // timed-out job rejects with CompileTimeoutError; its siblings were
             // aborted by the teardown, so they reject with CompileCancelledError.
             this.settle(jobId);
-            for (const [otherId, other] of this.pending) {
-              if (other.timer) clearTimeout(other.timer);
-              this.pending.delete(otherId);
-              other.reject(new CompileCancelledError());
-            }
+            this.rejectPending(new CompileCancelledError());
             this.respawn();
             reject(new CompileTimeoutError(this.timeoutMs));
             this.drainRender();

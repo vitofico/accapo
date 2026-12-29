@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  alignLeavesToRuns,
   parseTransform,
   parseAstTextLeaves,
   parseSvgTextRuns,
@@ -386,6 +387,39 @@ ast:
       y: bravo.rect.y + bravo.rect.height / 2,
     });
     expect(hit).toEqual({ line: 1, column: 0, filePath: "/parts/b.typ" });
+  });
+});
+
+describe("text that is not rendered", () => {
+  const align = (source: string[], rendered: string[]) =>
+    alignLeavesToRuns(
+      source.map((text, i) => ({
+        kind: "Text",
+        start: { line: i + 1, column: 0 },
+        end: { line: i + 1, column: text.length },
+        text,
+      })),
+      rendered.map((text, i) => ({
+        page: 0,
+        rect: { x: 0, y: i * 20, width: 50, height: 10 },
+        text,
+      })),
+      [],
+    ).entries.map((e) => [source[e.start.line - 1], rendered[e.rect.y / 20]]);
+
+  it("skips a hidden string and still maps its short neighbours", () => {
+    const shown = ["One", "Two", "Three", "Four", "Five"];
+    expect(
+      align(["One", "Two", "hidden", "Three", "Four", "Five"], shown),
+    ).toEqual(shown.map((text) => [text, text]));
+  });
+
+  it("still looks past generated runs between short texts", () => {
+    const generated = Array.from({ length: 200 }, (_, i) => `(${i})`);
+    expect(align(["One", "Two"], ["One", ...generated, "Two"])).toEqual([
+      ["One", "One"],
+      ["Two", "Two"],
+    ]);
   });
 });
 

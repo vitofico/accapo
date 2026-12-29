@@ -99,6 +99,11 @@ export function AgentAccessSettings() {
 
   const store = consentStore();
   const bump = () => setGrantsVersion((v) => v + 1);
+  const revoke = () => {
+    if (window.confirm(
+      ui("Revoke Agent Access? The paired client loses access at once, and every file permission ends. To use it again, you must pair it again."),
+    )) manager.disable();
+  };
   void grantsVersion; // the state exists purely to re-render after grant/revoke
 
   return (
@@ -170,7 +175,7 @@ export function AgentAccessSettings() {
                 type="button"
                 className="settings-back"
                 data-testid="agent-access-revoke"
-                onClick={() => manager.disable()}
+                onClick={revoke}
               >
                 Revoke
               </button>
@@ -278,7 +283,7 @@ export function AgentAccessSettings() {
               type="button"
               className="settings-back"
               data-testid="agent-access-revoke"
-              onClick={() => manager.disable()}
+              onClick={revoke}
             >
               Revoke
             </button>
@@ -306,7 +311,7 @@ export function AgentAccessSettings() {
                   <input
                     type="text"
                     readOnly
-                    aria-label="Project name"
+                    aria-label={`Project name: ${p.name}`}
                     value={p.name}
                   />
                   {granted ? (
@@ -322,6 +327,7 @@ export function AgentAccessSettings() {
                         type="button"
                         className="settings-back"
                         data-testid="agent-content-revoke"
+                        aria-label={`Revoke file access for ${p.name}`}
                         data-project-id={p.id}
                         onClick={() => {
                           revokeContentAccess(store, p.id);
@@ -336,6 +342,7 @@ export function AgentAccessSettings() {
                       type="button"
                       className="settings-primary"
                       data-testid="agent-content-grant"
+                      aria-label={`Allow file access until revoked for ${p.name}`}
                       data-project-id={p.id}
                       onClick={() => {
                         grantContentAccess(store, p.id);

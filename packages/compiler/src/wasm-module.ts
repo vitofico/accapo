@@ -15,9 +15,29 @@ export function compileWasm(bytes: Uint8Array): Promise<CompiledModule> {
   return WebAssembly.compile(bytes);
 }
 
-export async function fetchModule(url: string) {
+/** Fetch a bundled asset, calling `onProgress` while its bytes arrive. Reads a
+ * clone, so the caller still gets the original response to stream. */
+export async function fetchAsset(
+  url: string,
+  missing: string,
+  onProgress?: () => void,
+) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error("Bundled compiler module unavailable");
+  if (!response.ok) throw new Error(missing);
+  const reader = onProgress && response.clone().body?.getReader();
+  if (reader)
+    void (async () => {
+      while (!(await reader.read()).done) onProgress();
+    })().catch(() => {}); // The caller's own copy reports a broken download.
+  return response;
+}
+
+export async function fetchModule(url: string, onProgress?: () => void) {
+  const response = await fetchAsset(
+    url,
+    "Bundled compiler module unavailable",
+    onProgress,
+  );
   // A static host without the exact WASM MIME type still supports byte loading.
   if (
     WebAssembly.compileStreaming &&

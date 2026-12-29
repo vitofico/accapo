@@ -17,6 +17,7 @@ import {
   sanitizeTrailer,
   type RemoteConfig,
   type RemoteSync,
+  type RemoteSyncError,
 } from "@galley/persistence/browser";
 import { CollabProject, materializeProject } from "@galley/collab";
 import type { VersionedFile } from "@galley/shared";
@@ -62,7 +63,11 @@ export async function pushGitRemote(
     return { ok: true, oid: res.oid };
   } catch (err) {
     // The persistence wrapper already redacted the token from this message.
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+      ...((err as RemoteSyncError).unconfirmed ? { unconfirmed: true } : {}),
+    };
   }
 }
 
@@ -223,7 +228,11 @@ export async function pushGithubSnapshot(
     // once more in case a non-GithubApiError bubbled out of a seam.
     const raw =
       err instanceof GithubApiError || err instanceof Error ? err.message : String(err);
-    return { ok: false, error: raw.split(conn.token).join("[redacted]") };
+    return {
+      ok: false,
+      error: raw.split(conn.token).join("[redacted]"),
+      ...(err instanceof GithubApiError && err.unconfirmed ? { unconfirmed: true } : {}),
+    };
   }
 }
 

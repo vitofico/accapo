@@ -416,7 +416,7 @@ export function createCompileApp(options: CompileAppOptions): Hono {
       // the service stays up. Everything else is an opaque 500 (never leak the
       // document body or a stack into the response).
       if (err instanceof CompileUnavailableError) {
-        return c.json({ error: "compile unavailable" }, 503);
+        return c.json({ error: "compile unavailable", code: reason }, 503);
       }
       return c.json({ error: "compile failed" }, 500);
     } finally {

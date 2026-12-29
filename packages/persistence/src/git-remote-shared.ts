@@ -176,17 +176,23 @@ function urlUserinfoSecrets(url: string): string[] {
   }
 }
 
+/** `unconfirmed`: the push was sent, but no answer says whether it was applied. */
+export interface RemoteSyncError extends Error {
+  unconfirmed?: boolean;
+}
+
 /**
  * Pass an error through a redactor: remove any literal `auth.token`, scrub
  * credentials embedded in the config URL, and collapse generic `user:pass@host`
  * userinfo — so a token can never ride out in a surfaced message. Returns a fresh
  * `Error` (the original may itself reference the token in nested fields).
  */
-export function redactRemoteError(err: unknown, config: RemoteConfig): Error {
+export function redactRemoteError(err: unknown, config: RemoteConfig): RemoteSyncError {
   let msg = err instanceof Error ? err.message : String(err);
   msg = scrubSecrets(msg, config);
-  const out = new Error(msg);
+  const out: RemoteSyncError = new Error(msg);
   out.name = err instanceof Error ? err.name : "Error";
+  if ((err as RemoteSyncError | null)?.unconfirmed) out.unconfirmed = true;
   return out;
 }
 

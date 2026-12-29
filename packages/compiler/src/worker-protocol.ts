@@ -57,6 +57,8 @@ export type WorkerRequest = InitRequest | CompileRequest | CancelRequest | { typ
 
 export type WorkerResponse =
   | { type: "ready" }
+  /** The assets are still arriving (at most one a second). */
+  | { type: "init_progress" }
   | { type: "init_error"; message: string }
   | { type: "check_result"; jobId: number; result: CheckResult }
   | {

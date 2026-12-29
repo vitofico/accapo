@@ -99,7 +99,18 @@ test("enabled: a connected project can change review mode and be disconnected", 
   await expect(mode).toHaveValue("auto");
   expect(posts[0]?.body).toEqual({ reviewMode: "auto" });
 
-  await list.getByTestId("hosted-connector-disconnect").click();
+  // Without server copies for every project, Disconnect erases this one: it asks
+  // first, and declining sends nothing.
+  const disconnect = list.getByRole("button", { name: "Disconnect proj-elsewhere (not on this device)", exact: true });
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toContain("proj-elsewhere");
+    void dialog.dismiss();
+  });
+  await disconnect.click();
+  await expect(disconnect).toBeEnabled();
+  expect(posts).toHaveLength(1);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await disconnect.click();
   await expect(list.getByTestId("hosted-connector-mode")).toHaveCount(0);
   expect(posts[1]?.url).toContain(`/auth/capability-rooms/${ROOM}/revoke`);
 });
@@ -210,7 +221,7 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   const permission = page.getByRole("checkbox", { name: /Allow this new token/ });
   await expect(permission).not.toBeChecked();
   await permission.check();
-  await create.click();
+  await page.getByTestId("connector-token-name").press("Enter");
   await expect(permission).not.toBeChecked();
 
   await expect(page.getByTestId("connector-token-secret")).toHaveValue(secret);
@@ -232,7 +243,16 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(row).toHaveValue(/Claude chat · Can create Auto projects \(expires /);
   await expect(page.getByTestId("connector-tokens")).not.toContainText("gly_");
 
-  await page.getByTestId("connector-token-revoke").click();
+  const revoke = page.getByRole("button", { name: "Revoke Claude chat", exact: true });
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toContain("Claude chat");
+    void dialog.dismiss();
+  });
+  await revoke.click();
+  await expect(revoke).toBeEnabled();
+  expect(tokens).toHaveLength(1);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await revoke.click();
   await expect(
     page.getByTestId("connector-tokens").getByLabel("Token name"),
   ).toHaveCount(0);

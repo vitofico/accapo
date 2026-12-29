@@ -28,6 +28,7 @@ import type {
   RenderResult,
 } from "@galley/shared";
 import {
+  compileErrorText,
   createServerCompiler,
   initCompiler,
   readServerUrlInputs,
@@ -530,10 +531,7 @@ export function useCompiler(
             setDiagnostics([
               {
                 severity: "error",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Preview compilation failed.",
+                message: compileErrorText(error) ?? "Preview compilation failed.",
               },
             ]);
             setSettledKey(`${mode}\0${inputKey}`);

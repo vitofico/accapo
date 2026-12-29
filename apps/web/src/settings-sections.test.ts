@@ -1,9 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SETTINGS_SECTIONS,
   isSettingsSection,
   sectionFromHash,
   settingsHref,
+  settingsHrefHere,
   settingsReturnHref,
 } from "./settings-sections.js";
 
@@ -89,6 +90,21 @@ describe("settingsReturnHref", () => {
     expect(settingsReturnHref("?from=https%3A%2F%2Fevil.com")).toBe("/");
     expect(settingsReturnHref("?from=%2F%2Fevil.com")).toBe("/");
     expect(settingsReturnHref("?from=javascript%3Aalert(1)")).toBe("/");
+  });
+});
+
+describe("settingsHrefHere", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each([
+    ["/", "", "/settings#identity"],
+    ["/p/abc", "", "/settings?from=%2Fp%2Fabc#identity"],
+    ["/library", "", "/settings?from=%2Flibrary#identity"],
+    // Already on settings: keep where the person came from.
+    ["/settings", "?from=%2Fp%2Fabc", "/settings?from=%2Fp%2Fabc#identity"],
+    ["/settings", "", "/settings#identity"],
+  ])("from %s%s", (pathname, search, expected) => {
+    vi.stubGlobal("window", { location: { pathname, search } });
+    expect(settingsHrefHere("identity")).toBe(expected);
   });
 });
 

@@ -89,6 +89,8 @@ vi.mock("react", async (original) => ({
   useMemo: <T>(factory: () => T) => factory(),
 }));
 vi.mock("./compiler-assets.js", () => ({
+  compileErrorText: (error: unknown) =>
+    error instanceof Error ? error.message : null,
   initCompiler: vi.fn(),
   readServerUrlInputs: vi.fn(() => ({})),
   createServerCompiler: vi.fn(() => null),

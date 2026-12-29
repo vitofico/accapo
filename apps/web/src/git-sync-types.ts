@@ -20,6 +20,8 @@ export interface GitSyncPushOutcome {
   oid?: string;
   /** A redacted, human-readable error on failure. */
   error?: string;
+  /** The update was sent, but no answer says whether the remote applied it. */
+  unconfirmed?: boolean;
 }
 
 /** Outcome of a fetch. On success the host has opened the Accept-gated review. */

@@ -174,10 +174,6 @@ export default defineConfig({
               ALLOWED_ORIGINS: previewOrigin,
               REGISTRY_BASE_URL: "http://localhost:3101",
               REGISTRY_INTEGRITY_FILE: REGISTRY_INTEGRITY,
-              // Registry mode requires inline isolation: since worker became the default
-              // (unset ⇒ worker), a registry-mode service must opt out explicitly or the
-              // compile server refuses to start (worker + REGISTRY_BASE_URL is unsupported).
-              GALLEY_COMPILE_ISOLATION: "inline",
             },
             reuseExistingServer: false,
             timeout: 120_000,

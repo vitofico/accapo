@@ -41,6 +41,31 @@ export interface RemoteCompilerOptions {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/** What went wrong at the server, in words, with the next step. */
+export const REMOTE_COMPILE_MESSAGES = {
+  timeout:
+    "The compile server stopped this document because it took too long. Shorten it or look for an endless loop, then try again.",
+  fault:
+    "The compile server had a fault while working on this document. Try again. If it keeps failing, contact whoever runs the server.",
+  busy: "The compile server is busy. Wait a moment, then try again.",
+  tooLarge:
+    "The project is too large for the compile server. Remove or shrink its largest files, then try again.",
+  unreachable:
+    "The compile server could not be reached. Check your connection, then try again.",
+  failed:
+    "The compile server could not process this project. Try again. If it keeps failing, contact whoever runs the server.",
+} as const;
+
+async function failureMessage(res: Response): Promise<string> {
+  if (res.status === 413) return REMOTE_COMPILE_MESSAGES.tooLarge;
+  if (res.status !== 503) return REMOTE_COMPILE_MESSAGES.failed;
+  if (res.headers.has("Retry-After")) return REMOTE_COMPILE_MESSAGES.busy;
+  const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+  return body?.code === "timeout"
+    ? REMOTE_COMPILE_MESSAGES.timeout
+    : REMOTE_COMPILE_MESSAGES.fault;
+}
+
 export class RemoteCompilerClient implements Compiler {
   private readonly url: string;
   private readonly doFetch: typeof fetch;
@@ -99,6 +124,10 @@ export class RemoteCompilerClient implements Compiler {
           headers: { "content-type": "application/json" },
           body,
           signal: controller.signal,
+        }).catch((error: unknown) => {
+          // The outer handler tells our own abort apart from a network failure.
+          if (controller.signal.aborted) throw error;
+          throw new Error(REMOTE_COMPILE_MESSAGES.unreachable);
         });
         const retryAfter = res.headers.get("Retry-After");
         const seconds = retryAfter === null ? NaN : Number(retryAfter);
@@ -116,7 +145,7 @@ export class RemoteCompilerClient implements Compiler {
           await abortableDelay(delayMs, controller.signal);
           continue;
         }
-        if (!res.ok) throw new Error(`compile service responded ${res.status}`);
+        if (!res.ok) throw new Error(await failureMessage(res));
         return (await res.json()) as T;
       }
     } catch (err) {

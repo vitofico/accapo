@@ -47,10 +47,7 @@ spec:
             # wedged synchronous-WASM compile. This is the DEFAULT since the
             # 2026-07 flip (unset also = worker), but it is set EXPLICITLY here so
             # the manifest is self-describing and never depends on default-drift.
-            # NOTE: incompatible with REGISTRY_BASE_URL today (the per-request
-            # thread has no package resolver) — the service THROWS at startup if
-            # both are set, so do NOT uncomment the registry env below while this
-            # is on (the compile-registry component sets it to "inline" instead).
+            # Pinned registry packages work with it (see compile-registry).
             - { name: GALLEY_COMPILE_ISOLATION, value: "worker" }
             # Two parallel renders of a 45,000-word document peak at about 800 MiB:
             # raise this only together with the memory limit below.
