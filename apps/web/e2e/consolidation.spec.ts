@@ -58,6 +58,7 @@ test("one Export menu: keyboard navigable; items keep their testids; palette cov
   for (const id of [
     "export-png",
     "export-png-range",
+    "export-latex",
     "export-bundle",
     "export-git-repo",
     "export-history-backup",
@@ -74,10 +75,10 @@ test("one Export menu: keyboard navigable; items keep their testids; palette cov
   await expect(page.getByTestId("export-menu")).toHaveCount(0);
   await expect(page.getByTestId("export-menu-button")).toBeFocused();
 
-  // The palette reaches all three exports too (spec: palette covers everything).
+  // The palette reaches the source exports too (spec: palette covers everything).
   await page.getByTestId("palette-button").click();
   await page.getByTestId("command-palette-input").fill("export");
-  for (const id of ["export-pdf", "export-bundle", "export-git-repo"]) {
+  for (const id of ["export-pdf", "export-latex", "export-bundle", "export-git-repo"]) {
     await expect(
       page.locator(`[data-testid="command-palette-item"][data-command-id="${id}"]`),
     ).toBeVisible();

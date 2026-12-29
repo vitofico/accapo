@@ -140,6 +140,7 @@ test("short windows keep Export accessible and phone Menu offers every export ac
     "export-pdf",
     "export-png",
     "export-png-range",
+    "export-latex",
     "export-bundle",
     "export-git-repo",
     "export-history-backup",
