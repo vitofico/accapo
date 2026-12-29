@@ -78,13 +78,6 @@ export interface KernelBlobSession {
    */
   takeBlobByTransfer(transferId: string): ReceivedBlob | undefined;
   /**
-   * Read (WITHOUT removing) the buffered inbound blob delivered under `transferId`
-   * (A1), or undefined if none arrived. Lets the export tool VERIFY the artifact's
-   * {hash,size} against the signed descriptor while leaving the pinned bytes in the
-   * buffer for a follow-up {@link takeBlob} by hash.
-   */
-  peekBlobByTransfer(transferId: string): ReceivedBlob | undefined;
-  /**
    * Wait (up to `timeoutMs`) for a CANDIDATE delivered under `transferId` that
    * SATISFIES `match` — the candidate/promote loop (rd-A1 §2). Successive candidates
    * may arrive under one reservation (a forged early push, then the real one): each
@@ -386,9 +379,6 @@ export function createKernelBlobSession(
       const blob = transferBuffer.get(transferId);
       if (blob) transferBuffer.delete(transferId);
       return blob;
-    },
-    peekBlobByTransfer(transferId) {
-      return transferBuffer.get(transferId);
     },
     awaitMatchingCandidate(transferId, match, timeoutMs) {
       return new Promise<ReceivedBlob | undefined>((resolve) => {

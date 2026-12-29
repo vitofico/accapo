@@ -3,11 +3,9 @@ import { CollabDocument } from "./index.js";
 import {
   registerAuthor,
   renameAuthor,
-  authorForClientID,
   distinctAuthors,
-  attributedRanges,
-  attributionAt,
-  observeAttribution,
+  textAttributedRanges,
+  observeAuthors,
 } from "./attribution.js";
 import type { Author } from "@galley/shared";
 
@@ -20,6 +18,8 @@ function sync(a: CollabDocument, b: CollabDocument): void {
   a.applyUpdate(b.encodeStateSince(a.stateVector()));
   b.applyUpdate(a.encodeStateSince(b.stateVector()));
 }
+
+const attributedRanges = (doc: CollabDocument) => textAttributedRanges(doc, doc.source);
 
 /** Concatenate the ranges' covered text to prove the partition is exact. */
 function cover(doc: CollabDocument): string {
@@ -45,7 +45,7 @@ describe("attribution core", () => {
     const doc = new CollabDocument("");
     registerAuthor(doc, HUMAN); // register BEFORE inserting
     doc.transact((t) => t.insert(0, "abc"), HUMAN);
-    expect(attributionAt(doc, 1)?.author).toEqual(HUMAN);
+    expect(attributedRanges(doc)[0]?.author).toEqual(HUMAN);
   });
 
   it("attributes two peers' spans across the wire (clientID + map both sync)", () => {
@@ -131,7 +131,7 @@ describe("attribution core", () => {
     // The same human now edits under a NEW clientID; register and append.
     registerAuthor(reloaded, HUMAN);
     reloaded.transact((t) => t.insert(t.length, "more"), HUMAN);
-    expect(attributionAt(reloaded, 5)?.author).toEqual(HUMAN);
+    expect(attributedRanges(reloaded)[0]?.author).toEqual(HUMAN);
   });
 
   it("attributes the agent as a distinct peer", () => {
@@ -165,7 +165,7 @@ describe("attribution core", () => {
     const doc = new CollabDocument("");
     registerAuthor(doc, HUMAN);
     registerAuthor(doc, { kind: "human", userId: "alice" }); // same identity → no-op
-    expect(authorForClientID(doc, doc.doc.clientID)).toEqual(HUMAN);
+    expect(distinctAuthors(doc)).toEqual([HUMAN]);
     // Rebinding the same clientID to a different identity would silently
     // reattribute every span it ever wrote — forbidden.
     expect(() => registerAuthor(doc, AGENT)).toThrow(/different author|one peer/i);
@@ -180,13 +180,6 @@ describe("attribution core", () => {
     registerAuthor(doc, HUMAN);
     doc.transact((t) => t.insert(t.length, "agent text"), AGENT); // same clientID!
     expect(attributedRanges(doc).every((r) => r.author?.kind === "human")).toBe(true);
-  });
-
-  it("authorForClientID resolves the current doc's own author", () => {
-    const doc = new CollabDocument("");
-    registerAuthor(doc, BOB);
-    expect(authorForClientID(doc, doc.doc.clientID)).toEqual(BOB);
-    expect(authorForClientID(doc, 999999)).toBeUndefined();
   });
 
   it("distinctAuthors is empty before any author registers", () => {
@@ -231,17 +224,6 @@ describe("attribution core", () => {
     sync(first, second);
 
     expect(distinctAuthors(first)).toEqual([HUMAN]);
-  });
-
-  it("observeAttribution fires on text edits and author registrations", () => {
-    const doc = new CollabDocument("");
-    let calls = 0;
-    const off = observeAttribution(doc, () => (calls += 1));
-    doc.transact((t) => t.insert(0, "x"), HUMAN);
-    registerAuthor(doc, HUMAN);
-    off();
-    doc.transact((t) => t.insert(0, "y"), HUMAN); // after off → no more calls
-    expect(calls).toBe(2);
   });
 });
 
@@ -340,7 +322,7 @@ describe("renameAuthor (the display-name-freeze fix)", () => {
     doc.transact((t) => t.insert(0, "x"), HUMAN);
     registerAuthor(doc, { ...HUMAN, name: "Al" });
     let calls = 0;
-    const off = observeAttribution(doc, () => (calls += 1));
+    const off = observeAuthors(doc, () => (calls += 1));
     renameAuthor(doc, "alice", "Ada");
     off();
     expect(calls).toBe(1);

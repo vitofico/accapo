@@ -17,12 +17,8 @@ export { seedIfPristine } from "./seed.js";
 export {
   registerAuthor,
   renameAuthor,
-  authorForClientID,
   distinctAuthors,
-  attributedRanges,
   textAttributedRanges,
-  attributionAt,
-  observeAttribution,
   observeAuthors,
 } from "./attribution.js";
 export type { AttributedRange, AuthorHost } from "./attribution.js";

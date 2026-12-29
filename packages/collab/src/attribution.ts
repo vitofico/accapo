@@ -15,7 +15,6 @@
  */
 import * as Y from "yjs";
 import type { Author } from "@galley/shared";
-import type { CollabDocument } from "./collab-document.js";
 
 const AUTHORS_KEY = "authors";
 
@@ -49,7 +48,7 @@ function sameAuthor(a: Author, b: Author): boolean {
  * is an idempotent no-op; re-registering a DIFFERENT author would silently
  * reattribute every span that client ever wrote, so it throws. Corollary: ONE
  * `Y.Doc` peer per identity — the agent must be a distinct peer, not an
- * agent-tagged transaction on a human's doc (see `attributedRanges`).
+ * agent-tagged transaction on a human's doc (see {@link textAttributedRanges}).
  */
 export function registerAuthor(doc: AuthorHost, author: Author): void {
   const map = authorsMap(doc);
@@ -63,11 +62,6 @@ export function registerAuthor(doc: AuthorHost, author: Author): void {
     );
   }
   map.set(key, author);
-}
-
-/** Resolve a clientID to its registered author, if known on this peer yet. */
-export function authorForClientID(doc: AuthorHost, clientID: number): Author | undefined {
-  return authorsMap(doc).get(String(clientID));
 }
 
 /**
@@ -150,19 +144,10 @@ export interface AttributedRange {
 }
 
 /**
- * The visible source partitioned into contiguous spans by originating clientID.
- * Concatenating `from..to` over the result reproduces `doc.getSource()` exactly
- * (UTF-16 offsets; astral characters count as 2, same basis as `Y.Text`).
- */
-export function attributedRanges(doc: CollabDocument): AttributedRange[] {
-  return textAttributedRanges(doc, doc.source);
-}
-
-/**
- * The per-`Y.Text` core of {@link attributedRanges}: partition `ytext` into spans
- * by originating clientID, resolving authors against `host`'s doc-global authors
- * map. Multi-file projects call this with each file's own `Y.Text` (the authors
- * map is shared across all files in the one `Y.Doc`).
+ * The visible text of `ytext` partitioned into contiguous spans by originating
+ * clientID, with authors resolved against `host`'s doc-global authors map (one map
+ * for all files of the `Y.Doc`). Concatenating `from..to` over the result
+ * reproduces the text exactly (UTF-16 offsets; astral characters count as 2).
  */
 export function textAttributedRanges(host: AuthorHost, ytext: Y.Text): AttributedRange[] {
   const ranges: AttributedRange[] = [];
@@ -197,29 +182,6 @@ export function textAttributedRanges(host: AuthorHost, ytext: Y.Text): Attribute
     }
   }
   return ranges;
-}
-
-/** The attributed span covering `index` (the character at `index`), if any. */
-export function attributionAt(doc: CollabDocument, index: number): AttributedRange | undefined {
-  for (const r of attributedRanges(doc)) {
-    if (index >= r.from && index < r.to) return r;
-  }
-  return undefined;
-}
-
-/**
- * Invoke `cb` whenever attribution may have changed — either the text changed or
- * an author registration arrived. Returns an unsubscribe.
- */
-export function observeAttribution(doc: CollabDocument, cb: () => void): () => void {
-  const text = doc.source;
-  const map = authorsMap(doc);
-  text.observe(cb);
-  map.observe(cb);
-  return () => {
-    text.unobserve(cb);
-    map.unobserve(cb);
-  };
 }
 
 /**

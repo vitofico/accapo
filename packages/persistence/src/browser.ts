@@ -21,7 +21,6 @@ export type { RemoteConfig, PushResult, RemoteSync, RemoteSyncError } from "./gi
 // The shared commit-message encoder and trailer helpers use only strings.
 export {
   encodeMessage,
-  decodeMessage,
   sanitizeTrailer,
   coauthorEmail,
   CONTRIBUTOR_TRAILER,

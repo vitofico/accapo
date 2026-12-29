@@ -5,7 +5,6 @@ import {
   parseAstTextLeaves,
   parseSvgTextRuns,
   buildPreviewSourceMap,
-  buildProjectPreviewSourceMap,
   orderFilesByDocumentOrder,
   lookupPreviewRegion,
   lookupSourceAtPoint,
@@ -78,6 +77,18 @@ describe("parseTransform", () => {
     expect(parseTransform("rotate(45)")).toEqual([1, 0, 0, 1, 0, 0]);
   });
 });
+
+/** Align several project files against one rendered document, as the engine does. */
+const alignSources = (
+  sources: { astText: string | null; filePath?: string; sourceText?: string }[],
+  svg: string,
+  pages: { widthPt: number; heightPt: number }[] = [],
+) =>
+  alignLeavesToRuns(
+    sources.flatMap((s) => parseAstTextLeaves(s.astText, s.filePath, s.sourceText)),
+    parseSvgTextRuns(svg),
+    pages,
+  );
 
 describe("parseAstTextLeaves", () => {
   it("extracts text-bearing leaves in document order with their ranges", () => {
@@ -371,7 +382,7 @@ ast:
   )}${run(40, "[1]")}${run(60, "Bravo")}</g></svg>`;
 
   it("resolves a click on file B's run to file B (not file A)", () => {
-    const map = buildProjectPreviewSourceMap(
+    const map = alignSources(
       [
         { astText: AST_A, filePath: "/main.typ", sourceText: SRC_A },
         { astText: AST_B, filePath: "/parts/b.typ", sourceText: SRC_B },
@@ -464,7 +475,7 @@ describe("parseAstTextLeaves filePath stamping (B14)", () => {
   });
 });
 
-describe("buildProjectPreviewSourceMap (B14 reverse-nav across files)", () => {
+describe("multi-file alignment (B14 reverse-nav across files)", () => {
   // A two-file project whose rendered SVG (SVG_FIXTURE: "Title" then "Hello")
   // draws content from two distinct source files: the main file owns the heading,
   // an imported part owns the body run. Each per-file AST has ONE text leaf, so
@@ -483,7 +494,7 @@ ast:
   - s: <span>Marked::Text</span> &lt;2:0~2:5&gt;`;
 
   it("tags each entry with the file its AST leaf came from", () => {
-    const map = buildProjectPreviewSourceMap(
+    const map = alignSources(
       [
         { astText: MAIN_AST, filePath: "/main.typ" },
         { astText: PART_AST, filePath: "/parts/intro.typ" },
@@ -499,7 +510,7 @@ ast:
   });
 
   it("lets lookupSourceAtPoint resolve a click to the IMPORTED file (the bug)", () => {
-    const map = buildProjectPreviewSourceMap(
+    const map = alignSources(
       [
         { astText: MAIN_AST, filePath: "/main.typ" },
         { astText: PART_AST, filePath: "/parts/intro.typ" },
@@ -524,7 +535,7 @@ ast:
     // One source given WITHOUT a path → entries carry no filePath, matching the
     // existing single-file buildPreviewSourceMap exactly. lookupSourceAtPoint then
     // returns a bare SourceLineCol (no filePath key) as before.
-    const projectMap = buildProjectPreviewSourceMap(
+    const projectMap = alignSources(
       [{ astText: AST_FIXTURE }],
       SVG_FIXTURE,
       [{ widthPt: 596, heightPt: 842 }],
@@ -544,9 +555,9 @@ ast:
   });
 
   it("fails soft to an empty map on empty input", () => {
-    expect(buildProjectPreviewSourceMap([], SVG_FIXTURE).entries).toEqual([]);
+    expect(alignSources([], SVG_FIXTURE).entries).toEqual([]);
     expect(
-      buildProjectPreviewSourceMap(
+      alignSources(
         [{ astText: null, filePath: "/main.typ" }],
         SVG_FIXTURE,
       ).entries,

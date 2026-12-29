@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import * as Y from "yjs";
 import {
   CollabProject,
-  authorForClientID,
   distinctAuthors,
   registerAuthor,
   textAttributedRanges,
@@ -148,11 +147,7 @@ describe("createProjectSession (local-draft persistence)", () => {
     await session.whenReady;
     const mainId = session.project.mainFileId()!;
     expect(session.project.getFile(mainId)!.path).toBe("/main.typ"); // seed survived registration
-    const self = authorForClientID(
-      session.project,
-      session.project.doc.clientID,
-    );
-    expect(self?.kind).toBe("human");
+    expect(distinctAuthors(session.project).map((a) => a.kind)).toEqual(["human"]);
     const ranges = textAttributedRanges(
       session.project,
       session.project.fileText(mainId)!,
@@ -568,18 +563,14 @@ describe("connectProjectSession (live Share upgrade, #14-C)", () => {
       versionStore: fakeVersions().store,
     });
     await session.whenReady;
-    const selfBefore = authorForClientID(
-      session.project,
-      session.project.doc.clientID,
-    );
+    const authorsBefore = distinctAuthors(session.project);
+    expect(authorsBefore).toHaveLength(1);
     expect(() =>
       connectProjectSession(session, "ws://localhost:1234", "share-y", {
         socketFactory: fakeSocket,
       }),
     ).not.toThrow();
-    expect(
-      authorForClientID(session.project, session.project.doc.clientID),
-    ).toEqual(selfBefore);
+    expect(distinctAuthors(session.project)).toEqual(authorsBefore);
     session.destroy();
   });
 
@@ -973,9 +964,10 @@ describe("applyAcceptedFileAsAgent", () => {
     const id = project.create("/main.typ", "abc", HUMAN);
     applyAcceptedFileAsAgent(project, id, "abcXYZ", "run9");
     // The human peer's own clientID still resolves to the human.
-    expect(authorForClientID(project, project.doc.clientID)?.kind).toBe(
-      "human",
+    const own = textAttributedRanges(project, project.fileText(id)!).filter(
+      (r) => r.clientID === project.doc.clientID,
     );
+    expect(own.map((r) => r.author?.kind)).toEqual(["human"]);
   });
 });
 
