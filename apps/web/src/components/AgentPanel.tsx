@@ -401,7 +401,7 @@ export function AgentPanel({
    */
   autoAccept?: InAppAutoSeam;
 }) {
-  const sx = useAgentSessions(threadId);
+  const sx = useAgentSessions(threadId, () => new Set([...chatsInUse(), ...chatsWithText()]));
   // Unsent text per chat, in memory only: a private chat's draft must never
   // reach storage. A project without conversations starts with an example.
   const [drafts, setDrafts] = useState<Record<string, string>>(() => ({
@@ -768,6 +768,11 @@ export function AgentPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (sx.removedForSpace > 0)
+      pushToast("error", ui("This browser had no room for more chats. The oldest ones were removed."));
+  }, [sx.removedForSpace]);
+
   const dismissToast = (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id));
   const pushToast = (kind: Toast["kind"], message: string, deleted?: Toast["deleted"]) => {
     const id = ++toastSeq.current;
@@ -1129,6 +1134,7 @@ export function AgentPanel({
         diff={appliedNode}
       />
 
+      {!sx.saved && sx.clearState !== "failed" && <p role="alert" data-testid="agent-chats-unsaved">{ui("New messages are not saved: this browser has no room for them or blocks storage. Delete old chats to keep them after a reload.")}</p>}
       {sx.clearState === "failed" && <p role="alert">Cleared in memory only. This device may still hold conversation text. Retry in Context, budget and privacy before closing.</p>}
       {agent.running && runProjectRevision.current !== null && reviewWorkspace.projectRevision !== runProjectRevision.current && <p role="status">The live project changed during this run. The model uses its captured scratch; acceptance will recheck conflicts.</p>}
       <details className="agent-context-controls" onToggle={e=>setContextOpen(e.currentTarget.open)}>

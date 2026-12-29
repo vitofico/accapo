@@ -294,6 +294,36 @@ test("the chat list tells chats apart, closes on an outside click and undoes a d
   await expect(items).toHaveCount(1);
 });
 
+test("a second tab of the project keeps the chats of both", async ({ page, context }) => {
+  await seedChats(page, "e2e-two-tabs", [
+    { title: "Alpha", answer: "Alpha answer" },
+    { title: "Beta", answer: "Beta answer" },
+    { title: "Gamma", answer: "Gamma answer" },
+  ]);
+  const other = await context.newPage();
+  await gotoEditor(other, { id: "e2e-two-tabs" });
+  await openAgentPanel(other);
+  const items = (tab: typeof page) => tab.getByTestId("agent-session-item");
+
+  await page.getByTestId("agent-session-title").click();
+  await page.getByRole("button", { name: "Delete Gamma", exact: true }).click();
+  await expect(items(page)).toHaveCount(2);
+
+  // The other tab writes its own change; it must not bring Gamma back.
+  await other.getByTestId("agent-session-title").click();
+  await expect(items(other)).toHaveCount(2);
+  await other.getByTestId("agent-session-rename").nth(1).click();
+  await other.getByTestId("agent-session-rename-input").fill("Beta renamed");
+  await other.keyboard.press("Enter");
+  await expect(items(page).nth(1)).toHaveAccessibleName("Beta renamed");
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("galley.agentSessions.e2e-two-tabs")!).sessions.map(
+      (chat: { title: string }) => chat.title,
+    ),
+  );
+  expect(stored.sort()).toEqual(["Alpha", "Beta renamed"]);
+});
+
 test.describe("on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
   test("the chat controls are finger-sized", async ({ page }) => {

@@ -30,8 +30,12 @@ claude mcp add accapo-local -- galley-mcp --sync ws://localhost:1234
 ```
 
 The client starts the bridge itself on future launches. Keep the one-time
-code out of client configuration. To replace an expired, unused code, revoke
-and re-enable pairing. Revoking clears the browser's file grants.
+code out of client configuration. To replace an expired, unused code, select
+**New code**. After a code was used, revoke and re-enable pairing. Revoking
+clears the browser's file grants.
+
+If the server cannot be reached when Accapo opens, the browser keeps the stored
+pairing and tries again until the server answers.
 
 ### Check either connection
 

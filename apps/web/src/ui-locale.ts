@@ -104,6 +104,27 @@ const italian: Readonly<Record<string, string>> = {
   "The chat list is full. Delete another chat first.":
     "L’elenco delle chat è pieno. Elimina prima un’altra chat.",
   "Drafting the figure…": "Creazione della figura…",
+  "The server did not answer. Accapo keeps trying to reconnect your paired agent.":
+    "Il server non ha risposto. Accapo continua a provare a ricollegare l’agente associato.",
+  "Reconnecting…": "Riconnessione…",
+  "Try again now": "Riprova ora",
+  "The server did not prepare a pairing code. Nobody has used it.":
+    "Il server non ha preparato il codice di associazione. Nessuno lo ha usato.",
+  "The pairing code expired before anyone used it.":
+    "Il codice di associazione è scaduto prima che qualcuno lo usasse.",
+  "New code": "Nuovo codice",
+  "This could not be inserted here. Copy the code instead.":
+    "Impossibile inserire qui. Copia il codice.",
+  "The image is larger than 10 MB. Choose a smaller one.":
+    "L’immagine supera i 10 MB. Scegline una più piccola.",
+  "Only these page images will be sent to the model. Write pages as 1-3, 5; up to 20 pages.":
+    "Al modello vengono inviate solo le immagini di queste pagine. Scrivi le pagine come 1-3, 5; al massimo 20.",
+  "Choose up to 20 existing pages, such as 1-3, 5. This document has {pages}.":
+    "Scegli al massimo 20 pagine esistenti, ad esempio 1-3, 5. Questo documento ha {pages}.",
+  "This browser had no room for more chats. The oldest ones were removed.":
+    "Il browser non aveva più spazio per le chat. Le più vecchie sono state rimosse.",
+  "New messages are not saved: this browser has no room for them or blocks storage. Delete old chats to keep them after a reload.":
+    "I nuovi messaggi non sono salvati: il browser non ha spazio o blocca l’archiviazione. Elimina le chat vecchie per ritrovarli dopo il ricaricamento.",
   "Page {n} of {total}": "Pagina {n} di {total}",
   Close: "Chiudi",
   "Creating project…": "Creazione progetto…",

@@ -142,6 +142,29 @@ export function svgToPngDataUrl(
   });
 }
 
+/** One review sends at most this many page images. */
+export const MAX_REVIEW_PAGES = 20;
+
+/**
+ * The pages named by "1-3, 5" in a document of `available` pages, each once, or
+ * null when the text is not such a list, names a missing page or too many pages.
+ */
+export function parsePageSelection(
+  text: string,
+  available: number,
+): number[] | null {
+  const pages = new Set<number>();
+  for (const part of text.split(",")) {
+    const range = /^\s*(\d+)(?:\s*[-–]\s*(\d+))?\s*$/.exec(part);
+    if (!range) return null;
+    const first = Number(range[1]);
+    const last = Number(range[2] ?? range[1]);
+    if (first < 1 || last < first || last > available) return null;
+    for (let page = first; page <= last; page++) pages.add(page);
+  }
+  return pages.size <= MAX_REVIEW_PAGES ? [...pages] : null;
+}
+
 /** Explicit selection only: page numbers are 1-based and the total bitmap budget
  * is shared across the selection. Unselected page markup never reaches rasterize. */
 export async function captureSelectedPages(
@@ -164,7 +187,7 @@ export async function captureSelectedPages(
   const maxPixels = options.maxPixels ?? 8_000_000;
   if (
     !selection.length ||
-    selection.length > 20 ||
+    selection.length > MAX_REVIEW_PAGES ||
     !Number.isFinite(maxPixels) ||
     maxPixels < selection.length ||
     maxPixels > 20_000_000 ||

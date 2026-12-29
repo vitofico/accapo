@@ -117,6 +117,7 @@ import { isReservedProjectPath, isCapabilityRoomId } from "@galley/shared";
 import type { ToolSeams } from "@galley/agent";
 import {
   publishControlResponse,
+  getControlResponse,
   readControlRequests,
   observeControlRequests,
   pruneControlMailbox,
@@ -579,7 +580,17 @@ export interface ControlResponderMountState {
    * not signed in / server unreachable), or null. Cleared by the next enable().
    */
   error: string | null;
+  /**
+   * TRUE while a stored session waits for the server to answer: it is tried again
+   * with a growing delay, when the browser is online again, when the tab is shown
+   * again, and by enable().
+   */
+  reconnecting: boolean;
+  /** Why the pairing code went away before a client claimed it, else null. */
+  pairingIssue: PairingIssue | null;
 }
+
+export type PairingIssue = "failed" | "expired";
 
 /**
  * The kernel pairing command the user pastes (B2, ADR-0026). It now carries ONLY
@@ -612,6 +623,35 @@ export const PAIRING_CLAIM_OP = "pairing_claim";
 
 /** The one-time pairing code's lifetime (ADR-0026): 10 minutes, then it is voided. */
 export const PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
+
+/** The first and the longest wait before a stored session is registered again. */
+const RESUME_RETRY_MIN_MS = 5_000;
+const RESUME_RETRY_MAX_MS = 5 * 60_000;
+
+/**
+ * How long a tab keeps a request to itself after answering it. The answer reaches
+ * the other tabs through the relay, so one that wakes later finds either the lock
+ * or the answer.
+ */
+const ANSWER_LOCK_HOLD_MS = 10_000;
+
+/**
+ * Claim `name` among this browser's tabs. Resolves with its release, or null while
+ * another tab has it. Without lock support every tab gets it, as before.
+ */
+function claimAcrossTabs(name: string): Promise<(() => void) | null> {
+  const locks = (globalThis as { navigator?: Partial<Navigator> }).navigator?.locks;
+  if (!locks) return Promise.resolve(() => {});
+  return new Promise((resolve) => {
+    locks
+      .request(name, { ifAvailable: true }, (lock) => {
+        if (lock) return new Promise<void>((release) => resolve(release));
+        resolve(null);
+        return undefined;
+      })
+      .catch(() => resolve(() => {}));
+  });
+}
 
 /**
  * Gate a compile endpoint for inclusion in the kernel pairing command. The
@@ -661,6 +701,8 @@ export interface ControlResponderManager {
   readOnlySummary(projectId:string):{until:number;paths:string[]}|null;
   enable(): void;
   disable(): void;
+  /** Offer a new one-time code for the live session, if nobody claimed the last one. */
+  renewPairingCode(): void;
   isEnabled(): boolean;
   getState(): ControlResponderMountState;
   /** Subscribe to state changes (for the React UI). Returns an unsubscribe. */
@@ -830,6 +872,7 @@ class ControlResponderMountManager implements ControlResponderManager {
   private pairingUnobserve: (() => void) | undefined;
   private pairingTtlTimer: ReturnType<typeof setTimeout> | undefined;
   private pairingVoided = false;
+  private pairingIssue: PairingIssue | null = null;
   /** The pairing room registered server-side under auth-on (#3) — revoked on teardown. */
   private registeredPairingRoom: string | null = null;
   /**
@@ -921,6 +964,11 @@ class ControlResponderMountManager implements ControlResponderManager {
   private lastError: string | null = null;
   private registeredControlRoom: string | null = null;
   private enableEpoch = 0;
+  /** A stored session the server has not accepted yet: enable() tries it first. */
+  private unresumed = false;
+  private resumeFailures = 0;
+  /** Drops the scheduled resume attempt; null when none is scheduled. */
+  private cancelResumeRetry: (() => void) | null = null;
 
   /** The op names routed through the read-only tool adapter (#1 slice 1). */
   private readonly toolOps = new Set(readonlyToolOps());
@@ -944,11 +992,7 @@ class ControlResponderMountManager implements ControlResponderManager {
     // any persisted grants. Otherwise default-zero: clear the (absent/malformed)
     // blob and every stale grant. Construction is the app-boot hook (main.tsx),
     // so a resumed session is live again without the user re-opening /settings.
-    const persisted = readPersistedAgentAccessSession(this.deps.sessionStore);
-    if (persisted !== null) {
-      this.resume(persisted.controlRoom, persisted.responseKey);
-      return;
-    }
+    if (this.resumeStored()) return;
     try {
       this.deps.sessionStore?.removeItem(AGENT_ACCESS_SESSION_KEY);
     } catch {
@@ -1035,6 +1079,8 @@ class ControlResponderMountManager implements ControlResponderManager {
           : null,
       pending: this.pendingEnable,
       error: this.lastError,
+      reconnecting: this.unresumed && (this.pendingEnable || this.cancelResumeRetry !== null),
+      pairingIssue: enabled ? this.pairingIssue : null,
     };
   }
 
@@ -1371,6 +1417,8 @@ class ControlResponderMountManager implements ControlResponderManager {
     // Idempotent: one responder per control room per tab (StrictMode / re-clicks),
     // including while an auth-on registration is still in flight.
     if (this.link !== undefined || this.pendingEnable) return;
+    // A new room would cut off the client that is already paired with the stored one.
+    if (this.unresumed && this.resumeStored()) return;
     // A fresh session: mint a NEW room and a NEW response-auth key, and (B2) a
     // NEW one-time pairing code — a fresh enable() always offers a fresh code.
     this.beginSession(this.deps.mintControlRoom(), mintResponseKey(), true);
@@ -1381,16 +1429,50 @@ class ControlResponderMountManager implements ControlResponderManager {
    * persistence): re-join the SAME room with the SAME key. Goes through the same
    * auth gating as enable() — under auth-on the room is RE-REGISTERED (idempotent
    * for the same creator while the server record is still active) before
-   * re-joining, and a failed re-registration leaves the manager disabled (the
-   * persisted blob stays for the next load to retry; Revoke / a fresh Enable
-   * overwrite it).
+   * re-joining, and a failed re-registration leaves the manager disabled. The
+   * persisted blob stays: it is tried again while the server cannot be reached,
+   * on enable() and on the next load. Only after the server refused the room does
+   * enable() replace it. Read from the store each time, because another tab may
+   * have revoked it. Returns false when there is no stored session.
    */
-  private resume(controlRoom: string, responseKey: Uint8Array): void {
-    if (this.link !== undefined || this.pendingEnable) return;
+  private resumeStored(): boolean {
+    const persisted = readPersistedAgentAccessSession(this.deps.sessionStore);
+    this.unresumed = persisted !== null;
+    if (persisted === null) return false;
     // RESUME does NOT mint a pairing code (B2): a resumed session was already
     // paired (the kernel re-runs from its durable store), so no command is shown.
     // The user can Revoke + re-enable to mint a fresh code for a new kernel.
-    this.beginSession(controlRoom, responseKey, false);
+    this.beginSession(persisted.controlRoom, persisted.responseKey, false);
+    return true;
+  }
+
+  private scheduleResume(): void {
+    const retry = (): void => {
+      this.stopResumeRetry();
+      if (this.link !== undefined || this.pendingEnable || this.resumeStored()) return;
+      this.lastError = null;
+      this.emit();
+    };
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") retry();
+    };
+    const page = globalThis as Partial<Pick<Window, "addEventListener" | "removeEventListener">>;
+    const doc = typeof document === "undefined" ? undefined : document;
+    const delay = Math.min(RESUME_RETRY_MIN_MS * 2 ** this.resumeFailures, RESUME_RETRY_MAX_MS);
+    this.resumeFailures += 1;
+    const timer = setTimeout(retry, delay);
+    page.addEventListener?.("online", retry);
+    doc?.addEventListener("visibilitychange", onVisible);
+    this.cancelResumeRetry = () => {
+      clearTimeout(timer);
+      page.removeEventListener?.("online", retry);
+      doc?.removeEventListener("visibilitychange", onVisible);
+    };
+  }
+
+  stopResumeRetry(): void {
+    this.cancelResumeRetry?.();
+    this.cancelResumeRetry = null;
   }
 
   /**
@@ -1405,6 +1487,7 @@ class ControlResponderMountManager implements ControlResponderManager {
    */
   private beginSession(controlRoom: string, responseKey: Uint8Array, mintCode: boolean): void {
     const syncUrl = this.deps.resolveSyncUrl();
+    this.stopResumeRetry();
 
     if (!this.authActive()) {
       this.startSession(controlRoom, syncUrl, responseKey, mintCode);
@@ -1426,12 +1509,18 @@ class ControlResponderMountManager implements ControlResponderManager {
               { ok: false, error: "agent access registration is unavailable in this build" }
             : await register(controlRoom);
       } catch {
-        result = { ok: false, error: "the server could not register this agent session" };
+        result = {
+          ok: false,
+          error: "the server could not register this agent session",
+          reason: "unreachable",
+        };
       }
       if (this.enableEpoch !== epoch) return; // disabled/reset while registering
       this.pendingEnable = false;
       if (!result.ok) {
         this.lastError = result.error;
+        if (result.reason === "refused") this.unresumed = false;
+        else if (this.unresumed && result.reason === "unreachable") this.scheduleResume();
         this.emit();
         return;
       }
@@ -1456,6 +1545,9 @@ class ControlResponderMountManager implements ControlResponderManager {
     this.responseKey = responseKey;
     this.controlRoom = controlRoom;
     this.syncUrl = syncUrl;
+    this.unresumed = false;
+    this.resumeFailures = 0;
+    this.pairingIssue = null;
     this.answered.clear();
     // RESUME the persisted grant (ADR-0023 §4): re-parse the blob with THIS
     // session's responseKey. A grant whose MAC was minted under a different key
@@ -1581,9 +1673,10 @@ class ControlResponderMountManager implements ControlResponderManager {
    * OPTIONAL + best-effort: with no `joinPairingRoom` dep, no pairing room is
    * joined and the code stays voided (legacy/manual flow). A mint/derive failure
    * leaves the responder fully live on the control room — only the code-pairing
-   * convenience is absent.
+   * convenience is absent, and {@link renewPairingCode} can try again.
    */
   private startPairing(controlRoom: string, syncUrl: string, responseKey: Uint8Array): void {
+    this.pairingIssue = null;
     const join = this.deps.joinPairingRoom;
     if (join === undefined) {
       // No code-pairing in this build/test — the responder is still live; the
@@ -1596,6 +1689,7 @@ class ControlResponderMountManager implements ControlResponderManager {
       code = (this.deps.mintPairingCode ?? mintPairingCode)();
     } catch {
       this.pairingVoided = true;
+      this.pairingIssue = "failed";
       return; // no secure RNG — skip code-pairing, the responder stays live
     }
     this.pairingCode = code;
@@ -1606,7 +1700,7 @@ class ControlResponderMountManager implements ControlResponderManager {
       try {
         bootstrap = await deriveBootstrap(code);
       } catch {
-        this.voidPairing();
+        if (this.pairingCode === code) this.voidPairing("failed");
         return;
       }
       // A disable()/re-enable raced the async derive — abandon this code.
@@ -1617,7 +1711,7 @@ class ControlResponderMountManager implements ControlResponderManager {
       // session — register it (as a session-bounded `control`-kind room) BEFORE the
       // cookie-less kernel tries to join, else the kernel's join is denied. Auth-off
       // (the default + the unit gate) skips this entirely. A failed registration
-      // voids the code (the responder stays live; the user re-enables).
+      // voids the code (the responder stays live; the user asks for a new code).
       if (this.authActive() && this.deps.registerControlRoom !== undefined) {
         let ok = false;
         try {
@@ -1628,7 +1722,7 @@ class ControlResponderMountManager implements ControlResponderManager {
         }
         if (this.pairingCode !== code) return; // raced a disable/re-enable
         if (!ok) {
-          this.voidPairing();
+          this.voidPairing("failed");
           return;
         }
         this.registeredPairingRoom = bootstrap.pairingRoom;
@@ -1646,7 +1740,7 @@ class ControlResponderMountManager implements ControlResponderManager {
 
       // 10-minute TTL (ADR-0026): an unclaimed code voids itself.
       const ttl = this.deps.pairingCodeTtlMs?.() ?? PAIRING_CODE_TTL_MS;
-      this.pairingTtlTimer = setTimeout(() => this.voidPairing(), ttl);
+      this.pairingTtlTimer = setTimeout(() => this.voidPairing("expired"), ttl);
     })();
   }
 
@@ -1777,9 +1871,17 @@ class ControlResponderMountManager implements ControlResponderManager {
     if (this.pairingLink === link) pruneControlMailbox(link.host, RESPONDER_AUTHOR);
   }
 
-  /** Void the code (TTL/consume) and tear down the pairing room; surface the change. */
-  private voidPairing(): void {
+  renewPairingCode(): void {
+    if (this.pairingIssue === null || this.link === undefined) return;
+    if (this.controlRoom === null || this.syncUrl === null || this.responseKey === null) return;
+    this.startPairing(this.controlRoom, this.syncUrl, this.responseKey);
+    this.emit();
+  }
+
+  /** Void an unclaimed code and tear down the pairing room; surface the change. */
+  private voidPairing(issue: PairingIssue): void {
     if (this.pairingVoided && this.pairingLink === undefined) return;
+    this.pairingIssue = issue;
     this.pairingCode = null;
     this.pairingVoided = true;
     this.stopPairing();
@@ -1801,13 +1903,7 @@ class ControlResponderMountManager implements ControlResponderManager {
     // never awaited — the transient room also expires with the registering session.
     const registered = this.registeredPairingRoom;
     this.registeredPairingRoom = null;
-    if (registered !== null) {
-      try {
-        void (this.deps.revokeControlRoom ?? revokeCapabilityRoomBestEffort)(registered);
-      } catch {
-        // best-effort only
-      }
-    }
+    if (registered !== null) this.revokeRoom(registered);
   }
 
   /**
@@ -1830,6 +1926,10 @@ class ControlResponderMountManager implements ControlResponderManager {
     // signed verdict replaces any squatter. A FIFO-evicted id (needs > cap
     // in-flight ids, attacker-driven only) is at worst re-answered with an
     // identical fresh verdict — never double-acted-upon by the kernel.
+    // create_project is the exception: every tab of this browser sees the request,
+    // and each run would add a project. One tab claims it, and none runs it again
+    // once a response with our own signature exists. Other ops stay unclaimed: a
+    // tab without the project open must not keep the right tab from answering.
     for (const request of readControlRequests(link.host, { includeAnswered: true })) {
       if (this.link !== link) return; // disabled mid-pass
       if (this.answered.has(request.id)) continue;
@@ -1837,61 +1937,95 @@ class ControlResponderMountManager implements ControlResponderManager {
       // not double-process (bounded FIFO; H1).
       this.markAnswered(request.id);
 
-      let response: ControlResponseInput = await answer(request);
-
-      // The async answer may have raced a disable(); don't publish on a dead link.
-      if (this.link !== link) return;
-
-      // GUARDRAIL #5 (orphan-capability leak): open_project consent can take many
-      // seconds; the kernel may WITHDRAW its request on its own timeout while we
-      // wait. If the now-successful answer would hand back a freshly minted SHARE
-      // ROOM but the request is no longer live, publishing it would leak that
-      // capability into an orphan response no requester will read. Re-check the
-      // request is still present (includeAnswered — a squatted forged response
-      // must not make a live request look withdrawn); if it vanished, SKIP
-      // publishing the ok:true and continue (prune still runs). A refusal
-      // (ok:false) carries no capability, so it's harmless to drop too — but we
-      // only gate the success path.
-      if (response.ok && request.op === "open_project") {
-        const stillLive = readControlRequests(link.host, { includeAnswered: true }).some(
-          (r) => r.id === request.id,
-        );
-        if (!stillLive) continue;
+      if (request.op !== "create_project") {
+        await this.serve(link, request, answer);
+        continue;
       }
-
-      // HIGH-1: SIGN the verdict with the session response key, then publish
-      // with the responder's overwrite privilege — a forged squatter response
-      // is replaced, and only THIS signature passes the kernel's verifier.
-      response = await this.signResponse(response);
-
-      // The signing await may also have raced a disable().
-      if (this.link !== link) return;
-
-      // H2: never let one bad response wedge the pass. publishControlResponse
-      // THROWS on an over-limit record (a metadata response should never be, but
-      // fail-closed): catch it and publish a small ok:false instead, so the id is
-      // not left marked-answered-but-unpublished and the loop keeps draining.
+      const release = await claimAcrossTabs(`accapo-control-${request.id}`);
+      if (release === null) continue;
       try {
-        publishControlResponse(link.host, response, RESPONDER_AUTHOR, { overwrite: true });
-      } catch {
-        try {
-          const fallback = await this.signResponse({
-            id: request.id,
-            ok: false,
-            error: "the responder could not encode a response",
-          });
-          if (this.link !== link) return;
-          publishControlResponse(link.host, fallback, RESPONDER_AUTHOR, { overwrite: true });
-        } catch {
-          // Even the tiny fail response could not be written (doc gone / racing
-          // teardown). Nothing more to do for this id; continue the pass so prune
-          // still runs and other requests are still served.
-        }
+        if (this.link === link && !(await this.hasSignedResponse(link, request.id)))
+          await this.serve(link, request, answer);
+      } finally {
+        setTimeout(release, ANSWER_LOCK_HOLD_MS);
       }
     }
     // Responder GC (contract step 4): the hard-bounds pass runs on every wake,
     // even if a per-request publish above failed.
     if (this.link === link) pruneControlMailbox(link.host, RESPONDER_AUTHOR);
+  }
+
+  /** Whether a tab of this session already answered the request. */
+  private async hasSignedResponse(link: ControlLink, id: string): Promise<boolean> {
+    const response = getControlResponse(link.host, id);
+    if (response?.sig === undefined || this.responseKey === null) return false;
+    try {
+      return (
+        response.sig ===
+        (await hmacControlResponse(this.responseKey, controlResponseSigningString(response)))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Answer one request and publish the signed response. */
+  private async serve(
+    link: ControlLink,
+    request: ControlRequest,
+    answer: (request: ControlRequest) => Promise<ControlResponseInput>,
+  ): Promise<void> {
+    let response: ControlResponseInput = await answer(request);
+
+    // The async answer may have raced a disable(); don't publish on a dead link.
+    if (this.link !== link) return;
+
+    // GUARDRAIL #5 (orphan-capability leak): open_project consent can take many
+    // seconds; the kernel may WITHDRAW its request on its own timeout while we
+    // wait. If the now-successful answer would hand back a freshly minted SHARE
+    // ROOM but the request is no longer live, publishing it would leak that
+    // capability into an orphan response no requester will read. Re-check the
+    // request is still present (includeAnswered — a squatted forged response
+    // must not make a live request look withdrawn); if it vanished, SKIP
+    // publishing the ok:true and continue (prune still runs). A refusal
+    // (ok:false) carries no capability, so it's harmless to drop too — but we
+    // only gate the success path.
+    if (response.ok && request.op === "open_project") {
+      const stillLive = readControlRequests(link.host, { includeAnswered: true }).some(
+        (r) => r.id === request.id,
+      );
+      if (!stillLive) return;
+    }
+
+    // HIGH-1: SIGN the verdict with the session response key, then publish
+    // with the responder's overwrite privilege — a forged squatter response
+    // is replaced, and only THIS signature passes the kernel's verifier.
+    response = await this.signResponse(response);
+
+    // The signing await may also have raced a disable().
+    if (this.link !== link) return;
+
+    // H2: never let one bad response wedge the pass. publishControlResponse
+    // THROWS on an over-limit record (a metadata response should never be, but
+    // fail-closed): catch it and publish a small ok:false instead, so the id is
+    // not left marked-answered-but-unpublished and the loop keeps draining.
+    try {
+      publishControlResponse(link.host, response, RESPONDER_AUTHOR, { overwrite: true });
+    } catch {
+      try {
+        const fallback = await this.signResponse({
+          id: request.id,
+          ok: false,
+          error: "the responder could not encode a response",
+        });
+        if (this.link !== link) return;
+        publishControlResponse(link.host, fallback, RESPONDER_AUTHOR, { overwrite: true });
+      } catch {
+        // Even the tiny fail response could not be written (doc gone / racing
+        // teardown). Nothing more to do for this id; the pass goes on, so prune
+        // still runs and other requests are still served.
+      }
+    }
   }
 
   /**
@@ -2504,7 +2638,18 @@ class ControlResponderMountManager implements ControlResponderManager {
       this.pendingEnable = false;
       this.emit();
     }
-    if (this.link === undefined) return;
+    this.stopResumeRetry();
+    if (this.link === undefined) {
+      // Revoke a stored session that waits for the server, so it cannot come back.
+      if (!this.unresumed) return;
+      const waiting = readPersistedAgentAccessSession(this.deps.sessionStore);
+      this.unresumed = false;
+      this.lastError = null;
+      this.clearSession();
+      if (waiting !== null) this.revokeRoom(waiting.controlRoom);
+      this.emit();
+      return;
+    }
     this.unobserve?.();
     this.unobserve = undefined;
     const link = this.link;
@@ -2529,16 +2674,18 @@ class ControlResponderMountManager implements ControlResponderManager {
     // session regardless).
     const registered = this.registeredControlRoom;
     this.registeredControlRoom = null;
-    if (registered !== null) {
-      try {
-        void (this.deps.revokeControlRoom ?? revokeCapabilityRoomBestEffort)(registered);
-      } catch {
-        // best-effort only
-      }
-    }
+    if (registered !== null) this.revokeRoom(registered);
     // Destroy AFTER detaching so a racing async answer sees this.link === undefined.
     link.destroy();
     this.emit();
+  }
+
+  private revokeRoom(roomId: string): void {
+    try {
+      void (this.deps.revokeControlRoom ?? revokeCapabilityRoomBestEffort)(roomId);
+    } catch {
+      // best-effort only
+    }
   }
 
   private clearSession(): void {
@@ -2774,6 +2921,7 @@ export function getControlResponderManager(
 /** Test-only: drop the singleton so each test starts from a clean module state. */
 export function __resetControlResponderManagerForTests(): void {
   if (singleton?.isEnabled()) singleton.disable();
+  singleton?.stopResumeRetry();
   singleton = undefined;
 }
 

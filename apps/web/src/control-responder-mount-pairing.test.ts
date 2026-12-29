@@ -312,6 +312,45 @@ describe("B2 pairing handshake — browser side (forward secrecy)", () => {
     // The control-room responder stays live (the session is not revoked).
     expect(mgr.isEnabled()).toBe(true);
     expect(PAIRING_CODE_TTL_MS).toBe(10 * 60 * 1000); // pin the production value
+    expect(mgr.getState().pairingIssue).toBe("expired");
+  });
+
+  it("names a failed registration and offers a new code for the same session", async () => {
+    const p = makeFakePairing();
+    const codes = [CODE, "secondPairingCodeAAAAA"];
+    let pairingRooms = 0;
+    const mgr = getControlResponderManager(
+      deps({
+        joinPairingRoom: p.joinPairingRoom,
+        mintPairingCode: () => codes.shift()!,
+        authActive: () => true,
+        registerControlRoom: async (room) =>
+          room.startsWith("share-control") || ++pairingRooms > 1
+            ? { ok: true }
+            : { ok: false, error: "down" },
+        revokeControlRoom: async () => {},
+      }),
+    );
+    mgr.enable();
+    await flush();
+    const failed = mgr.getState();
+    expect(failed).toMatchObject({ enabled: true, pairingCommand: null, pairingIssue: "failed" });
+    mgr.renewPairingCode();
+    await flush();
+    expect(mgr.getState()).toMatchObject({ controlRoom: failed.controlRoom, pairingIssue: null });
+    expect(mgr.getState().pairingCommand).toContain("--pairing-code secondPairingCodeAAAAA");
+    expect(p.joinCount).toBe(1);
+  });
+
+  it("offers no new code after a client claimed the last one", async () => {
+    const p = makeFakePairing();
+    const mgr = getControlResponderManager(deps({ joinPairingRoom: p.joinPairingRoom }));
+    mgr.enable();
+    await flush();
+    await driveKernelClaim(p.pairingHost, CODE);
+    await flush();
+    mgr.renewPairingCode();
+    expect(mgr.getState()).toMatchObject({ pairingCommand: null, pairingIssue: null });
   });
 
   it("disable() voids the code and tears the pairing room down", async () => {

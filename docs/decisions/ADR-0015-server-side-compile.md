@@ -110,7 +110,8 @@ as the other content ops (`read_file`, `export_compiled`, …): it exposes build
 feedback over the project text, so an ungranted-but-paired agent cannot even learn
 whether a project compiles. It is **diagnostics-only** — PDF bytes remain
 `export_compiled`'s separate, blob-channel path. Both sides bound the diagnostics
-(the browser slices to `COMPILE_MAX_DIAGNOSTICS` and caps each message; the kernel
+(the browser keeps errors first within `COMPILE_MAX_DIAGNOSTICS` and a total size,
+caps each message and ends a shortened list with a count of what is missing; the kernel
 schema re-bounds the array + per-message length) so a hostile/huge list cannot
 overflow the control-RPC record cap or flood a downstream model. It is **fail-closed**:
 a refusal, a parse failure, or a control-RPC timeout (the default

@@ -108,6 +108,18 @@ describe("registerCapabilityRoom — request + error mapping", () => {
       fetchImpl: fakeFetch(403).fetch,
     });
     expect(!generic.ok && generic.error).toMatch(/could not register/i);
+    const reasonFor = async (status: number) => {
+      const res = await registerCapabilityRoom(ROOM, "control", {
+        fetchImpl: fakeFetch(status, { ok: false }).fetch,
+      });
+      return res.ok ? "ok" : res.reason;
+    };
+    // Only a server that did not answer is worth asking again unchanged.
+    expect([await reasonFor(503), await reasonFor(403), await reasonFor(401)]).toEqual([
+      "unreachable",
+      "refused",
+      undefined,
+    ]);
   });
 
   it("a network failure resolves a generic error (never throws)", async () => {

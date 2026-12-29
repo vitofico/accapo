@@ -1,4 +1,5 @@
 import { McpCheck, McpSnippet } from "./McpSetup.js";
+import { ui } from "../ui-locale.js";
 import { useEffect, useState } from "react";
 import {
   getControlResponderManager,
@@ -130,7 +131,18 @@ export function AgentAccessSettings() {
               server BEFORE pairing. Surface that wait (button disabled) and any
               failure (cap hit / signed out / unreachable) right here. Auth-off
               runs never set either field, so this renders exactly as before. */}
-          {state.error !== null && (
+          {state.reconnecting && (
+            <p
+              className="settings-note"
+              role="status"
+              data-testid="agent-access-reconnecting"
+            >
+              {ui(
+                "The server did not answer. Accapo keeps trying to reconnect your paired agent.",
+              )}
+            </p>
+          )}
+          {state.error !== null && !state.reconnecting && (
             <p
               className="settings-note"
               role="alert"
@@ -147,8 +159,22 @@ export function AgentAccessSettings() {
               disabled={state.pending}
               onClick={() => manager.enable()}
             >
-              {state.pending ? "Enabling…" : "Enable until revoked"}
+              {state.reconnecting
+                ? ui(state.pending ? "Reconnecting…" : "Try again now")
+                : state.pending
+                  ? "Enabling…"
+                  : "Enable until revoked"}
             </button>
+            {state.reconnecting && (
+              <button
+                type="button"
+                className="settings-back"
+                data-testid="agent-access-revoke"
+                onClick={() => manager.disable()}
+              >
+                Revoke
+              </button>
+            )}
           </div>
         </>
       ) : (
@@ -202,6 +228,26 @@ export function AgentAccessSettings() {
                 <strong>expires in 10 minutes</strong>.
               </p>
             </>
+          ) : state.pairingIssue !== null ? (
+            <div className="settings-identity-row">
+              <p
+                className="settings-note"
+                role="alert"
+                data-testid="agent-access-pairing-issue"
+              >
+                {state.pairingIssue === "failed"
+                  ? ui("The server did not prepare a pairing code. Nobody has used it.")
+                  : ui("The pairing code expired before anyone used it.")}
+              </p>
+              <button
+                type="button"
+                className="settings-primary"
+                data-testid="agent-access-new-code"
+                onClick={() => manager.renewPairingCode()}
+              >
+                {ui("New code")}
+              </button>
+            </div>
           ) : (
             <p
               className="settings-note"

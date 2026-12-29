@@ -265,6 +265,9 @@ function entryDoi(block: string): string | undefined {
  *  depth — downstream already escapes, but we don't store arbitrary schemes). */
 const ARXIV_ABS_RE = /^https?:\/\/(?:[a-z0-9-]+\.)*arxiv\.org\/abs\/\S+$/i;
 
+/** arXiv answers a query it cannot run with status 200 and an entry with this id. */
+const ARXIV_ERROR_RE = /^https?:\/\/(?:[a-z0-9-]+\.)*arxiv\.org\/api\/errors/i;
+
 /** Map ONE `<entry>` block's inner XML to a CitationEntry (key left for the caller
  *  to assign). Returns null when the block has no usable metadata. Pure. */
 function entryToCitation(block: string): CitationEntry | null {
@@ -364,7 +367,8 @@ function splitEntries(xml: string): string[] {
  *   - `server`    — arXiv answered non-2xx (rate-limited, 5xx, …).
  *   - `malformed` — the body was unreadable, empty, over-cap (Content-Length
  *     precheck or post-read), not an Atom feed at all (no `<feed>` root — garbage,
- *     an HTML proxy error page, JSON), or the parser threw unexpectedly.
+ *     an HTML proxy error page, JSON), arXiv's own error entry, or the parser threw
+ *     unexpectedly.
  * A well-formed feed with zero entries — or whose entries carry no usable metadata
  * — is `{ ok: true, entries: [] }`: arXiv answered and nothing matched.
  *
@@ -422,6 +426,8 @@ export async function searchArxivDetailed(
 
     // Past here the feed IS understood, so zero usable entries is an honest empty.
     const blocks = splitEntries(xml);
+    if (blocks.some((block) => ARXIV_ERROR_RE.test(firstTagText(block, "id") ?? "")))
+      return { ok: false, reason: "malformed" };
     const mapped: CitationEntry[] = [];
     for (const block of blocks) {
       const entry = entryToCitation(block);

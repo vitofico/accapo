@@ -227,7 +227,7 @@ export function connectDraftPublisher(
   // The room id is a CAPABILITY — the ONLY credential to join — so it must never
   // leak into an error string or a log line. `redact` scrubs the room (plain +
   // URL-encoded) and the room-bearing URL out of any socket message text.
-  const url = `${config.syncUrl}/${encodeURIComponent(config.room)}`;
+  const url = `${config.syncUrl.replace(/\/+$/, "")}/${encodeURIComponent(config.room)}`;
   const redact = (raw: string): string =>
     raw
       .split(url)
@@ -297,6 +297,7 @@ export function connectDraftPublisher(
   // Set SYNCHRONOUSLY at the top of close() so a publish/flush racing in during
   // the flush round-trip is rejected rather than silently dropped on teardown.
   let closing = false;
+  let closed: Promise<void> | undefined;
   let growthRefused = false;
   let resyncReplyPending = false;
   let recoveryProbeQueued = false;
@@ -655,19 +656,18 @@ export function connectDraftPublisher(
 
     flush,
 
-    async close(timeoutMs?: number): Promise<void> {
-      if (destroyed || closing) return;
+    close(timeoutMs?: number): Promise<void> {
+      // A later caller waits for the same delivery and learns the same result.
+      if (closed) return closed;
+      if (destroyed) return Promise.resolve();
       // Raise the closing barrier SYNCHRONOUSLY, before the first await, so any
       // publish/flush that races in during the round-trip below is rejected
       // (see `publishProposal`/`flush`) rather than dropped on the teardown.
       closing = true;
-      try {
-        await flushCore(timeoutMs);
-      } finally {
-        // Tear down either way; a flush failure still propagates so the caller
-        // KNOWS delivery to the live room was not confirmed.
-        destroy();
-      }
+      // Tear down either way; a flush failure still propagates so the caller
+      // KNOWS delivery to the live room was not confirmed.
+      closed = flushCore(timeoutMs).finally(destroy);
+      return closed;
     },
 
     destroy,

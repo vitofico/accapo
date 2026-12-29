@@ -125,7 +125,7 @@ export interface AgentApplyDeps {
 
 /** The pause reasons — exported so both the editor wiring and tests assert the exact copy. */
 export const PAUSE_AUDIT_FULL =
-  "Auto-accept paused: its audit log is full or unreadable. Review what landed, then re-arm.";
+  "Auto-accept paused: its safety log is full or unreadable. Review what landed, then revoke this agent and pair it again.";
 export const PAUSE_TOMBSTONE_NONDURABLE =
   "Auto-accept paused: the audit log could not be written, so the replay guard is not durable.";
 export const PAUSE_CHECKPOINT_FAILED =
@@ -161,6 +161,12 @@ export async function runAgentApply(rec: ApplyRecord, deps: AgentApplyDeps): Pro
   deps.inFlight.add(id);
   try {
     const ctx = deps.buildCtx();
+    // An unreadable log counts every proposal as already applied, so without this
+    // the decision below would leave all of them waiting and never say why.
+    if (ctx.armed && deps.audit.corrupt()) {
+      deps.onPause(PAUSE_AUDIT_FULL);
+      return;
+    }
     const decision =
       rec.kind === "single"
         ? await decideAutoAcceptSingle(rec.record, ctx)

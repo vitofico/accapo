@@ -25,7 +25,12 @@ export type CapabilityRoomKind = "share" | "control";
 
 export type RegisterCapabilityRoomResult =
   | { ok: true }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** `unreachable`: the same request can succeed later. `refused`: it cannot. */
+      reason?: "unreachable" | "refused";
+    };
 
 export interface HumanShare {
   roomId: string;
@@ -310,9 +315,14 @@ export async function registerCapabilityRoom(
       return { ok: false, error: ERROR_NOT_SIGNED_IN };
     if (res.status === 409 || code === "cap-exceeded")
       return { ok: false, error: ERROR_CAP };
-    return { ok: false, error: ERROR_GENERIC };
+    return {
+      ok: false,
+      error: ERROR_GENERIC,
+      ...(res.status === 403 ? { reason: "refused" } : {}),
+      ...(res.status >= 500 ? { reason: "unreachable" } : {}),
+    };
   } catch {
-    return { ok: false, error: ERROR_GENERIC };
+    return { ok: false, error: ERROR_GENERIC, reason: "unreachable" };
   }
 }
 

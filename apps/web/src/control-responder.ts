@@ -602,6 +602,43 @@ export function compileOps(): readonly string[] {
 export const COMPILE_MAX_DIAGNOSTICS = 2000;
 /** Max characters of ONE diagnostic message the core emits (F9) — caps a huge message. */
 export const COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS = 4000;
+/** Longest path the kernel accepts in a diagnostic (its `maxMainFileChars`). */
+const COMPILE_DIAGNOSTIC_PATH_MAX_CHARS = 1024;
+/** UTF-8 bytes of JSON for the whole list, inside the mailbox's `maxResponseBytes`. */
+const COMPILE_DIAGNOSTICS_MAX_BYTES = 200 * 1024;
+
+/** The diagnostics one response can carry, errors first, and how many are missing. */
+function boundDiagnostics(
+  all: CompileDiagnostics["diagnostics"],
+): CompileDiagnostics["diagnostics"] {
+  const encoder = new TextEncoder();
+  const ordered = [
+    ...all.filter((d) => d.severity === "error"),
+    ...all.filter((d) => d.severity !== "error"),
+  ];
+  const kept: CompileDiagnostics["diagnostics"] = [];
+  let bytes = 0;
+  for (const d of ordered) {
+    const entry = {
+      severity: d.severity,
+      message: d.message.slice(0, COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS),
+      ...(d.path !== undefined
+        ? { path: d.path.slice(0, COMPILE_DIAGNOSTIC_PATH_MAX_CHARS) }
+        : {}),
+    };
+    bytes += encoder.encode(JSON.stringify(entry)).length + 1;
+    // The last place is for the note below.
+    if (kept.length >= COMPILE_MAX_DIAGNOSTICS - 1 || bytes > COMPILE_DIAGNOSTICS_MAX_BYTES) break;
+    kept.push(entry);
+  }
+  const omitted = all.length - kept.length;
+  if (omitted > 0)
+    kept.push({
+      severity: "warning",
+      message: `${omitted} more ${omitted === 1 ? "diagnostic" : "diagnostics"} omitted`,
+    });
+  return kept;
+}
 
 /**
  * The diagnostics-only compile result (F9): the open project's current
@@ -639,10 +676,10 @@ export type CompileSeam = (
  *     NO seam call.
  *   - the seam returns null (unknown project) → a generic refusal; `{refused}` →
  *     the (truncated) handler reason; `{ok,pageCount,diagnostics}` → ONLY the
- *     contract picks (no file text rides along), with the diagnostics array sliced
- *     to {@link COMPILE_MAX_DIAGNOSTICS} and each message capped to
- *     {@link COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS} so a hostile/huge list cannot
- *     overflow the control-RPC record cap.
+ *     contract picks (no file text rides along), with the diagnostics bounded in
+ *     number, message length and total size so a hostile/huge list cannot overflow
+ *     the control-RPC record cap. Errors come first, and a last warning says how
+ *     many are missing.
  */
 export async function answerCompileRequest(
   request: ControlRequest,
@@ -659,14 +696,9 @@ export async function answerCompileRequest(
     if ("refused" in result) {
       return refuse(id, result.refused.slice(0, OPEN_REFUSAL_MAX_CHARS));
     }
-    // Emit ONLY the contract picks — bound the array length and each message so a
-    // huge diagnostics list cannot overflow the control-RPC record cap. Drop any
-    // extra seam fields (no file text rides along on this channel).
-    const diagnostics = result.diagnostics.slice(0, COMPILE_MAX_DIAGNOSTICS).map((d) => ({
-      severity: d.severity,
-      message: d.message.slice(0, COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS),
-      ...(d.path !== undefined ? { path: d.path } : {}),
-    }));
+    // Emit ONLY the contract picks. Drop any extra seam fields (no file text rides
+    // along on this channel).
+    const diagnostics = boundDiagnostics(result.diagnostics);
     if (scratch !== undefined && (typeof result.scratchDigest !== "string" ||
         !/^[a-f0-9]{64}$/.test(result.scratchDigest))) {
       return refuse(id, "The browser cannot confirm this scratch check.");

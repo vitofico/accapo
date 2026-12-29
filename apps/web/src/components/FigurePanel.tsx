@@ -19,7 +19,7 @@ import type {
 import { runFigureVerify, verifyStatusLabel } from "./figure-verify.js";
 import { FigureVisionTools } from "./figure-vision-tools.js";
 import type { ProviderCapabilities } from "@galley/shared";
-import { Notice } from "./Notice.js";
+import { InsertFailed, Notice } from "./Notice.js";
 import { ui } from "../ui-locale.js";
 import "./authoring-panels.css";
 
@@ -108,6 +108,7 @@ export function FigurePanel({
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<FigureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [insertFailed, setInsertFailed] = useState(false);
   const compilerRef = useRef<Compiler | null>(null);
   const lifetimeRef = useRef(0);
   const generation = useRef<AbortController | null>(null);
@@ -170,6 +171,7 @@ export function FigurePanel({
     setGenerating(true);
     setResult(null);
     setError(null);
+    setInsertFailed(false);
     // A fresh generate invalidates any prior verify verdict.
     clearVerify();
     try {
@@ -209,6 +211,7 @@ export function FigurePanel({
   const reset = () => {
     setResult(null);
     setError(null);
+    setInsertFailed(false);
     setPreviewing(false);
     clearVerify();
   };
@@ -419,12 +422,15 @@ export function FigurePanel({
               onClick={() => setPreviewing(true)}>Preview with server compiler</button>}
             {previewing && <AuthoringPreview source={snippet} createCompiler={renderCompiler}
               close={() => setPreviewing(false)} />}
+            {insertFailed && <InsertFailed />}
             <DiffReview
               base={currentSource}
               next={next}
               outcome="figure"
               onAccept={() => {
-                if (onInsert(snippet)) onClose();
+                const inserted = onInsert(snippet);
+                setInsertFailed(!inserted);
+                if (inserted) onClose();
               }}
               onReject={reset}
             />

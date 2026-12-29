@@ -4,7 +4,7 @@ import { DiffReview } from "./DiffReview.js";
 import { appendSnippet } from "./authoring-insert.js";
 import type { ImportRepairDepsProp, RepairCompiler } from "./import-repair.js";
 import { repairStatusLabel, runImportRepair } from "./import-repair.js";
-import { Notice } from "./Notice.js";
+import { InsertFailed, Notice } from "./Notice.js";
 import "./authoring-panels.css";
 
 /**
@@ -86,6 +86,7 @@ export function ImportPanel({
   const [repairStatus, setRepairStatus] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
   const [repairError, setRepairError] = useState<string | null>(null);
+  const [insertFailed, setInsertFailed] = useState(false);
   // The repair compiler, created lazily on first repair (its own worker, like
   // the agent's / Figure flow's) and disposed on unmount / close.
   const compilerRef = useRef<RepairCompiler | null>(null);
@@ -127,6 +128,7 @@ export function ImportPanel({
     setRepairOk(false);
     setRepairStatus(null);
     setRepairError(null);
+    setInsertFailed(false);
   };
   const runConvert = () => {
     clearRepair();
@@ -143,6 +145,7 @@ export function ImportPanel({
     const token=++generation.current;
     setRepairing(true);
     setRepairError(null);
+    setInsertFailed(false);
     try {
       if (!compilerRef.current){
         const created=await repair.compilerFactory();
@@ -315,12 +318,15 @@ export function ImportPanel({
                 {repairStatus}
               </div>
             )}
+            {insertFailed && <InsertFailed />}
             <DiffReview
               base={currentSource}
               next={next}
               outcome="import"
               onAccept={() => {
-                if (onInsert(reviewTypst,repaired!==null)) onClose();
+                const inserted = onInsert(reviewTypst,repaired!==null);
+                setInsertFailed(!inserted);
+                if (inserted) onClose();
               }}
               onReject={reset}
             />

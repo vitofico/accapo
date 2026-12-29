@@ -10,6 +10,8 @@ import { saveThread, threadKey } from "./agent-thread.js";
 import {
   loadSessions,
   saveSessions,
+  saveSessionsWithinQuota,
+  withStoredSessions,
   appendMessage,
   createSession,
   emptySession,
@@ -436,5 +438,90 @@ describe("purgeConversationText", () => {
     const next = purgeConversationText(stateOf(derived, named), 2);
     expect(titles(next)).toEqual(["New prompt", "Chapter 2"]);
     expect(JSON.stringify(next)).not.toContain("Old secret");
+  });
+});
+
+describe("two tabs of one project", () => {
+  const say = (state: SessionsState, id: string, text: string, at: number) =>
+    appendMessage(state, id, makeMessage({ role: "user", text, at }));
+  const base = () => {
+    const store = mem();
+    const first = makeSession(1);
+    const state = say({ sessions: [first], activeId: first.id }, first.id, "shared", 2);
+    saveSessions(store, "p", state);
+    return { store, state, id: first.id };
+  };
+
+  it("keeps the chats and messages that each tab adds", () => {
+    const { store, state, id } = base();
+    const one = createSession(withStoredSessions(store, "p", state), 10);
+    saveSessions(store, "p", one);
+    const two = say(createSession(withStoredSessions(store, "p", state), 11), id, "from two", 12);
+    saveSessions(store, "p", two);
+    const saved = loadSessions(store, "p");
+    expect(saved.sessions.map((s) => s.id).sort()).toEqual([id, one.activeId, two.activeId].sort());
+    expect(saved.sessions.find((s) => s.id === id)!.messages.map((m) => m.text)).toEqual(["shared", "from two"]);
+    // The first tab stays on its own chat.
+    expect(withStoredSessions(store, "p", one).activeId).toBe(one.activeId);
+  });
+
+  it("does not bring back text that the other tab deleted", () => {
+    const { store, state, id } = base();
+    const mine = createSession(state, 10);
+    saveSessions(store, "p", deleteSession(mine, id, 11));
+    expect(withStoredSessions(store, "p", mine).sessions.map((s) => s.id)).toEqual([mine.activeId]);
+    // A chat in use here stays, emptied.
+    for (const [tab, inUse] of [[state, new Set<string>()], [mine, new Set([id])]] as const) {
+      const chat = withStoredSessions(store, "p", tab, inUse).sessions.find((s) => s.id === id)!;
+      expect(chat).toMatchObject({ messages: [], title: "New chat" });
+    }
+  });
+
+  it("keeps private chats in the tab that holds them", () => {
+    const { store, state, id } = base();
+    const mine = { ...state, sessions: state.sessions.map((s) => ({ ...s, ephemeral: true })) };
+    const merged = withStoredSessions(store, "p", mine);
+    expect(merged.sessions).toHaveLength(1);
+    expect(merged.sessions[0]).toMatchObject({ id, ephemeral: true, messages: [{ text: "shared" }] });
+  });
+
+  it("goes by its own copy when the store cannot be read", () => {
+    const { state } = base();
+    expect(withStoredSessions(mem({ [sessionsKey("p")]: "{bad" }), "p", state)).toBe(state);
+    expect(withStoredSessions(null, "p", state)).toBe(state);
+  });
+});
+
+describe("a full browser store", () => {
+  const limited = (limit: number): SessionStorage => {
+    const store = mem();
+    return { ...store, setItem: (k, v) => {
+      if (v.length > limit) throw new Error("QuotaExceededError");
+      store.setItem(k, v);
+    } };
+  };
+  const chats = (n: number): SessionsState => {
+    let state: SessionsState = { sessions: [], activeId: "" };
+    for (let i = 1; i <= n; i++) {
+      state = createSession(state, i * 10);
+      state = appendMessage(state, state.activeId, makeMessage({ role: "user", text: `${i} ${"x".repeat(1000)}`, at: i * 10 }));
+    }
+    return state;
+  };
+
+  it("removes the oldest chats until the newest message is saved", () => {
+    const store = limited(3000);
+    const state = chats(5);
+    const oldest = state.sessions.at(-1)!.id;
+    const result = saveSessionsWithinQuota(store, "p", state, new Set([oldest]));
+    expect(result.saved).toBe(true);
+    // Room for two: the active chat and the one in use.
+    expect(result.state.sessions.map((s) => s.id)).toEqual([state.activeId, oldest]);
+    expect(loadSessions(store, "p").sessions).toEqual(result.state.sessions);
+  });
+
+  it("removes nothing when that would not help", () => {
+    const state = chats(3);
+    expect(saveSessionsWithinQuota(limited(500), "p", state)).toEqual({ state, saved: false });
   });
 });

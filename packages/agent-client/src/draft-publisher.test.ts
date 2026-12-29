@@ -343,6 +343,48 @@ describe("draft publisher ⇄ real sync relay", () => {
     }
   });
 
+  it("concurrent close() calls settle together, also when the delivery fails", async () => {
+    const room = "draft-close-twice";
+    const holder = holderPeer(room);
+    const delivered = connect(room);
+    const failing = connectDraftPublisher(
+      { syncUrl: "ws://127.0.0.1:1", room: "draft-close-unreachable" },
+      { socketFactory: () => ({ readyState: 0, addEventListener() {}, removeEventListener() {}, send() {}, close() {} }) as never },
+    );
+    try {
+      await delivered.whenSynced();
+      let first = false;
+      const closing = delivered.close().then(() => (first = true));
+      await delivered.close();
+      expect(first).toBe(true);
+      await closing;
+
+      const outcomes = await Promise.allSettled([failing.close(50), failing.close(50)]);
+      expect(outcomes.map((o) => o.status)).toEqual(["rejected", "rejected"]);
+    } finally {
+      delivered.destroy();
+      failing.destroy();
+      holder.connection.destroy();
+      holder.project.destroy();
+    }
+  });
+
+  it("joins the same room when the relay address ends in a slash", () => {
+    const opened: string[] = [];
+    for (const syncUrl of ["wss://relay.example", "wss://relay.example/"]) {
+      connectDraftPublisher(
+        { syncUrl, room: "room-1" },
+        {
+          socketFactory: (url) => {
+            opened.push(url);
+            return { readyState: 0, addEventListener() {}, removeEventListener() {}, send() {}, close() {} } as never;
+          },
+        },
+      ).destroy();
+    }
+    expect(opened).toEqual(["wss://relay.example/room-1", "wss://relay.example/room-1"]);
+  });
+
   it("destroy() rejects an in-flight whenSynced() promptly (a short-lived process never hangs to the timeout)", async () => {
     const client = connect("draft-sync-abort");
     const pending = client.whenSynced(4000);

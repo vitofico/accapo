@@ -63,9 +63,10 @@ const SNAPSHOT: ProjectSnapshot = {
   mainFileId: "f1",
 } as unknown as ProjectSnapshot;
 
-function makeStore(): SessionStoreLike {
+function makeStore(): SessionStoreLike & { keys(): string[] } {
   const map = new Map<string, string>();
   return {
+    keys: () => [...map.keys()],
     getItem: (k) => map.get(k) ?? null,
     setItem: (k, v) => {
       map.set(k, v);
@@ -203,6 +204,23 @@ describe("runAgentApply — replay tombstone + checkpoint order, fail-closed pau
     // The audit had a started→applied lifecycle; checkpoint ran after `started`.
     expect(stateAtCheckpoint).toBe("checked");
     expect(h.applied).toEqual(["rec-1"]);
+  });
+
+  it("an unreadable log PAUSES with the way out, and only while Auto is on", async () => {
+    const store = makeStore();
+    const key = new AutoAcceptAudit(store, "g-test");
+    key.mark("other", "digest", "started", { request: "r", fileCount: 1 });
+    // Whatever key the audit uses, its stored value is now damaged.
+    for (const k of store.keys()) store.setItem(k, "{bad");
+    const audit = new AutoAcceptAudit(store, "g-test");
+    const on = harness({ ctx: { audit } });
+    await runAgentApply({ kind: "single", record: singleRecord() }, { ...on.deps, audit });
+    expect(on.pauses).toEqual([PAUSE_AUDIT_FULL]);
+    expect(on.pauses[0]).toContain("revoke this agent and pair it again");
+    expect(on.applied).toEqual([]);
+    const off = harness({ ctx: { audit, armed: false } });
+    await runAgentApply({ kind: "single", record: singleRecord() }, { ...off.deps, audit });
+    expect(off.pauses).toEqual([]);
   });
 
   it("a failed checkpoint PAUSES and never applies", async () => {

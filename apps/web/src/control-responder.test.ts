@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import type { ControlRequest } from "@galley/collab";
+import { CONTROL_LIMITS, type ControlRequest } from "@galley/collab";
 import {
   answerControlRequest,
   answerCreateProjectRequest,
@@ -774,20 +774,48 @@ describe("answerCompileRequest (F9) — the pure core", () => {
     }
   });
 
-  it("slices an oversized diagnostics array and caps each message", async () => {
-    const longMessage = "z".repeat(COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS + 500);
-    const huge = Array.from({ length: COMPILE_MAX_DIAGNOSTICS + 100 }, () => ({
-      severity: "warning" as const,
-      message: longMessage,
-    }));
-    const seam: CompileSeam = async () => ({ ok: false, pageCount: null, diagnostics: huge });
-    const res = await answerCompileRequest(req("compile", { projectId: "p" }), seam);
-    expect(res.ok).toBe(true);
-    if (res.ok) {
-      const result = res.result as { diagnostics: { message: string }[] };
-      expect(result.diagnostics).toHaveLength(COMPILE_MAX_DIAGNOSTICS);
-      expect(result.diagnostics[0]!.message.length).toBe(COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS);
-    }
+  type Listed = { severity: string; message: string; path?: string }[];
+  const compiled = async (diagnostics: Awaited<ReturnType<CompileSeam>>) => {
+    const res = await answerCompileRequest(req("compile", { projectId: "p" }), async () => diagnostics);
+    if (!res.ok) throw new Error(res.error);
+    // The mailbox refuses a larger record, and the agent then gets no diagnostics.
+    expect(new TextEncoder().encode(JSON.stringify(res.result)).length).toBeLessThan(
+      CONTROL_LIMITS.maxResponseBytes,
+    );
+    return (res.result as { diagnostics: Listed }).diagnostics;
+  };
+
+  it("fits a badly broken document in one response, errors first, and counts the rest", async () => {
+    const warning = { severity: "warning" as const, message: "é".repeat(200), path: "/main.typ" };
+    const error = { severity: "error" as const, message: "boom", path: "/late.typ" };
+    const listed = await compiled({
+      ok: false,
+      pageCount: null,
+      diagnostics: [...Array.from({ length: 1999 }, () => warning), error],
+    });
+    expect(listed[0]).toEqual(error);
+    expect(listed.at(-1)).toEqual({
+      severity: "warning",
+      message: `${2000 - (listed.length - 1)} more diagnostics omitted`,
+    });
+  });
+
+  it("caps the number of diagnostics, each message and each path", async () => {
+    const short = { severity: "error" as const, message: "x" };
+    const many = await compiled({
+      ok: false,
+      pageCount: null,
+      diagnostics: Array.from({ length: COMPILE_MAX_DIAGNOSTICS + 1 }, () => short),
+    });
+    expect(many).toHaveLength(COMPILE_MAX_DIAGNOSTICS);
+    expect(many.at(-1)!.message).toBe("2 more diagnostics omitted");
+    const [long] = await compiled({
+      ok: false,
+      pageCount: null,
+      diagnostics: [{ severity: "error", message: "z".repeat(9000), path: `/${"p".repeat(3000)}` }],
+    });
+    expect(long!.message).toHaveLength(COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS);
+    expect(long!.path).toHaveLength(1024);
   });
 
   it("fail-closed: a seam THROW becomes a generic refusal (never thrown)", async () => {

@@ -16,10 +16,11 @@ import type { SvgToPngCapture } from "./preview-image-capture.js";
 import {
   svgToPngDataUrl,
   captureSelectedPages,
+  parsePageSelection,
 } from "./preview-image-capture.js";
 import { splitSvgPages } from "../export-raster.js";
-import { Notice } from "./Notice.js";
-import { ui } from "../ui-locale.js";
+import { InsertFailed, Notice } from "./Notice.js";
+import { statusCount, ui } from "../ui-locale.js";
 import "./figure-vision.css";
 
 /**
@@ -43,6 +44,9 @@ import "./figure-vision.css";
  */
 
 // ── Pure orchestrations (Node-testable; the component is a shell over these) ──
+
+/** A larger sketch is refused before it is read. */
+export const MAX_SKETCH_BYTES = 10 * 1024 * 1024;
 
 /** Read a `File` as raw bytes for the multimodal image part. */
 export async function fileToImageBytes(
@@ -246,6 +250,7 @@ export function FigureVisionTools({
   // Sketch draft (reviewable via DiffReview-less inline insert through onInsert).
   const [sketchSnippet, setSketchSnippet] = useState<string | null>(null);
   const [sketchOk, setSketchOk] = useState(false);
+  const [insertFailed, setInsertFailed] = useState(false);
 
   const [altText, setAltText] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -257,6 +262,10 @@ export function FigureVisionTools({
     () => (previewSvg ? splitSvgPages(previewSvg).length : 0),
     [previewSvg],
   );
+
+  const pageSelection = parsePageSelection(selectedPages, availablePages);
+  // Without a rendered page there is nothing to check against: the run says so.
+  const invalidPages = availablePages > 0 && !pageSelection;
 
   if (!enabled) {
     return (
@@ -318,8 +327,13 @@ export function FigureVisionTools({
 
   const onSketchFile = async (file: File | undefined) => {
     if (!file || busy) return;
-    const run = startRun("sketch");
     setSketchSnippet(null);
+    setInsertFailed(false);
+    if (file.size > MAX_SKETCH_BYTES) {
+      setError(ui("The image is larger than 10 MB. Choose a smaller one."));
+      return;
+    }
+    const run = startRun("sketch");
     try {
       const image = await fileToImageBytes(file);
       const compiler = await acquireCompiler(run.signal);
@@ -379,12 +393,9 @@ export function FigureVisionTools({
         setCaptureFailed(true);
         return;
       }
-      const pageNumbers = selectedPages
-        .split(",")
-        .map((part) => Number(part.trim()));
       const reviewed = await runJudgeSelectedPages({
         previewSvg,
-        pageNumbers,
+        pageNumbers: pageSelection ?? [],
         model,
         signal: run.signal,
         onPage: (page, total) =>
@@ -435,7 +446,12 @@ export function FigureVisionTools({
             accept="image/*"
             data-testid="figure-vision-sketch-input"
             disabled={busy !== null}
-            onChange={(e) => void onSketchFile(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Choosing the same image again must count as a change.
+              e.target.value = "";
+              void onSketchFile(file);
+            }}
           />
         </label>
         {busy === "sketch" && (
@@ -466,11 +482,14 @@ export function FigureVisionTools({
               className="authoring-primary"
               data-testid="figure-vision-sketch-insert"
               onClick={() => {
-                if (onInsert(sketchSnippet)) setSketchSnippet(null);
+                const inserted = onInsert(sketchSnippet);
+                setInsertFailed(!inserted);
+                if (inserted) setSketchSnippet(null);
               }}
             >
               Insert figure
             </button>
+            {insertFailed && <InsertFailed />}
           </div>
         )}
       </section>
@@ -529,18 +548,27 @@ export function FigureVisionTools({
             value={selectedPages}
             disabled={busy !== null}
             onChange={(event) => setSelectedPages(event.target.value)}
-            placeholder="2, 40"
+            aria-invalid={invalidPages}
+            placeholder="1-3, 5"
           />
         </label>
         <p>
-          Only these page images will be sent to the model. Separate page
-          numbers with commas; up to 20 pages.
+          {ui(
+            "Only these page images will be sent to the model. Write pages as 1-3, 5; up to 20 pages.",
+          )}
         </p>
+        {invalidPages && (
+          <p role="status" data-testid="figure-vision-pages-invalid">
+            {ui(
+              "Choose up to 20 existing pages, such as 1-3, 5. This document has {pages}.",
+            ).replace("{pages}", statusCount(availablePages, "page"))}
+          </p>
+        )}
         <button
           type="button"
           className="authoring-secondary"
           data-testid="figure-vision-judge-run"
-          disabled={busy !== null}
+          disabled={busy !== null || invalidPages}
           onClick={() => void onJudge()}
         >
           {busy === "judge" ? "Reviewing…" : `Review pages ${selectedPages}`}

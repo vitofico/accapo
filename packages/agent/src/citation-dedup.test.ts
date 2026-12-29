@@ -475,6 +475,46 @@ describe("toBibtex round-trips with parseBibtex", () => {
     expect(round[0]!.abstract).toBe("Short summary.");
   });
 
+  it("writes the container of a paper or chapter as booktitle, also when merging", () => {
+    for (const type of ["inproceedings", "conference", "inbook", "incollection"]) {
+      const entry: CitationEntry = { key: "k", type, title: "T", journal: "Proceedings of X" };
+      expect(toBibtex(entry)).toContain("booktitle = {Proceedings of X},");
+      expect(toBibtex(entry)).not.toContain("journal");
+      expect(parseBibtex(toBibtex(entry))).toEqual([entry]);
+    }
+    const merged = deduplicateBibliographySource(
+      "@inproceedings{a, title={T}, doi={10.1000/x}}\n@inproceedings{b, title={T}, doi={10.1000/x}, booktitle={Proc X}}",
+    );
+    expect(merged.text).toContain("booktitle = {Proc X},");
+  });
+
+  it("keeps an organisation whose name contains and as one author or editor", () => {
+    const entry: CitationEntry = {
+      key: "k",
+      type: "book",
+      title: "T",
+      author: ["Smith and Sons", "Lee, B"],
+      editor: ["Food and Agriculture Organization"],
+    };
+    expect(parseBibtex(toBibtex(entry))).toEqual([entry]);
+    const merged = deduplicateBibliographySource(
+      "@book{a, title={T}, doi={10.1000/x}}\n@book{b, title={T}, doi={10.1000/x}, author={{Smith and Sons} and Lee, B}}",
+    );
+    expect(parseBibtex(merged.text)[0]!.author).toEqual(["Smith and Sons", "Lee, B"]);
+  });
+
+  it.each([
+    ["Price of $5 only", "Price of \\$5 only"],
+    ["Cost $5 and $6", "Cost \\$5 and \\$6"],
+    ["The $\\alpha$-decay for $5", "The $\\alpha$-decay for \\$5"],
+    ["$5 for $x$ and $n^2$", "\\$5 for $x$ and $n^2$"],
+    ["Already \\$5", "Already \\$5"],
+  ])("escapes the currency in %j and keeps formulas", (title, written) => {
+    const bib = toBibtex({ key: "k", type: "misc", title, url: "https://example.com/?a=$b" });
+    expect(bib).toContain(`title = {${written}},`);
+    expect(bib).toContain("url = {https://example.com/?a=$b},");
+  });
+
   it("round-trips a list joined into a library (same identities + keys)", () => {
     const entries: CitationEntry[] = [
       { key: "lorentz1904", type: "article", title: "Electromagnetic phenomena", author: ["Lorentz, Hendrik Antoon"], journal: "Proc. Roy. Neth. Acad.", volume: "6", pages: "809--831", year: "1904" },

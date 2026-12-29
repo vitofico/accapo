@@ -452,6 +452,16 @@ describe("searchArxivDetailed (failure vs empty, discriminated outcome)", () => 
     ).toEqual({ ok: false, reason: "malformed" });
   });
 
+  it("reports arXiv's error entry as a failure, not as a paper called Error", async () => {
+    const feed = `<feed xmlns="http://www.w3.org/2005/Atom">
+      <entry><id>http://arxiv.org/api/errors#incorrect_id_format_for_x</id>
+        <title>Error</title><summary>incorrect id format for x</summary>
+        <author><name>arXiv api core</name></author></entry>
+    </feed>`;
+    const outcome = await searchArxivDetailed("x", { fetch: fetchReturningText(feed) });
+    expect(outcome).toEqual({ ok: false, reason: "malformed" });
+  });
+
   it("reports a MALFORMED failure on an empty body", async () => {
     expect(await searchArxivDetailed("x", { fetch: fetchReturningText("") })).toEqual({
       ok: false,

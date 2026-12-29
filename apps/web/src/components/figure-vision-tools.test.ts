@@ -11,7 +11,7 @@ import type {
   ProviderConfig,
 } from "@galley/shared";
 import type { VerifyCompiler } from "./figure-verify.js";
-import type { SvgToPngCapture } from "./preview-image-capture.js";
+import { parsePageSelection, type SvgToPngCapture } from "./preview-image-capture.js";
 import {
   runSketchToFigure,
   runSuggestAltText,
@@ -293,5 +293,19 @@ describe("selected page layout review", () => {
     expect(model.seen.every((input) => input.signal === run.signal)).toBe(true);
     expect(result.feedback!.summary).toContain("Page 5");
     expect(result.error).toBeUndefined();
+  });
+});
+
+describe("parsePageSelection", () => {
+  it("reads single pages and ranges, each page once", () => {
+    expect(parsePageSelection("1-3,5", 12)).toEqual([1, 2, 3, 5]);
+    expect(parsePageSelection(" 5, 2 – 3, 3 ", 12)).toEqual([5, 2, 3]);
+  });
+  it.each(["", "0", "9-7", "x", "1,", "1.5", "13", "1-999999999999"])("refuses %j", (text) => {
+    expect(parsePageSelection(text, 12)).toBeNull();
+  });
+  it("refuses more than 20 pages", () => {
+    expect(parsePageSelection("1-20", 40)).toHaveLength(20);
+    expect(parsePageSelection("1-21", 40)).toBeNull();
   });
 });

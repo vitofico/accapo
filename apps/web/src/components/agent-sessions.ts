@@ -583,6 +583,67 @@ export function saveSessions(
   }
 }
 
+/** The stored chats, [] when none are stored, or null when they cannot be read. */
+function storedSessions(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+): AgentSession[] | null {
+  try {
+    const s = resolveStorage(storage);
+    if (!s) return null;
+    const raw = s.getItem(sessionsKey(id));
+    return raw ? (normalize(JSON.parse(raw))?.sessions ?? null) : [];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The stored chats, which another tab may have changed, with what only this tab
+ * holds: its private chats and its own selection. A chat that another tab removed
+ * stays here only while it is active or `inUse`, and without the removed text.
+ */
+export function withStoredSessions(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+  mine: SessionsState,
+  inUse: ReadonlySet<string> = NONE,
+): SessionsState {
+  const stored = storedSessions(storage, id);
+  if (!stored) return mine;
+  const ids = new Set(stored.map((s) => s.id));
+  const own = mine.sessions.flatMap((s) => {
+    if (s.ephemeral) return [s];
+    if (ids.has(s.id) || (s.id !== mine.activeId && !inUse.has(s.id))) return [];
+    return [s.messages.length ? { ...s, messages: [], title: "New chat" } : s];
+  });
+  const ownIds = new Set(own.map((s) => s.id));
+  const sessions = [...own, ...stored.filter((s) => !ownIds.has(s.id))];
+  return { ...mine, sessions: sessions.sort((a, b) => b.updatedAt - a.updatedAt) };
+}
+
+/**
+ * Save the chats. While the browser has no room for them, remove the oldest chat
+ * that is neither active nor `inUse` and try again. When even that is not enough
+ * nothing is removed, and `saved` is false.
+ */
+export function saveSessionsWithinQuota(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+  state: SessionsState,
+  inUse: ReadonlySet<string> = NONE,
+): { state: SessionsState; saved: boolean } {
+  let kept = state;
+  while (!saveSessions(storage, id, kept)) {
+    const oldest = kept.sessions
+      .filter((s) => !s.ephemeral && s.messages.length > 0 && s.id !== state.activeId && !inUse.has(s.id))
+      .reduce<AgentSession | undefined>((a, b) => (a && a.updatedAt <= b.updatedAt ? a : b), undefined);
+    if (!oldest) return { state, saved: false };
+    kept = { ...kept, sessions: kept.sessions.filter((s) => s !== oldest) };
+  }
+  return { state: kept, saved: true };
+}
+
 /**
  * Purge optional conversation text only; provenance/checkpoints use separate stores.
  * A chat that loses all its messages goes with them, unless it is active or `inUse`.
