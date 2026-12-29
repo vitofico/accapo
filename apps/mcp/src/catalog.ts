@@ -115,6 +115,8 @@ function recoveryHint(code: string, proposalId: unknown) {
       return "Read the latest source and preview the changes again.";
     case "too_large":
       return "Reduce the request or output size before retrying.";
+    case "compile_unavailable":
+      return "Retry once. If it fails again, ask the user to check that the compiler is running.";
     case "compile_pending":
       return "Wait a few seconds for the preview to finish, then retry.";
     case "approval_timeout":

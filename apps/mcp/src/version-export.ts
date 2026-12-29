@@ -34,7 +34,7 @@ export function registerVersionReaders(
       description:
         mode === "paired"
           ? "List named version metadata from the paired browser. Use get_version to inspect a version."
-          : "List retained relay and pre-Auto checkpoints. Browser-only named versions are excluded.",
+          : "List retained relay and pre-Auto checkpoints, newest first. Browser-only named versions are excluded.",
       annotations: readOnly,
       inputSchema: { project, cursor: cursorParam },
     },
@@ -46,11 +46,10 @@ export function registerVersionReaders(
     {
       title: "Inspect one version",
       description:
-        "List text file paths and UTF-16 sizes, or supply path to read one file up to 24,000 UTF-16 units. " +
-        "Use cursor only for file listings. No files are restored." +
+        "List text file paths and UTF-16 sizes, or supply path to read one file. No files are restored. " +
         (mode === "paired"
-          ? " Requires browser file access for this project."
-          : ""),
+          ? "A file is read up to 24,000 UTF-16 units. Use cursor only for file listings. Requires browser file access for this project."
+          : "A longer file comes in pages of 24,000 UTF-16 units: repeat the call with the same path and nextCursor, then join the pages."),
       annotations: readOnly,
       inputSchema: {
         project,
@@ -60,7 +59,7 @@ export function registerVersionReaders(
       },
     },
     ({ project, versionId, path, cursor }) => {
-      if (path !== undefined && cursor !== undefined)
+      if (mode === "paired" && path !== undefined && cursor !== undefined)
         return errorResult("get_version: supply path or cursor, never both.");
       return readers.get(project, versionId, path, Number(cursor ?? 0));
     },

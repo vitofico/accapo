@@ -15,7 +15,9 @@ import type { CompileService } from "./compile-client.js";
 import {
   buildTextOp,
   claimPath,
+  refuseLivePath,
 } from "./propose-build.js";
+import { STALE_PREVIEW } from "./scratch-tools.js";
 import { StalePreviewError, type ToolSurface } from "./surface.js";
 import {
   errorResult,
@@ -24,7 +26,7 @@ import {
   withLiveness,
   type ToolResult,
 } from "./read-tools.js";
-import type { Liveness } from "./session.js";
+import { ProjectNotReadyError, type Liveness } from "./session.js";
 
 /**
  * The Galley MCP local kernel (#16.1, ADR-0020): the LOCAL BRIDGE.
@@ -328,7 +330,11 @@ export function registerProjectTools(
     const found = lookup(project, tool);
     if (!("refusal" in found)) {
       try { await found.whenReady?.(); }
-      catch { return { refusal: errorResult("The project has not replicated yet. Retry after sync.", "project_not_ready") }; }
+      catch (error) {
+        return { refusal: error instanceof ProjectNotReadyError
+          ? errorResult(error.message, error.code)
+          : errorResult("The project has not replicated yet. Retry after sync.", "project_not_ready") };
+      }
     }
     return found;
   };
@@ -398,6 +404,8 @@ export function registerProjectTools(
           built[i] = text.op;
           continue;
         }
+        const occupied = refuseLivePath(surface, op.path);
+        if (occupied !== null) return withLiveness(att, occupied);
 
         if (op.kind === "create-binary") {
           // The kernel must have a blob channel to upload over — a local/sync-only
@@ -542,7 +550,7 @@ export function registerProjectTools(
         try {
           proposalId = await surface.publishProposal(prepared.input, !!previewId);
         } catch (err) {
-          if (err instanceof StalePreviewError) return withLiveness(att, { status: "stale_preview" });
+          if (err instanceof StalePreviewError) return withLiveness(att, STALE_PREVIEW);
           throw err;
         }
         return proposalDisposition(surface, "single", proposalId, prepared.identity, att.liveness);
@@ -648,7 +656,7 @@ export function registerProjectTools(
       try {
         proposalId = await surface.publishFileProposal(prepared.input, { guardPreview: !!previewId });
       } catch (err) {
-        if (err instanceof StalePreviewError) return withLiveness(att, { status: "stale_preview" });
+        if (err instanceof StalePreviewError) return withLiveness(att, STALE_PREVIEW);
         // C1: publish threw AFTER the bytes were uploaded — release the orphaned
         // blobs (best-effort) so they don't pin the browser store/quota, then fail.
         await releaseUploaded();

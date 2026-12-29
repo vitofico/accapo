@@ -34,7 +34,7 @@ function setup(history: HostedHistory) {
       throw Error("history must not open the live replica");
     },
   });
-  async function call(name: string, args = {}) {
+  async function page(name: string, args = {}) {
     const response = await app.request("/mcp", {
       method: "POST",
       headers: {
@@ -52,7 +52,10 @@ function setup(history: HostedHistory) {
     const data = (await response.json()) as {
       result: { isError?: boolean; content: [{ text: string }] };
     };
-    const envelope = JSON.parse(data.result.content[0].text);
+    return JSON.parse(data.result.content[0].text);
+  }
+  async function call(name: string, args = {}) {
+    const envelope = await page(name, args);
     if (!envelope.ok) return { error: envelope.error.message };
     if (name === "get_version" && "path" in args) return envelope.data.text;
     return {
@@ -67,6 +70,7 @@ function setup(history: HostedHistory) {
   }
   return {
     call,
+    page,
     revoke: () => {
       authorized = false;
     },
@@ -222,37 +226,59 @@ it.each(["revoke", "reconnect", "reconnectSameRoom"] as const)(
   },
 );
 
-it("pages retained snapshots, refuses unknown IDs, unsafe, ambiguous and over-limit text", async () => {
+it("pages retained snapshots, refuses unknown IDs, unsafe and ambiguous text", async () => {
   const ids = Array.from(
     { length: 201 },
     (_, i) => String(1700000000000 + i) + "-" + "a".repeat(64),
   );
-  const read = vi.fn(async () => [
-    { path: "main.typ", text: "x".repeat(24001) },
-  ]);
+  const read = vi.fn(async () => [{ path: "main.typ", text: "x" }]);
   const { call } = setup({ connector: { list: async () => ids, read } });
   const first = await call("list_versions");
   expect(first.versions).toHaveLength(200);
+  expect(first.versions[0].id).toBe("connector:" + ids[200]);
   expect(first.nextCursor).toBe("200");
   expect(
     (await call("list_versions", { cursor: first.nextCursor })).versions,
-  ).toHaveLength(1);
+  ).toMatchObject([{ id: "connector:" + ids[0] }]);
   for (const args of [
-    { versionId, path: "main.typ", cursor: "1" },
     { versionId: "../x", path: "main.typ" },
     { versionId, path: "../x" },
     { versionId: "browser-id", path: "main.typ" },
   ])
     expect(await call("get_version", args)).toHaveProperty("error");
   expect(read).not.toHaveBeenCalled();
-  expect(
-    await call("get_version", { versionId, path: "main.typ" }),
-  ).toHaveProperty("error");
   read.mockResolvedValueOnce([
     { path: "/x", text: "one" },
     { path: "x", text: "two" },
   ]);
   expect(await call("get_version", { versionId })).toHaveProperty("error");
+});
+
+it("reads a long checkpoint file in pages without splitting a character", async () => {
+  const text = "x".repeat(23_999) + "📚" + "y".repeat(35_999);
+  const { call, page } = setup({
+    connector: {
+      list: async () => [checkpoint],
+      read: async () => [{ path: "main.typ", text }],
+    },
+  });
+  const args = { versionId, path: "main.typ" };
+  const pages: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const answer = await page("get_version", {
+      ...args,
+      ...(cursor && { cursor }),
+    });
+    pages.push(answer.data.text);
+    cursor = answer.meta.nextCursor;
+  } while (cursor);
+  expect(pages.map((p) => p.length)).toEqual([23_999, 24_000, 12_001]);
+  expect(pages.join("")).toBe(text);
+  for (const bad of ["24000", "60000"])
+    expect(await call("get_version", { ...args, cursor: bad })).toHaveProperty(
+      "error",
+    );
 });
 
 it("pages version files after excluding reserved metadata in stable path order", async () => {

@@ -9,6 +9,11 @@ import {
 import type { ProjectInput } from "@galley/shared";
 
 export const MAX_HOSTED_COMPILE_ASSET_BYTES = 4 * 1024 * 1024;
+const ASSETS_TIMEOUT_MS = 10_000;
+/** The relay stays silent about an asset it lacks, so each one gets its own, shorter limit. */
+const ASSET_TIMEOUT_MS = 4_000;
+/** What the relay's outgoing buffer serves at once. It ignores further requests until they are retried. */
+const CONCURRENT_ASSETS = 2;
 export type HostedAssetReader = (
   roomId: string,
   file: BinaryFileSnapshot,
@@ -68,31 +73,42 @@ export async function resolveHostedAssets(
         reason: "Asset storage is not configured",
       })),
     };
-  const signal = AbortSignal.timeout(10_000),
-    cache = new Map<string, Uint8Array>();
-  const binaryFiles: NonNullable<ProjectInput["binaryFiles"]> = [],
-    missing: { path: string; reason: string }[] = [];
-  for (const file of files) {
-    let bytes = cache.get(file.hash);
+  const deadline = AbortSignal.timeout(ASSETS_TIMEOUT_MS);
+  /** The verified bytes, or the reason they are missing. */
+  const fetchAsset = async (file: BinaryFileSnapshot) => {
+    const own = AbortSignal.timeout(ASSET_TIMEOUT_MS);
     try {
-      signal.throwIfAborted();
-      bytes ??= await readAsset!(roomId, file, signal);
+      deadline.throwIfAborted();
+      const bytes = await readAsset!(roomId, file, AbortSignal.any([deadline, own]));
       if (
         !bytes ||
         bytes.byteLength !== file.size ||
         createHash("sha256").update(bytes).digest("hex") !== file.hash
       )
         throw Error("Missing or invalid asset");
-      cache.set(file.hash, bytes);
-      binaryFiles.push({ path: file.path, bytes });
+      return bytes;
     } catch {
-      missing.push({
-        path: file.path,
-        reason: signal.aborted
-          ? "Asset retrieval timed out"
-          : "Asset unavailable or integrity mismatch",
-      });
+      if (deadline.aborted) return "Asset retrieval timed out";
+      return own.aborted
+        ? "Asset not received from the server"
+        : "Asset unavailable or integrity mismatch";
     }
+  };
+  const key = (file: BinaryFileSnapshot) => `${file.hash}:${file.size}`;
+  const queue = [...new Map(files.map((file) => [key(file), file])).values()];
+  const fetched = new Map<string, Uint8Array | string>();
+  await Promise.all(
+    Array.from({ length: CONCURRENT_ASSETS }, async () => {
+      for (let file = queue.shift(); file; file = queue.shift())
+        fetched.set(key(file), await fetchAsset(file));
+    }),
+  );
+  const binaryFiles: NonNullable<ProjectInput["binaryFiles"]> = [],
+    missing: { path: string; reason: string }[] = [];
+  for (const file of files) {
+    const result = fetched.get(key(file))!;
+    if (typeof result === "string") missing.push({ path: file.path, reason: result });
+    else binaryFiles.push({ path: file.path, bytes: result });
   }
   return missing.length
     ? { ok: false, status: "incomplete_inputs", missing }

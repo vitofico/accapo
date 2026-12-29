@@ -455,6 +455,8 @@ export interface ControlSession {
    * failure — always one honest line, never a stack.
    */
   rpc(op: string, params: ControlParams, timeoutMs?: number): Promise<ControlRpcOutcome>;
+  /** Whether the link to the relay is open right now. */
+  relayConnected(): boolean;
   destroy(): void;
 }
 
@@ -559,6 +561,8 @@ export function joinControlRoom(
         withdrawControlRequest(host, id, MCP_AUTHOR);
       }
     },
+
+    relayConnected: () => connected,
 
     destroy(): void {
       connection.destroy();

@@ -65,7 +65,11 @@ async function fixture() {
       { type: string; resource: { blob: string; uri: string } }?,
     ];
     const info = JSON.parse(metadata.text);
-    if (info.status !== "exported") expect(attachment).toBeUndefined();
+    if (info.status !== "exported") {
+      expect(attachment).toBeUndefined();
+      // Every refusal says what to do next, not only its code.
+      expect(info.message).toMatch(/Call |Ask |Export again|Use the browser/);
+    }
     return { info, attachment };
   };
   return { deps, replica, call, generate, client };
@@ -161,8 +165,10 @@ it("uses the current room's verified assets, refusing missing inputs before comp
     author,
   );
   const missing = await call();
-  expect(missing.info.status).toEqual("incomplete_inputs");
-  expect(JSON.stringify(missing.info)).not.toContain("fig.png");
+  expect(missing.info).toMatchObject({
+    status: "incomplete_inputs",
+    missing: [{ path: "/fig.png", reason: "Asset storage is not configured" }],
+  });
   expect(generate).not.toHaveBeenCalled();
   deps.readAsset = async (room, file) =>
     room === grant.roomId && file.hash === hash ? bytes : undefined;
@@ -215,7 +221,9 @@ it("never delivers malformed, oversized or failed PDF responses or raw service e
   generate.mockResolvedValueOnce(null);
   expect((await call()).info.status).toBe("compile_failed");
   generate.mockRejectedValueOnce(Error("private-room and source"));
-  expect((await call()).info).toEqual({ status: "export_unavailable" });
+  const failed = (await call()).info;
+  expect(failed.status).toBe("export_unavailable");
+  expect(JSON.stringify(failed)).not.toMatch(/private-room|source/);
   delete deps.compileService;
   expect((await call()).info.status).toBe("not_configured");
 });

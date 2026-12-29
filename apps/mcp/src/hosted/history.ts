@@ -145,6 +145,13 @@ function canonical(path: string) {
   return path.startsWith("/") ? path : "/" + path;
 }
 
+/** Whether cutting `text` at `index` would separate the two halves of one character. */
+function splitsPair(text: string, index: number) {
+  return /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(
+    text.slice(index - 1, index + 1),
+  );
+}
+
 export function registerHostedHistory(server: ToolSink, deps: HostedToolDeps) {
   async function authorized(
     projectId: string,
@@ -208,7 +215,7 @@ export function registerHostedHistory(server: ToolSink, deps: HostedToolDeps) {
         )
       )
         .flat()
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+        .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       const end = offset + pageSize;
       return jsonResult({
         projectId: project,
@@ -255,11 +262,18 @@ export function registerHostedHistory(server: ToolSink, deps: HostedToolDeps) {
         const text = files.get(target);
         if (text === undefined)
           return errorResult("No text file at that path in this checkpoint.");
-        if (text.length > maxFileChars)
+        if (offset === 0 && text.length <= maxFileChars)
+          return textResult(text);
+        if (offset >= text.length || splitsPair(text, offset))
           return errorResult(
-            "Checkpoint file exceeds the 24,000 character limit.",
+            "Pass nextCursor from the preceding page of this file.",
           );
-        return textResult(text);
+        let end = Math.min(offset + maxFileChars, text.length);
+        if (splitsPair(text, end)) end--;
+        return jsonResult({
+          text: text.slice(offset, end),
+          ...(end < text.length ? { nextCursor: String(end) } : {}),
+        });
       }
       const end = offset + pageSize;
       return jsonResult({

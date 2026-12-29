@@ -466,6 +466,30 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(surface.readFile("/main.typ")).toEqual({ ok: true, path: "/main.typ", text: "= Title\nbody\n" });
   });
 
+  it("refuses to create or upload over a live file before any byte is sent", async () => {
+    const { project, surface } = projectFixture();
+    let uploads = 0;
+    const client = await connectedClient({
+      surface,
+      uploadBinary: async () => {
+        uploads++;
+        return { ok: false, reason: "push_failed", message: "unexpected" };
+      },
+    });
+    for (const op of [
+      { kind: "create-binary", path: "/main.typ", bytes: "AAEC" },
+      { kind: "create-binary-path", path: "/main.typ", srcPath: "/does/not/exist.png" },
+    ]) {
+      const result = await client.callTool({
+        name: "propose_changes", arguments: { project: "current", request: "x", ops: [op] },
+      });
+      expect(JSON.parse(firstText(result))).toMatchObject({ status: "path_exists", path: "/main.typ" });
+    }
+    expect(uploads).toBe(0);
+    expect(getPendingFileProposals(project)).toHaveLength(0);
+    await client.close();
+  });
+
   it("propose_changes refuses a missing file with the buildTextOp payload", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
@@ -650,7 +674,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       failures: { reason: string; search: string }[];
     };
     expect(payload.status).toBe("edit_failed");
-    expect(payload.failures).toEqual([{ reason: "no_match", search: "no such text" }]);
+    expect(payload.failures).toEqual([{ index: 0, reason: "no_match", search: "no such text" }]);
     expect(JSON.parse(firstText(result))).toMatchObject({
       path: "/main.typ",
       message: "No proposal was published: one or more blocks did not apply to /main.typ. Fix the failing blocks and retry.",
@@ -2009,6 +2033,12 @@ describe("literal search and reviewed imports", () => {
         ["/.galley/state", "invalid_path"],
       ]) {
         expect((await run([note, { path, text: "oops" }])).status).toBe(status);
+      }
+      for (const [text, cause] of [["a\u0000b", /NUL/], ["a\ud83d", /broken Unicode/]] as const) {
+        const refused = await run([{ ...note, text }]);
+        expect(refused.status).toBe("invalid_text");
+        expect(refused.message).toMatch(cause);
+        expect(refused.message).toMatch(/import again/);
       }
       expect((await run([{ ...note, format: "latex" }])).status).toBe(
         "invalid_destination",

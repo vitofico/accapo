@@ -37,7 +37,13 @@ Configure explicit operator-reachable URLs in `installation.json`:
 node scripts/installation-doctor.mjs check installation.json
 ```
 
-A failed check exits nonzero and identifies a fixed check code. Prefixes such as
+A failed check exits nonzero and identifies a fixed check code. Read the first
+failure of a service: the later ones often follow from it. `<service>.reachable`
+fails when no HTTP answer arrives within three seconds, or the address redirects.
+`<service>.endpoint` fails when an answer arrives that is not the expected JSON,
+which usually means a wrong or unset `GALLEY_METRICS_TOKEN` on one side. `require`
+accepts only `serverCopy`, `hostedConnector` and `auto`, each `true` or `false`.
+Prefixes such as
 `/sync` are retained. The doctor does not create projects, issue grants or mutate
 live documents. Complete the end-to-end close-all-tabs/reconnect test before
 promising hosted durability. Static builds can declare

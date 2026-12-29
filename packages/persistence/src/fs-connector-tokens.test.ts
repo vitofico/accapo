@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConnectorTokenRecord } from "@galley/shared";
@@ -30,6 +37,20 @@ describe("FsConnectorTokenStore", () => {
       expect(await store.list()).toEqual([record()]);
       await store.remove(HASH);
       expect(await store.get(HASH)).toBeNull();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a record it cannot read instead of calling it absent, and still lists the others", async () => {
+    const root = await mkdtemp(join(tmpdir(), "galley-connector-tokens-"));
+    try {
+      const store = new FsConnectorTokenStore(root);
+      await store.put(record());
+      const other = "d".repeat(64);
+      await mkdir(join(root, "connector-tokens", `${other}.json`)); // a read fails with EISDIR
+      await expect(store.get(other)).rejects.toMatchObject({ code: "EISDIR" });
+      expect(await store.list()).toEqual([record()]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -162,7 +162,7 @@ export function autoApply(
       return {
         kind: "stopped",
         status: "unauthorized",
-        message: "Nothing was changed: this access token is no longer valid.",
+        message: "Nothing was changed: this access token could not be checked or is no longer valid.",
       };
     const mode = await stillAuto();
     if (mode === null)

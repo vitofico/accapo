@@ -126,6 +126,22 @@ describe("session liveness — honest, room-derived (ADR-0024 §1)", () => {
   });
 });
 
+it("asks for a retry while a connected relay has not sent the project yet", async () => {
+  const fake = new FakeSocket();
+  const session = joinRoom(
+    { syncUrl: "ws://127.0.0.1:9", room: "share-aaaaaaaaaaaaaaaa", filePath: "/main.typ" },
+    { socketFactory: () => fake },
+  );
+  try {
+    fake.open();
+    await expect(session.whenFileReady(20)).rejects.toMatchObject({
+      code: "project_not_ready", message: expect.stringContaining("has not replicated yet"),
+    });
+  } finally {
+    session.destroy();
+  }
+});
+
 /**
  * ADR-0023 §1: the kernel's per-grant signer must produce a signature the BROWSER
  * re-derives and verifies. This pins the cross-process contract — same

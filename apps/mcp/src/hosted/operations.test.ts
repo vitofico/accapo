@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createConnectorToken } from "@galley/auth";
+import { FsCapabilityRoomRegistry, FsConnectorTokenStore } from "@galley/persistence";
 import { createConnectorApp } from "./app.js";
+import { buildConnectorDeps, createStateSweep } from "./wiring.js";
 
 // Well-formed, and granted to nobody.
 const token = "gly_" + "a".repeat(43);
@@ -62,6 +68,76 @@ describe("connector operational boundaries", () => {
       log.mockRestore();
     }
   });
+});
+
+describe("storage faults", () => {
+  const withDirs = async (run: (dataDir: string, stateDir: string, log: string[]) => Promise<void>) => {
+    const root = await mkdtemp(join(tmpdir(), "galley-storage-fault-"));
+    const log: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((line: string) => { log.push(line); });
+    try {
+      await run(join(root, "data"), join(root, "state"), log);
+      expect(log.join()).not.toContain(root);
+    } finally {
+      spy.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  it("answers 503 while token records cannot be read, and 401 only for a token that is not valid", () =>
+    withDirs(async (dataDir, _state, log) => {
+      const issued = await createConnectorToken(new FsConnectorTokenStore(dataDir), {
+        body: { name: "client", expiresInDays: 30 }, userId: "alice", nowMs: Date.now(),
+      });
+      if (issued.status !== 200) throw Error("token not issued");
+      const real = buildConnectorDeps({ port: 0, dataDir, syncUrl: "ws://127.0.0.1:1" });
+      const listProjects = vi.fn(async () => []);
+      const app = createConnectorApp({ ...real, listProjects });
+      const ask = (bearer: string) => app.request("/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bearer}`, "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_projects", arguments: {} } }),
+      });
+      expect((await ask(token)).status).toBe(401);
+      expect((await ask(issued.body.token)).status).toBe(200);
+      expect(listProjects).toHaveBeenCalledTimes(1);
+
+      // The records' directory turns into a file: every read fails, and not with "no such file".
+      const dir = join(dataDir, "connector-tokens");
+      await rm(dir, { recursive: true });
+      await writeFile(dir, "");
+      for (let i = 0; i < 2; i++) {
+        const down = await ask(issued.body.token);
+        expect([down.status, down.headers.get("retry-after")]).toEqual([503, "2"]);
+      }
+      expect(listProjects).toHaveBeenCalledTimes(1);
+      expect(log).toEqual(["galley connector: reading access tokens fails (ENOTDIR)"]);
+
+      await rm(dir);
+      expect((await ask(token)).status).toBe(401);
+      expect(log.at(-1)).toBe("galley connector: reading access tokens works again");
+      expect(log).toHaveLength(2);
+    }));
+
+  it("logs a failing cleanup of disconnected projects once, and its recovery", () =>
+    withDirs(async (dataDir, stateDir, log) => {
+      await new FsCapabilityRoomRegistry(dataDir).put({
+        version: 1, roomId: `share-${"a".repeat(32)}`, kind: "connector", createdBy: "alice",
+        createdAtMs: Date.now(), projectId: "p", reviewMode: "auto",
+      });
+      await mkdir(stateDir);
+      await writeFile(join(stateDir, "checkpoints"), ""); // not a directory: it cannot be listed
+      const sweep = createStateSweep({ port: 0, dataDir, stateDir, syncUrl: "ws://127.0.0.1:1" });
+      for (let i = 0; i < 3; i++) await sweep();
+      expect(log).toEqual(["galley connector: erasing the state of disconnected projects fails (ENOTDIR)"]);
+      await rm(join(stateDir, "checkpoints"));
+      for (let i = 0; i < 2; i++) await sweep();
+      expect(log).toHaveLength(2);
+      expect(log[1]).toContain("works again");
+    }));
 });
 
 describe("a burst of parallel calls", () => {

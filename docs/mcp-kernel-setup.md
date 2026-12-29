@@ -389,12 +389,14 @@ browser reserves capacity but transfer completion still fails, check that the
 relay routes the `galley-blob-v1` WebSocket subprotocol. Failed uploads release
 their reservations and publish no partial proposal.
 
-**`project_not_ready` or “waiting for the initial file”**
+**`project_not_ready`, `file_not_found` or `relay_unreachable`** (per-project mode)
 
-The local bridge is still syncing. Tool discovery works while the document
-replicates. Check that the project is shared, that the room ID matches the
-Share link and that the file exists at the specified path. Keep Accapo open
-and retry the project operation after sync.
+Tool discovery works while the document replicates, and stderr shows the same
+reason. `project_not_ready` means the room is still syncing or empty: check that
+the project is shared and that the room ID matches the Share link, keep Accapo
+open and retry. `file_not_found` means the project is there without a file at the
+`--file` path: restart the bridge with the right path. `relay_unreachable` means
+nothing answers at `--sync`.
 
 **`no responder answered '<op>' within …ms`** (control mode)
 No Agent Access responder is listening on that control room. Open Accapo in the

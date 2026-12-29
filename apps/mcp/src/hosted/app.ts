@@ -36,8 +36,14 @@ export const DEFAULT_MAX_CONCURRENT = 8;
 export const DEFAULT_MAX_WAITING = 16;
 export const DEFAULT_MAX_WAIT_MS = 2_000;
 
+/** The token records cannot be read, so nobody can be admitted or refused for good. */
+export class CredentialStoreError extends Error {}
+
 export interface ConnectorAppDeps {
-  /** Resolve a well-formed token to its owner, or null. Must not throw. */
+  /**
+   * Resolve a well-formed token to its owner, or null when it is not valid.
+   * Throws {@link CredentialStoreError}, and nothing else, when it cannot tell.
+   */
   authenticate: (
     token: string,
   ) => Promise<{ userId: string; tokenId: string; createProjects?: true } | null>;
@@ -139,7 +145,7 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
     (await operationalResponse(path, c.req.header("authorization"), { ...deps.operations, metrics: metrics.snapshot }))!);
 
   const handle = async (c: Context): Promise<Response> => {
-    const refuse = (error: "draining" | "busy") => {
+    const refuse = (error: "draining" | "busy" | "unavailable") => {
       metrics.refuse();
       return json(503, { error }, { "retry-after": "2" });
     };
@@ -152,7 +158,14 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
     // One constant refusal for a missing, malformed, unknown, expired or
     // revoked token, and for a closed account.
     const token = presentedToken(c);
-    const who = token === null ? null : await deps.authenticate(token);
+    let who: Awaited<ReturnType<ConnectorAppDeps["authenticate"]>>;
+    try {
+      who = token === null ? null : await deps.authenticate(token);
+    } catch (error) {
+      // A 401 would make clients drop a token that is still good.
+      if (error instanceof CredentialStoreError) return refuse("unavailable");
+      throw error;
+    }
     if (who === null)
       return json(
         401,
@@ -171,7 +184,10 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
     try {
       const stillAuthorized = async () => {
         if (token === null) return false;
-        const current = await deps.authenticate(token);
+        const current = await deps.authenticate(token).catch((error) => {
+          if (error instanceof CredentialStoreError) return null;
+          throw error;
+        });
         return current?.userId === who.userId && current.tokenId === who.tokenId;
       };
       registerHostedTools(server, {

@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import type { CompileInput } from "@galley/shared";
-import type { CompileService } from "./compile-client.js";
+import { compileFailureCode, type CompileService } from "./compile-client.js";
 import type { ToolSurface } from "./surface.js";
 import {
   summarizeContextTruncation,
@@ -202,6 +202,7 @@ export async function compileServiceResult(
     // Honest message, no stack: the client sees what failed, not our internals.
     return errorResult(
       `compile: ${err instanceof Error ? err.message : String(err)}`,
+      compileFailureCode(err),
     );
   }
 }

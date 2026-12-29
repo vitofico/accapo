@@ -19,14 +19,16 @@ function search(binding: ReadBinding, query: string, limit: number, cursor: stri
   const passages: Passage[] = [];
   let remaining = WINDOW_CHARS;
   let skipped = page.omitted;
+  let filesRead = 0;
   let nextCursor = page.nextCursor ? page.nextCursor + ":0" : undefined;
   outer: for (const [index, file] of page.files.entries()) {
-    if (index >= MAX_FILES || !remaining || passages.length === MAX_PASSAGES) {
+    // Files that are never read must not use up the window.
+    if (file.kind === "binary" || !/\.(typ|md|txt)$/i.test(file.path) ||
+        file.path.split("/").some(part => part.startsWith("."))) continue;
+    if (filesRead === MAX_FILES || !remaining || passages.length === MAX_PASSAGES) {
       nextCursor = (fileIndex + index) + ":0";
       break;
     }
-    if (file.kind === "binary" || !/\.(typ|md|txt)$/i.test(file.path) ||
-        file.path.split("/").some(part => part.startsWith("."))) continue;
     if (file.duplicate || file.sizeBytes > binding.surface.readLimits.maxFileBytes) {
       skipped++;
       continue;
@@ -36,6 +38,7 @@ function search(binding: ReadBinding, query: string, limit: number, cursor: stri
       skipped++;
       continue;
     }
+    filesRead++;
     const source = read.text;
     let start = index === 0 ? charIndex : 0;
     if (start > source.length) return errorResult("semantic_search: stale cursor, restart the search");

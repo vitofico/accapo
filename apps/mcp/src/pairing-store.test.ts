@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, statSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  mkdtempSync, rmSync, statSync, readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, fsyncSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,12 +11,18 @@ import {
   type DurablePairing,
 } from "./pairing-store.js";
 
+// Let one test fail a write after its bytes went out, as a full disk does.
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, fsyncSync: vi.fn(fs.fsyncSync) };
+});
+
 /**
  * The kernel secret-at-rest tests (B2, ADR-0026). The durable pairing
  * (controlRoom + responseKey) is stored 0600 under a 0700 dir, integrity-MAC'd
  * with a separate LOCAL integrity key (also 0600) so a pairing.json copied to
- * another machine FAILS the MAC. fail-closed: a bad/absent/tampered file → null
- * (the kernel falls back to args). These are gating tests — the security review
+ * another machine FAILS the MAC. fail-closed: a bad/absent/tampered file → no pairing
+ * (the kernel says so and asks to pair again). These are gating tests — the security review
  * scrutinizes the perms + the copy-detection MAC hardest.
  */
 
@@ -26,6 +34,8 @@ const PAIRING: DurablePairing = {
   controlRoom: "share-0123456789abcdef0123456789abcdef",
   responseKey: "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE", // 32 x "A"
 };
+
+const INVALID = { pairing: null, reason: "invalid" };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "galley-pairing-"));
@@ -56,7 +66,7 @@ describe("savePairing / loadPairing — round-trip", () => {
   it("saves then loads the same pairing", async () => {
     await savePairing(PAIRING, env());
     const loaded = await loadPairing(env());
-    expect(loaded).toEqual(PAIRING);
+    expect(loaded).toEqual({ pairing: PAIRING });
   });
 
   it("writes the pairing file 0600 and the dir 0700", async () => {
@@ -84,21 +94,42 @@ describe("savePairing / loadPairing — round-trip", () => {
   });
 });
 
+describe("interrupted saves", () => {
+  const replacement = { ...PAIRING, controlRoom: "share-fedcba9876543210fedcba9876543210" };
+
+  it("a save that fails midway keeps the previous pairing and leaves no temporary file", async () => {
+    await savePairing(PAIRING, env());
+    vi.mocked(fsyncSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    });
+    await expect(savePairing(replacement, env())).rejects.toThrow("no space left");
+    expect(await loadPairing(env())).toEqual({ pairing: PAIRING });
+    expect(readdirSync(dir).sort()).toEqual(["integrity.key", "pairing.json"]);
+  });
+
+  it("never replaces an integrity key it cannot read", async () => {
+    mkdirSync(join(dir, "integrity.key"));
+    await expect(savePairing(PAIRING, env())).rejects.toThrow();
+    expect(statSync(join(dir, "integrity.key")).isDirectory()).toBe(true);
+    expect(existsSync(file())).toBe(false);
+  });
+});
+
 describe("MAC integrity — fail closed", () => {
-  it("a tampered controlRoom fails the MAC → load returns null", async () => {
+  it("a tampered controlRoom fails the MAC → load refuses it", async () => {
     await savePairing(PAIRING, env());
     const blob = JSON.parse(readFileSync(file(), "utf8")) as Record<string, unknown>;
     blob["controlRoom"] = "share-evilevilevilevilevilevilevil";
     writeFileSync(file(), JSON.stringify(blob));
-    expect(await loadPairing(env())).toBeNull();
+    expect(await loadPairing(env())).toEqual(INVALID);
   });
 
-  it("a tampered responseKey fails the MAC → load returns null", async () => {
+  it("a tampered responseKey fails the MAC → load refuses it", async () => {
     await savePairing(PAIRING, env());
     const blob = JSON.parse(readFileSync(file(), "utf8")) as Record<string, unknown>;
     blob["responseKey"] = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI";
     writeFileSync(file(), JSON.stringify(blob));
-    expect(await loadPairing(env())).toBeNull();
+    expect(await loadPairing(env())).toEqual(INVALID);
   });
 
   it("copying ONLY pairing.json to another state root fails the MAC (different local key)", async () => {
@@ -111,22 +142,27 @@ describe("MAC integrity — fail closed", () => {
     await savePairing(PAIRING, env2); // generates dir2's own local key
     // Now overwrite dir2's pairing.json with dir1's blob (the "stolen file").
     writeFileSync(file2, validBlob);
-    expect(await loadPairing(env2)).toBeNull();
+    expect(await loadPairing(env2)).toEqual(INVALID);
     rmSync(dir2, { recursive: true, force: true });
   });
 
-  it("a missing pairing file → null (not an error)", async () => {
-    expect(await loadPairing(env())).toBeNull();
+  it("a missing pairing file → absent (not an error)", async () => {
+    expect(await loadPairing(env())).toEqual({ pairing: null, reason: "absent" });
   });
 
-  it("a malformed (non-JSON) pairing file → null, never throws", async () => {
+  it("a pairing file that cannot be read → unreadable", async () => {
+    mkdirSync(file());
+    expect(await loadPairing(env())).toEqual({ pairing: null, reason: "unreadable" });
+  });
+
+  it("a malformed (non-JSON) pairing file → invalid, never throws", async () => {
     writeFileSync(file(), "}{ not json");
-    expect(await loadPairing(env())).toBeNull();
+    expect(await loadPairing(env())).toEqual(INVALID);
   });
 
-  it("a wrong-shape blob (missing fields) → null", async () => {
+  it("a wrong-shape blob (missing fields) → invalid", async () => {
     writeFileSync(file(), JSON.stringify({ controlRoom: "share-x" }));
-    expect(await loadPairing(env())).toBeNull();
+    expect(await loadPairing(env())).toEqual(INVALID);
   });
 });
 
@@ -180,6 +216,6 @@ describe("shape validation (#4) — fail-closed on save AND load", () => {
       )
       .digest("base64url");
     writeFileSync(file(), JSON.stringify({ ...bad, mac }));
-    expect(await loadPairing(env())).toBeNull();
+    expect(await loadPairing(env())).toEqual(INVALID);
   });
 });

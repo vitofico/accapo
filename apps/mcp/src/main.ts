@@ -4,9 +4,9 @@ import { parseKernelConfig, roomFingerprint, KERNEL_USAGE } from "./config.js";
 import { resolveSiteUrl } from "./site-config.js";
 import type { ControlKernelConfig, KernelConfig } from "./config.js";
 import { createHttpCompileService } from "./compile-client.js";
-import { joinRoom } from "./session.js";
+import { joinRoom, ProjectNotReadyError } from "./session.js";
 import { joinControlRoom, runPairingHandshake } from "./control.js";
-import { loadPairing, savePairing } from "./pairing-store.js";
+import { loadPairing, resolvePairingFile, savePairing } from "./pairing-store.js";
 import { createProposalSequenceAllocator } from "./proposal-sequence.js";
 import { createLocalServer } from "./local-server.js";
 
@@ -22,7 +22,8 @@ async function resolveControlAuthority(
   }
 
   if (config.authSource === "durable") {
-    const durable = await loadPairing(process.env);
+    const loaded = await loadPairing(process.env);
+    const durable = loaded.pairing;
     if (durable !== null) {
       const responseKey = base64UrlToBytes(durable.responseKey);
       if (responseKey !== null && responseKey.length === 32) {
@@ -32,6 +33,12 @@ async function resolveControlAuthority(
         );
         return { controlRoom: durable.controlRoom, responseKey };
       }
+    }
+    if (durable === null && loaded.reason !== "absent") {
+      throw new Error(
+        `the saved pairing at ${resolvePairingFile(process.env)} cannot be used on this machine: ` +
+          "pair again from Settings → Agent Access",
+      );
     }
     throw new Error(
       "no durable pairing and no --pairing-code: pair from Settings → Agent Access",
@@ -106,6 +113,7 @@ async function openLocalBridge(config: KernelConfig) {
       // ADR-0023 §1: the pairing secret also signs published proposals (derived
       // per-grant), so the project-room join needs it.
       responseKey,
+      relayConnected: control.relayConnected,
       ...compiler,
       reserveProposalSequence: createProposalSequenceAllocator(),
     });
@@ -123,7 +131,11 @@ async function openLocalBridge(config: KernelConfig) {
   // replicated, a later rename must not strand the bridge on that path.
   void session.whenFileReady().then(
     () => console.error("galley mcp kernel: joined room, initial file is live"),
-    () => console.error("galley mcp kernel: waiting for the initial file. Check Share, --room and --file."),
+    (error: unknown) =>
+      console.error(
+        `galley mcp kernel: ${error instanceof ProjectNotReadyError ? error.message : "The project is not ready."} ` +
+          `Still serving room ${roomFingerprint(config.room)}; tool calls answer once the file is there.`,
+      ),
   );
   return {
     server: createLocalServer({

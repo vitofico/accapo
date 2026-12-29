@@ -44,8 +44,10 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
     let raw: string;
     try {
       raw = await readFile(this.file(hash), "utf8");
-    } catch {
-      return null; // absent or unreadable: no record
+    } catch (err) {
+      // Only absence means "no such token". A read fault is the caller's to report.
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
     }
     try {
       const parsed = JSON.parse(raw) as ConnectorTokenRecord | null;
@@ -81,7 +83,7 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
     const out: ConnectorTokenRecord[] = [];
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
-      const record = await this.get(name.slice(0, -5));
+      const record = await this.get(name.slice(0, -5)).catch(() => null);
       if (record !== null) out.push(record);
     }
     return out;

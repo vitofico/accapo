@@ -411,6 +411,8 @@ function registryDescription(name: string): string {
 export interface ControlToolDeps {
   /** The bounded control-room RPC (control.ts). */
   rpc(op: string, params: Record<string, unknown>, timeoutMs?: number): Promise<ControlRpcOutcome>;
+  /** Whether the control room's relay link is open, for get_capabilities. */
+  relayConnected?: () => boolean;
   /** The kernel's OWN configured relay — the origin anchor for the syncUrl posture. */
   configuredSyncUrl: string;
   /** The control room id (an open_project response must never name it as the project room). */
@@ -869,7 +871,8 @@ export function pairedCapabilities(deps:ControlToolDeps) {
   } satisfies Capabilities;
 }
 
-export function registerControlTools(server: ToolSink, deps: ControlToolDeps, capabilities=pairedCapabilities(deps)): void {
+/** Registers the tools and returns the connection's health, read on demand. It names no room. */
+export function registerControlTools(server: ToolSink, deps: ControlToolDeps, capabilities=pairedCapabilities(deps)): () => object {
   const joinProject=deps.joinProject??joinRoom;
   const {readLimits}=capabilities;
 
@@ -1349,9 +1352,9 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
           await session.whenFileReady(deps.projectReadyTimeoutMs ?? 15_000);
         } catch {
           session.destroy();
-          // GENERIC on purpose (Security round 2, finding 2): the underlying
-          // timeout message names the share room — a capability that must
-          // reach neither the MCP client nor any log. No err.message echo.
+          // GENERIC on purpose (Security round 2, finding 2): the share room is
+          // a capability that must reach neither the MCP client nor any log,
+          // and the underlying advice is about --room and --file. No err.message echo.
           return errorResult(
             "open_project: the project room did not become ready in time (the project's main " +
               "file never replicated) — make sure the project stayed open in Galley, then retry",
@@ -1396,4 +1399,11 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
       }
     },
   );
+
+  return () => ({
+    relayConnected: deps.relayConnected?.(),
+    openProject: bound
+      ? { projectId: bound.projectId, ...bound.session.liveness?.() }
+      : null,
+  });
 }
