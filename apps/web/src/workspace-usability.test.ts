@@ -5,6 +5,7 @@ import { examples, lessonSource, mappedLesson } from "./authoring-lesson.js";
 import { createKeydownHandler } from "./use-shortcuts.js";
 import {
   ui,
+  uiFill,
   uiLocale,
   interfaceLocale,
   nameCollator,
@@ -39,6 +40,21 @@ it("translates every message the assistant panel and composer look up", () => {
   );
   expect(messages).toContain("saving the restore point took too long");
   expect(messages.filter((message) => ui(message, "it") === message)).toEqual([]);
+});
+
+it("translates every message of the library, its dialogs and the import review", () => {
+  const source = ["LibraryApp", "DeskTools", "LibraryNavigation", "LibraryProjectAction",
+    "ProjectImportPanel", "project-import-review", "TemplateShelf"]
+    .map((name) => readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8"))
+    .join("\n");
+  const messages = Array.from(
+    source.matchAll(/\b(?:ui|uiFill|failure)\(\s*(?:[^"`;?]*\?\s*)?"([^"]+)"/g),
+    (match) => match[1]!,
+  );
+  expect(messages).toContain("Moved to trash.");
+  expect(messages.filter((message) => ui(message, "it") === message)).toEqual([]);
+  expect(uiFill("Added {n} projects to {name}.", { n: 2, name: "{n} $&" }, "it"))
+    .toBe("2 progetti aggiunti a {n} $&.");
 });
 
 it("normalizes pasted names and sorts in the reader's alphabet", () => {

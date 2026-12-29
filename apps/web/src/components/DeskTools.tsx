@@ -1,5 +1,5 @@
 import type { Criteria } from "../library-desk.js";
-import { ui } from "../ui-locale.js";
+import { ui, uiFill } from "../ui-locale.js";
 import { hostedStorageEnabled } from "../blob-session.js";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
@@ -84,7 +84,7 @@ export function DeskDialog({
     >
       <header>
         <h2>{title}</h2>
-        <button type="button" aria-label="Close" onClick={close}>
+        <button type="button" aria-label={ui("Close")} onClick={close}>
           ×
         </button>
       </header>
@@ -97,11 +97,13 @@ export function RemoteCard({
   c,
   restoringId,
   serverCopy,
+  heading: Heading,
   open,
 }: {
   c: { projectId: string; name?: string };
   restoringId: string | null;
   serverCopy: boolean;
+  heading: "h2" | "h3";
   open: () => void;
 }) {
   return (
@@ -115,15 +117,19 @@ export function RemoteCard({
           <DeskIcon icon="cloud" />
         </span>
         <div className="library-card-copy">
-          <h2 className="library-card-name">{c.name ?? c.projectId}</h2>
+          <Heading className="library-card-name">
+            {c.name ?? c.projectId}
+          </Heading>
           <p className="library-card-meta">
-            {restoringId === c.projectId
-              ? "Restoring…"
-              : !serverCopy
-                ? "Not on this device · Open for review"
-                : hostedStorageEnabled()
-                  ? "Not on this device · Open to restore"
-                  : "Not on this device · Restore text only"}
+            {ui(
+              restoringId === c.projectId
+                ? "Restoring…"
+                : !serverCopy
+                  ? "Not on this device · Open for review"
+                  : hostedStorageEnabled()
+                    ? "Not on this device · Open to restore"
+                    : "Not on this device · Restore text only",
+            )}
           </p>
         </div>
       </div>
@@ -131,7 +137,7 @@ export function RemoteCard({
         className="library-card-open"
         data-testid="open-connected-project"
         type="button"
-        aria-label={`Open ${c.name ?? c.projectId}`}
+        aria-label={uiFill("Open {name}", { name: c.name ?? c.projectId })}
         disabled={restoringId !== null}
         onClick={open}
       />
@@ -206,7 +212,7 @@ export function LibraryFilters({
       </summary>
       <div className="desk-popup">
         <label>
-          Ownership
+          {ui("Ownership")}
           <select
             value={criteria.ownership}
             onChange={(e) =>
@@ -220,7 +226,7 @@ export function LibraryFilters({
           </select>
         </label>
         <label>
-          Last edit
+          {ui("Last edit")}
           <select
             value={criteria.days}
             onChange={(e) =>
@@ -230,7 +236,7 @@ export function LibraryFilters({
               })
             }
           >
-            <option value={0}>Any time</option>
+            <option value={0}>{ui("Any time")}</option>
             {[7, 30, 90].map((days) => (
               <option key={days} value={days}>
                 {pastDays(days)}
@@ -240,7 +246,7 @@ export function LibraryFilters({
         </label>
         {hasServer && (
           <label>
-            Storage
+            {ui("Storage")}
             <select
               value={criteria.storage}
               onChange={(e) =>
@@ -255,12 +261,12 @@ export function LibraryFilters({
           </label>
         )}
         <label>
-          Tag
+          {ui("Tag")}
           <select
             value={activeTag ?? ""}
             onChange={(event) => setActiveTag(event.target.value || null)}
           >
-            <option value="">All tags</option>
+            <option value="">{ui("All tags")}</option>
             {allTags.map((tag) => (
               <option key={tag}>{tag}</option>
             ))}
@@ -273,7 +279,7 @@ export function LibraryFilters({
             showViews();
           }}
         >
-          Save this view…
+          {ui("Save this view…")}
         </button>
       </div>
     </details>

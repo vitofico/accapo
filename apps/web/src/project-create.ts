@@ -20,6 +20,7 @@ import { loadLocalProfile } from "./local-profile.js";
 import { setPendingSeed, type SeedKind } from "./pending-seed.js";
 import { randomProjectName } from "./random-project-name.js";
 import { navigate } from "./router.js";
+import { projectSearchKey } from "./ui-locale.js";
 // The `proj-<uuid>` minter + name cap live in the headless library-create helper
 // (create-library-project.ts) so the id format + clamp stay shared without that
 // headless helper depending on this editor-flow module (which pulls in navigate).
@@ -61,6 +62,18 @@ export function projectNameFromZipFilename(
     .slice(0, MAX_PROJECT_NAME_LENGTH)
     .trim();
   return base.length === 0 ? randomProjectName(rng) : base;
+}
+
+/** `base`, or "base 2", "base 3"… when the library already has a project by that name. */
+export function uniqueName(base: string, existing: readonly string[]): string {
+  const taken = new Set(existing.map((name) => projectSearchKey(name.trim())));
+  let name = base;
+  for (let n = 2; taken.has(projectSearchKey(name)); n++) {
+    const suffix = ` ${n}`;
+    name =
+      base.slice(0, MAX_PROJECT_NAME_LENGTH - suffix.length).trimEnd() + suffix;
+  }
+  return name;
 }
 
 /** A request to create a new project. `name` defaults per kind when omitted. */

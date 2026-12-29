@@ -11,6 +11,7 @@ import {
   type ProjectImport,
 } from "./project-import-review.js";
 import { importProjectFromZip } from "../import-create.js";
+import { ui } from "../ui-locale.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import "./authoring-panels.css";
 import "./import-project.css";
@@ -98,9 +99,9 @@ export function ProjectImportPanel({
     } catch (err) {
       const msg =
         err instanceof ZipImportError
-          ? `Could not import this project archive: ${err.message}`
+          ? `${ui("Could not import this project archive:")} ${ui(err.message)}`
           : err instanceof Error
-            ? err.message
+            ? ui(err.message)
             : String(err);
       setZipError(msg);
     } finally {
@@ -156,7 +157,7 @@ export function ProjectImportPanel({
           onClose();
         }
       } catch (err) {
-        setZipError(err instanceof Error ? err.message : String(err));
+        setZipError(err instanceof Error ? ui(err.message) : String(err));
       } finally {
         setSaving(false);
       }
@@ -168,7 +169,7 @@ export function ProjectImportPanel({
       className="authoring-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Import a project"
+      aria-label={ui("Import a project")}
       data-testid="project-import-panel"
       onClick={saving ? undefined : onClose}
       // A file dropped next to the panel would replace the whole app.
@@ -196,11 +197,11 @@ export function ProjectImportPanel({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="authoring-header">
-          <h2 className="authoring-title">Import a project</h2>
+          <h2 className="authoring-title">{ui("Import a project")}</h2>
           <button
             type="button"
             className="authoring-close"
-            aria-label="Close"
+            aria-label={ui("Close")}
             disabled={saving}
             onClick={saving ? undefined : onClose}
           >
@@ -209,25 +210,24 @@ export function ProjectImportPanel({
         </header>
         <div className="authoring-body">
           <details data-testid="import-decision-guide">
-            <summary>Choose the right import path</summary>
+            <summary>{ui("Choose the right import path")}</summary>
             <p>
-              Overleaf or LaTeX project: choose a ZIP here, review each
-              converted file and warnings, then Accept to create a new project.
-              Conversion is local and may require manual repairs.
+              {ui(
+                "Overleaf or LaTeX project: choose a ZIP here, review each converted file and warnings, then Accept to create a new project. Conversion is local and may require manual repairs.",
+              )}
             </p>
             <p>
-              Single Markdown or LaTeX passage: open a document and use Insert →
-              Import. Existing Typst sources: add files to the project. Images
-              and PDFs: use the Files dock upload action; uploading an asset
-              does not convert it into editable prose.
+              {ui(
+                "Single Markdown or LaTeX passage: open a document and use Insert → Import. Existing Typst sources: add files to the project. Images and PDFs: use the Files dock upload action; uploading an asset does not convert it into editable prose.",
+              )}
             </p>
             <p>
-              Keep the original archive. Review the compiled document after
-              import, especially equations, bibliography and unsupported
-              commands.
+              {ui(
+                "Keep the original archive. Review the compiled document after import, especially equations, bibliography and unsupported commands.",
+              )}
             </p>
           </details>
-          {saving && <p role="status">Saving project and assets…</p>}
+          {saving && <p role="status">{ui("Saving project and assets…")}</p>}
           <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <ProjectImportBody
             projectImport={projectImport}

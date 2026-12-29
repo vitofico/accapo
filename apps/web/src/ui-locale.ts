@@ -393,7 +393,6 @@ const italian: Readonly<Record<string, string>> = {
   "Can create Auto projects": "Può creare progetti in modalità Auto",
   "Expires {date}": "Scade il {date}",
   "Resize {left} and {right}": "Ridimensiona {left} e {right}",
-  "Resize panes": "Ridimensiona i riquadri",
   files: "file",
   editor: "editor",
   page: "pagina",
@@ -492,6 +491,370 @@ const italian: Readonly<Record<string, string>> = {
   "Saved on server": "Salvati sul server",
   "Not on this device": "Non su questo dispositivo",
   "Needs attention": "Da controllare",
+  "Added to {name}.": "Aggiunto a {name}.",
+  "Added {n} projects to {name}.": "{n} progetti aggiunti a {name}.",
+  "Could not save this collection. Check browser storage and try again.":
+    "Impossibile salvare la raccolta. Controlla lo spazio del browser e riprova.",
+  "These library preferences will last only until you leave Projects.":
+    "Queste preferenze valgono solo finché non esci da Progetti.",
+  "Could not create the project. Check this browser’s available storage and try again.":
+    "Impossibile creare il progetto. Controlla lo spazio disponibile nel browser e riprova.",
+  "Moved to trash.": "Spostato nel cestino.",
+  "No complete server copy was verified. Back up this project first or explicitly confirm permanent loss.":
+    "Nessuna copia completa verificata sul server. Fai prima un backup del progetto o conferma la perdita definitiva.",
+  "Project permanently deleted from this browser and its server copy, where enabled.":
+    "Progetto eliminato definitivamente da questo browser e dal server, se era attiva una copia.",
+  "Local project removed. The server confirmed the retained copy.":
+    "Progetto locale rimosso. Il server ha confermato di conservare la copia.",
+  "Local project permanently deleted. No server copy was verified.":
+    "Progetto locale eliminato definitivamente. Nessuna copia verificata sul server.",
+  "Deletion did not finish. Retry to complete cleanup.":
+    "Eliminazione non completata. Riprova per terminare la pulizia.",
+  "{n} of {total} selected projects updated.":
+    "Progetti selezionati aggiornati: {n} di {total}.",
+  "{n} failed: {list}": "Non riusciti: {n} ({list})",
+  "Reload to refresh this project list.":
+    "Ricarica la pagina per aggiornare l’elenco.",
+  "This browser could not save the view.":
+    "Il browser non ha potuto salvare la vista.",
+  "Replace saved view “{name}”?": "Sostituire la vista salvata “{name}”?",
+  "Text restored. Some images or fonts are missing. Open the project to retry.":
+    "Testo ripristinato. Mancano alcune immagini o caratteri. Apri il progetto per riprovare.",
+  "Checking the copy on this device…":
+    "Verifica della copia su questo dispositivo…",
+  "Copying the project to this server…": "Copia del progetto su questo server…",
+  "“{name}” is now kept only in this browser.":
+    "“{name}” ora è conservato solo in questo browser.",
+  "“{name}” is no longer kept only in this browser.":
+    "“{name}” non è più conservato solo in questo browser.",
+  "Could not verify the retained copy. Check storage and retry.":
+    "Impossibile verificare la copia da conservare. Controlla lo spazio e riprova.",
+  "This project needs a newer version of Accapo. Its record was left unchanged.":
+    "Questo progetto richiede una versione più recente di Accapo. I suoi dati non sono stati modificati.",
+  "Could not update this project. Check local storage and try again.":
+    "Impossibile aggiornare il progetto. Controlla lo spazio del browser e riprova.",
+  "The update was saved. Reload to refresh this project list.":
+    "Modifica salvata. Ricarica la pagina per aggiornare l’elenco.",
+  "Restored from trash.": "Ripristinato dal cestino.",
+  "Removed from {name}.": "Rimosso da {name}.",
+  "Some projects could not be restored.":
+    "Impossibile ripristinare alcuni progetti.",
+  "Restored {n} from trash.": "Progetti ripristinati dal cestino: {n}.",
+  "Could not restore the projects. Check Trash.":
+    "Impossibile ripristinare i progetti. Controlla il cestino.",
+  "From template…": "Da un modello…",
+  "Import project…": "Importa progetto…",
+  "From existing project…": "Da un progetto esistente…",
+  "Describe a project…": "Descrivi un progetto…",
+  "Search passages": "Cerca nel testo",
+  "Pinned projects": "Progetti in evidenza",
+  "Undo move to trash": "Annulla spostamento nel cestino",
+  "Dismiss notice": "Chiudi avviso",
+  "Open navigation": "Apri navigazione",
+  "More creation options": "Altri modi di creare un progetto",
+  "Browser storage is restricted. Permanent deletion is unavailable. Use Storage & recovery to back up your documents.":
+    "Lo spazio del browser è limitato. L’eliminazione definitiva non è disponibile. Usa Archiviazione e recupero per fare un backup dei documenti.",
+  "Choose a view": "Scegli una vista",
+  "Name this view": "Nome della vista",
+  "Use a name with at least one visible character.":
+    "Usa un nome con almeno un carattere visibile.",
+  "Save view": "Salva vista",
+  "Rename view": "Rinomina vista",
+  "Remove view": "Rimuovi vista",
+  "Undo view change": "Annulla modifica alla vista",
+  "Include trash ({n})": "Includi cestino ({n})",
+  Done: "Fatto",
+  "Select all {n} shown": "Seleziona tutti i {n} mostrati",
+  "Select all": "Seleziona tutto",
+  "Resume writing": "Riprendi a scrivere",
+  "Open project": "Apri progetto",
+  modified: "modificata",
+  "Including trash": "Incluso il cestino",
+  "Active only": "Solo attivi",
+  "Reapply saved view": "Riapplica vista salvata",
+  "Clear search": "Azzera ricerca",
+  "Filter by tag": "Filtra per etichetta",
+  "Fewer tags": "Meno etichette",
+  "+{n} tags": "+{n} etichette",
+  "Your next document starts here. Choose a template or create a blank project.":
+    "Il tuo prossimo documento inizia qui. Scegli un modello o crea un progetto vuoto.",
+  "No projects match your search.": "Nessun progetto corrisponde alla ricerca.",
+  "Trash is empty.": "Il cestino è vuoto.",
+  "Pin a project to keep it here.":
+    "Metti in evidenza un progetto per tenerlo qui.",
+  "Projects you open in this browser will appear here.":
+    "Qui compaiono i progetti che apri in questo browser.",
+  "Drag a project here from All projects, or use Add to collection in a project menu.":
+    "Trascina qui un progetto da Tutti i progetti, o usa Aggiungi a una raccolta nel menu del progetto.",
+  "No projects in this view.": "Nessun progetto in questa vista.",
+  "Include trash in results": "Includi il cestino nei risultati",
+  "Show all projects": "Mostra tutti i progetti",
+  "Organize selected projects": "Organizza i progetti selezionati",
+  "Invert selection": "Inverti selezione",
+  "Clear selection": "Annulla selezione",
+  "{n} selected": "Selezionati: {n}",
+  "{n} selected projects": "{n} progetti selezionati",
+  "{active} active, {trashed} in trash":
+    "{active} attivi, {trashed} nel cestino",
+  "Some projects became unavailable. Select again.":
+    "Alcuni progetti non sono più disponibili. Ripeti la selezione.",
+  "{done}/{total} processed · {failed} failed":
+    "Elaborati {done} di {total} · Non riusciti: {failed}",
+  "Tag selected projects": "Aggiungi un’etichetta ai progetti selezionati",
+  "Tag selected": "Etichetta",
+  "A tag cannot contain only spaces.":
+    "Un’etichetta non può contenere solo spazi.",
+  "Clear tag": "Cancella etichetta",
+  "Add tag": "Aggiungi etichetta",
+  "Move selected to trash": "Sposta i selezionati nel cestino",
+  "Collection…": "Raccolta…",
+  "Backup downloaded.": "Backup scaricato.",
+  "Could not export projects.": "Impossibile esportare i progetti.",
+  "Restore selected": "Ripristina i selezionati",
+  "Confirm selected trash": "Conferma spostamento nel cestino",
+  "Move 1 selected project to recoverable trash: {list}. Documents and history are kept until permanent deletion.":
+    "Spostare nel cestino il progetto selezionato: {list}. Documenti e cronologia restano recuperabili fino all’eliminazione definitiva.",
+  "Move {n} selected projects to recoverable trash: {list}. Documents and history are kept until permanent deletion.":
+    "Spostare nel cestino {n} progetti selezionati: {list}. Documenti e cronologia restano recuperabili fino all’eliminazione definitiva.",
+  "Confirm move to trash": "Conferma spostamento",
+  "All other projects": "Tutti gli altri progetti",
+  "Typst project": "Progetto Typst",
+  "In trash": "Nel cestino",
+  "Unpin {name}": "Togli {name} dall’evidenza",
+  "Pin {name}": "Metti {name} in evidenza",
+  Unpin: "Togli dall’evidenza",
+  Pin: "Metti in evidenza",
+  "Close project actions": "Chiudi azioni del progetto",
+  "Open in new tab": "Apri in una nuova scheda",
+  "Pin project": "Metti in evidenza",
+  "Duplicate…": "Duplica…",
+  "Share…": "Condividi…",
+  "Export…": "Esporta…",
+  "Save as template…": "Salva come modello…",
+  "Summarize & organize…": "Riassumi e organizza…",
+  "Add to collection…": "Aggiungi a una raccolta…",
+  Restore: "Ripristina",
+  "Edit tags": "Modifica etichette",
+  "Remove tag {tag} from {name}": "Rimuovi l’etichetta {tag} da {name}",
+  "Version history": "Cronologia versioni",
+  "Project details": "Dettagli del progetto",
+  "Keep a copy on this server": "Conserva una copia su questo server",
+  "Keep only in this browser": "Conserva solo in questo browser",
+  "Delete permanently": "Elimina definitivamente",
+  "Move to trash": "Sposta nel cestino",
+  "Remove the server copy": "Rimuovi la copia sul server",
+  "Finish editing on other devices and back up first. This removes the server copy after checking this browser. Changes on another device during the switch may be lost.":
+    "Termina prima le modifiche sugli altri dispositivi e fai un backup. La copia sul server viene rimossa dopo la verifica di questo browser. Le modifiche fatte nel frattempo su un altro dispositivo potrebbero andare perse.",
+  "Verify and remove server copy": "Verifica e rimuovi la copia sul server",
+  "Permanently remove “{name}”, including this browser’s document, assets and saved history? This cannot be undone.":
+    "Rimuovere definitivamente “{name}”, con il documento, le risorse e la cronologia salvata in questo browser? L’operazione non può essere annullata.",
+  "Move “{name}” to recoverable trash? Its document and history will be kept.":
+    "Spostare “{name}” nel cestino? Il documento e la cronologia restano recuperabili.",
+  "Also revoke sharing and delete the server copy if present. Leave unchecked to remove this browser’s copy only.":
+    "Revoca anche la condivisione ed elimina la copia sul server, se presente. Lascia deselezionato per rimuovere solo la copia di questo browser.",
+  "Could not prepare a complete backup. Open the document to check missing files.":
+    "Impossibile preparare un backup completo. Apri il documento per controllare i file mancanti.",
+  "Back up files and device-only history":
+    "Fai un backup dei file e della cronologia locale",
+  "This may be the only copy. Permanently delete it anyway.":
+    "Potrebbe essere l’unica copia. Eliminala comunque definitivamente.",
+  "Local cleanup is pending. Close other tabs with this project and retry permanent deletion.":
+    "La pulizia locale non è terminata. Chiudi le altre schede con questo progetto e riprova l’eliminazione definitiva.",
+  "Deleting…": "Eliminazione…",
+  "Moving to trash…": "Spostamento nel cestino…",
+  "Organize in collections": "Organizza in raccolte",
+  "Could not save this collection. Check browser storage and retry.":
+    "Impossibile salvare la raccolta. Controlla lo spazio del browser e riprova.",
+  Remove: "Rimuovi",
+  Add: "Aggiungi",
+  "New collection": "Nuova raccolta",
+  "Choose a project to duplicate": "Scegli un progetto da duplicare",
+  "Opening…": "Apertura…",
+  "Reload to see the latest tags.":
+    "Ricarica la pagina per vedere le etichette aggiornate.",
+  "Import backup": "Importa backup",
+  "Open this project to retry missing assets.":
+    "Apri il progetto per riprovare con le risorse mancanti.",
+  "Export a backup to keep an independent copy.":
+    "Esporta un backup per avere una copia indipendente.",
+  "Export backup": "Esporta backup",
+  "Choose a project from an earlier local profile to add it to this library. Recovered projects stay in this browser until you enable a server copy.":
+    "Scegli un progetto di un profilo locale precedente per aggiungerlo a questa raccolta. I progetti recuperati restano in questo browser finché non attivi una copia sul server.",
+  "No other local projects found.": "Nessun altro progetto locale trovato.",
+  "Back up {name}": "Fai un backup di {name}",
+  "Recover {name}": "Recupera {name}",
+  "+ tag": "+ etichetta",
+  "Add a tag to {name}": "Aggiungi un’etichetta a {name}",
+  "{n} open comments at last visit · Check":
+    "Commenti aperti all’ultima visita: {n} · Controlla",
+  "Not on this device · Open for review":
+    "Non su questo dispositivo · Apri per la revisione",
+  "Not on this device · Open to restore":
+    "Non su questo dispositivo · Apri per ripristinare",
+  "Not on this device · Restore text only":
+    "Non su questo dispositivo · Ripristina solo il testo",
+  "Open {name}": "Apri {name}",
+  Ownership: "Proprietà",
+  "Last edit": "Ultima modifica",
+  "Any time": "Qualsiasi data",
+  Storage: "Archiviazione",
+  Tag: "Etichetta",
+  "All tags": "Tutte le etichette",
+  "Save this view…": "Salva questa vista…",
+  "Project navigation": "Navigazione progetti",
+  "Close navigation": "Chiudi navigazione",
+  "Collapse navigation": "Comprimi navigazione",
+  "Manage collection: {name}": "Gestisci raccolta: {name}",
+  "Manage saved views": "Gestisci viste salvate",
+  "Remove collection": "Rimuovi raccolta",
+  "Manage collection": "Gestisci raccolta",
+  "Remove {name} from Collections? All its projects will stay in your library.":
+    "Rimuovere {name} dalle raccolte? Tutti i suoi progetti restano nella raccolta progetti.",
+  "Collection name": "Nome della raccolta",
+  "Enter a collection name.": "Inserisci un nome per la raccolta.",
+  "Use at most 60 characters.": "Usa al massimo 60 caratteri.",
+  "A collection with this name already exists.":
+    "Esiste già una raccolta con questo nome.",
+  "Confirm removal": "Conferma rimozione",
+  "Rename collection": "Rinomina raccolta",
+  "Create collection": "Crea raccolta",
+  "Duplicate project": "Duplica progetto",
+  "Export project": "Esporta progetto",
+  "Save as template": "Salva come modello",
+  "Share project": "Condividi progetto",
+  "New project name": "Nome del nuovo progetto",
+  "Copy the source and assets into a new project in this browser only. History, sharing and AI settings stay with the original.":
+    "Copia i sorgenti e le risorse in un nuovo progetto, solo in questo browser. Cronologia, condivisione e impostazioni AI restano nell’originale.",
+  "Download a recovery archive with source files, images, fonts, project settings and named versions saved in this browser.":
+    "Scarica un archivio di recupero con sorgenti, immagini, caratteri, impostazioni del progetto e versioni con nome salvate in questo browser.",
+  "Preparing…": "Preparazione…",
+  "Create copy": "Crea copia",
+  "Download backup": "Scarica backup",
+  "Versions saved in this browser. Open Version history in the editor to compare or restore.":
+    "Versioni salvate in questo browser. Apri Cronologia versioni nell’editor per confrontarle o ripristinarle.",
+  "No saved versions yet.": "Nessuna versione salvata.",
+  "Last edited": "Ultima modifica",
+  Tags: "Etichette",
+  "Files in this browser": "File in questo browser",
+  "Preparing files…": "Preparazione dei file…",
+  "Check the project’s local files and try again.":
+    "Controlla i file locali del progetto e riprova.",
+  "Open this project and try again.": "Apri il progetto e riprova.",
+  "Open this project and choose a main file first.":
+    "Apri il progetto e scegli prima un file principale.",
+  "Saved on this server": "Salvato su questo server",
+  Uploading: "Caricamento",
+  "Server copy unconfirmed": "Copia sul server non confermata",
+  "Asset copy incomplete": "Copia delle risorse incompleta",
+  "Only in this browser": "Solo in questo browser",
+  "Cannot verify the latest server copy. Back up your work and retry when online.":
+    "Impossibile verificare l’ultima copia sul server. Fai un backup del lavoro e riprova quando sei online.",
+  "The copy request was cancelled. Your local project is kept.":
+    "Copia annullata. Il progetto locale è conservato.",
+  "The server copy could not be written. It is retried when you open the project or this page.":
+    "Impossibile scrivere la copia sul server. Un nuovo tentativo parte quando apri il progetto o questa pagina.",
+  "This project is no longer on the server.":
+    "Questo progetto non è più sul server.",
+  "The server has no text for this project yet. Open it once in the browser that holds it.":
+    "Il server non ha ancora il testo di questo progetto. Aprilo una volta nel browser che lo contiene.",
+  "The server copy could not be fetched. Try again.":
+    "Impossibile scaricare la copia dal server. Riprova.",
+  "The draft was downloaded but registration failed. Check browser storage and retry.":
+    "La bozza è stata scaricata, ma non è stato possibile registrarla. Controlla lo spazio del browser e riprova.",
+  "The project was not deleted, because the server still holds it.":
+    "Il progetto non è stato eliminato, perché il server lo conserva ancora.",
+  "The server did not answer. Nothing was changed; try again.":
+    "Il server non ha risposto. Nulla è stato modificato: riprova.",
+  "The project changed during verification. Both copies were kept. Retry after other editors finish.":
+    "Il progetto è cambiato durante la verifica. Entrambe le copie sono state conservate. Riprova quando gli altri hanno finito di modificarlo.",
+  "Server change unconfirmed. Reopen Projects and check both copies before retrying.":
+    "Modifica sul server non confermata. Riapri Progetti e controlla entrambe le copie prima di riprovare.",
+  "Another editor made changes during the switch. Received text was saved. Check files and back up work from the other device.":
+    "Un altro dispositivo ha fatto modifiche durante il passaggio. Il testo ricevuto è stato salvato. Controlla i file e fai un backup dall’altro dispositivo.",
+  "The switch may have finished, but late edits were not confirmed. Back up work on each device.":
+    "Il passaggio potrebbe essere terminato, ma le ultime modifiche non sono confermate. Fai un backup su ogni dispositivo.",
+  "Could not verify the latest text and assets here. Both copies were kept. Open the project to back it up and retry.":
+    "Impossibile verificare qui il testo e le risorse più recenti. Entrambe le copie sono state conservate. Apri il progetto per farne un backup e riprova.",
+  "Import an Accapo source bundle (.tar) or an Overleaf / LaTeX project (.zip). Native Typst and validated workbench records are preserved; LaTeX is converted. Review every file before Accept creates a new project.":
+    "Importa un archivio sorgente di Accapo (.tar) o un progetto Overleaf / LaTeX (.zip). I file Typst e i dati di lavoro convalidati restano invariati; il LaTeX viene convertito. Controlla ogni file prima di confermare la creazione di un nuovo progetto.",
+  "Unpacking…": "Estrazione…",
+  "Choose .zip or .tar…": "Scegli un file .zip o .tar…",
+  Clear: "Svuota",
+  "Agent instructions from this archive — imported when you Accept":
+    "Istruzioni per l’agente in questo archivio, importate alla conferma",
+  "Importing restores {n} comment threads, quoted text and authorship. Names and author IDs come from this archive and are unverified.":
+    "L’importazione ripristina {n} discussioni nei commenti, il testo citato e gli autori. Nomi e ID degli autori vengono da questo archivio e non sono verificati.",
+  "Includes {n} named versions and their historical assets. Importing uses additional local storage.":
+    "Include {n} versioni con nome e le loro risorse. L’importazione occupa altro spazio locale.",
+  main: "file principale",
+  "Per-file outcomes": "Risultato per file",
+  orphaned: "orfano",
+  "line {n}": "riga {n}",
+  "Could not import this project archive:":
+    "Impossibile importare questo archivio:",
+  "Import a project": "Importa un progetto",
+  "Choose the right import path": "Scegli il modo giusto di importare",
+  "Overleaf or LaTeX project: choose a ZIP here, review each converted file and warnings, then Accept to create a new project. Conversion is local and may require manual repairs.":
+    "Progetto Overleaf o LaTeX: scegli qui un file ZIP, controlla ogni file convertito e gli avvisi, poi conferma per creare un nuovo progetto. La conversione è locale e può richiedere correzioni a mano.",
+  "Single Markdown or LaTeX passage: open a document and use Insert → Import. Existing Typst sources: add files to the project. Images and PDFs: use the Files dock upload action; uploading an asset does not convert it into editable prose.":
+    "Singolo brano Markdown o LaTeX: apri un documento e usa Inserisci → Importa. Sorgenti Typst esistenti: aggiungi i file al progetto. Immagini e PDF: caricali dal pannello File; il caricamento non li converte in testo modificabile.",
+  "Keep the original archive. Review the compiled document after import, especially equations, bibliography and unsupported commands.":
+    "Conserva l’archivio originale. Dopo l’importazione controlla il documento compilato, soprattutto formule, bibliografia e comandi non supportati.",
+  "Saving project and assets…": "Salvataggio del progetto e delle risorse…",
+  "The contents of these files are missing, so they are not imported. Upload them to the project afterwards.":
+    "Il contenuto di questi file manca, quindi non vengono importati. Caricali nel progetto in seguito.",
+  "LaTeX class/style files have no Typst equivalent; styling must be redone in Typst.":
+    "I file di classe e stile LaTeX non hanno un equivalente in Typst: lo stile va rifatto in Typst.",
+  "The converted path failed the project filesystem safety rules and was not imported.":
+    "Il percorso convertito non rispetta le regole di sicurezza del progetto e non è stato importato.",
+  ".galley/ is Accapo's reserved internal namespace; archive entries under it are never imported.":
+    ".galley/ è riservata all’uso interno di Accapo: i file che contiene non vengono mai importati.",
+  "Ignored while reading the archive tree (invalid, duplicate, or escaping the project root).":
+    "Ignorato durante la lettura dell’archivio (non valido, duplicato o esterno al progetto).",
+  "No proof.": "Nessuna anteprima.",
+  "Local proof unavailable.": "Anteprima locale non disponibile.",
+  "Save a private template": "Salva un modello privato",
+  "Only checked files are copied on this device. Replace identifying details with prompts below. Source comments inside selected files remain. History, chats, review threads and hidden records are excluded.":
+    "Solo i file selezionati vengono copiati su questo dispositivo. Qui sotto sostituisci i dati identificativi con testi segnaposto. I commenti nel sorgente dei file selezionati restano. Cronologia, chat, discussioni e dati nascosti sono esclusi.",
+  "Template name": "Nome del modello",
+  "Enter a name with more than spaces.":
+    "Inserisci un nome che non contenga solo spazi.",
+  "{n} of {total} files included": "File inclusi: {n} di {total}",
+  "Include all files": "Includi tutti i file",
+  "Main file only": "Solo il file principale",
+  required: "obbligatorio",
+  "Main source for new copies": "Sorgente principale delle nuove copie",
+  "Omitted files": "File esclusi",
+  none: "nessuno",
+  "Check included files locally": "Verifica localmente i file inclusi",
+  "Checked locally with {files}. All included files are saved, even those unused in the proof.":
+    "Verifica locale con {files}. Tutti i file inclusi vengono salvati, anche quelli non usati nell’anteprima.",
+  "Private proof": "Anteprima privata",
+  "The current profile changed. Reopen Projects.":
+    "Il profilo è cambiato. Riapri Progetti.",
+  "Saved to Private templates in Library.":
+    "Salvato tra i modelli privati nella raccolta.",
+  "Use a unique name and check browser storage.":
+    "Usa un nome non ancora usato e controlla lo spazio del browser.",
+  "Save reviewed template": "Salva il modello controllato",
+  "Private templates": "Modelli privati",
+  "Find a private template": "Cerca un modello privato",
+  "Show all templates": "Mostra tutti i modelli",
+  "No private templates match.": "Nessun modello privato corrisponde.",
+  "Could not open this template. Check storage and retry.":
+    "Impossibile aprire questo modello. Controlla lo spazio e riprova.",
+  "New from {name}": "Nuovo da {name}",
+  "Remove template {name}": "Rimuovi il modello {name}",
+  "Remove template “{name}” from this device?":
+    "Rimuovere il modello “{name}” da questo dispositivo?",
+  "The template could not be removed.": "Impossibile rimuovere il modello.",
+  "Document proof": "Anteprima del documento",
+  "Changed meanwhile": "Cambiato nel frattempo",
+  "Agent change": "Modifica dell’agente",
+  "Full texts": "Testi completi",
+  "You wrote this text for an earlier version of the document. Check it against the current changes.":
+    "Hai scritto questo testo per una versione precedente del documento. Confrontalo con le modifiche attuali.",
+  Hint: "Suggerimento",
 };
 const descriptions: Readonly<Record<string, string>> = {
   "einstein-1905":
@@ -550,6 +913,16 @@ export function ui(message: string, locale = uiLocale): string {
   return locale === "it" && Object.hasOwn(italian, message)
     ? italian[message]!
     : message;
+}
+/** Translate a message, then put `values` in its `{name}` slots. */
+export function uiFill(
+  message: string,
+  values: Readonly<Record<string, string | number>>,
+  locale = uiLocale,
+): string {
+  return ui(message, locale).replace(/\{(\w+)\}/g, (slot, name: string) =>
+    String(values[name] ?? slot),
+  );
 }
 /** Pick the message for a count. Both are translation keys; `{n}` is the count. */
 export function plural(n: number, one: string, many: string, locale = uiLocale) {

@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 import type { LatexProjectReport, ProjectTextFile } from "@galley/agent";
 import { summarizeDroppedPaths, toSafeProjectFiles } from "./import-project.js";
 import type { BackupProject } from "./native-project-import.js";
-import { plural, statusCount, ui } from "../ui-locale.js";
+import { plural, statusCount, ui, uiFill } from "../ui-locale.js";
 import { Notice } from "./Notice.js";
 import "./import-project.css";
 
@@ -59,10 +59,9 @@ export function ProjectImportBody({
   return (
     <div className="import-project" data-testid="import-project">
       <p className="import-project-hint">
-        Import an Accapo source bundle (<code>.tar</code>) or an Overleaf / LaTeX
-        project (<code>.zip</code>). Native Typst and validated workbench
-        records are preserved; LaTeX is converted. Review every file before
-        Accept creates a new project.
+        {ui(
+          "Import an Accapo source bundle (.tar) or an Overleaf / LaTeX project (.zip). Native Typst and validated workbench records are preserved; LaTeX is converted. Review every file before Accept creates a new project.",
+        )}
       </p>
 
       <div className="authoring-actions">
@@ -73,7 +72,7 @@ export function ProjectImportBody({
           disabled={unpacking}
           onClick={() => fileInputRef.current?.click()}
         >
-          {unpacking ? "Unpacking…" : "Choose .zip or .tar…"}
+          {ui(unpacking ? "Unpacking…" : "Choose .zip or .tar…")}
         </button>
         <input
           ref={fileInputRef as RefObject<HTMLInputElement>}
@@ -96,7 +95,7 @@ export function ProjectImportBody({
             data-testid="import-project-clear"
             onClick={onClear}
           >
-            Clear
+            {ui("Clear")}
           </button>
         )}
       </div>
@@ -181,18 +180,20 @@ function ProjectReport({
   const droppedCount = droppedGroups.reduce((n, g) => n + g.paths.length, 0);
   return (
     <div className="import-project-report" data-testid="import-project-report">
-      {kept.some((file) => file.path === "/.galley/instructions") && <details open data-testid="import-instructions-review"><summary>Agent instructions from this archive — imported when you Accept</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
+      {kept.some((file) => file.path === "/.galley/instructions") && <details open data-testid="import-instructions-review"><summary>{ui("Agent instructions from this archive — imported when you Accept")}</summary><pre>{files.find((file) => file.path === "/.galley/instructions")?.text}</pre></details>}
       <div
         className="import-project-summary"
         data-testid="import-project-summary"
       >
         {projectImport.portableHistory?.collaboration && (
           <p data-testid="import-collaboration-summary">
-            Importing restores {projectImport.portableHistory.collaboration.threads.length} comment threads,
-            quoted text and authorship. Names and author IDs come from this archive and are unverified.
+            {uiFill(
+              "Importing restores {n} comment threads, quoted text and authorship. Names and author IDs come from this archive and are unverified.",
+              { n: projectImport.portableHistory.collaboration.threads.length },
+            )}
           </p>
         )}
-        {projectImport.portableHistory && projectImport.portableHistory.versions.length > 0 && <p data-testid="import-history-summary">Includes {projectImport.portableHistory.versions.length} named versions and their historical assets. Importing uses additional local storage.</p>}
+        {projectImport.portableHistory && projectImport.portableHistory.versions.length > 0 && <p data-testid="import-history-summary">{uiFill("Includes {n} named versions and their historical assets. Importing uses additional local storage.", { n: projectImport.portableHistory.versions.length })}</p>}
         <strong>{plural(kept.length, "1 file ready", "{n} files ready")}</strong>
         {" · "}
         {[
@@ -208,7 +209,7 @@ function ProjectReport({
         {mainPath && (
           <>
             {" "}
-            · main <code>{mainPath}</code>
+            · {ui("main")} <code>{mainPath}</code>
           </>
         )}
       </div>
@@ -233,7 +234,7 @@ function ProjectReport({
               data-testid="import-project-dropped-group"
               data-reason={g.reason}
             >
-              <p className="import-dropped-label">{g.label}</p>
+              <p className="import-dropped-label">{ui(g.label)}</p>
               <ul>
                 {g.paths.map((p) => (
                   <li key={p} data-testid="import-project-dropped-path">
@@ -251,7 +252,7 @@ function ProjectReport({
         data-testid="import-project-outcomes"
         open
       >
-        <summary>Per-file outcomes</summary>
+        <summary>{ui("Per-file outcomes")}</summary>
         <ul>
           {report.outcomes.map((o, i) => (
             <li key={i} data-testid="import-project-outcome">
@@ -259,7 +260,7 @@ function ProjectReport({
               {o.outputPath && o.outputPath !== o.sourcePath
                 ? ` → ${o.outputPath}`
                 : ""}
-              {o.orphaned ? " (orphaned)" : ""}
+              {o.orphaned ? ` (${ui("orphaned")})` : ""}
               {o.note ? ` — ${o.note}` : ""}
             </li>
           ))}
@@ -281,7 +282,8 @@ function ProjectReport({
           <ul>
             {report.unconverted.map((u, i) => (
               <li key={i}>
-                <code>{u.kind}</code> · {u.path} line {u.line}: {u.snippet}
+                <code>{u.kind}</code> · {u.path}{" "}
+                {uiFill("line {n}", { n: u.line })}: {u.snippet}
               </li>
             ))}
           </ul>
@@ -303,7 +305,7 @@ function ProjectReport({
           <ul>
             {report.unresolvedIncludes.map((u, i) => (
               <li key={i}>
-                {u.from} line {u.line}: <code>{u.target}</code> ({u.reason})
+                {u.from} {uiFill("line {n}", { n: u.line })}: <code>{u.target}</code> ({u.reason})
               </li>
             ))}
           </ul>

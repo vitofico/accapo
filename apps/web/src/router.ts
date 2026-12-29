@@ -125,6 +125,14 @@ export function currentRoute(): Route {
   return parseRoute(stripBase(window.location.pathname), window.location.search);
 }
 
+/** Marks a history entry that the app itself added after another of its pages. */
+const FROM_APP = "accapoFromApp";
+
+/** Whether going back from the current entry stays inside the app. Browser-only. */
+export function canGoBackInApp(): boolean {
+  return window.history.state?.[FROM_APP] === true;
+}
+
 /**
  * Navigate to an app path WITHOUT a full reload: push a history entry and
  * notify subscribers (the route root re-renders). Browser-only. `replace`
@@ -134,8 +142,13 @@ export function currentRoute(): Route {
  * the way out, so every call site stays base-agnostic. Identity at base `/`.
  */
 export function navigate(href: string, { replace = false } = {}): void {
-  if (replace) window.history.replaceState(null, "", withBase(href));
-  else window.history.pushState(null, "", withBase(href));
+  if (replace)
+    window.history.replaceState(
+      canGoBackInApp() ? { [FROM_APP]: true } : null,
+      "",
+      withBase(href),
+    );
+  else window.history.pushState({ [FROM_APP]: true }, "", withBase(href));
   notify();
 }
 

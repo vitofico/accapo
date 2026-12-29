@@ -44,6 +44,7 @@ import { configuredSyncUrlOverride, resolveSyncUrl } from "./share.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { loadLocalProfile } from "./local-profile.js";
 import { navigate, routeHref } from "./router.js";
+import { ui } from "./ui-locale.js";
 import {
   hostedConnectorEnabled,
   listConnectedProjects,
@@ -340,7 +341,7 @@ function useServerCopies(
       const erased = await eraseServerCopy(projectId);
       if (!erased.ok) {
         erasedProjectIds.current.delete(projectId);
-        return `The project was not deleted, because the server still holds it. ${erased.error}`;
+        return `${ui("The project was not deleted, because the server still holds it.")} ${ui(erased.error)}`;
       }
       setCopies(
         (previous) =>

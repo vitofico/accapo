@@ -350,9 +350,11 @@
 .proposal-layout-comparison h3 { margin: 0.35rem; font-size: 0.9rem; }
 .proposal-conflict-resolution { flex: 0 0 auto; max-height: 45%; overflow: auto; padding: 0.7rem; }
 .proposal-conflict-versions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+.proposal-conflict-changes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 0.6rem; }
+.proposal-conflict-changes .diff-body { max-height: 12rem; overflow: auto; }
 .proposal-conflict-versions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 .proposal-conflict-resolution textarea { width: 100%; font-size: 1rem; }
-@media (max-width: 760px) { .proposal-layout-toggle { display: none; } .proposal-conflict-versions { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .proposal-layout-toggle { display: none; } :is(.proposal-conflict-changes, .proposal-conflict-versions) { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .proposal-layout-comparison { grid-template-columns: minmax(0, 1fr); }
   .proposal-layout-comparison[data-selected="current"] > [data-version="proposed"],

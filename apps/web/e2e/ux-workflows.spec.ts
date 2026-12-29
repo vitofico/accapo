@@ -157,14 +157,19 @@ test("page forty remains navigable through resize and an unused chapter edit", a
   await page.getByTestId("new-file-path").fill("/notes.typ");
   await page.getByTestId("add-file").click();
   await page.getByTestId("view-write").click();
+  const pageForty = page.locator(
+    '[data-testid="virtual-preview-pages"] [data-page-number="40"]',
+  );
+  // The hidden pane has no width, so it loses its scroll position.
+  const scrollTop = () =>
+    page.getByTestId("preview").evaluate((pane) => pane.scrollTop);
+  await expect.poll(scrollTop).toBeLessThan(100);
   await editor.fill("An unused chapter note.");
+  // Come back only after the edit has compiled, when no new page redraws the pane.
+  await page.waitForTimeout(3000);
   await page.getByTestId("view-preview").click();
   await expect(jump).toHaveValue("40");
-  await expect(
-    page.locator(
-      '[data-testid="virtual-preview-pages"] [data-page-number="40"]',
-    ),
-  ).toBeVisible();
+  await expect(pageForty).toBeInViewport();
 });
 
 test("template choices have one tab stop and arrows select them", async ({

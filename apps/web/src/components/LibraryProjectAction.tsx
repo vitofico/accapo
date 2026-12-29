@@ -17,6 +17,7 @@ import {
 import { currentRoute } from "../router.js";
 import { readSavedProjectSnapshot } from "../saved-project-text.js";
 import { SaveTemplate } from "./TemplateShelf.js";
+import { ui, uiLocale } from "../ui-locale.js";
 import "./library-project-action.css";
 
 export { exportLibraryProjects, type ProjectAction };
@@ -154,13 +155,13 @@ export function LibraryProjectAction({
     >
       <header>
         <div>
-          <h2 id="library-action-title">{titles[action]}</h2>
+          <h2 id="library-action-title">{ui(titles[action])}</h2>
           <bdi>{project.name}</bdi>
         </div>
         <button
           type="button"
           className="library-action-close"
-          aria-label="Close"
+          aria-label={ui("Close")}
           disabled={busy}
           onClick={onClose}
         >
@@ -177,7 +178,7 @@ export function LibraryProjectAction({
           {action === "duplicate" ? (
             <>
               <label>
-                New project name
+                {ui("New project name")}
                 <input
                   autoFocus
                   value={name}
@@ -189,14 +190,16 @@ export function LibraryProjectAction({
                 />
               </label>
               <p>
-                Copy the source and assets into a new project in this browser
-                only. History, sharing and AI settings stay with the original.
+                {ui(
+                  "Copy the source and assets into a new project in this browser only. History, sharing and AI settings stay with the original.",
+                )}
               </p>
             </>
           ) : (
             <p>
-              Download a recovery archive with source files, images, fonts,
-              project settings and named versions saved in this browser.
+              {ui(
+                "Download a recovery archive with source files, images, fonts, project settings and named versions saved in this browser.",
+              )}
             </p>
           )}
           <footer>
@@ -206,18 +209,20 @@ export function LibraryProjectAction({
               onClick={onClose}
               disabled={busy}
             >
-              Cancel
+              {ui("Cancel")}
             </button>
             <button
               className="library-action library-action-primary"
               type="submit"
               disabled={busy || (action === "duplicate" && !name.trim())}
             >
-              {busy
-                ? "Preparing…"
-                : action === "duplicate"
-                  ? "Create copy"
-                  : "Download backup"}
+              {ui(
+                busy
+                  ? "Preparing…"
+                  : action === "duplicate"
+                    ? "Create copy"
+                    : "Download backup",
+              )}
             </button>
           </footer>
         </form>
@@ -228,8 +233,9 @@ export function LibraryProjectAction({
       ) : action === "history" && versions ? (
         <>
           <p>
-            Versions saved in this browser. Open Version history in the editor
-            to compare or restore.
+            {ui(
+              "Versions saved in this browser. Open Version history in the editor to compare or restore.",
+            )}
           </p>
           {versions.length ? (
             <ol>
@@ -237,14 +243,14 @@ export function LibraryProjectAction({
                 <li key={v.id}>
                   <strong>{v.name}</strong>
                   {v.createdAt !== undefined && (
-                    <small>{new Date(v.createdAt).toLocaleString()}</small>
+                    <small>{new Date(v.createdAt).toLocaleString(uiLocale)}</small>
                   )}
                   {v.message && <p>{v.message}</p>}
                 </li>
               ))}
             </ol>
           ) : (
-            <p>No saved versions yet.</p>
+            <p>{ui("No saved versions yet.")}</p>
           )}
         </>
       ) : action === "details" && files ? (
@@ -252,17 +258,17 @@ export function LibraryProjectAction({
           <dl>
             {project.updatedAt != null && (
               <>
-                <dt>Last edited</dt>
-                <dd>{new Date(project.updatedAt).toLocaleString()}</dd>
+                <dt>{ui("Last edited")}</dt>
+                <dd>{new Date(project.updatedAt).toLocaleString(uiLocale)}</dd>
               </>
             )}
             {project.tags?.length ? (
               <>
-                <dt>Tags</dt>
+                <dt>{ui("Tags")}</dt>
                 <dd>{project.tags.join(", ")}</dd>
               </>
             ) : null}
-            <dt>Files in this browser</dt>
+            <dt>{ui("Files in this browser")}</dt>
             <dd>{files.length}</dd>
           </dl>
           <ul>
@@ -274,12 +280,12 @@ export function LibraryProjectAction({
           </ul>
         </>
       ) : !error ? (
-        <p role="status">Opening…</p>
+        <p role="status">{ui("Opening…")}</p>
       ) : null}
       {action === "template" && !source && !error ? (
-        <p role="status">Preparing files…</p>
+        <p role="status">{ui("Preparing files…")}</p>
       ) : null}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{ui(error)}</p>}
       {!error && (action === "history" || action === "details") && (
         <footer>
           <button
@@ -287,7 +293,7 @@ export function LibraryProjectAction({
             className="library-action library-action-primary"
             onClick={() => onOpen(projectId)}
           >
-            Open project
+            {ui("Open project")}
           </button>
         </footer>
       )}

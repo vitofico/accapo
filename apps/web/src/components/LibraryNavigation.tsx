@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Command } from "../commands/registry.js";
-import { projectSearchKey, statusCount, ui } from "../ui-locale.js";
+import { projectSearchKey, statusCount, ui, uiFill } from "../ui-locale.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { DeskIcon } from "./DeskTools.js";
 import "./library-navigation.css";
@@ -97,19 +97,19 @@ export function LibraryNavigation(props: NavigationProps) {
     );
   }
   const navigation = (
-    <nav className="lib-nav" aria-label="Project navigation">
+    <nav className="lib-nav" aria-label={ui("Project navigation")}>
       <div className="lib-nav-heading">
         <span>{ui("Library")}</span>
         {drawer ? (
           <IconButton
             icon="close"
-            label="Close navigation"
+            label={ui("Close navigation")}
             onClick={onCloseDrawer}
           />
         ) : (
           <IconButton
             icon="collapse"
-            label="Collapse navigation"
+            label={ui("Collapse navigation")}
             onClick={props.onCollapse}
           />
         )}
@@ -123,7 +123,7 @@ export function LibraryNavigation(props: NavigationProps) {
         <span>{ui("Collections")}</span>
         <IconButton
           icon="plus"
-          label="New collection"
+          label={ui("New collection")}
           onClick={() => setEditing("")}
         />
       </div>
@@ -158,16 +158,16 @@ export function LibraryNavigation(props: NavigationProps) {
           }}
           onDrop={(event) => {
             setDropTarget(null);
-            const id = event.dataTransfer.getData(PROJECT_TYPE);
-            if (!id) return;
+            const ids = event.dataTransfer.getData(PROJECT_TYPE);
+            if (!ids) return;
             event.preventDefault();
-            onCollection(name, "drop", id);
+            onCollection(name, "drop", ids);
           }}
         >
           {item("collection:" + name, name, "folder")}
           <IconButton
             icon="more"
-            label={"Manage collection: " + name}
+            label={uiFill("Manage collection: {name}", { name })}
             onClick={() => setEditing(name)}
           />
         </div>
@@ -176,7 +176,7 @@ export function LibraryNavigation(props: NavigationProps) {
         <span>{ui("Saved views")}</span>
         <IconButton
           icon="manage"
-          label="Manage saved views"
+          label={ui("Manage saved views")}
           onClick={() => visit(props.onManageViews)}
         />
       </div>
@@ -219,7 +219,7 @@ export function LibraryNavigation(props: NavigationProps) {
     <>
       {drawer ? (
         <NavigationDialog
-          label="Project navigation"
+          label={ui("Project navigation")}
           className="lib-nav-drawer"
           close={onCloseDrawer}
         >
@@ -308,11 +308,16 @@ function CollectionEditor({
   useEffect(() => {
     if (confirm) cancel.current?.focus();
   }, [confirm]);
-  const label = confirm
-    ? "Remove collection"
-    : name
-      ? "Manage collection"
-      : "New collection";
+  const label = ui(
+    confirm
+      ? "Remove collection"
+      : name
+        ? "Manage collection"
+        : "New collection",
+  );
+  const [beforeName, afterName] = ui(
+    "Remove {name} from Collections? All its projects will stay in your library.",
+  ).split("{name}");
   const error = collectionNameError(value, name, collections);
   return (
     <NavigationDialog className="lib-collection" label={label} close={close}>
@@ -329,12 +334,13 @@ function CollectionEditor({
         <h2>{label}</h2>
         {confirm ? (
           <p>
-            Remove <bdi>{name}</bdi> from Collections? All its projects will
-            stay in your library.
+            {beforeName}
+            <bdi>{name}</bdi>
+            {afterName}
           </p>
         ) : (
           <>
-            <label htmlFor="collection-name">Collection name</label>
+            <label htmlFor="collection-name">{ui("Collection name")}</label>
             <input
               id="collection-name"
               maxLength={60}
@@ -347,7 +353,7 @@ function CollectionEditor({
               onChange={(event) => setValue(event.target.value)}
             />
             {value && error && (
-              <small id="collection-name-error">{error}</small>
+              <small id="collection-name-error">{ui(error)}</small>
             )}
           </>
         )}
@@ -358,7 +364,7 @@ function CollectionEditor({
               type="button"
               onClick={() => setConfirm(true)}
             >
-              Remove collection
+              {ui("Remove collection")}
             </button>
           )}
           <button ref={cancel} type="button" onClick={close}>
@@ -371,11 +377,13 @@ function CollectionEditor({
             type="submit"
             disabled={!confirm && (!!error || value.trim() === name)}
           >
-            {confirm
-              ? "Confirm removal"
-              : name
-                ? "Rename collection"
-                : "Create collection"}
+            {ui(
+              confirm
+                ? "Confirm removal"
+                : name
+                  ? "Rename collection"
+                  : "Create collection",
+            )}
           </button>
         </div>
       </form>

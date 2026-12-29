@@ -58,7 +58,7 @@ describe("defaults", () => {
 describe("resizeAt (drag math)", () => {
   it("moves weight from the right column into the left one, conserving the joint total", () => {
     const sizes = { ...DEFAULTS.single };
-    const next = resizeAt("single", sizes, 0, 0.3); // editor|center joint
+    const next = resizeAt(sizes, "editor", "center", 0.3); // editor|center joint
     expect(next.editor).toBeCloseTo(1.3);
     expect(next.center).toBeCloseTo(0.82);
     // sidebar untouched; total of the pair preserved
@@ -68,14 +68,16 @@ describe("resizeAt (drag math)", () => {
 
   it("clamps so neither side drops below the minimum", () => {
     const sizes = { ...DEFAULTS.single };
-    const next = resizeAt("single", sizes, 0, -999); // drag editor to nothing
+    const next = resizeAt(sizes, "editor", "center", -999); // drag editor to nothing
     expect(next.editor).toBeGreaterThanOrEqual(0.18);
     expect(next.editor! + next.center!).toBeCloseTo(2.12); // total still conserved
   });
 
-  it("is a no-op past the last joint", () => {
-    const sizes = { ...DEFAULTS.single };
-    expect(resizeAt("single", sizes, 2, 0.5)).toEqual(sizes); // no right neighbour
+  it("resizes two columns with a hidden one between them", () => {
+    const next = resizeAt(DEFAULTS.single, "editor", "sidebar", 0.3);
+    expect(next.editor).toBeCloseTo(1.3);
+    expect(next.sidebar).toBeCloseTo(0.62);
+    expect(next.center).toBe(DEFAULTS.single.center);
   });
 });
 
@@ -83,17 +85,16 @@ describe("pxToFr", () => {
   it("maps a pixel delta to an fr delta against the visible fr total", () => {
     const sizes = { ...DEFAULTS.single }; // visible total = 3.04
     // Half the container width => half the fr total.
-    expect(pxToFr("single", sizes, {}, 500, 1000)).toBeCloseTo(3.04 / 2);
+    expect(pxToFr(sizes, ["editor", "center", "sidebar"], 500, 1000)).toBeCloseTo(3.04 / 2);
   });
 
-  it("ignores collapsed columns in the visible total", () => {
-    const sizes = { ...DEFAULTS.single };
-    const collapsed = { sidebar: true }; // visible total = 2.12
-    expect(pxToFr("single", sizes, collapsed, 1000, 1000)).toBeCloseTo(2.12);
+  it("ignores hidden columns in the visible total", () => {
+    const sizes = { ...DEFAULTS.single }; // visible total = 2.12
+    expect(pxToFr(sizes, ["editor", "center"], 1000, 1000)).toBeCloseTo(2.12);
   });
 
   it("returns 0 for a zero-width container", () => {
-    expect(pxToFr("single", DEFAULTS.single, {}, 100, 0)).toBe(0);
+    expect(pxToFr(DEFAULTS.single, ["editor", "center"], 100, 0)).toBe(0);
   });
 });
 

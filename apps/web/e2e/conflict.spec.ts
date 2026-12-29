@@ -33,13 +33,31 @@ test("conflict-aware review blocks Accept instead of clobbering concurrent edits
   await expect(page.getByTestId("refine-proposal")).toBeEnabled();
   await expect(page.getByTestId("diff-review")).toBeVisible();
 
+  // Each side's change is shown on its own, and the full texts on request.
+  await expect(review.getByRole("heading", { name: "Changed meanwhile" })).toBeVisible();
+  await expect(review.getByRole("heading", { name: "Agent change" })).toBeVisible();
+
+  // The hand-written resolution survives Escape, a refresh and closing the review.
+  const resolution = review.getByLabel("Resolved candidate");
+  await resolution.fill("Both changes together.");
+  await resolution.press("Escape");
+  await expect(review).toBeVisible();
+  await expect(resolution).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(review).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.insertText("Newer: ");
+  await openProposalReview(page);
+  await expect(resolution).toHaveValue("Both changes together.");
+  await expect(review).toContainText("for an earlier version of the document");
+
   // The conflict and recovery controls remain available with Agent closed.
   await expect(review).toBeVisible();
   await expect(page.getByTestId("accept")).toBeDisabled();
   await page.getByTestId("proposal-review-refresh").click();
   await expect(page.getByTestId("accept")).toBeDisabled();
   await page.getByTestId("proposal-review-close").click();
-  await expect(editor).toHaveText("Completely different document now.");
+  await expect(editor).toContainText("Completely different document now.");
   await expect(editor).not.toContainText("Inserted by the Accapo demo agent.");
   await expect(page.getByTestId("proposal-review-open")).toBeVisible();
 });

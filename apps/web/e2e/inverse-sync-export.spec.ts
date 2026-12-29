@@ -112,6 +112,17 @@ test("clicking the preview moves the editor cursor — inverse sync (#11.3)", as
   await firstSentence.scrollIntoViewIfNeeded({ timeout: 30_000 });
   const box = await firstSentence.boundingBox();
   if (!box) throw new Error("photoelectric body run has no box");
+
+  // Selecting text for copying ends in a click too, but leaves the cursor alone.
+  await page.mouse.move(box.x + 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + 3 * box.height, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => String(getSelection()))).not.toBe("");
+  // A jump would have moved the cursor within this time.
+  await page.waitForTimeout(500);
+  expect(await activeLineIndex()).toBe(before);
+
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 
   // The inverse-sync click must MOVE the editor selection to a different line (the

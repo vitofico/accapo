@@ -351,6 +351,9 @@ test("a project kept only in this browser is never written to the server", async
   await expect(
     card(page, optedOut).getByTestId("server-copy-state"),
   ).toHaveAttribute("data-state", "local");
+  await expect(page.getByTestId("library-notice")).toContainText(
+    "“Private notes” is now kept only in this browser.",
+  );
 
   await openAndType(page, optedOut, marker);
   await expect(page.getByTestId("server-copy-status")).toHaveAttribute(

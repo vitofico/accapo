@@ -20,6 +20,34 @@ test("proof navigation, exact zoom, rendered matches and PNG range recovery", as
   await zoom.fill("142");
   await zoom.press("Enter");
   await expect(page.getByTestId("preview-zoom-level")).toHaveText("142%");
+
+  const proof = page.getByRole("region", { name: "Document proof" });
+  // Another zoom keeps the passage that was at the top of the pane.
+  const topPosition = () =>
+    proof.evaluate((node) => {
+      const page = node.querySelector("svg")!.getBoundingClientRect();
+      return (node.getBoundingClientRect().top - page.top) / page.height;
+    });
+  await proof.evaluate((node) => (node.scrollTop = node.scrollHeight / 2));
+  await expect.poll(topPosition).toBeGreaterThan(0.4);
+  const before = await topPosition();
+  await button("Custom zoom").click();
+  await zoom.fill("200");
+  await zoom.press("Enter");
+  await expect(page.getByTestId("preview-zoom-level")).toHaveText("200%");
+  expect(Math.abs((await topPosition()) - before)).toBeLessThan(0.01);
+  // Without a pointer: the proof takes focus and scrolls with the usual keys.
+  await proof.focus();
+  await page.keyboard.press("End");
+  const top = () => proof.evaluate((node) => node.scrollTop);
+  await expect.poll(top).toBeGreaterThan(0);
+  await page.keyboard.press("Home");
+  await expect.poll(top).toBe(0);
+
+  await button("Custom zoom").click();
+  await zoom.fill("142");
+  await zoom.press("Enter");
+  await expect(page.getByTestId("preview-zoom-level")).toHaveText("142%");
   await button("Thumbnails").click();
   await page.keyboard.press("End");
   await expect(button("Go to page 3")).toBeFocused();

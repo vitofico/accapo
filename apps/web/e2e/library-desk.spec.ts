@@ -116,6 +116,105 @@ test("Shift-click selects the visible range and undo restores just the trashed r
   ).toHaveCount(0);
 });
 
+test("dragging one selected card files the whole selection and says so", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["April", "June", "March", "May"]);
+  const nav = page.getByRole("navigation", { name: "Project navigation" });
+  await nav.getByRole("button", { name: "New collection" }).click();
+  await page.getByLabel("Collection name").fill("Spring");
+  await page.getByRole("button", { name: "Create collection" }).click();
+  await nav.getByRole("button", { name: /^All projects/ }).click();
+  const spring = nav.getByRole("button", { name: /^Collection: Spring/ });
+  const status = page.getByRole("status").filter({
+    has: page.getByTestId("library-notice"),
+  });
+
+  await cards.filter({ hasText: "May" }).dragTo(spring);
+  await expect(status).toContainText("Added to Spring.");
+  await expect(spring).toHaveAccessibleName("Collection: Spring, 1 project");
+
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const name of ["April", "June", "March"])
+    await page.getByLabel(`Select ${name}`, { exact: true }).check();
+  await cards.filter({ hasText: "June" }).dragTo(spring);
+  await expect(status).toContainText("Added 3 projects to Spring.");
+  await expect(spring).toHaveAccessibleName("Collection: Spring, 4 projects");
+});
+
+test("equal new projects are numbered, and Back shows only when it stays here", async ({
+  page,
+}) => {
+  await openProjects(page, []);
+  const back = page.getByTestId("library-back");
+  await expect(back).toHaveCount(0);
+  for (const name of ["Untitled project", "Untitled project 2"]) {
+    await page.getByTestId("library-new-project").click();
+    await expect(page.getByTestId("project-name")).toHaveText(name);
+    await page.getByTestId("open-library").click();
+  }
+  const cards = page.getByTestId("project-card");
+  await expect(cards).toHaveCount(2);
+  await back.click();
+  await expect(page).toHaveURL(/\/p\//);
+});
+
+test("project names sit one level below the Pinned heading", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["Optics", "Waves"]);
+  const heading = (name: string, level: number) =>
+    page.getByRole("heading", { name, level, exact: true });
+  await expect(heading("Optics", 2)).toBeVisible();
+  const optics = cards.filter({ hasText: "Optics" });
+  await optics.getByTestId("project-menu").click();
+  await optics.getByRole("button", { name: "Pin project" }).click();
+  await expect(heading("Pinned", 2)).toBeVisible();
+  await expect(heading("Optics", 3)).toBeVisible();
+  await expect(heading("Waves", 3)).toBeVisible();
+});
+
+test.describe("Italian library", () => {
+  test.use({ locale: "it-IT" });
+  test("filters, trash confirmation and import review are in Italian", async ({
+    page,
+  }) => {
+    await skipDemoSeed(page);
+    await suppressCoachOverlay(page);
+    await page.goto("/library");
+    await page.getByTestId("library-new-project").click();
+    await expect(page.getByTestId("project-name")).toHaveText(
+      "Progetto senza titolo",
+    );
+    await page.getByTestId("open-library").click();
+    const card = page.getByTestId("project-card");
+
+    await page.locator(".desk-filter summary").click();
+    await expect(page.locator(".desk-filter .desk-popup")).toContainText(
+      /Proprietà.*Ultima modifica.*Qualsiasi data.*Etichetta.*Salva questa vista/s,
+    );
+    await page.locator(".desk-filter summary").click();
+
+    await card.getByTestId("project-menu").click();
+    await card.getByTestId("delete-project").click();
+    await expect(card.getByTestId("delete-confirm")).toContainText(
+      "Spostare “Progetto senza titolo” nel cestino?",
+    );
+    await card.getByTestId("delete-project-confirm").click();
+    await expect(page.getByTestId("library-notice")).toContainText(
+      "Spostato nel cestino.",
+    );
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("command-palette-input").fill("Importa progetto");
+    await page.keyboard.press("Enter");
+    const panel = page.getByTestId("project-import-panel");
+    await expect(panel).toHaveAccessibleName("Importa un progetto");
+    await expect(panel).toContainText("Scegli un file .zip o .tar…");
+    await expect(panel).not.toContainText(/\b(the|and|choose|review)\b/i);
+  });
+});
+
 test("search and filter choices stay in one tab and the phone drawer changes sections", async ({
   page,
 }) => {
@@ -415,6 +514,7 @@ test("a project update that fails keeps the typed text and is not reported as do
   await rename.fill("Wave optics");
   await rename.press("Enter");
   await expect(notice).toContainText("Could not update this project");
+  await expect(notice).toHaveRole("alert");
   await expect(rename).toHaveValue("Wave optics");
   await expect(rename).toBeFocused();
   await rename.press("Escape");

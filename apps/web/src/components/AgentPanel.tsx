@@ -11,7 +11,7 @@ import { ModelStudy } from "./ModelStudy.js";
 import { changedProtectedText, literalOptions, auditTitle } from "../agent-review-policy.js";
 import { useAgent, type BuildCheckInput } from "../useAgent.js";
 import { buildRefineRun } from "../refine-run.js";
-import { ProposalReview } from "./ProposalReview.js";
+import { ProposalReview, type ConflictResolution } from "./ProposalReview.js";
 import {
   planProposalReview,
   sameProposalProject,
@@ -135,6 +135,7 @@ function PendingProposal({
   onRefine: (instruction: string) => boolean;
 }) {
   const [comparison, setComparison] = useState<{ run: ProposalRun; plan: ProposalReviewPlan; generation: number; derived: boolean } | null>(null);
+  const [resolution, setResolution] = useState<ConflictResolution | null>(null);
   const entryRef = useRef<HTMLButtonElement>(null);
   const { readProject, projectRevision, assetRevision } = workspace;
   const latest = useMemo(
@@ -184,6 +185,8 @@ function PendingProposal({
           conflict={comparison.plan.conflict}
           requireCleanPreview={comparison.derived}
           originalBase={run.baseSource}
+          resolution={resolution}
+          onResolution={setResolution}
           onRefresh={refresh}
           onCandidateReview={(candidate) => setComparison(previous => ({ run: candidate, derived: true, plan: planProposalReview(readProject(), candidate), generation: (previous?.generation ?? 0) + 1 }))}
           onAccept={() => {
