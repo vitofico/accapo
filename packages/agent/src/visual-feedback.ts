@@ -30,6 +30,8 @@ export interface VisualFeedbackInput {
   /** The rendered preview thumbnail to judge. */
   image: FeedbackImage;
   model: LanguageModelClient;
+  /** Stops the model call; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -81,6 +83,7 @@ export async function judgeLayout(input: VisualFeedbackInput): Promise<LayoutFee
     system: VISUAL_FEEDBACK_SYSTEM_PROMPT,
     messages: [userMessage],
     tools: [],
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 
   return parseLayoutFeedback(step.text);

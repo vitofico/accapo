@@ -12,6 +12,7 @@ export async function runSnippetCorrection(options: {
   extract(text: string): string;
   fallback: string;
   retry(source: string, diagnostics: Diagnostic[]): string;
+  signal?: AbortSignal;
 }): Promise<{
   typst: string;
   ok: boolean;
@@ -26,10 +27,13 @@ export async function runSnippetCorrection(options: {
       system: options.system,
       messages: options.messages,
       tools: [],
+      ...(options.signal ? { signal: options.signal } : {}),
     });
+    options.signal?.throwIfAborted();
     options.messages.push({ role: "assistant", content: step.text });
     typst = options.extract(step.text) || options.fallback;
     const check = await options.compiler.check(typst);
+    options.signal?.throwIfAborted();
     attempts = round + 1;
     diagnostics = check.diagnostics;
     if (check.ok) return { typst, ok: true, attempts, diagnostics: [] };

@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   addToast,
+  chatSummary,
   endedRunText,
   initialRequest,
   parseTokenCap,
   withoutTracedText,
   type Toast,
 } from "./agent-panel-state.js";
-import { makeMessage, MAX_TEXT_LEN } from "./agent-sessions.js";
+import { makeMessage, makeSession, MAX_TEXT_LEN } from "./agent-sessions.js";
 
 const message = (text: string) =>
   makeMessage({ role: "assistant", text, at: 1 });
@@ -32,12 +33,43 @@ describe("agent panel state", () => {
     expect(toasts.map((toast) => toast.message)).toEqual(["A", "B", "C"]);
   });
 
+  it("keeps an Undo for each of two deleted chats with the same title", () => {
+    const deleted = { session: makeSession(1), wasActive: true };
+    const notice = { kind: "notice", message: "Deleted", deleted } as const;
+    const toasts = addToast(addToast([], { id: 1, ...notice }), {
+      id: 2,
+      ...notice,
+    });
+    expect(toasts.map((toast) => toast.id)).toEqual([1, 2]);
+  });
+
+  it("tells chats apart by privacy, length and age", () => {
+    const minute = 60_000;
+    const summary = (age: number, count: number, ephemeral = false) =>
+      chatSummary(
+        {
+          ephemeral,
+          updatedAt: 0,
+          messages: Array.from({ length: count }, () => message("Hi")),
+        },
+        age,
+      );
+    expect(summary(0, 0)).toBe("0 messages · just now");
+    expect(summary(5 * minute, 1)).toBe("1 message · 5 minutes ago");
+    expect(summary(3 * 60 * minute, 4, true)).toBe(
+      "Private · 4 messages · 3 hours ago",
+    );
+    expect(summary(49 * 60 * minute, 2)).toBe("2 messages · 2 days ago");
+  });
+
   it("never lets a long partial answer push out how the run ended", () => {
     const text = endedRunText(
       [{ type: "assistant_text", text: "x".repeat(MAX_TEXT_LEN * 2) }],
       "Stopped by you",
     );
-    expect(message(text).text).toMatch(/^x+\n\nStopped by you$/);
+    expect(message(text).text).toMatch(
+      /^x+… \(shortened to save space\)\n\nStopped by you$/,
+    );
     expect(endedRunText([], "Stopped by you")).toBe("Stopped by you");
   });
 

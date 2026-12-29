@@ -68,6 +68,22 @@ test("model picker lists the provider's models and switching updates the control
   await page.getByTestId("agent-model-option-o3").click();
   await expect(button).toContainText("o3");
   await expect(page.getByTestId("agent-model-list")).toHaveCount(0);
+  await expect(button).toBeFocused();
+
+  // Escape closes one layer at a time and returns to its opener.
+  await button.click();
+  await expect(page.getByTestId("agent-model-list")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("agent-model-list")).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("agent-overflow-menu")).toHaveCount(0);
+  await expect(page.getByTestId("agent-overflow-button")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("agent-overflow-menu")).toBeVisible();
+  await page.getByTestId("agent-request").click();
+  await expect(page.getByTestId("agent-overflow-menu")).toHaveCount(0);
+  await expect(page.getByTestId("agent-panel")).toBeVisible();
 });
 
 test("model picker under a proxy says listing isn't available (no models endpoint)", async ({
@@ -128,13 +144,13 @@ test("switches text API to the selected model's advertised surface", async ({
   await gotoEditor(page);
   await openAgentPanel(page);
   await waitReady(page);
-  await page.getByTestId("agent-overflow-button").click();
   for (const [model, api] of [
     ["responses-text", "responses"],
     ["legacy-text", "chat/completions"],
     ["responses-text", "responses"],
     ["chat-text", "chat/completions"],
   ]) {
+    await page.getByTestId("agent-overflow-button").click();
     await page.getByTestId("agent-model-button").click();
     await expect(
       page.getByTestId("agent-model-option-responses-text"),

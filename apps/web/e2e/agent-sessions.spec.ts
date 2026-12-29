@@ -186,3 +186,133 @@ test("deleting a session always leaves at least one session in the bar", async (
   await page.getByTestId("agent-request").fill("Post-delete prompt");
   await expect(page.getByTestId("agent-send")).toBeEnabled();
 });
+
+/** Conversations as an earlier visit stored them, newest first. */
+async function seedChats(
+  page: import("@playwright/test").Page,
+  id: string,
+  chats: { title: string; answer: string }[],
+) {
+  await page.addInitScript(([key, list]) => {
+    if (localStorage.getItem(key)) return;
+    const hour = 3_600_000;
+    const sessions = list.map(({ title, answer }, i) => {
+      const at = Date.now() - (i + 1) * 2 * hour;
+      return {
+        id: `s-${i}`, title, createdAt: at, updatedAt: at,
+        messages: [
+          { id: `m-${i}-1`, role: "user", text: title, at },
+          { id: `m-${i}-2`, role: "assistant", text: answer, status: "finished", at },
+        ],
+      };
+    });
+    localStorage.setItem(key, JSON.stringify({ sessions, activeId: "s-0" }));
+  }, [`galley.agentSessions.${id}`, chats] as const);
+  await gotoEditor(page, { id });
+  await expect(page.locator('[data-testid="tab"][data-tab="agent"], [data-testid="rail-agent"]').filter({ visible: true })).toBeVisible();
+  await openAgentPanel(page);
+}
+const long = (name: string) =>
+  Array.from({ length: 80 }, (_, i) => `${name} line ${i + 1}`).join("\n");
+
+test("a chat keeps its lines, names its speakers, scrolls by keyboard and opens at its end", async ({ page }) => {
+  await seedChats(page, "e2e-read", [
+    { title: "First", answer: long("First") },
+    { title: "Second", answer: long("Second") },
+  ]);
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await expect(conversation).toContainText("You: First");
+  await expect(conversation).toContainText("Agent: Finished.");
+  const answer = conversation.locator(".agent-turn-assistant .agent-turn-text");
+  // 80 lines of at least 15px each: as one paragraph they would be far shorter.
+  expect((await answer.boundingBox())!.height).toBeGreaterThan(80 * 15);
+
+  const top = () => conversation.evaluate((el) => el.scrollTop);
+  const fromEnd = () => conversation.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await conversation.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(top).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect.poll(top).toBeGreaterThan(0);
+  await page.keyboard.press("Home");
+  await expect.poll(top).toBe(0);
+
+  await page.getByTestId("agent-session-title").click();
+  await page.getByTestId("agent-session-item").nth(1).click();
+  await expect(conversation).toContainText("Second line 80");
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+test("the chat list tells chats apart, closes on an outside click and undoes a deletion", async ({ page }) => {
+  await seedChats(page, "e2e-list", [
+    { title: "Alpha", answer: "Alpha answer" },
+    { title: "Beta", answer: "Beta answer" },
+    { title: "Gamma", answer: "Gamma answer" },
+  ]);
+  const id = (key: string) => page.getByTestId(key);
+  const items = id("agent-session-item");
+  await page.getByText("Context, budget and privacy", { exact: true }).click();
+  await page.getByLabel(/Private conversation/).check();
+  await id("agent-session-title").click();
+  await expect(items.nth(0)).toHaveAccessibleDescription("Private · 2 messages · 2 hours ago");
+  await expect(items.nth(1)).toHaveAccessibleDescription("2 messages · 4 hours ago");
+  await id("agent-session-rename").first().click();
+  await id("agent-session-rename-input").fill("");
+  await id("agent-session-rename-input").pressSequentially("x".repeat(65));
+  await expect(id("agent-session-rename-input")).toHaveValue("x".repeat(60));
+  await page.keyboard.press("Escape");
+  await expect(id("agent-session-switcher")).toBeVisible();
+  await id("agent-request").click();
+  await expect(id("agent-session-switcher")).toHaveCount(0);
+
+  await id("agent-session-title").click();
+  await page.getByRole("button", { name: "Delete Beta", exact: true }).click();
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(1)).toHaveAccessibleName("Gamma");
+  await id("agent-undo-delete").click();
+  await expect(id("agent-undo-delete")).toHaveCount(0);
+  await id("agent-session-title").click();
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await expect(id("agent-transcript")).toContainText("Beta answer");
+
+  // Cleared text must not come back through Undo.
+  await id("agent-session-title").click();
+  await page.getByRole("button", { name: "Delete Gamma", exact: true }).click();
+  await expect(id("agent-undo-delete")).toBeVisible();
+  await page.getByRole("button", { name: "Clear project conversation text" }).click();
+  await expect(id("agent-undo-delete")).toHaveCount(0);
+  await id("agent-session-title").click();
+  await expect(items).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
+  // The remaining chat is empty, so a new one is that chat, ready to write in.
+  await id("agent-session-new").click();
+  await expect(id("agent-request")).toBeFocused();
+  await id("agent-session-title").click();
+  await expect(items).toHaveCount(1);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("the chat controls are finger-sized", async ({ page }) => {
+    await seedChats(page, "e2e-touch", [
+      { title: "Alpha", answer: "Alpha answer" },
+      { title: "Beta", answer: "Beta answer" },
+    ]);
+    const size = async (key: string) => {
+      const box = (await page.getByTestId(key).first().boundingBox())!;
+      return Math.round(Math.min(box.width, box.height));
+    };
+    expect(await size("agent-session-new")).toBeGreaterThanOrEqual(44);
+    expect(await size("agent-overflow-button")).toBeGreaterThanOrEqual(44);
+    await page.getByTestId("agent-session-title").tap();
+    expect(await size("agent-session-rename")).toBeGreaterThanOrEqual(44);
+    expect(await size("agent-session-delete")).toBeGreaterThanOrEqual(44);
+    await page.getByRole("button", { name: "Delete Beta", exact: true }).tap();
+    expect(await size("agent-undo-delete")).toBeGreaterThanOrEqual(44);
+    const dismiss = (await page.getByTestId("agent-toast-notice").getByRole("button", { name: "Dismiss" }).boundingBox())!;
+    expect(Math.round(Math.min(dismiss.width, dismiss.height))).toBeGreaterThanOrEqual(44);
+  });
+});

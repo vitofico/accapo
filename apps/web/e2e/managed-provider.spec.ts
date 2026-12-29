@@ -239,7 +239,6 @@ test("the editor lists the catalog and switches from Terra to Anthropic Messages
   const request = page.waitForRequest(
     "**/auth/managed-models/forward/messages",
   );
-  await page.getByTestId("agent-overflow-button").click();
   await page.getByTestId("agent-send").click();
   expect((await request).postDataJSON()).toMatchObject({ model: "low" });
 });

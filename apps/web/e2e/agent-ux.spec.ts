@@ -48,7 +48,7 @@ test("Stop ends the run cleanly: stopped toast, no error, partial trace kept", a
   // The Stop button is offered while running; the stream has begun.
   const stop = page.getByTestId("agent-stop");
   await expect(stop).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("agent-stream").first()).toBeVisible({ timeout: 30_000 });
 
   await stop.click();
 
@@ -98,10 +98,10 @@ test("the keyboard keeps its place, the prompt and the announcements around a ru
 /**
  * B13 — Agent pane UX review. The error toast is the SINGLE error channel (the
  * old persistent `.agent-error` block was a redundant second copy — now gone),
- * a "● Live" pulse marks an in-flight run in the trace header, and the disabled
+ * a pulse with the current step marks an in-flight run, and the disabled
  * Send button names WHY it's inert.
  */
-test("B13: a run streams with a 'Live' pulse, then finishes with no persistent error block", async ({
+test("B13: a run names its current step from the start, then finishes with no persistent error block", async ({
   page,
 }) => {
   await gotoEditor(page);
@@ -109,22 +109,27 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
 
   await openAgentPanel(page);
 
-  // Observe from inside the page before Send so a short-lived pulse can
+  // Observe from inside the page before Send so a short-lived step can
   // finish between Playwright commands without being lost to the assertion.
   await page.evaluate(() => {
+    const seen: string[][] = [[], []];
+    (window as unknown as { steps: string[][] }).steps = seen;
     const observer = new MutationObserver(() => {
-      const pulse = document.querySelector('[data-testid="agent-live"]');
-      if (pulse?.textContent?.trim() === "Live" && pulse.getClientRects().length) {
-        document.body.dataset.agentLiveObserved = "true";
-        observer.disconnect();
-      }
+      const shown = document.querySelector('[data-testid="agent-live"]');
+      const read = document.querySelector('[data-testid="agent-status"]');
+      if (shown?.getClientRects().length) seen[0]!.push(shown.textContent!.trim());
+      seen[1]!.push(read?.textContent ?? "");
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   });
   await page.getByTestId("agent-send").click();
 
-  // The Live indicator shows while the run is in flight…
-  await expect(page.locator("body")).toHaveAttribute("data-agent-live-observed", "true");
+  // The step shows while the run is in flight, with the steps collapsed…
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 60_000 });
+  const [shown, read] = await page.evaluate(() => (window as unknown as { steps: string[][] }).steps);
+  expect(shown![0]).toBe("Starting the compiler…");
+  expect(new Set(shown).size).toBeGreaterThan(1);
+  expect(read!.some((step) => step.includes("Starting the compiler…"))).toBe(true);
 
   // …and drops out once the run completes (diff offered, run idle).
   await openProposalReview(page);

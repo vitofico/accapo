@@ -232,7 +232,7 @@ describe("selected page layout review", () => {
         })),
     });
     expect(model.calls).toBe(2);
-    expect(result.summary).toContain("Page 40");
+    expect(result.feedback!.summary).toContain("Page 40");
     expect(JSON.stringify(model.seen)).toContain(
       "Manuscript source is not included",
     );
@@ -244,5 +244,54 @@ describe("selected page layout review", () => {
       ),
     );
     expect(images).toHaveLength(2);
+  });
+
+  const reviewPages = async (
+    onCall: (call: number) => void,
+    signal?: AbortSignal,
+  ) => {
+    const { runJudgeSelectedPages } = await import("./figure-vision-tools.js");
+    const model = new ScriptedModel("SUMMARY: Readable.");
+    const step = model.step.bind(model);
+    model.step = async (input) => {
+      const reply = await step(input);
+      onCall(model.calls);
+      return reply;
+    };
+    const progress: string[] = [];
+    const result = await runJudgeSelectedPages({
+      previewSvg: "unused",
+      pageNumbers: [4, 5, 6, 7],
+      model,
+      capturePages: async (_svg, pages) =>
+        pages.map((pageNumber) => ({ pageNumber, png: new Uint8Array() })),
+      onPage: (page, total) => progress.push(`${page}/${total}`),
+      ...(signal ? { signal } : {}),
+    });
+    return { model, progress, result };
+  };
+
+  it("keeps the finished pages when a later page fails", async () => {
+    const { model, result, progress } = await reviewPages((call) => {
+      if (call === 3) throw new Error("Rate limited");
+    });
+    expect(model.calls).toBe(3);
+    expect(progress).toEqual(["1/4", "2/4", "3/4"]);
+    expect(result.feedback!.summary.split("\n")).toEqual([
+      "Page 4: Readable.",
+      "Page 5: Readable.",
+    ]);
+    expect(result.error).toBe("Page 6: Rate limited");
+  });
+
+  it("makes no further paid call once it is cancelled", async () => {
+    const run = new AbortController();
+    const { model, result } = await reviewPages((call) => {
+      if (call === 2) run.abort();
+    }, run.signal);
+    expect(model.calls).toBe(2);
+    expect(model.seen.every((input) => input.signal === run.signal)).toBe(true);
+    expect(result.feedback!.summary).toContain("Page 5");
+    expect(result.error).toBeUndefined();
   });
 });

@@ -10,6 +10,7 @@ import {
   saveShowSteps,
   TRACE_STEPS_KEY,
   type TraceStorage,
+  currentStep,
 } from "./agent-trace.js";
 
 /**
@@ -222,5 +223,15 @@ suite("show-steps persistence — galley.* pattern, default SHOWN", () => {
     };
     expect(loadShowSteps(throwing)).toBe(true);
     expect(() => saveShowSteps(false, throwing)).not.toThrow();
+  });
+});
+
+suite("currentStep — what a run is doing now", () => {
+  it("names the last step, without the text around it or the tool arguments", () => {
+    const events: AgentEvent[] = [];
+    expect(currentStep(events)).toBe("Starting the compiler…");
+    events.push({ type: "tool_call", tool: "propose_edit", args: { search: "secret" } } as AgentEvent);
+    events.push({ type: "assistant_text", text: "Working" });
+    expect(currentStep(events)).toBe("🔧 propose_edit");
   });
 });

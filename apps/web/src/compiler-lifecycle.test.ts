@@ -429,6 +429,27 @@ describe("figure compiler ownership", () => {
     },
   );
 
+  it.each(["cancel", "close"])("stops the provider call on %s", async (action) => {
+    init.mockResolvedValue(worker() as unknown as Compiler);
+    const pending = deferred<FigureResult>();
+    figure.mockReturnValueOnce(pending.promise);
+    const view = panel();
+    view.click("figure-generate");
+    await settle();
+    view.render();
+    const { signal } = figure.mock.calls[0]![1];
+    expect(signal!.aborted).toBe(false);
+    if (action === "cancel") view.click("figure-cancel");
+    else view.render({ open: false });
+    expect(signal!.aborted).toBe(true);
+    pending.reject(new Error("aborted"));
+    await settle();
+    if (action === "close") view.render({ open: true });
+    view.render();
+    expect(view.get("figure-error")).toBeFalsy();
+    expect(view.get("figure-generate")!.props.children).toBe("Generate diagram");
+  });
+
   it("a late initialization cannot overwrite the reopened panel's compiler or pending state", async () => {
     const first = deferred<Compiler>(),
       second = deferred<Compiler>();

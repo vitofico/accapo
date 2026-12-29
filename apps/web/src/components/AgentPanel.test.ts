@@ -26,6 +26,12 @@ const harness = vi.hoisted(() => ({
   },
   activeId: "session",
   appendMessage: vi.fn(),
+  sessions: [] as import("./agent-sessions.js").AgentSession[],
+  create: vi.fn(),
+  select: vi.fn(),
+  remove: vi.fn(),
+  restore: vi.fn(),
+  purgeText: vi.fn(),
 }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -59,13 +65,20 @@ vi.mock("./useAgentSessions.js", () => ({
   useAgentSessions: () => ({
     activeId: harness.activeId,
     active: { messages: [] },
-    sessions: [],
+    sessions: harness.sessions,
     appendMessage: harness.appendMessage,
+    create: harness.create,
+    select: harness.select,
+    remove: harness.remove,
+    restore: harness.restore,
+    purgeText: harness.purgeText,
   }),
 }));
 vi.mock("../in-app-audit.js", () => ({ appendInAppAudit: vi.fn() }));
 import { AgentPanel, type InAppAutoSeam } from "./AgentPanel.js";
 import { AgentComposer } from "./AgentComposer.js";
+import { SessionBar } from "./SessionBar.js";
+import { makeMessage, makeSession, MAX_SESSIONS } from "./agent-sessions.js";
 
 interface ComposerProps {
   request: string;
@@ -144,11 +157,13 @@ beforeEach(() => {
   harness.effects = [];
   harness.cleanups = [];
   harness.activeId = "session";
+  harness.sessions = [];
   Object.assign(harness.agent, { result: null, events: [], running: false, stopped: false, error: null });
 });
 afterEach(() => {
   for (const cleanup of harness.cleanups) cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("AgentPanel checkpoint lifetime", () => {
@@ -282,5 +297,67 @@ describe("AgentPanel composer text", () => {
     harness.agent.running = true;
     expect(review.onRefine("more formal")).toBe(false);
     expect(harness.agent.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentPanel chat list", () => {
+  const bar = () =>
+    find(render(), (element) => element.type === SessionBar)!.props as Parameters<typeof SessionBar>[0];
+  const used = (title: string, at: number) => ({
+    ...makeSession(at),
+    title,
+    messages: [makeMessage({ role: "user", text: title, at })],
+  });
+  const click = (testId: string) =>
+    (find(render(), (element) => (element.props as Record<string, unknown>)?.["data-testid"] === testId)!
+      .props as { onClick: (event: { detail: number }) => void }).onClick({ detail: 1 });
+
+  it("asks before a new chat removes the oldest conversation, not an empty one", () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("window", { confirm });
+    harness.sessions = Array.from({ length: MAX_SESSIONS }, (_, i) => used(`Chat ${i}`, 100 - i));
+    harness.activeId = harness.sessions[0]!.id;
+    bar().onNew();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(`“Chat ${MAX_SESSIONS - 1}”`));
+    expect(harness.create).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    bar().onNew();
+    expect(harness.create).toHaveBeenCalledOnce();
+
+    confirm.mockClear();
+    const spare = makeSession(1);
+    harness.sessions.splice(5, 1, spare);
+    bar().onNew();
+    expect(harness.select).toHaveBeenCalledWith(spare.id);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("does not hand unsent text to a new chat", () => {
+    harness.sessions = [used("Used", 2), makeSession(1)];
+    harness.activeId = harness.sessions[1]!.id;
+    composer(render()).onRequestChange("Not sent yet");
+    harness.activeId = harness.sessions[0]!.id;
+    bar().onNew();
+    expect(harness.select).not.toHaveBeenCalled();
+    expect(harness.create).toHaveBeenCalledOnce();
+  });
+
+  it("offers a deleted conversation back for eight seconds", () => {
+    vi.useFakeTimers();
+    const [first, second] = [used("First", 2), used("Second", 1)];
+    harness.sessions = [first, second];
+    harness.activeId = first.id;
+    expect(bar().onDelete(first.id)).toBe(true);
+    expect(harness.remove).toHaveBeenCalledWith(first.id);
+    harness.sessions = [second];
+    harness.activeId = second.id;
+    vi.advanceTimersByTime(7_900);
+    click("agent-undo-delete");
+    expect(harness.restore).toHaveBeenCalledWith(first, true);
+    expect(textOf(render(), "agent-undo-delete")).toBeUndefined();
+
+    bar().onDelete(second.id);
+    vi.advanceTimersByTime(8_000);
+    expect(textOf(render(), "agent-undo-delete")).toBeUndefined();
   });
 });

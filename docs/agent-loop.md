@@ -187,8 +187,16 @@ Conversation history is opt-in and reviewable: at most six prior messages and
 12000 characters are resent to the currently selected model destination. New
 sessions begin with no history. Private sessions remain in memory; per-project
 retention and clearing affect optional conversation text, while audit and Undo
-records remain in their separate stores. The token cap and the choice to include
-recent conversation are remembered per project on this device.
+records remain in their separate stores. A chat that loses all its messages this
+way is removed, unless it is open or still holds a draft or a run. The token cap
+and the choice to include recent conversation are remembered per project on this
+device.
+
+A project keeps up to 30 chats and stores at most 4000 characters per message;
+a shortened message says so. A new chat reuses an empty one, and asks before it
+removes the oldest conversation from a full list. A deleted chat can be restored
+for eight seconds while the panel stays open. Mention a file as `@/path.typ`, or
+as `@"/my notes.typ"` when the path contains spaces.
 
 In Auto mode a finished run waits at most 15 seconds for its restore point. When
 that fails, or the draft did not compile cleanly or no longer fits the document,

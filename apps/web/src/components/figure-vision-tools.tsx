@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   figureFromSketch,
   suggestAltText,
@@ -19,6 +19,7 @@ import {
 } from "./preview-image-capture.js";
 import { splitSvgPages } from "../export-raster.js";
 import { Notice } from "./Notice.js";
+import { ui } from "../ui-locale.js";
 import "./figure-vision.css";
 
 /**
@@ -66,6 +67,7 @@ export async function runSketchToFigure(args: {
   description?: string;
   model: LanguageModelClient;
   compiler: VerifyCompiler;
+  signal?: AbortSignal;
 }): Promise<{ result: FigureResult; snippet: string }> {
   const description = args.description?.trim()
     ? args.description.trim()
@@ -78,6 +80,7 @@ export async function runSketchToFigure(args: {
     // CeTZ can't resolve in the fail-closed browser compiler; if the host
     // injected a server-capable one it can self-correct, else one honest round.
     maxAttempts: 1,
+    ...(args.signal ? { signal: args.signal } : {}),
   });
   const snippet = result.typst.includes("cetz")
     ? result.typst
@@ -90,12 +93,14 @@ export async function runSuggestAltText(args: {
   image: { data: string | Uint8Array; mimeType?: string };
   context?: string;
   model: LanguageModelClient;
+  signal?: AbortSignal;
 }): Promise<string> {
   const context = args.context?.trim() ? args.context.trim() : undefined;
   return suggestAltText({
     image: args.image,
     ...(context ? { context } : {}),
     model: args.model,
+    ...(args.signal ? { signal: args.signal } : {}),
   });
 }
 
@@ -120,26 +125,54 @@ export async function runJudgeLayout(args: {
   });
 }
 
-/** Review only selected page images; never attach the whole manuscript source. */
+/**
+ * Review only selected page images; never attach the whole manuscript source.
+ * Every page is a paid model call, so a failure or an abort keeps the notes of
+ * the pages before it: `feedback` is null only when no page was reviewed.
+ */
 export async function runJudgeSelectedPages(args: {
   previewSvg: string;
   pageNumbers: number[];
   model: LanguageModelClient;
   capturePages?: typeof captureSelectedPages;
-}): Promise<LayoutFeedback> {
+  signal?: AbortSignal;
+  onPage?: (page: number, total: number) => void;
+}): Promise<{ feedback: LayoutFeedback | null; error?: string }> {
   const captures = await (args.capturePages ?? captureSelectedPages)(
     args.previewSvg,
     args.pageNumbers,
   );
   const feedback: LayoutFeedback[] = [];
-  for (const page of captures)
-    feedback.push(
-      await judgeLayout({
-        source: `Review selected page ${page.pageNumber} only. Manuscript source is not included.`,
-        image: { data: page.png, mimeType: "image/png" },
-        model: args.model,
-      }),
-    );
+  let error: string | undefined;
+  for (const page of captures) {
+    if (args.signal?.aborted) break;
+    args.onPage?.(feedback.length + 1, captures.length);
+    try {
+      feedback.push(
+        await judgeLayout({
+          source: `Review selected page ${page.pageNumber} only. Manuscript source is not included.`,
+          image: { data: page.png, mimeType: "image/png" },
+          model: args.model,
+          ...(args.signal ? { signal: args.signal } : {}),
+        }),
+      );
+    } catch (err) {
+      if (!args.signal?.aborted)
+        error = `Page ${page.pageNumber}: ${err instanceof Error ? err.message : String(err)}`;
+      break;
+    }
+  }
+  return {
+    feedback: feedback.length ? combinePageFeedback(feedback, captures) : null,
+    ...(error !== undefined ? { error } : {}),
+  };
+}
+
+/** One set of notes, each naming its page. */
+function combinePageFeedback(
+  feedback: LayoutFeedback[],
+  captures: { pageNumber: number }[],
+): LayoutFeedback {
   return {
     summary: feedback
       .map((f, i) => `Page ${captures[i]!.pageNumber}: ${f.summary}`)
@@ -191,11 +224,23 @@ export function FigureVisionTools({
 }: FigureVisionToolsProps) {
   const enabled = capabilities?.supportsImageInput === true;
 
-  // Lazily-built compiler for the sketch loop, disposed on unmount/close by the
-  // parent's lifecycle (the panel disposes via its own ref); we build on demand.
+  // Lazily-built compiler for the sketch loop, disposed on unmount.
   const compilerRef = useRef<VerifyCompiler | null>(null);
 
   const [busy, setBusy] = useState<null | "sketch" | "alt" | "judge">(null);
+  const [pageProgress, setPageProgress] = useState("");
+  // The run whose results are still wanted. Closing the panel unmounts this
+  // component, which also stops the paid calls and the compiler.
+  const runRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      runRef.current?.abort();
+      runRef.current = null;
+      compilerRef.current?.dispose?.();
+      compilerRef.current = null;
+    },
+    [],
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Sketch draft (reviewable via DiffReview-less inline insert through onInsert).
@@ -227,43 +272,75 @@ export function FigureVisionTools({
     );
   }
 
-  const acquireCompiler = async (): Promise<VerifyCompiler> => {
+  const startRun = (tool: "sketch" | "alt" | "judge") => {
+    const run = new AbortController();
+    runRef.current = run;
+    setBusy(tool);
+    setError(null);
+    return run;
+  };
+  const endRun = (run: AbortController) => {
+    if (runRef.current === run) setBusy(null);
+  };
+  const cancelRun = () => {
+    runRef.current?.abort();
+    setBusy(null);
+  };
+  const failRun = (run: AbortController, err: unknown) => {
+    if (!run.signal.aborted)
+      setError(err instanceof Error ? err.message : String(err));
+  };
+  const cancelButton = (
+    <button
+      type="button"
+      className="authoring-secondary"
+      data-testid="figure-vision-cancel"
+      onClick={cancelRun}
+    >
+      {ui("Cancel")}
+    </button>
+  );
+
+  const acquireCompiler = async (signal: AbortSignal): Promise<VerifyCompiler> => {
     if (compilerRef.current) return compilerRef.current;
     if (!verifyCompilerFactory) {
       throw new Error(
         "No compiler available to verify the figure (server compile required).",
       );
     }
-    compilerRef.current = await verifyCompilerFactory();
-    return compilerRef.current;
+    const compiler = await verifyCompilerFactory();
+    if (signal.aborted) {
+      compiler.dispose?.();
+      signal.throwIfAborted();
+    }
+    return (compilerRef.current = compiler);
   };
 
   const onSketchFile = async (file: File | undefined) => {
     if (!file || busy) return;
-    setBusy("sketch");
-    setError(null);
+    const run = startRun("sketch");
     setSketchSnippet(null);
     try {
       const image = await fileToImageBytes(file);
-      const compiler = await acquireCompiler();
+      const compiler = await acquireCompiler(run.signal);
       const { result, snippet } = await runSketchToFigure({
         image,
         model,
         compiler,
+        signal: run.signal,
       });
       setSketchSnippet(snippet);
       setSketchOk(result.ok && result.typst.includes("cetz"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
   const onSuggestAlt = async () => {
     if (busy) return;
-    setBusy("alt");
-    setError(null);
+    const run = startRun("alt");
     setAltText(null);
     setCopied(false);
     try {
@@ -272,6 +349,7 @@ export function FigureVisionTools({
       // present we capture it as the figure image; else we pass the source as
       // context only with a 1×1 placeholder so the core's image part is honest.
       const png = previewSvg ? await capture(previewSvg) : null;
+      run.signal.throwIfAborted();
       const image = png
         ? { data: png, mimeType: "image/png" }
         : { data: TRANSPARENT_PNG, mimeType: "image/png" };
@@ -279,19 +357,21 @@ export function FigureVisionTools({
         image,
         context: currentSource,
         model,
+        signal: run.signal,
       });
+      run.signal.throwIfAborted();
       setAltText(text);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
   const onJudge = async () => {
     if (busy) return;
-    setBusy("judge");
-    setError(null);
+    const run = startRun("judge");
+    setPageProgress("");
     setFeedback(null);
     setCaptureFailed(false);
     try {
@@ -302,20 +382,26 @@ export function FigureVisionTools({
       const pageNumbers = selectedPages
         .split(",")
         .map((part) => Number(part.trim()));
-      const fb = await runJudgeSelectedPages({
+      const reviewed = await runJudgeSelectedPages({
         previewSvg,
         pageNumbers,
         model,
+        signal: run.signal,
+        onPage: (page, total) =>
+          setPageProgress(
+            ui("Page {n} of {total}")
+              .replace("{n}", String(page))
+              .replace("{total}", String(total)),
+          ),
       });
-      if (!fb) {
-        setCaptureFailed(true);
-        return;
-      }
-      setFeedback(fb);
+      // After Cancel the finished pages still show, unless a newer run started.
+      if (runRef.current !== run) return;
+      setFeedback(reviewed.feedback);
+      if (reviewed.error) setError(reviewed.error);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
@@ -352,6 +438,12 @@ export function FigureVisionTools({
             onChange={(e) => void onSketchFile(e.target.files?.[0])}
           />
         </label>
+        {busy === "sketch" && (
+          <div className="authoring-actions">
+            <span role="status">{ui("Drafting the figure…")}</span>
+            {cancelButton}
+          </div>
+        )}
         {sketchSnippet && (
           <div className="figure-vision-sketch-result">
             <div
@@ -394,6 +486,7 @@ export function FigureVisionTools({
         >
           {busy === "alt" ? "Suggesting…" : "Suggest alt-text"}
         </button>
+        {busy === "alt" && cancelButton}
         {altText !== null && (
           <div className="figure-vision-alt-result">
             <output
@@ -452,6 +545,12 @@ export function FigureVisionTools({
         >
           {busy === "judge" ? "Reviewing…" : `Review pages ${selectedPages}`}
         </button>
+        {busy === "judge" && (
+          <div className="authoring-actions">
+            <span role="status">{pageProgress}</span>
+            {cancelButton}
+          </div>
+        )}
         {captureFailed && (
           <div
             className="authoring-status"

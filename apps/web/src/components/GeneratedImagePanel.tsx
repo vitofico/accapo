@@ -788,8 +788,11 @@ export function GeneratedImagePanel({
           <footer className="authoring-actions">
             {generating ? (
               <>
-                <span role="status">
-                  {drafting ? "Drafting text…" : "Generating…"} {elapsed}s
+                <span>
+                  <span role="status">
+                    {drafting ? "Drafting text…" : "Generating…"}
+                  </span>{" "}
+                  <span aria-hidden="true">{elapsed}s</span>
                 </span>
                 <button
                   type="button"

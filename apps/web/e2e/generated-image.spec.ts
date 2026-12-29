@@ -46,7 +46,12 @@ test("previews a generated image before adding it to the document", async ({
     }),
   );
   let requests = 0;
-  await page.route("**/auth/managed-models/images", (route) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/auth/managed-models/images", async (route) => {
+    if (!requests) await held;
     expect(route.request().postDataJSON()).toEqual({
       model: ++requests === 1 ? "illustration" : "cover-art",
       prompt: "One blue square",
@@ -79,6 +84,11 @@ test("previews a generated image before adding it to the document", async ({
   await page
     .getByRole("button", { name: "Generate image", exact: true })
     .click();
+  // The seconds pass on screen only: the status region is read aloud once.
+  const waiting = page.getByRole("status").filter({ hasText: "Generating…" });
+  await expect(waiting.locator("xpath=..")).toContainText(/[2-9]s/);
+  await expect(waiting).toHaveText("Generating…");
+  release();
   const preview = page.getByRole("img", { name: "Generated image preview" });
   await expect(preview).toBeVisible();
   await expect

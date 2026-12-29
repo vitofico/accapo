@@ -20,7 +20,9 @@ import {
   type ProposalRun,
 } from "../proposal-review.js";
 import { adviceOnlyModel } from "./explain-error.js";
-import { coalesce } from "./agent-trace.js";
+import { coalesce, currentStep } from "./agent-trace.js";
+import { DiffBody } from "./DiffBody.js";
+import { ui } from "../ui-locale.js";
 import {
   addToast,
   assistantText,
@@ -35,7 +37,7 @@ import {
   type TracedMessage,
 } from "./agent-panel-state.js";
 import { useAgentSessions } from "./useAgentSessions.js";
-import { MAX_SESSIONS } from "./agent-sessions.js";
+import { emptySession, MAX_SESSIONS, sessionToReplace } from "./agent-sessions.js";
 import { conversationContext, scopedAgentTools, refineRange } from "../agent-context.js";
 import { historyInventory } from "./agent-sessions.js";
 import { makeMessage } from "./agent-sessions.js";
@@ -98,6 +100,8 @@ interface AppliedSummary {
   runId: string;
   request: string;
   outcome: string;
+  baseSource: string;
+  finalSource: string;
   checkpointVersionId: string;
   appliedRevision: string;
   undone: boolean;
@@ -204,7 +208,23 @@ function PendingProposal({
   );
 }
 
+/** What an Auto run changed, compared only once the author asks for it. */
+function AppliedChanges({ base, next }: { base: string; next: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="agent-applied-changes"
+      data-testid="agent-applied-changes"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>{ui("Show changes")}</summary>
+      {open && <DiffBody base={base} next={next} context={3} />}
+    </details>
+  );
+}
+
 const TOAST_TTL_MS = 5000;
+const UNDO_TOAST_TTL_MS = 8000;
 
 /** A blocked store must not keep a finished run out of sight. */
 const CHECKPOINT_TIMEOUT_MS = 15_000;
@@ -394,6 +414,7 @@ export function AgentPanel({
   /** The chat whose last Send was refused because of its pending draft. */
   const blockedSend = useRef<string | null>(null);
   const carriedDraft = useRef<string | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const agent = useAgent();
   const runProjectRevision = useRef<number | null>(null);
   const [projectPublishPending, setProjectPublishPending] = useState(false);
@@ -621,6 +642,8 @@ export function AgentPanel({
       runId: id,
       request,
       outcome,
+      baseSource: run.baseSource,
+      finalSource: run.finalSource,
       checkpointVersionId,
       appliedRevision,
       undone: false,
@@ -745,14 +768,15 @@ export function AgentPanel({
     };
   }, []);
 
-  const pushToast = (kind: Toast["kind"], message: string) => {
+  const dismissToast = (id: number) => setToasts((ts) => ts.filter((t) => t.id !== id));
+  const pushToast = (kind: Toast["kind"], message: string, deleted?: Toast["deleted"]) => {
     const id = ++toastSeq.current;
-    setToasts((ts) => addToast(ts, { id, kind, message }));
+    setToasts((ts) => addToast(ts, { id, kind, message, ...(deleted ? { deleted } : {}) }));
     if (kind === "error") return;
     const timer = setTimeout(() => {
       toastTimers.current.delete(timer);
-      setToasts((ts) => ts.filter((t) => t.id !== id));
-    }, TOAST_TTL_MS);
+      dismissToast(id);
+    }, deleted ? UNDO_TOAST_TTL_MS : TOAST_TTL_MS);
     toastTimers.current.add(timer);
   };
 
@@ -867,6 +891,63 @@ export function AgentPanel({
       activeChat.current=sx.activeId;
     }
   },[sx.activeId]);
+  /** Chats that must stay: each holds a draft, or a run that still has to end. */
+  function chatsInUse(): Set<string> {
+    const busy = agent.running || autoApplyPending || undoing ? runningSessionId.current : null;
+    return new Set([...Object.keys(held), ...(busy ? [busy] : [])]);
+  }
+  function chatsWithText(): string[] {
+    return Object.keys(drafts).filter((id) => drafts[id]?.trim());
+  }
+  function newChat() {
+    const carried = draft && blockedSend.current === sx.activeId && request.trim() ? request : null;
+    const inUse = chatsInUse();
+    // The active chat may hold text: the author is sent back to it, not past it.
+    const empty = emptySession(sx, new Set([...inUse, ...chatsWithText().filter((id) => id !== sx.activeId)]));
+    if (empty?.id === sx.activeId) {
+      composerRef.current?.focus();
+      return;
+    }
+    if (empty) sx.select(empty.id);
+    else {
+      const replaced = sessionToReplace(sx.sessions, inUse);
+      if (!replaced && sx.sessions.length >= MAX_SESSIONS) {
+        pushToast("error", "Review the oldest chat or delete another chat first.");
+        return;
+      }
+      if (replaced && (replaced.messages.length > 0 || drafts[replaced.id]?.trim()) &&
+        !window.confirm(ui("The chat list is full. This removes the oldest chat “{title}”.").replace("{title}", () => replaced.title))) return;
+      sx.create(inUse);
+    }
+    carriedDraft.current = carried;
+  }
+  function deleteChat(id: string): boolean {
+    if (id === runningSessionId.current && (agent.running || autoApplyPending || undoing)) {
+      pushToast("error", "Stop the run first.");
+      return false;
+    }
+    if (held[id] && !window.confirm("Discard the pending draft and delete this chat?")) return false;
+    const session = sx.sessions.find((candidate) => candidate.id === id);
+    dropDraft(id);
+    sx.remove(id);
+    if (session && (session.messages.length > 0 || drafts[id]?.trim()))
+      pushToast("notice", ui("Deleted “{title}”.").replace("{title}", () => session.title),
+        { session, wasActive: id === sx.activeId });
+    return true;
+  }
+  function undoDelete(toast: Toast) {
+    const { session, wasActive } = toast.deleted!;
+    if (sx.sessions.length >= MAX_SESSIONS) {
+      pushToast("error", ui("The chat list is full. Delete another chat first."));
+      return;
+    }
+    sx.restore(session, wasActive);
+    dismissToast(toast.id);
+  }
+  /** Clearing text must also reach the chats that Undo could still bring back. */
+  function forgetDeletedChats() {
+    setToasts((ts) => ts.filter((t) => !t.deleted));
+  }
   function neutralize(chat?:string) {
     if(!chat || chat===runningSessionId.current) privateRun.current=true;
     setHeld(old=>Object.fromEntries(Object.entries(old).map(([id,value])=>
@@ -979,6 +1060,13 @@ export function AgentPanel({
             </span>
           )}
         </div>
+        {!appliedSummary.undone && (
+          <AppliedChanges
+            key={appliedSummary.runId}
+            base={appliedSummary.baseSource}
+            next={appliedSummary.finalSource}
+          />
+        )}
       </div>
     ) : null;
 
@@ -997,6 +1085,7 @@ export function AgentPanel({
           region that arrives together with its first message. */}
       <div className="sr-only" role="status" aria-atomic="false" data-testid="agent-status">
         {latestNotice && <p key={latestNotice.id}>{latestNotice.message}</p>}
+        {agent.running && runIsHere && <p>{currentStep(agent.events)}</p>}
         {savingRestorePoint && <p>Saving a restore point…</p>}
         {reviewReady && <p>Agent proposal ready. {draft.autoFallback}</p>}
       </div>
@@ -1012,21 +1101,9 @@ export function AgentPanel({
         sessions={sx.sessions}
         active={sx.active}
         onSelect={sx.select}
-        onNew={()=>{
-          const oldest = sx.sessions.at(-1);
-          if (sx.sessions.length>=MAX_SESSIONS && oldest && (held[oldest.id] || (agent.running && runningSessionId.current===oldest.id))) {
-            pushToast("error","Review the oldest chat or delete another chat first."); return;
-          }
-          carriedDraft.current = draft && blockedSend.current === sx.activeId && request.trim() ? request : null;
-          sx.create();
-        }}
+        onNew={newChat}
         onRename={sx.rename}
-        onDelete={id => {
-          if (id === runningSessionId.current && (agent.running || autoApplyPending || undoing)) { pushToast("error", "Stop the run first."); return; }
-          if (held[id] && !window.confirm("Discard the pending draft and delete this chat?")) return;
-          dropDraft(id);
-          sx.remove(id);
-        }}
+        onDelete={deleteChat}
         instructionsActive={instructionsActive}
         {...(modelPicker ? { modelPicker } : {})}
         {...(onEditInstructions ? { onEditInstructions } : {})}
@@ -1044,7 +1121,9 @@ export function AgentPanel({
         }}>Send project changes to atomic review</button>
         <button disabled={projectPublishPending} onClick={finishReview}>Reject project draft</button>
       </div> : null}
+      {/* Keyed by chat, so another chat opens at its latest message. */}
       <AgentTranscript
+        key={sx.activeId}
         messages={withoutTracedText(sx.active.messages, live && !live.running && live.events.length ? tracedMessage.current : null)}
         live={live}
         diff={appliedNode}
@@ -1100,14 +1179,18 @@ export function AgentPanel({
               allowedPaths.reduce((n,path)=>n+(path===activeFilePath?source.length:previewTools?.readFile(path)?.length ?? 0),0))} />}
         <p>Stops before another model turn once combined usage reaches the cap; each turn uses provider totals or a text estimate when unavailable. A current turn may exceed the cap.</p>
         <label><input type="checkbox" checked={sx.active.ephemeral === true} onChange={event => { if(event.target.checked) neutralize(sx.activeId); sx.setPrivate(sx.activeId, event.target.checked); }} />Private conversation: keep this session in memory only</label>
-        <label>Clear conversation text older than <select aria-label="Conversation retention" value={sx.retentionDays ?? 0} onChange={event => sx.setRetentionDays(Number(event.target.value))}><option value="0">Keep until cleared</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+        <label>Clear conversation text older than <select aria-label="Conversation retention" value={sx.retentionDays ?? 0} onChange={event => {
+          forgetDeletedChats();
+          sx.setRetentionDays(Number(event.target.value), new Set([...chatsInUse(), ...chatsWithText()]));
+        }}><option value="0">Keep until cleared</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
         <p>This project has {inventory.sessions} conversations, {inventory.messages} messages, {inventory.characters} text characters. Auto retains an audit and a document checkpoint for Undo. Private runs use a neutral audit title. Clearing conversation text does not erase checkpoints or earlier audit titles.</p>
-        <button type="button" disabled={agent.running} onClick={() => {neutralize(); setDrafts({}); sx.purgeText();}}>{sx.clearState === "failed" ? "Retry clearing project conversations" : "Clear project conversation text"}</button>
+        <button type="button" disabled={agent.running} onClick={() => {neutralize(); setDrafts({}); forgetDeletedChats(); sx.purgeText(chatsInUse());}}>{sx.clearState === "failed" ? "Retry clearing project conversations" : "Clear project conversation text"}</button>
         {sx.clearState === "cleared" && <p role="status">Saved conversation text cleared on this device.</p>}
         </>}
       </details>
 
       <AgentComposer
+        textareaRef={composerRef}
         request={request}
         {...(provider !== undefined ? { provider } : {})}
         onRequestChange={setRequest}
@@ -1134,13 +1217,24 @@ export function AgentPanel({
               data-testid={`agent-toast-${t.kind}`}
             >
               <span>{t.message}</span>
+              {t.deleted && (
+                <button
+                  type="button"
+                  data-testid="agent-undo-delete"
+                  onClick={(event) => {
+                    undoDelete(t);
+                    // This button goes with the notice; a keyboard needs a next place.
+                    if (event.detail === 0) composerRef.current?.focus();
+                  }}
+                >
+                  {ui("Undo")}
+                </button>
+              )}
               <button
                 type="button"
                 className="galley-toast-dismiss"
                 aria-label="Dismiss"
-                onClick={() =>
-                  setToasts((ts) => ts.filter((x) => x.id !== t.id))
-                }
+                onClick={() => dismissToast(t.id)}
               >
                 ×
               </button>

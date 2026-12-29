@@ -35,6 +35,8 @@ export interface SketchFigureInput {
   compiler: AgentCompiler;
   /** Cap on self-correction rounds. Defaults to 3. */
   maxAttempts?: number;
+  /** Stops the model call and any further round; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -70,6 +72,7 @@ export async function figureFromSketch(
   return runSnippetCorrection({
     model, compiler, messages, system: SKETCH_SYSTEM_PROMPT, maxAttempts,
     extract: extractSnippet, fallback: cetzScaffold(scaffoldSeed(description)), retry: buildRetryPrompt,
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 }
 

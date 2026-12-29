@@ -19,6 +19,7 @@ import {
   deleteSession,
   loadSessions,
   renameSession,
+  restoreSession,
   saveSessions,
   selectSession,
   setSessionModel,
@@ -34,16 +35,17 @@ export interface UseAgentSessionsResult {
   active: AgentSession;
   activeId: string;
   select(id: string): void;
-  create(): void;
+  create(inUse: ReadonlySet<string>): void;
   rename(id: string, title: string): void;
   remove(id: string): void;
+  restore(session: AgentSession, activate: boolean): void;
   appendMessage(sessionId: string, msg: SessionMessage): void;
   setModel(id: string, modelId: string): void;
   setPrivate(id: string, value: boolean): void;
-  purgeText(): void;
+  purgeText(inUse: ReadonlySet<string>): void;
   clearState: "idle" | "failed" | "cleared";
   retentionDays: number;
-  setRetentionDays(days: number): void;
+  setRetentionDays(days: number, inUse: ReadonlySet<string>): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -91,9 +93,9 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     });
   }
 
-  function create(): void {
+  function create(inUse: ReadonlySet<string>): void {
     setState((prev) => {
-      const next = createSession(prev, Date.now());
+      const next = createSession(prev, Date.now(), inUse);
       saveSessions(undefined, projectId, next);
       return next;
     });
@@ -110,6 +112,14 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
   function remove(id: string): void {
     setState((prev) => {
       const next = deleteSession(prev, id, Date.now());
+      saveSessions(undefined, projectId, next);
+      return next;
+    });
+  }
+
+  function restore(session: AgentSession, activate: boolean): void {
+    setState((prev) => {
+      const next = restoreSession(prev, session, activate);
       saveSessions(undefined, projectId, next);
       return next;
     });
@@ -139,8 +149,8 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
       return next;
     });
   }
-  function purgeText() {
-    const next = purgeConversationText(state);
+  function purgeText(inUse: ReadonlySet<string>) {
+    const next = purgeConversationText(state, undefined, inUse);
     let legacyCleared = false;
     try {
       globalThis.localStorage.removeItem(threadKey(projectId));
@@ -150,11 +160,11 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     setState(next);
     setClearState(cleared && legacyCleared ? "cleared" : "failed");
   }
-  function setRetentionDays(days: number) {
+  function setRetentionDays(days: number, inUse: ReadonlySet<string>) {
     setDays(days);
     try { globalThis.localStorage?.setItem(retentionKey, String(days)); } catch { /* optional preference */ }
     if (days > 0) setState(previous => {
-      const next = purgeConversationText(previous, Date.now() - days * 86400000);
+      const next = purgeConversationText(previous, Date.now() - days * 86400000, inUse);
       saveSessions(undefined, projectId, next);
       return next;
     });
@@ -177,6 +187,7 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     create,
     rename,
     remove,
+    restore,
     appendMessage,
     setModel,
     setPrivate,

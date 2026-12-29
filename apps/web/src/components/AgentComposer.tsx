@@ -1,4 +1,4 @@
-import { useId, useRef, useState, useEffect, type MouseEvent } from "react";
+import { useId, useRef, useState, useEffect, type MouseEvent, type RefObject } from "react";
 import "./composer-tools.css";
 import { completionKey } from "./completion-key.js";
 import type { ProviderConfig } from "@galley/shared";
@@ -9,6 +9,7 @@ import {
 } from "../cost-estimate.js";
 import {
   activeMentionQuery,
+  mentionToken,
   suggestMentions,
   type MentionableFile,
 } from "./agent-mentions.js";
@@ -25,6 +26,8 @@ const touchFirst = () =>
   typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 
 export function AgentComposer(props: {
+  /** The request box, for a parent that sends the author back to it. */
+  textareaRef: RefObject<HTMLTextAreaElement>;
   request: string;
   provider?: ProviderConfig | null;
   onRequestChange(v: string): void;
@@ -41,6 +44,7 @@ export function AgentComposer(props: {
   tokenBudget?: number;
 }): JSX.Element {
   const {
+    textareaRef,
     request,
     provider,
     onRequestChange,
@@ -57,7 +61,6 @@ export function AgentComposer(props: {
   const [expanded, setExpanded] = useState(false);
   const destinationId = useId();
   const suggestionsId = useId();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const selectOnClick = useRef(false);
   const touch = touchFirst();
   // These buttons disable or disappear once used, which would drop the keyboard
@@ -96,13 +99,13 @@ export function AgentComposer(props: {
 
   const budget = checkBudget(usage, tokenBudget);
 
-  // The mention-insert handler: replace the trailing `@<query>` with `@<path> `
+  // The mention-insert handler: replace the trailing `@<query>` with the file's mention and a space
   // (same slice logic as the monolith's `insertMention`). Presentational — calls
   // the parent's `onRequestChange` with the updated string.
   const insertMention = (path: string) => {
     const q = activeMentionQuery(request);
     if (q === null) return;
-    const next = `${request.slice(0, request.length - (q.length + 1))}@${path} `;
+    const next = `${request.slice(0, request.length - (q.length + 1))}${mentionToken(path)} `;
     onRequestChange(next);
   };
 

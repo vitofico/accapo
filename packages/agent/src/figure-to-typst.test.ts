@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { ModelStep } from "./model.js";
 import type { LanguageModelClient } from "./model.js";
 import { messageText } from "./model.js";
@@ -121,5 +121,23 @@ describe("figureToTypst — first prompt instructs CeTZ-only output", () => {
     expect(first.system.toLowerCase()).toContain("cetz");
     const userMsg = first.messages.find((m) => m.role === "user");
     expect(userMsg?.content).toContain("a sequence diagram");
+  });
+});
+
+describe("figureToTypst — cancelled", () => {
+  it("rejects without compiling a reply that arrives after the abort", async () => {
+    const run = new AbortController();
+    const model = textModel([BROKEN, CLEAN]);
+    const step = model.step.bind(model);
+    model.step = async (input) => {
+      expect(input.signal).toBe(run.signal);
+      run.abort();
+      return step(input);
+    };
+    const check = vi.fn();
+    await expect(
+      figureToTypst({ description: "x" }, { model, compiler: { check }, signal: run.signal }),
+    ).rejects.toThrow(/abort/i);
+    expect(check).not.toHaveBeenCalled();
   });
 });

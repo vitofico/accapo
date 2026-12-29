@@ -6,12 +6,16 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { saveThread } from "./agent-thread.js";
+import { saveThread, threadKey } from "./agent-thread.js";
 import {
   loadSessions,
   saveSessions,
   appendMessage,
   createSession,
+  emptySession,
+  sessionToReplace,
+  restoreSession,
+  purgeConversationText,
   deleteSession,
   renameSession,
   selectSession,
@@ -23,9 +27,11 @@ import {
   MAX_MESSAGES,
   MAX_SESSIONS,
   MAX_TITLE_LEN,
+  MAX_TEXT_LEN,
   SESSIONS_KEY_PREFIX,
   DEFAULT_SESSIONS_ID,
   type SessionsState,
+  type AgentSession,
   type SessionStorage,
 } from "./agent-sessions.js";
 
@@ -340,4 +346,95 @@ it("migration: empty legacy thread does not block normal empty-fallback", () => 
   const s = loadSessions(store, "p");
   expect(s.sessions.length).toBe(1);
   expect(s.sessions[0]!.messages).toEqual([]);
+});
+
+it("migration: the legacy text goes once its sessions are stored, not before", () => {
+  const store = mem();
+  saveThread(store, "p", [
+    { id: "t1", request: "Old secret", status: "finished", summary: "Done", at: 10 },
+  ]);
+  const migrated = loadSessions(store, "p");
+  const full: SessionStorage = { ...store, setItem: () => { throw new Error("quota"); } };
+  expect(saveSessions(full, "p", migrated)).toBe(false);
+  expect(store.getItem(threadKey("p"))).toContain("Old secret");
+
+  // Nothing is stored for a private chat, so a kept thread would be imported again.
+  const hidden = { ...migrated, sessions: migrated.sessions.map((s) => ({ ...s, ephemeral: true })) };
+  expect(saveSessions(store, "p", hidden)).toBe(true);
+  expect(store.getItem(threadKey("p"))).toBeNull();
+  expect(loadSessions(store, "p").sessions[0]!.messages).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------
+// Shortened text, full lists and cleared text
+// ---------------------------------------------------------------------------
+
+it("marks a shortened message within the limit and never splits an emoji", () => {
+  const stored = makeMessage({ role: "assistant", text: "x".repeat(5000), at: 1 }).text;
+  expect(stored).toHaveLength(MAX_TEXT_LEN);
+  expect(stored).toMatch(/x… \(shortened to save space\)$/);
+  // Storing it again must not shorten it twice.
+  expect(makeMessage({ role: "assistant", text: stored, at: 1 }).text).toBe(stored);
+  for (let lead = 0; lead < 2; lead += 1) {
+    const text = "x".repeat(lead) + "😀".repeat(3000);
+    expect(makeMessage({ role: "user", text, at: 1 }).text).not.toMatch(/\p{Surrogate}/u);
+    expect(deriveTitle(text)).not.toMatch(/\p{Surrogate}/u);
+  }
+});
+
+const chat = (title: string, at: number, prompts = [title]): AgentSession => ({
+  ...makeSession(at),
+  title,
+  messages: prompts.map((text, i) => makeMessage({ role: "user", text, at: at + i })),
+});
+const empty = (at: number) => ({ ...makeSession(at) });
+const stateOf = (...sessions: AgentSession[]): SessionsState => ({ sessions, activeId: sessions[0]!.id });
+const titles = (state: SessionsState) => state.sessions.map((s) => s.title);
+
+describe("a new chat", () => {
+  it("uses the active empty chat, else another untouched one", () => {
+    const [used, spare] = [chat("Used", 2), empty(1)];
+    expect(emptySession(stateOf(spare, used))).toBe(spare);
+    expect(emptySession(stateOf(used, spare))).toBe(spare);
+    expect(emptySession(stateOf(used, spare), new Set([spare.id]))).toBeUndefined();
+    expect(emptySession(stateOf(used, { ...spare, ephemeral: true }))).toBeUndefined();
+    expect(emptySession(stateOf(used, { ...spare, title: "Chapter 2" }))).toBeUndefined();
+  });
+
+  it("takes the place of an empty chat before the oldest conversation", () => {
+    const used = Array.from({ length: MAX_SESSIONS - 1 }, (_, i) => chat(`Chat ${i}`, 100 - i));
+    const spare = empty(200);
+    expect(sessionToReplace(used)).toBeUndefined();
+    const next = createSession(stateOf(used[0]!, spare, ...used.slice(1)), 300);
+    expect(next.sessions).toHaveLength(MAX_SESSIONS);
+    expect(next.sessions).not.toContain(spare);
+    expect(sessionToReplace(next.sessions, new Set([next.activeId]))).toBe(used.at(-1));
+  });
+});
+
+it("restores a deleted chat in its place, active only when it was", () => {
+  const [newest, middle, oldest] = [chat("New", 30), chat("Middle", 20), chat("Old", 10)];
+  const left = deleteSession(stateOf(newest, middle, oldest), middle.id, 40);
+  expect(titles(restoreSession(left, middle, false))).toEqual(["New", "Middle", "Old"]);
+  expect(restoreSession(left, middle, false).activeId).toBe(newest.id);
+  expect(restoreSession(left, middle, true).activeId).toBe(middle.id);
+});
+
+describe("purgeConversationText", () => {
+  it("drops the chats it empties, except the active one and those in use", () => {
+    const [active, drafting, old] = [chat("Active", 3), chat("Drafting", 2), chat("Old", 1)];
+    const next = purgeConversationText(stateOf(active, drafting, old), Infinity, new Set([drafting.id]));
+    expect(next.sessions.map((s) => [s.id, s.title, s.messages.length])).toEqual([
+      [active.id, "New chat", 0],
+      [drafting.id, "New chat", 0],
+    ]);
+  });
+
+  it("takes an expired prompt out of the title, but keeps a chosen name", () => {
+    const derived = chat("Old secret", 1, ["Old secret", "New prompt"]);
+    const named = { ...chat("Old secret", 1, ["Old secret", "New prompt"]), title: "Chapter 2" };
+    const next = purgeConversationText(stateOf(derived, named), 2);
+    expect(titles(next)).toEqual(["New prompt", "Chapter 2"]);
+    expect(JSON.stringify(next)).not.toContain("Old secret");
+  });
 });

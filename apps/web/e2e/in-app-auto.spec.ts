@@ -56,6 +56,16 @@ test("Auto mode auto-applies a finished run without a manual Accept, with Undo",
   await expect(page.getByTestId("diff-review")).toHaveCount(0);
   await expect(page.getByTestId("accept")).toHaveCount(0);
 
+  // The change can be judged without reading the whole document.
+  const changes = page.getByTestId("agent-applied-changes");
+  await expect(changes.locator(".diff-add")).toHaveCount(0);
+  await changes.getByText("Show changes", { exact: true }).click();
+  await expect(
+    changes
+      .locator(".diff-add")
+      .filter({ hasText: "Inserted by the Accapo demo agent." }),
+  ).toBeVisible();
+
   // The change landed in the live document (the same edit the manual path applies).
   await expect(
     page.locator('[data-testid="editor"] .cm-content'),

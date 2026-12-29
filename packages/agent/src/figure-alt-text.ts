@@ -27,6 +27,8 @@ export interface AltTextInput {
   /** Optional surrounding context (caption nearby, section title, …). */
   context?: string;
   model: LanguageModelClient;
+  /** Stops the model call; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -62,6 +64,7 @@ export async function suggestAltText(input: AltTextInput): Promise<string> {
     system: ALT_TEXT_SYSTEM_PROMPT,
     messages: [userMessage],
     tools: [],
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 
   return normalizeAltText(step.text);

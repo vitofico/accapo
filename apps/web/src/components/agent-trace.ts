@@ -11,6 +11,7 @@
  */
 
 import type { AgentEvent } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 
 /** A non-text agent event — everything except the streamed `assistant_text`. */
 export type StepEvent = Exclude<AgentEvent, { type: "assistant_text" }>;
@@ -169,6 +170,16 @@ export function describe(event: StepEvent): string {
     case "error":
       return `error: ${event.message}`;
   }
+}
+
+/** What the run is doing now, without the tool arguments: it is also read aloud. */
+export function currentStep(events: readonly AgentEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.type === "assistant_text") continue;
+    return describe(event.type === "tool_call" ? { ...event, args: undefined } : event);
+  }
+  return ui("Starting the compiler…");
 }
 
 /** Whether a row is a collapsible STEP (vs the always-visible assistant text). */

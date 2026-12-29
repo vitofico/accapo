@@ -20,6 +20,7 @@ import { runFigureVerify, verifyStatusLabel } from "./figure-verify.js";
 import { FigureVisionTools } from "./figure-vision-tools.js";
 import type { ProviderCapabilities } from "@galley/shared";
 import { Notice } from "./Notice.js";
+import { ui } from "../ui-locale.js";
 import "./authoring-panels.css";
 
 /**
@@ -109,6 +110,7 @@ export function FigurePanel({
   const [error, setError] = useState<string | null>(null);
   const compilerRef = useRef<Compiler | null>(null);
   const lifetimeRef = useRef(0);
+  const generation = useRef<AbortController | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   // The server-capable verify compiler (separate from the browser generate-loop
@@ -136,6 +138,7 @@ export function FigurePanel({
     setVerifying(false);
     return () => {
       lifetimeRef.current++;
+      generation.current?.abort();
       disposeCompilers();
     };
   }, [open]);
@@ -162,8 +165,8 @@ export function FigurePanel({
   const generate = async () => {
     if (!openRef.current || description.trim().length === 0 || generating)
       return;
-    const lifetime = lifetimeRef.current;
-    const current = () => openRef.current && lifetimeRef.current === lifetime;
+    const { signal } = (generation.current = new AbortController());
+    const current = () => openRef.current && !signal.aborted;
     setGenerating(true);
     setResult(null);
     setError(null);
@@ -187,6 +190,7 @@ export function FigurePanel({
           model,
           compiler: { check: (s: string) => compiler.check(s) },
           maxAttempts: 1,
+          signal,
         },
       );
       if (current()) setResult(res);
@@ -195,6 +199,11 @@ export function FigurePanel({
     } finally {
       if (current()) setGenerating(false);
     }
+  };
+
+  const cancelGenerate = () => {
+    generation.current?.abort();
+    setGenerating(false);
   };
 
   const reset = () => {
@@ -319,6 +328,16 @@ export function FigurePanel({
           >
             {generating ? "Generating…" : result ? "Regenerate" : "Generate " + (kind === "generic" ? "figure" : kind)}
           </button>
+          {generating && (
+            <button
+              type="button"
+              className="authoring-secondary"
+              data-testid="figure-cancel"
+              onClick={cancelGenerate}
+            >
+              {ui("Cancel")}
+            </button>
+          )}
           {result && (
             <button
               type="button"
