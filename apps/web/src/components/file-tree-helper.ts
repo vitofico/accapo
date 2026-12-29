@@ -11,10 +11,14 @@
  *     per-file `{fileId, newPath}` re-paths the host then drives through the
  *     existing `project.rename(fileId, newPath, HUMAN)` primitive.
  *
+ *   - `fallbackFileId` — the file to open or compile when the wanted one is gone.
+ *
  * No React, no DOM, no CRDT. Paths follow the core's `canonicalizePath`: a
  * leading slash, `/` as separator. A folder's `path` is its canonical prefix
  * WITHOUT a trailing slash (e.g. `/chapters`).
  */
+
+import { isReservedProjectPath } from "@galley/shared";
 
 /** A flat project file as the tree sees it (a thin view of the CRDT snapshot). */
 export interface FileTreeInput {
@@ -128,6 +132,16 @@ export function buildFileTree(files: FileTreeInput[]): TreeNode[] {
   }
 
   return sortTree(roots);
+}
+
+/**
+ * The file to show or compile when the wanted one is gone: the first Typst file,
+ * else the first other file the tree shows. The hidden `.galley` settings files
+ * sort before every document, so they must never be picked.
+ */
+export function fallbackFileId(files: readonly FileTreeInput[]): string | null {
+  const visible = files.filter((f) => !f.deleted && !isReservedProjectPath(f.path));
+  return (visible.find((f) => /\.typ$/i.test(f.path)) ?? visible[0])?.fileId ?? null;
 }
 
 /** The default basename of the starter file a new folder is materialized with. */

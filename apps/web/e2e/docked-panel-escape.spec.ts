@@ -57,3 +57,25 @@ test("Escape closes Share and keeps the underlying Outline dock open", async ({
   await expect(page.getByTestId("doc-outline")).toBeVisible();
   await expect(page.getByTestId("share-button")).toBeFocused();
 });
+
+test("Escape leaves pinned Contents open and pinned", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await page.getByTestId("contents-toggle").click();
+  await page.getByTestId("contents-pin").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("contents-pin")).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(page.getByTestId("contents-pin")).toHaveAttribute("aria-pressed", "true");
+
+  // The Close button still closes it for good.
+  await page.getByTestId("contents-drawer").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByTestId("contents-drawer")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  await expect(page.getByTestId("contents-drawer")).toHaveCount(0);
+});

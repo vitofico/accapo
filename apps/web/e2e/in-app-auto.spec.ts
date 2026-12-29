@@ -170,6 +170,7 @@ test("switching files while an Auto checkpoint is pending never redirects the ed
     .toBe(true);
   await expect(page.getByTestId("agent-auto-saving")).toBeVisible();
   await other.click();
+  await page.getByTestId("switch-file-anyway").click();
   await expect(page.getByTestId("agent-target")).toContainText("/other.typ");
   await page.evaluate(() =>
     (

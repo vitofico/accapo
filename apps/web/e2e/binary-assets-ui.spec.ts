@@ -358,6 +358,10 @@ test("a binary row can be deleted via its ops", async ({ page }) => {
       timeout: 2_000,
     });
   }).toPass({ timeout: 30_000 });
+
+  await expect(page.getByTestId("accept-notice")).toContainText("Deleted /logo.png");
+  await page.getByTestId("undo-delete").click();
+  await expect(binaryRow(page, "/logo.png")).toBeVisible();
 });
 
 test("the preview modal shows a PNG and downloads its exact bytes", async ({

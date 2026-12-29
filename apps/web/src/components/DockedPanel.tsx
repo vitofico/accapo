@@ -16,6 +16,8 @@ export interface DockedPanelProps {
   title: string;
   /** A retained hidden panel does not handle workspace Escape. */
   active?: boolean;
+  /** False for a panel the user pinned open: only its Close button closes it. */
+  closeOnEscape?: boolean;
   onClose: () => void;
   children: ReactNode;
   /** Optional testid for the card (e.g. the history card keeps "history-overlay"). */
@@ -28,6 +30,7 @@ export function DockedPanel({
   children,
   testId,
   active = true,
+  closeOnEscape = true,
 }: DockedPanelProps) {
   const openerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -52,7 +55,7 @@ export function DockedPanel({
   // an editable control or inside an open menu — let that inner control take the
   // Escape; the dock only closes when nothing inner claims it.
   useEffect(() => {
-    if (!active) return;
+    if (!active || !closeOnEscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // Use the event TARGET (fixed at dispatch), not `document.activeElement`:
@@ -75,7 +78,7 @@ export function DockedPanel({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, active]);
+  }, [onClose, active, closeOnEscape]);
 
   return (
     <section

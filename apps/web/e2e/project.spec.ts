@@ -1,4 +1,4 @@
-import { openAgentPanel } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 import { openProposalReview } from "./proposal-helpers.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
@@ -163,5 +163,29 @@ test("project mode: the active-file agent runs with whole-project context and Ac
   const content = page.locator('[data-testid="editor"] .cm-content');
   await content.press("ControlOrMeta+End");
   await expect(content).toContainText("Inserted by the Accapo demo agent.");
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
+});
+
+test("project mode: Undo brings back a deleted main file as it was", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  await page.getByTestId("new-file-path").fill("/refs.bib");
+  await page.getByTestId("add-file").click();
+  const main = page.locator('[data-testid="project-file"][data-path="/main.typ"]');
+  await main.click();
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("Kept words");
+
+  await page.locator('[data-testid="delete-file"][data-path="/main.typ"]').click();
+  await expect(main).toHaveCount(0);
+  await expect(page.getByTestId("accept-notice")).toContainText("Deleted /main.typ");
+  await page.getByTestId("undo-delete").click();
+  await expect(page.getByTestId("accept-notice")).toHaveCount(0);
+  await expect(main).toHaveAttribute("aria-current", "true");
+  await expect(main).toHaveAccessibleName("main.typ main file");
+  await expect(editor).toHaveText("Kept words");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
 });

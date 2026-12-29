@@ -312,6 +312,31 @@ const italian: Readonly<Record<string, string>> = {
   "Wait for a successful preview of this revision":
     "Attendi l’anteprima aggiornata",
   "Write and review offline": "Scrivi e rivedi offline",
+  Dismiss: "Chiudi",
+  "Dismiss copy reminder": "Chiudi il promemoria della copia",
+  "Dismiss multi-tab warning": "Chiudi l’avviso sulle schede",
+  "New edits since your last verified archive.":
+    "Ci sono modifiche nuove dopo l’ultimo archivio verificato.",
+  "Download copy": "Scarica copia",
+  "Multi-tab editing is limited in this browser. Keep this project open in one tab.":
+    "In questo browser la modifica in più schede è limitata. Tieni il progetto aperto in una sola scheda.",
+  "Preparing recovery copy…": "Preparazione della copia di recupero…",
+  "Choose a valid, non-reserved project path.":
+    "Scegli un percorso valido e non riservato.",
+  "Deleted {path}": "{path} eliminato",
+  "Find in this file": "Trova in questo file",
+  "Insert tools, on an empty line": "Strumenti di inserimento, su una riga vuota",
+  "main file": "file principale",
+  "New file path": "Percorso del nuovo file",
+  "New folder name": "Nome della nuova cartella",
+  "New file in {folder}": "Nuovo file in {folder}",
+  "New subfolder in {folder}": "Nuova sottocartella in {folder}",
+  "Name of the new subfolder in {folder}":
+    "Nome della nuova sottocartella in {folder}",
+  "The document has compile errors.":
+    "Il documento ha errori di compilazione.",
+  "The document compiles again.": "Il documento si compila di nuovo.",
+  "Your work is being saved again.": "Il lavoro viene salvato di nuovo.",
   "Dismiss practice invitation": "Nascondi invito all’esercitazione",
   "Document status": "Stato del documento",
   Compile: "Compilazione",

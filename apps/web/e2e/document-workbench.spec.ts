@@ -67,6 +67,7 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
     page.locator('[data-testid="editor"] .cm-content'),
   ).toContainText("Revenue was 24 million.");
   await expect(numbers).toContainText("Source version retained");
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,

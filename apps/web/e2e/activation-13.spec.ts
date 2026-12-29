@@ -46,6 +46,9 @@ test("command sheet opens from the topbar and lists shortcuts, closes on Escape 
   // It lists real bindings (Export PDF among them).
   await expect(sheet).toContainText("Export PDF");
   await expect(page.getByTestId("command-sheet-row").first()).toBeVisible();
+  // Keys the palette and the editor own are part of the help too.
+  for (const label of ["Command palette", "Find in this file", "Insert tools"])
+    await expect(page.getByTestId("command-sheet-row").filter({ hasText: label })).toHaveCount(1);
 
   // Escape dismisses it.
   await page.keyboard.press("Escape");

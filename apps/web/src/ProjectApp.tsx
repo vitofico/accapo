@@ -190,6 +190,7 @@ import {
 } from "./components/agent-access-panel-mode.js";
 import { HistoryPanel } from "./components/HistoryPanel.js";
 import {
+  EMPTY_SEARCH,
   SearchPanel,
   type SearchPanelHandle,
 } from "./components/SearchPanel.js";
@@ -386,6 +387,7 @@ import {
 import "./components/rail-and-pills.css";
 import { initialPaneTab, useResponsive, type PaneTab } from "./use-responsive.js";
 import { useSaveStateDetails, type SaveStateTarget } from "./use-save-state.js";
+import { useStatusAnnouncement } from "./use-status-announcement.js";
 import "./components/save-state-badge.css";
 import "./components/authoring-panels.css";
 import "./components/agent-access-panel.css";
@@ -421,6 +423,7 @@ import {
   type BinaryPreviewMeta,
 } from "./components/BinaryPreview.js";
 import {
+  fallbackFileId,
   buildFileTree,
   planFolderCreate,
   planFolderRename,
@@ -496,7 +499,7 @@ import {
 } from "./components/diagnostics-extension.js";
 import { labelCompletionSource } from "./components/label-complete.js";
 import { citeCompletionSource } from "./components/cite-complete.js";
-import { CommandSheet } from "./components/CommandSheet.js";
+import { CommandSheet, type CommandSheetEntry } from "./components/CommandSheet.js";
 import { CommandPalette } from "./components/CommandPalette.js";
 import { CoachOverlay } from "./components/CoachOverlay.js";
 import { StyleLibrary } from "./components/StyleLibrary.js";
@@ -1174,12 +1177,18 @@ export function ProjectApp({
     (id: DockId) => setDockState((s) => openDock(s, id)),
     [],
   );
-  /** Tier E #2: open the search dock and focus its input (palette / shortcut). */
-  const openSearch = useCallback(() => {
+  /** Tier E #2: open the search dock and start a search (palette / shortcut). */
+  const showSearch = useCallback((replace: boolean) => {
+    // A selected phrase becomes the query, unless the writer is already in the panel.
+    const state = editorViewRef.current?.state;
+    const selected = state?.sliceDoc(state.selection.main.from, state.selection.main.to) ?? "";
+    const fromSelection = selected.trim() !== "" && !selected.includes("\n") &&
+      !document.activeElement?.closest(".search-panel");
     setDockState((s) => openDock(s, "search"));
     // Focus AFTER the panel commits (it mounts when the dock opens).
-    requestAnimationFrame(() => searchPanelRef.current?.focus());
+    requestAnimationFrame(() => searchPanelRef.current?.start({ replace, ...(fromSelection && { query: selected }) }));
   }, []);
+  const openSearch = useCallback(() => showSearch(false), [showSearch]);
   function setContentsPin(pinned: boolean) {
     setContentsPinned(pinned);
     writeFilesDockPref(!pinned);
@@ -1202,6 +1211,7 @@ export function ProjectApp({
   // keyed on `activeFileId`), so we can't jump synchronously — we stash the
   // target offset and an effect fires `jumpToOffset` once the new view is live.
   const searchPanelRef = useRef<SearchPanelHandle | null>(null);
+  const searchMemory = useRef(EMPTY_SEARCH);
   const [pendingJumpOffset, setPendingJumpOffset] = useState<number | null>(
     null,
   );
@@ -1963,14 +1973,14 @@ export function ProjectApp({
   //  - a REMOTE peer can delete the file this client is editing — we must switch
   //    off the tombstone rather than keep editing a hidden file.
   // A still-live user selection is preserved; otherwise fall back to the live main
-  // file, else the first live file, else nothing.
+  // file, else the first document file, else nothing.
   useEffect(() => {
     setActiveFileId((cur) => {
       const live = snapshot.files.filter((f) => !f.deleted);
       if (cur && live.some((f) => f.fileId === cur)) return cur;
       const main = snapshot.mainFileId;
       if (main && live.some((f) => f.fileId === main)) return main;
-      return live[0]?.fileId ?? null;
+      return fallbackFileId(live);
     });
   }, [snapshot]);
 
@@ -1987,19 +1997,12 @@ export function ProjectApp({
       if (!mounted) return;
       if (stop) {
         const offset = locateStop(project, stop);
-        if (offset !== null) {
-          setActiveTab("editor");
-          setActiveFileId(stop.fileId);
-          setPendingJumpOffset(offset);
-        }
+        if (offset !== null) navigateToWritingLocation(stop.fileId, offset, false);
         return;
       }
       if (!passage) return;
       const file = project.snapshot().files.find((entry) => !entry.deleted && entry.path === passage.path);
-      if (!file) return;
-      setActiveTab("editor");
-      setActiveFileId(file.fileId);
-      setPendingJumpOffset(passage.offset);
+      if (file) navigateToWritingLocation(file.fileId, passage.offset, false);
     }).catch(() => undefined);
     return () => { mounted = false; };
   }, [config.syncUrl, project, session, libraryProjectId]);
@@ -3708,10 +3711,18 @@ export function ProjectApp({
       requestAnimationFrame(() => editorViewRef.current?.focus());
     }
   };
+  // The same rule a rename applies. The typed text stays, so it can be corrected.
+  const acceptsPath = (path: string): boolean => {
+    if (isSafeProjectPath(path) && !isReservedProjectPath(path)) return true;
+    setNotice(errorNotice(ui("Choose a valid, non-reserved project path.")));
+    return false;
+  };
   const addFile = () => {
     if (isViewer) return;
-    const path = newFilePath.trim();
-    if (path === "") return;
+    const typed = newFilePath.trim();
+    if (typed === "") return;
+    const path = typed.startsWith("/") ? typed : `/${typed}`;
+    if (!acceptsPath(path)) return;
     const id = project.create(path, "", HUMAN); // duplicate paths are allowed by the
     setNewFilePath(""); // core and surfaced via duplicatePaths() / status — never silently merged
     openTreeFile(id);
@@ -3724,20 +3735,22 @@ export function ProjectApp({
   // focus that file in rename mode so the user can immediately name it. The pure
   // `planFolderCreate` canonicalizes the typed name and dedupes the starter path
   // against existing files; a null plan (empty/blank/only-slashes) is a no-op.
-  const createFolder = (rawName: string) => {
-    if (isViewer) return; // B19: viewers never mutate (UI is also hidden)
+  // Returns false only for a refused name, which the caller keeps for correction.
+  const createFolder = (rawName: string): boolean => {
+    if (isViewer) return true; // B19: viewers never mutate (UI is also hidden)
     const plan = planFolderCreate(liveFiles, rawName);
-    if (!plan) return; // empty / only-slashes / whitespace → no-op
+    if (!plan) return true; // empty / only-slashes / whitespace → no-op
+    if (!acceptsPath(plan.starterPath)) return false;
     const id = project.create(plan.starterPath, "", HUMAN);
     setActiveFileId(id);
     // Drop the new starter file straight into rename mode (the same inline input
     // a file rename uses), so naming the real first file is one keystroke away.
     treeEditor.begin("text", id, plan.starterPath);
+    return true;
   };
 
   const addFolder = () => {
-    createFolder(newFolderName);
-    setNewFolderName("");
+    if (createFolder(newFolderName)) setNewFolderName("");
   };
 
   // The per-folder "New subfolder…" affordance: reveal an inline text input on
@@ -3748,23 +3761,25 @@ export function ProjectApp({
   const commitSubfolder = () => {
     const edit = treeEditor.take("subfolder", treeEdit?.token);
     if (!edit || isViewer || !edit.value.trim()) return;
-    createFolder(`${edit.target}/${edit.value.trim()}`);
+    if (!createFolder(`${edit.target}/${edit.value.trim()}`))
+      treeEditor.begin("subfolder", edit.target, edit.value);
   };
   const beginRename = (fileId: string, path: string) => treeEditor.begin("text", fileId, path);
   const cancelRename = () => treeEditor.cancel(treeEdit?.token);
-  const [movePlan,setMovePlan]=useState<MovePlan|null>(null);
-  const finishMove=(plan:MovePlan,rewrite:boolean)=>{
-    setMovePlan(null);
+  const [moveReview,setMoveReview]=useState<{plan:MovePlan;onMoved?:(()=>void)|undefined}|null>(null);
+  const finishMove=(plan:MovePlan,rewrite:boolean,onMoved?:()=>void)=>{
+    setMoveReview(null);
     if(!canMutateRef.current)return;
-    try{commitMoves(project,plan,rewrite,HUMAN);}
+    try{commitMoves(project,plan,rewrite,HUMAN);onMoved?.();}
     catch(error){setNotice(errorNotice(error instanceof Error?error.message:"Unable to move files."));}
   };
-  const proposeMove=(steps:FileMove[])=>{
+  /** `onMoved` runs only once the move lands: a review can still cancel or refuse it. */
+  const proposeMove=(steps:FileMove[],onMoved?:()=>void)=>{
     if(!canMutateRef.current || !steps.length)return;
     try{
       const plan=planMoves(project,steps);
-      if(plan.changes.length || plan.manual.length)setMovePlan(plan);
-      else finishMove(plan,false);
+      if(plan.changes.length || plan.manual.length)setMoveReview({plan,onMoved});
+      else finishMove(plan,false,onMoved);
     }catch(error){setNotice(errorNotice(error instanceof Error?error.message:"Unable to move files."));}
   };
   const commitRename = () => {
@@ -3772,10 +3787,28 @@ export function ProjectApp({
     if (edit && !isViewer && edit.value.trim()) proposeMove([{fileId:edit.target,newPath:edit.value.trim()}]);
   };
 
+  // Deleting asks nothing first on a desktop, so it always leaves a way back.
+  const offerUndoDelete = (path: string, restore: () => void) => setNotice({
+    ...infoNotice(ui("Deleted {path}").replace("{path}", () => path)),
+    action: {
+      label: ui("Undo"),
+      testId: "undo-delete",
+      onClick: () => { setNotice(null); if (canMutateRef.current) restore(); },
+    },
+  });
   const deleteFile = (fileId: string) => {
-    if (isViewer) return;
+    const file = project.getFile(fileId);
+    if (isViewer || !file) return;
+    const wasActive = activeFileId === fileId;
     project.delete(fileId, HUMAN);
-    if (activeFileId === fileId) setActiveFileId(project.mainFileId());
+    if (wasActive) setActiveFileId(project.mainFileId());
+    offerUndoDelete(file.path, () => {
+      // Main still points at a deleted main file, so restoring it is enough,
+      // and a main file chosen since then stays.
+      project.restore(fileId, HUMAN);
+      // Reopening would stop an agent run that started in another file.
+      if (wasActive && !agentSwitchGuard.current) setActiveFileId(fileId);
+    });
   };
 
   const setMain = (fileId: string) => {
@@ -4082,11 +4115,13 @@ export function ProjectApp({
     proposeMove([{fileId:edit.target,newPath:path}]);
   };
   const deleteBinary = (fileId: string) => {
-    if (isViewer) return;
+    const asset = project.getBinary(fileId);
+    if (isViewer || !asset) return;
     // Tombstone only — the blob bytes are RETAINED (restore + orphan-audit
     // invariants); a UI delete NEVER purges blob bytes.
     project.deleteBinary(fileId, HUMAN);
     if (binaryPreviewId === fileId) setBinaryPreviewId(null);
+    offerUndoDelete(asset.path, () => project.restoreBinary(fileId, HUMAN));
   };
   // Cache-first byte resolver for download + preview (the store verifies on read).
   const loadBinaryBytes = useCallback(
@@ -4164,26 +4199,33 @@ export function ProjectApp({
     const newPrefix = edit.value.trim();
     const steps = planFolderRename([...liveFiles,...liveBinaryFiles], oldPrefix, newPrefix);
     if (steps.length === 0) return;
-    proposeMove(steps);
     // Keep the (renamed) folder's collapse state attached to its new canonical
     // prefix (mirror the helper's leading-slash canonicalization).
     const canonicalNew = newPrefix.startsWith("/")
       ? newPrefix
       : `/${newPrefix}`;
-    setCollapsedFolders((prev) => {
+    proposeMove(steps, () => setCollapsedFolders((prev) => {
       if (!prev.has(oldPrefix)) return prev;
       const next = new Set(prev);
       next.delete(oldPrefix);
       next.add(canonicalNew);
       return next;
-    });
+    }));
   };
 
   // The "+" on a folder row: prefill the new-file input with that folder's
   // prefix so the next created file lands inside it (a path with a prefix already
   // works; this is just an affordance).
-  const newFileInFolder = (folderPath: string) =>
+  const newFilePathRef = useRef<HTMLInputElement | null>(null);
+  const newFileInFolder = (folderPath: string) => {
     setNewFilePath(`${folderPath}/`);
+    // The input sits below the tree. Focusing it after the commit also scrolls to it.
+    requestAnimationFrame(() => {
+      const input = newFilePathRef.current;
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+  };
 
   // --- Tree context menu — a right-click (or Shift+F10 / the ContextMenu key)
   // on a row opens a small menu over the SAME operations the row's buttons
@@ -4241,7 +4283,7 @@ export function ProjectApp({
 
   // The main-deleted notice's inline recovery (#19.4, spec §8): an EXPLICIT
   // user action that re-points main at the file currently being edited (the
-  // visible one), else the first live file. Never runs silently — only from
+  // visible one), else the first document file. Never runs silently — only from
   // the notice's button (ADR-0013's no-auto-reassign stance is preserved).
   const pickNewMain = () => {
     if (!canMutate) return; // re-pointing main is a mutation
@@ -4249,7 +4291,7 @@ export function ProjectApp({
     const target =
       activeFileId && live.some((f) => f.fileId === activeFileId)
         ? activeFileId
-        : live[0]?.fileId;
+        : fallbackFileId(live);
     if (target) setMain(target);
   };
 
@@ -5070,14 +5112,15 @@ export function ProjectApp({
   // conflict-aware Accept flow as every other generated snippet (`onInsertSnippet`
   // → `onAcceptActive`). The human has already reviewed the draft in the modal and
   // explicitly clicked "Insert"; Accept stays mandatory (a moved file conflicts,
-  // never clobbers). Close the modal afterwards.
+  // never clobbers). A refused draft stays open, so it can be tried again.
   const onInsertContribution = useCallback(() => {
     const draft = contributionDraft;
-    if (draft === null) return;
-    if (!canMutate) return; // SEC: redundant with the modal gate, fail closed anyway
-    reviewedSource(appendSnippet(activeFile?.text??"",draft),true);
-    setContributionDraft(null);
-  }, [contributionDraft, canMutate, reviewedSource]);
+    if (draft === null) return false;
+    if (!canMutate) return false; // SEC: redundant with the modal gate, fail closed anyway
+    const inserted = reviewedSource(appendSnippet(activeFile?.text??"",draft),true);
+    if (inserted) setContributionDraft(null);
+    return inserted;
+  }, [contributionDraft, canMutate, reviewedSource, activeFile?.text]);
 
   // Focus / Zen mode (#18.5): persist + apply the boolean. Toggling collapses the
   // agent panel and the file pane via a `data-focus` attribute on the shell root.
@@ -5457,6 +5500,7 @@ export function ProjectApp({
   const openReviews = threads.filter(t => t.status === "open").length;
   const openReviewQueue = useReadingMemory(libraryProjectId, ready, currentWritingLocation, openReviews, projectRevision);
   const [copyReminder,setCopyReminder] = useState(false);
+  const [tabWarningDismissed, setTabWarningDismissed] = useState(false);
   const libraryScope = useMemo(() => libraryProjectId ? libraryOwnerScope() : null, [libraryProjectId]);
   useEffect(() => {
     if (libraryProjectId && libraryScope && renderFresh && svg && !serverActive && !packagesOnServer) {
@@ -5684,6 +5728,10 @@ export function ProjectApp({
   // Keep the hidden machine status stable, localize the visible label.
   const displayStatus = status.endsWith(" error(s)") ? statusCount(errors.length, "error")
     : status.endsWith(" page(s)") && pageCount != null ? statusCount(pageCount, "page") : ui(status);
+  const announcement = useStatusAnnouncement(
+    ready && diagnosticsFresh && projectInput !== null && !packagesUnavailable ? errors.length > 0 : null,
+    saveState,
+  );
   const toggleThemeNow = useCallback(() => {
     toggleTheme(readAppliedTheme());
   }, []);
@@ -5855,6 +5903,16 @@ export function ProjectApp({
     [],
   );
   useShortcuts(paletteShortcuts);
+  // The editor handles its own keys. They are listed here so the help shows them.
+  const shortcutHelp = useMemo<CommandSheetEntry[]>(
+    () => [
+      ...shortcuts,
+      { id: "find-in-file", keys: "Mod-f", label: ui("Find in this file"), group: "Edit" },
+      { id: "insert-menu", keys: "/", label: ui("Insert tools, on an empty line"), group: "Edit" },
+      ...paletteShortcuts,
+    ],
+    [shortcuts, paletteShortcuts],
+  );
 
   // The registry entries reference EXISTING handlers/setters only (no new
   // behavior, no auto-apply — panels opened here still gate every change
@@ -5993,7 +6051,7 @@ export function ProjectApp({
       group: "Edit",
       available: () => canMutate,
       unavailableReason: "Read-only project. Ask the owner for editor access to replace text.",
-      run: openSearch,
+      run: () => showSearch(true),
     },
     {
       // C4 — the rail's Outline button has no palette twin, so below 820px (rail
@@ -6493,8 +6551,9 @@ export function ProjectApp({
           >
             {node.name}
             {node.fileId === snapshot.mainFileId && (
-              <span className="project-file-main" title="main file">
-                {" ★"}
+              <span className="project-file-main" title={ui("main file")}>
+                <span aria-hidden="true">{" ★"}</span>
+                <span className="sr-only">{` ${ui("main file")}`}</span>
               </span>
             )}
           </button>
@@ -6607,6 +6666,7 @@ export function ProjectApp({
                 type="button"
                 title="new file in this folder"
                 data-testid="new-file-in-folder"
+                aria-label={ui("New file in {folder}").replace("{folder}", () => node.path)}
                 data-path={node.path}
                 onClick={() => newFileInFolder(node.path)}
               >
@@ -6616,6 +6676,7 @@ export function ProjectApp({
                 type="button"
                 title="new subfolder"
                 data-testid="new-subfolder"
+                aria-label={ui("New subfolder in {folder}").replace("{folder}", () => node.path)}
                 data-path={node.path}
                 onPointerDown={() => treeEditor.cancel()}
                 onClick={() => newSubfolder(node.path)}
@@ -6647,6 +6708,7 @@ export function ProjectApp({
             <input
               className="project-file-rename"
               data-testid="new-subfolder-input"
+              aria-label={ui("Name of the new subfolder in {folder}").replace("{folder}", () => node.path)}
               placeholder="subfolder name"
               value={subfolderValue}
               autoFocus
@@ -6727,6 +6789,8 @@ export function ProjectApp({
             type="text"
             placeholder="/new-file.typ"
             data-testid="new-file-path"
+            ref={newFilePathRef}
+            aria-label={ui("New file path")}
             value={newFilePath}
             onChange={(e) => setNewFilePath(e.target.value)}
           />
@@ -6750,6 +6814,7 @@ export function ProjectApp({
             type="text"
             placeholder="New folder name"
             data-testid="new-folder-path"
+            aria-label={ui("New folder name")}
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
           />
@@ -7383,7 +7448,7 @@ export function ProjectApp({
         : { hidden: true })}
     >
       {contentsOpen && (
-        <DockedPanel title="Contents" testId="contents-drawer" onClose={closeContents}>
+        <DockedPanel title="Contents" testId="contents-drawer" closeOnEscape={narrow || !contentsPinned} onClose={closeContents}>
           <div className="contents-actions">
             <div className="workspace-view-switch" role="group" aria-label="Contents view">
               <button type="button" aria-pressed={dock === "files"} onClick={() => openPanel("files")}>Files</button>
@@ -7412,8 +7477,7 @@ export function ProjectApp({
               }}
               onSourceJump={(fileId, offset) => {
                 navigateToWritingLocation(fileId, offset);
-                if (narrow) { setActiveTab("editor"); closeContents(); }
-                else selectWorkspaceView("write");
+                if (narrow) closeContents();
               }}
               onJump={(offset) => {
                 if (narrow) {
@@ -7436,6 +7500,7 @@ export function ProjectApp({
         >
           <SearchPanel
             ref={searchPanelRef}
+            memory={searchMemory}
             files={searchFiles}
             onJump={onSearchJump}
             canMutate={canMutate}
@@ -7625,7 +7690,7 @@ export function ProjectApp({
           ? { onSaveCurrent: onSaveCurrentStyle, onDeleteStyle }
           : {})}
       />
-      {movePlan && <MoveReview plan={movePlan} onClose={()=>setMovePlan(null)} apply={rewrite=>finishMove(movePlan,rewrite)} />}
+      {moveReview && <MoveReview plan={moveReview.plan} onClose={()=>setMoveReview(null)} apply={rewrite=>finishMove(moveReview.plan,rewrite,moveReview.onMoved)} />}
       {styleTrial !== null && (
         <div
           className="style-backdrop"
@@ -7753,8 +7818,8 @@ export function ProjectApp({
         className="skip-link"
         data-testid="skip-link"
         onClick={() => {
-          selectWorkspaceView("write");
           if (narrow) setActiveTab("editor");
+          else if (paneHidden("editor")) selectWorkspaceView("write");
           requestAnimationFrame(() => editorViewRef.current?.focus());
         }}
       >
@@ -8089,10 +8154,46 @@ export function ProjectApp({
           (it's an ongoing condition, not a transient nudge); backup exports the
           editable source without requiring a clean compile. The save chip
           independently reads "Not saved", so the signal is doubly honest. */}
-      {copyReminder && libraryProjectId && <p role="status">New edits since your last verified archive.
-        <button onClick={()=>exportRecovery()}>Download copy</button>
-        <button onClick={()=>{remember(libraryProjectId,{dismissed:Date.now()}); setCopyReminder(false);}}>Dismiss</button></p>}
-      {draftPersistence?.coordinationUnavailable && <p role="status">Multi-tab editing is limited in this browser. Keep this project open in one tab.</p>}
+      {copyReminder && libraryProjectId && (
+        <div className="durability-bar">
+          <Notice
+            severity="info"
+            testId="copy-reminder"
+            message={ui("New edits since your last verified archive.")}
+            action={{ label: ui("Download copy"), onClick: () => exportRecovery() }}
+          />
+          <button
+            type="button"
+            className="durability-dismiss"
+            aria-label={ui("Dismiss copy reminder")}
+            title={ui("Dismiss")}
+            onClick={() => {
+              remember(libraryProjectId, { dismissed: Date.now() });
+              setCopyReminder(false);
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      {draftPersistence?.coordinationUnavailable && !tabWarningDismissed && (
+        <div className="durability-bar">
+          <Notice
+            severity="warning"
+            testId="multi-tab-warning"
+            message={ui("Multi-tab editing is limited in this browser. Keep this project open in one tab.")}
+          />
+          <button
+            type="button"
+            className="durability-dismiss"
+            aria-label={ui("Dismiss multi-tab warning")}
+            title={ui("Dismiss")}
+            onClick={() => setTabWarningDismissed(true)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {saveState === "at-risk" && (
         <div className="durability-bar">
           <Notice
@@ -8132,7 +8233,11 @@ export function ProjectApp({
           <button type="button" onClick={() => setReloadDraftConfirm(false)}>Keep editing</button>
         </section>
       </div>}
-      {backupWorking && <div role="status" data-testid="backup-progress">Preparing recovery copy…</div>}
+      {backupWorking && (
+        <div className="durability-bar">
+          <Notice severity="info" testId="backup-progress" message={ui("Preparing recovery copy…")} />
+        </div>
+      )}
       {png.controls}
       {rehearsalOpen && <RecoveryRehearsal project={project} live={renderFresh ? svg : null}
         close={() => setRehearsalOpen(false)} onVerified={(view, revision) => {
@@ -8519,12 +8624,13 @@ export function ProjectApp({
             </button>
           </div>
         )}
-        <span className="workspace-compile-cue" data-testid="workspace-compile-cue" role="status">
+        <span className="workspace-compile-cue" data-testid="workspace-compile-cue">
           {renderFresh && ready && !busy && errors.length === 0 && projectInput !== null && !packagesUnavailable
             ? (serverActive || packagesOnServer ? ui("Compiled on server") : ui("Compiled locally"))
             : displayStatus}
         </span>
       </nav>
+      <div className="sr-only" role="status" data-testid="workspace-announcer">{announcement}</div>
       <div className="shell-main" role="main" aria-label="Editor and preview">
         {dockNode}
         {/* One stable pane tree owns CodeMirror and the agent across breakpoint
@@ -8619,7 +8725,7 @@ export function ProjectApp({
         }} />}
       {practiceOpen && <WritingPractice onClose={() => setPracticeOpen(false)} />}
       <CommandSheet
-        shortcuts={shortcuts}
+        shortcuts={shortcutHelp}
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
       />

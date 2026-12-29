@@ -1,3 +1,4 @@
+import { gotoEditor } from "./app-helpers.js";
 import { test, expect } from "@playwright/test";
 import { openFilesDock } from "./files-dock.js";
 
@@ -279,4 +280,32 @@ test("switching between asset and folder rename cancels the previous input and E
     page.locator('[data-testid="project-file"][data-path="/parts/intro.typ"]'),
   ).toBeVisible();
   await expect(page.getByTestId("rename-folder-input")).toHaveCount(0);
+});
+
+test("a folder stays collapsed when its rename is cancelled in the review", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  await page.getByTestId("new-file-path").fill("/chapters/intro.typ");
+  await page.getByTestId("add-file").click();
+  // A link into the folder makes the rename ask for a review first.
+  await page.locator('[data-testid="project-file"][data-path="/main.typ"]').click();
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText('#include "/chapters/intro.typ"\nText');
+
+  const rename = async (to: string) => {
+    await page.locator('[data-testid="rename-folder"][data-path="/chapters"]').click();
+    await page.getByTestId("rename-folder-input").fill(to);
+    await page.getByTestId("rename-folder-input").press("Enter");
+  };
+  await page.getByRole("button", { name: "Collapse folder chapters" }).click();
+  await rename("/parts");
+  const review = page.getByRole("dialog", { name: "Review file move" });
+  await review.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "Expand folder chapters" })).toBeVisible();
+
+  await rename("/parts");
+  await review.getByRole("button", { name: "Move and update links" }).click();
+  await expect(page.getByRole("button", { name: "Expand folder parts" })).toBeVisible();
 });

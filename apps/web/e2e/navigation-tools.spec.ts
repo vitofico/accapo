@@ -111,3 +111,44 @@ test("outline filters and diagnostic filters recover to the full list", async ({
   await expect(diagnostics).toContainText("unknownone");
   await expect(diagnostics).toContainText("unknowntwo");
 });
+
+test("the outline's Source button keeps Split view and opens the editor from Page view", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("= Root\n\nText\n\n== Branch\n");
+  await page.getByTestId("view-split").click();
+  await chooseWorkspaceAction(page, "outline");
+  const source = page.getByRole("button", { name: /Open source for Branch/ });
+  await source.click();
+  await expect(editor.locator(".cm-activeLine")).toHaveText("== Branch");
+  await expect(page.getByTestId("view-split")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("view-preview").click();
+  await source.click();
+  await expect(editor).toBeVisible();
+  await expect(page.getByTestId("view-write")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a passage link shows the editor in a project left in Page view", async ({ page }) => {
+  await gotoEditor(page, { id: "passage-view" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("First line\nSecond line");
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+  await page.getByTestId("view-preview").click();
+  await expect(editor).toBeHidden();
+
+  await page.goto("about:blank");
+  await page.goto("/p/passage-view#passage?" + new URLSearchParams({ file: "main.typ", at: "14" }));
+  await expect(editor).toBeVisible();
+  await expect(editor.locator(".cm-activeLine")).toHaveText("Second line");
+});

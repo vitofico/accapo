@@ -13,8 +13,11 @@ import "./command-sheet.css";
  * No global listeners or side effects run at module scope; the only listener is
  * an Escape handler attached while the sheet is open and removed when it closes.
  */
+/** What a row shows. Keys bound elsewhere (the editor's own) need no action here. */
+export type CommandSheetEntry = Pick<Shortcut, "id" | "keys" | "label" | "group">;
+
 export interface CommandSheetProps {
-  shortcuts: readonly Shortcut[];
+  shortcuts: readonly CommandSheetEntry[];
   open: boolean;
   onClose: () => void;
 }
@@ -23,10 +26,10 @@ const UNGROUPED = "General";
 
 /** Group shortcuts by `group`, preserving first-seen order of both groups and items. */
 function groupShortcuts(
-  shortcuts: readonly Shortcut[],
-): Array<{ group: string; items: Shortcut[] }> {
+  shortcuts: readonly CommandSheetEntry[],
+): Array<{ group: string; items: CommandSheetEntry[] }> {
   const order: string[] = [];
-  const buckets = new Map<string, Shortcut[]>();
+  const buckets = new Map<string, CommandSheetEntry[]>();
   for (const s of shortcuts) {
     const g = s.group ?? UNGROUPED;
     let bucket = buckets.get(g);

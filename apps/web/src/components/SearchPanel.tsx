@@ -1,11 +1,14 @@
 import type { ReplaceUndo } from "../replace-undo.js";
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
+  type MutableRefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { searchProjectFiles, splitSnippet, type SearchInputFile } from "../project-search.js";
 import {
   planSearchResults,
@@ -17,12 +20,33 @@ import {
 import "./search-panel.css";
 import "./navigation-tools.css";
 
+/** What the writer typed and chose. It outlives the panel, which unmounts on close. */
+export interface SearchDraft {
+  query: string;
+  replacement: string;
+  replacing: boolean;
+  wholeWord: boolean;
+  caseSensitive: boolean;
+  pathContains: string;
+  extension: string;
+}
+
+export const EMPTY_SEARCH: SearchDraft = {
+  query: "",
+  replacement: "",
+  replacing: false,
+  wholeWord: false,
+  caseSensitive: false,
+  pathContains: "",
+  extension: "",
+};
+
 /**
  * In-document full-text search panel (Tier E #2 — "find in files"), now with
  * replace / replace-all (feature #4).
  *
- * PRESENTATIONAL + CONTROLLED: it owns only its query/replacement drafts, the
- * one-level undo snapshot, and the conflict notice. The actual jump is a
+ * PRESENTATIONAL + CONTROLLED: it owns only its query/replacement drafts (kept in
+ * the host's `memory` while the panel is closed) and the conflict notice. The actual jump is a
  * CALLBACK (`onJump`) the host wires to set the active file and move the
  * editor cursor, and a replace is a CALLBACK (`onReplace`) handing the host
  * each affected file's expected base + full next text — the host applies them
@@ -49,10 +73,12 @@ import "./navigation-tools.css";
  * replace affordances disabled with a tooltip; per-result Replace buttons are
  * not rendered at all.
  *
- * The parent can focus the input via the imperative `focus()` handle (used when
- * the dock opens), mirroring the way other docked surfaces grab focus.
+ * The parent starts a search via the imperative `start()` handle (used when the
+ * dock opens), mirroring the way other docked surfaces grab focus.
  */
 export interface SearchPanelProps {
+  /** The host's copy of the draft. A ref, so typing here does not render the workspace. */
+  memory: MutableRefObject<SearchDraft>;
   /** The live files to search: {fileId, path, text}, file-tree order. */
   files: readonly SearchInputFile[];
   /** Jump to a match: the host switches the active file then moves the cursor. */
@@ -69,31 +95,40 @@ export interface SearchPanelProps {
 }
 
 export interface SearchPanelHandle {
-  focus: () => void;
+  /** Focus the search field, or the replacement field, with its text selected. */
+  start: (options: { query?: string; replace: boolean }) => void;
 }
 
 const READ_ONLY_TIP = "Read-only — a viewer can't replace";
 
 export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
   function SearchPanel(
-    { files, onJump, canMutate, onReplace, undo, onUndo },
+    { memory, files, onJump, canMutate, onReplace, undo, onUndo },
     ref,
   ) {
-    const [query, setQuery] = useState("");
-    const [replacing, setReplacing] = useState(false);
-    const [replacement, setReplacement] = useState("");
+    const [draft, setDraft] = useState(memory.current);
+    const { query, replacement, replacing, wholeWord, caseSensitive, pathContains, extension } = draft;
+    const change = (next: Partial<SearchDraft>) => setDraft((current) => ({ ...current, ...next }));
+    useEffect(() => { memory.current = draft; }, [memory, draft]);
     const [busy, setBusy] = useState(false);
-    const [wholeWord, setWholeWord] = useState(false);
-    const [caseSensitive, setCaseSensitive] = useState(false);
-    const [pathContains, setPath] = useState("");
-    const [extension, setExtension] = useState("");
     // True after the host ABORTED a replace/undo (a concurrent edit beat the
     // click). Cleared on the next edit of either input or a successful apply.
     const [conflict, setConflict] = useState(false);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
+    const replacementRef = useRef<HTMLInputElement | null>(null);
+
     useImperativeHandle(ref, () => ({
-      focus: () => inputRef.current?.focus(),
+      start: ({ query, replace }) => {
+        // Render first: the text must be in place, and the row open, to be selected.
+        flushSync(() => {
+          setConflict(false);
+          change({ ...(query !== undefined && { query }), ...(replace && { replacing: true }) });
+        });
+        const field = replace ? replacementRef.current : inputRef.current;
+        field?.focus();
+        field?.select();
+      },
     }));
 
     // Recompute only when the query or the live file set changes. The helper is
@@ -130,10 +165,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
     );
     const filters = [wholeWord, caseSensitive, pathContains.trim(), extension.trim()].filter(Boolean).length;
     const resetScope = () => {
-      setWholeWord(false);
-      setCaseSensitive(false);
-      setPath("");
-      setExtension("");
+      change({ wholeWord: false, caseSensitive: false, pathContains: "", extension: "" });
       inputRef.current?.focus();
     };
     const identical = plan.files.length > 0 && plan.files.every(file => file.prevText === file.nextText);
@@ -186,7 +218,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
         <header className="search-header">
           <span className="search-title">Find in files</span>
           {query && <button type="button" className="nav-action" onClick={() => {
-            setQuery("");
+            change({ query: "" });
             setConflict(false);
             inputRef.current?.focus();
           }}>Clear search</button>}
@@ -213,7 +245,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             }
           }}
           onChange={(e) => {
-            setQuery(e.target.value);
+            change({ query: e.target.value });
             setConflict(false);
           }}
         />
@@ -227,7 +259,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             <input
               type="checkbox"
               checked={caseSensitive}
-              onChange={(e) => setCaseSensitive(e.target.checked)}
+              onChange={(e) => change({ caseSensitive: e.target.checked })}
             />{" "}
             Match case (A ≠ a)
           </label>
@@ -235,7 +267,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             <input
               type="checkbox"
               checked={wholeWord}
-              onChange={(e) => setWholeWord(e.target.checked)}
+              onChange={(e) => change({ wholeWord: e.target.checked })}
             />{" "}
             Whole words
           </label>
@@ -244,22 +276,23 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             aria-label="Path contains"
             placeholder="Path contains (e.g. chapters/)"
             value={pathContains}
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => change({ pathContains: e.target.value })}
           />
           <input
             className="search-input"
             aria-label="File extension"
             placeholder="Extension (e.g. typ)"
             value={extension}
-            onChange={(e) => setExtension(e.target.value)}
+            onChange={(e) => change({ extension: e.target.value })}
           />
           <small>Use one extension, with or without the dot. Press Enter in search to jump, or ↑ ↓ to browse visible matches.</small>
           {filters > 0 && <button type="button" className="nav-action" onClick={resetScope}>Reset scope</button>}
         </details>
-        <details onToggle={event=>setReplacing(event.currentTarget.open)}>
+        <details open={replacing} onToggle={event=>change({ replacing: event.currentTarget.open })}>
           <summary data-testid="search-replace-toggle">Replace{canMutate ? "" : " · Read only"}</summary>
         <div className="search-replace-row">
           <input
+            ref={replacementRef}
             className="search-input search-replace-input"
             data-testid="search-replace-input"
             type="text"
@@ -269,7 +302,7 @@ export const SearchPanel = forwardRef<SearchPanelHandle, SearchPanelProps>(
             disabled={!canMutate}
             title={canMutate ? undefined : READ_ONLY_TIP}
             onChange={(e) => {
-              setReplacement(e.target.value);
+              change({ replacement: e.target.value });
               setConflict(false);
             }}
           />
