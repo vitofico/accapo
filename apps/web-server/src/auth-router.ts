@@ -41,9 +41,10 @@ import {
   revokeProjectHumanShares,
   listHumanShares,
   isShareProjectId,
+  isConnectedProject,
   listConnectedProjects,
   setConnectorReviewMode,
-  listProjectReplicas,
+  projectReplicas,
   setProjectReplicaKind,
   setProjectCopyPreference,
   setProjectReplicaName,
@@ -557,12 +558,13 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         if (expectedAccount !== undefined && expectedAccount !== session.userId) {
           return c.json({ ok: false, code: "account_changed" }, 409);
         }
+        const records = await store.list();
         return c.json({
           ok: true,
-          localOnly: (await store.list())
+          localOnly: records
             .filter((r) => r.createdBy === session.userId && r.copyDisabled)
             .map((r) => r.projectId),
-          replicas: await listProjectReplicas(store, session.userId, now()),
+          replicas: projectReplicas(records, session.userId, now()),
         });
       });
       app.post("/project-replicas/preference", async (c) => {
@@ -661,11 +663,9 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         const session = await sessionOf(c);
         if (!session) return c.json({ ok: false, code: "unauthenticated" }, 401);
         const roomId = c.req.param("roomId");
-        const mine = (
-          await listConnectedProjects(store, session.userId, now())
-        ).some((p) => p.roomId === roomId);
-        return mine && roomId !== undefined
-          ? roomId
+        const room = roomId === undefined ? null : await store.get(roomId);
+        return room !== null && isConnectedProject(room, session.userId, now())
+          ? room.roomId
           : c.json({ ok: false, code: "not_found" }, 404);
       };
 

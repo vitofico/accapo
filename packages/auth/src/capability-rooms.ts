@@ -898,13 +898,13 @@ export interface ProjectReplica {
 }
 
 /** Every project `userId` has a server replica of, copies and connected alike. */
-export async function listProjectReplicas(
-  store: CapabilityRoomStore,
+export function projectReplicas(
+  records: readonly CapabilityRoomRecord[],
   userId: string,
   nowMs: number,
-): Promise<ProjectReplica[]> {
+): ProjectReplica[] {
   const out: (ProjectReplica & { createdAtMs: number })[] = [];
-  for (const r of await store.list()) {
+  for (const r of records) {
     if (
       !isProjectReplicaKind(r.kind) ||
       r.createdBy !== userId ||
@@ -1039,6 +1039,20 @@ export interface ConnectedProject {
   createdByTokenId?: string;
 }
 
+/** Whether this room is a project that `userId` connected and that is still connected. */
+export function isConnectedProject(
+  r: CapabilityRoomRecord,
+  userId: string,
+  nowMs: number,
+): r is CapabilityRoomRecord & { projectId: string } {
+  return (
+    r.kind === "connector" &&
+    r.createdBy === userId &&
+    typeof r.projectId === "string" &&
+    isActiveCapabilityRoom(r, nowMs)
+  );
+}
+
 /** The projects `userId` currently has connected to the hosted connector. */
 export async function listConnectedProjects(
   store: CapabilityRoomStore,
@@ -1047,13 +1061,7 @@ export async function listConnectedProjects(
 ): Promise<ConnectedProject[]> {
   const out: ConnectedProject[] = [];
   for (const r of await store.list()) {
-    if (
-      r.kind !== "connector" ||
-      r.createdBy !== userId ||
-      typeof r.projectId !== "string" ||
-      !isActiveCapabilityRoom(r, nowMs)
-    )
-      continue;
+    if (!isConnectedProject(r, userId, nowMs)) continue;
     out.push({
       roomId: r.roomId,
       projectId: r.projectId,

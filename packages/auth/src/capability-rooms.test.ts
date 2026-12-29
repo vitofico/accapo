@@ -17,7 +17,7 @@ import {
   revokeProjectHumanShares,
   listHumanShares,
   listConnectedProjects,
-  listProjectReplicas,
+  projectReplicas,
   setConnectorReviewMode,
   setProjectReplicaKind,
   setProjectCopyPreference,
@@ -797,10 +797,10 @@ describe("copy rooms (ADR-0035)", () => {
     });
     // The connector reaches connected projects only: a copy is not one.
     expect(await listConnectedProjects(store, "alice", NOW)).toEqual([]);
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([
       { roomId: room(1), projectId: "p1", name: "Thesis", kind: "copy" },
     ]);
-    expect(await listProjectReplicas(store, "bob", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "bob", NOW)).toEqual([]);
   });
 
   it("keeps a concurrently registered or replaced replica during a local-only transition", async () => {
@@ -811,7 +811,7 @@ describe("copy rooms (ADR-0035)", () => {
     await keep(store,{roomId:room(1),projectId:"p"});
     expect((await preference(null)).status).toBe(409);
     expect((await preference(room(3))).status).toBe(409);
-    expect(await listProjectReplicas(store,"alice",NOW)).toHaveLength(1);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toHaveLength(1);
     expect((await preference(room(1))).status).toBe(200);
   });
 
@@ -821,12 +821,12 @@ describe("copy rooms (ADR-0035)", () => {
       body: { roomId: room(2), projectId: "p", localOnly }, nowMs: NOW, userId: "alice",
     });
     await Promise.all([keep(store, {roomId: room(1), projectId: "p"}), preference(true)]);
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([]);
     expect((await keep(store, {roomId: room(3), projectId: "p"})).status).toBe(403);
     expect((await keep(store, {roomId: room(4), projectId: "p"}, "bob")).status).toBe(200);
     expect((await keep(store, {roomId: room(5), projectId: "p", kind: "connector"})).status).toBe(200);
     await setProjectReplicaKind(store, {roomId: room(5), userId: "alice", nowMs: NOW, body: {kind: "copy"}});
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([]);
     await preference(false);
     expect((await keep(store, {roomId: room(6), projectId: "p"})).status).toBe(200);
   });
@@ -905,7 +905,7 @@ describe("copy rooms (ADR-0035)", () => {
     const rename = (body: unknown, userId = "alice") =>
       setProjectReplicaName(store, { roomId: room(1), body, userId, nowMs: NOW });
     expect((await rename({ name: "Thesis" })).status).toBe(200);
-    expect((await listProjectReplicas(store, "alice", NOW))[0]?.name).toBe("Thesis");
+    expect((projectReplicas(await store.list(), "alice", NOW))[0]?.name).toBe("Thesis");
     expect((await rename({ name: "x".repeat(121) })).status).toBe(400);
     expect(await rename({ name: "Mine now" }, "bob")).toEqual(unknown);
     expect(store.map.get(room(1))?.projectName).toBe("Thesis");
