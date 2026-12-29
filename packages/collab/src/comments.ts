@@ -28,6 +28,7 @@ import * as Y from "yjs";
 import type { Author } from "@galley/shared";
 import { authorOrigin } from "./collab-document.js";
 import type { DocHost } from "./collab-connection.js";
+import { mintSecureId } from "./secure-id.js";
 
 const COMMENTS_KEY = "comments";
 
@@ -134,23 +135,7 @@ export function getComments(host: DocHost): Y.Map<Y.Map<unknown>> {
   return host.doc.getMap<Y.Map<unknown>>(COMMENTS_KEY);
 }
 
-/** CSPRNG id. Fails closed — a guessable id is worse than no id (cf. mailbox). */
-function mintId(): string {
-  const c = (
-    globalThis as {
-      crypto?: {
-        randomUUID?: () => string;
-        getRandomValues?: (a: Uint8Array) => Uint8Array;
-      };
-    }
-  ).crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  if (c && typeof c.getRandomValues === "function") {
-    const bytes = c.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  throw new Error("comments: a secure random source (crypto) is required to mint ids");
-}
+const mintId = (): string => mintSecureId("comments");
 
 /** Author stored as a plain JSON value (LWW on each field) — re-picked on read. */
 function authorToValue(author: Author): Record<string, unknown> {
