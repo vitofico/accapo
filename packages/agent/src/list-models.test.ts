@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { listModels, listProviderModels } from "./list-models.js";
+import { listProviderModels } from "./list-models.js";
 import type { ProviderConfig } from "@galley/shared";
 
 function jsonFetch(body: unknown, ok = true, status = 200): typeof fetch {
@@ -35,21 +35,21 @@ const ANTHROPIC: ProviderConfig = {
   transport: { mode: "direct", apiKey: "sk-ant" },
 };
 
-describe("listModels", () => {
+describe("listProviderModels, by provider", () => {
   it("parses Ollama /api/tags (models[].name) and hits the host root (no /v1)", async () => {
     let calledUrl = "";
     const fetchImpl = (async (url: string) => {
       calledUrl = url;
       return { ok: true, status: 200, json: async () => ({ models: [{ name: "llama3" }, { name: "qwen2" }] }) } as unknown as Response;
     }) as unknown as typeof fetch;
-    const r = await listModels(OLLAMA, fetchImpl);
-    expect(r).toEqual({ ok: true, models: ["llama3", "qwen2"] });
+    const r = await listProviderModels(OLLAMA, fetchImpl);
+    expect(r).toMatchObject({ ok: true, textModels: ["llama3", "qwen2"] });
     expect(calledUrl).toBe("http://localhost:11434/api/tags");
   });
 
   it("parses an OpenAI-compatible /models (data[].id)", async () => {
-    const r = await listModels(OPENAI, jsonFetch({ object: "list", data: [{ id: "gpt-4o" }, { id: "gpt-4o-mini" }] }));
-    expect(r).toEqual({ ok: true, models: ["gpt-4o", "gpt-4o-mini"] });
+    const r = await listProviderModels(OPENAI, jsonFetch({ object: "list", data: [{ id: "gpt-4o" }, { id: "gpt-4o-mini" }] }));
+    expect(r).toMatchObject({ ok: true, textModels: ["gpt-4o", "gpt-4o-mini"] });
   });
 
   it("parses Anthropic /models (data[].id) and sends the version + browser-access headers", async () => {
@@ -60,8 +60,8 @@ describe("listModels", () => {
       sent = init.headers;
       return { ok: true, status: 200, json: async () => ({ data: [{ id: "claude-opus-4-8" }] }) } as unknown as Response;
     }) as unknown as typeof fetch;
-    const r = await listModels(ANTHROPIC, fetchImpl);
-    expect(r).toEqual({ ok: true, models: ["claude-opus-4-8"] });
+    const r = await listProviderModels(ANTHROPIC, fetchImpl);
+    expect(r).toMatchObject({ ok: true, textModels: ["claude-opus-4-8"] });
     // A page holds 20 models unless asked for more.
     expect(requested).toMatch(/\/models\?limit=1000$/);
     expect(sent["x-api-key"]).toBe("sk-ant");
@@ -74,16 +74,16 @@ describe("listModels", () => {
       ...OPENAI,
       transport: { mode: "proxy", proxyUrl: "http://localhost:8080", upstreamId: "openai" },
     };
-    const r = await listModels(proxied, throwingFetch);
+    const r = await listProviderModels(proxied, throwingFetch);
     expect(r).toEqual({ ok: false, reason: "unsupported" });
   });
 
   it("fails closed: network throw → network; 401/403 → unauthorized; other non-2xx → server; junk body → malformed", async () => {
-    expect(await listModels(OPENAI, throwingFetch)).toEqual({ ok: false, reason: "network" });
+    expect(await listProviderModels(OPENAI, throwingFetch)).toEqual({ ok: false, reason: "network" });
     for (const status of [401, 403])
-      expect(await listModels(OPENAI, jsonFetch({}, false, status))).toEqual({ ok: false, reason: "unauthorized" });
-    expect(await listModels(OPENAI, jsonFetch({}, false, 404))).toEqual({ ok: false, reason: "server", status: 404 });
-    expect(await listModels(OPENAI, jsonFetch({ nope: 1 }))).toEqual({ ok: false, reason: "malformed" });
+      expect(await listProviderModels(OPENAI, jsonFetch({}, false, status))).toEqual({ ok: false, reason: "unauthorized" });
+    expect(await listProviderModels(OPENAI, jsonFetch({}, false, 404))).toEqual({ ok: false, reason: "server", status: 404 });
+    expect(await listProviderModels(OPENAI, jsonFetch({ nope: 1 }))).toEqual({ ok: false, reason: "malformed" });
   });
 
   it("never sends auth headers for Ollama, even if a stale config carries an apiKey", async () => {
@@ -93,7 +93,7 @@ describe("listModels", () => {
       return { ok: true, status: 200, headers: new Headers(), json: async () => ({ models: [{ name: "llama3" }] }) } as unknown as Response;
     }) as unknown as typeof fetch;
     const stale: ProviderConfig = { ...OLLAMA, transport: { mode: "direct", apiKey: "leaked" } };
-    await listModels(stale, fetchImpl);
+    await listProviderModels(stale, fetchImpl);
     expect(sent.authorization).toBeUndefined();
     expect(Object.values(sent).some((v) => v.includes("leaked"))).toBe(false);
   });
@@ -106,17 +106,17 @@ describe("listModels", () => {
         headers: new Headers({ "content-length": "9999999" }),
         json: async () => ({ data: [{ id: "x" }] }),
       }) as unknown as Response) as unknown as typeof fetch;
-    expect(await listModels(OPENAI, fetchImpl)).toEqual({ ok: false, reason: "malformed" });
+    expect(await listProviderModels(OPENAI, fetchImpl)).toEqual({ ok: false, reason: "malformed" });
   });
 
   it("dedupes, drops non-strings/blank/over-long ids, and caps the list", async () => {
     const many = Array.from({ length: 600 }, (_, i) => ({ id: `m${i}` }));
-    const r = await listModels(OPENAI, jsonFetch({ data: [{ id: "a" }, { id: "a" }, { id: "" }, { id: 5 }, ...many] }));
+    const r = await listProviderModels(OPENAI, jsonFetch({ data: [{ id: "a" }, { id: "a" }, { id: "" }, { id: 5 }, ...many] }));
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.models[0]).toBe("a");
-      expect(r.models.filter((m) => m === "a")).toHaveLength(1);
-      expect(r.models.length).toBeLessThanOrEqual(500);
+      expect(r.textModels[0]).toBe("a");
+      expect(r.textModels.filter((m) => m === "a")).toHaveLength(1);
+      expect(r.textModels.length).toBeLessThanOrEqual(500);
     }
   });
 });
@@ -147,10 +147,6 @@ describe("listProviderModels", () => {
       textModels: ["local", "high", "both", "shared"],
       imageModels: ["both", "shared", "cover"],
       textApis: { local: "chat/completions", high: "responses" },
-    });
-    expect(await listModels(OPENAI, fetchImpl)).toEqual({
-      ok: true,
-      models: ["local", "high", "both", "shared"],
     });
   });
 

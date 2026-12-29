@@ -8,7 +8,6 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  searchSemanticScholar,
   searchSemanticScholarDetailed,
   buildSemanticScholarSearchUrl,
 } from "./semantic-scholar-search.js";
@@ -177,9 +176,9 @@ describe("searchSemanticScholarDetailed (injected fetch, discriminated outcome)"
     expect(outcome.entries[2]!.url).toBe("https://www.semanticscholar.org/paper/abc");
   });
 
-  it("strips a doi:/https://doi.org/ wrapper from externalIds.DOI", async () => {
+  it.each(["doi:", "doi: ", "https://doi.org/", "https://www.doi.org/"])("strips a %s wrapper from externalIds.DOI", async (wrapper) => {
     const outcome = await searchSemanticScholarDetailed("x", {
-      fetch: okFetch([{ title: "Wrapped DOI", externalIds: { DOI: "https://doi.org/10.2/wrapped" } }]),
+      fetch: okFetch([{ title: "Wrapped DOI", externalIds: { DOI: `${wrapper}10.2/wrapped` } }]),
     });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
@@ -203,20 +202,5 @@ describe("searchSemanticScholarDetailed (injected fetch, discriminated outcome)"
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.entries).toHaveLength(200);
-  });
-});
-
-describe("searchSemanticScholar (fail-closed wrapper)", () => {
-  it("returns the entries on success", async () => {
-    const r = await searchSemanticScholar("attention", { fetch: okFetch([ATTENTION]) });
-    expect(r).toHaveLength(1);
-    expect(r[0]!.key).toBe("vaswani2017");
-  });
-  it("flattens any failure to []", async () => {
-    expect(await searchSemanticScholar("x", { fetch: notOkFetch(503) })).toEqual([]);
-    expect(await searchSemanticScholar("x", { fetch: explodingFetch })).toEqual([]);
-  });
-  it("returns [] for an empty query without touching the network", async () => {
-    expect(await searchSemanticScholar("   ", { fetch: explodingFetch })).toEqual([]);
   });
 });

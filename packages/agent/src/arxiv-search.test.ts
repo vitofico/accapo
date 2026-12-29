@@ -12,7 +12,7 @@
  * sub-second). Offline — a fake fetch supplies every byte.
  */
 import { describe, it, expect } from "vitest";
-import { searchArxiv, searchArxivDetailed, buildArxivSearchUrl } from "./arxiv-search.js";
+import { searchArxivDetailed, buildArxivSearchUrl } from "./arxiv-search.js";
 import { toHayagriva } from "./citation.js";
 
 /** A fake `fetch` that returns an Atom XML body as text (200 OK by default). */
@@ -76,7 +76,14 @@ describe("buildArxivSearchUrl", () => {
   });
 });
 
-describe("searchArxiv (injected fetch, fail-closed)", () => {
+/** The entries of a search that must succeed. */
+async function found(outcome: ReturnType<typeof searchArxivDetailed>) {
+  const result = await outcome;
+  if (!result.ok) throw new Error(result.reason);
+  return result.entries;
+}
+
+describe("searchArxivDetailed (injected fetch)", () => {
   it("maps Atom entries to keyed CitationEntry[]", async () => {
     let calledUrl = "";
     const fakeFetch = (async (url: string | URL | Request) => {
@@ -84,7 +91,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       return { ok: true, status: 200, text: async () => TWO_ENTRY_FEED } as unknown as Response;
     }) as typeof fetch;
 
-    const entries = await searchArxiv("attention", { fetch: fakeFetch, rows: 2 });
+    const entries = await found(searchArxivDetailed("attention", { fetch: fakeFetch, rows: 2 }));
     expect(calledUrl).toContain("export.arxiv.org/api/query");
     expect(entries).toHaveLength(2);
 
@@ -118,7 +125,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
         <author><name>X Y</name></author>
       </entry>
     </feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(1);
     expect(entries[0]!.title).toBe(`A & B <tag> "q" 'a'`);
   });
@@ -139,7 +146,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
           <author><name>A B</name></author>
         </entry>
       </feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(1);
     const title = entries[0]!.title ?? "";
     // The entity references were NOT expanded to any resolved value.
@@ -147,45 +154,6 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
     expect(title).not.toContain("root:");
     expect(title).toContain("Safe");
     expect(title).toContain("Title");
-  });
-
-  it("returns [] for an empty/whitespace query without fetching", async () => {
-    let called = false;
-    const fakeFetch = (async () => {
-      called = true;
-      return {} as unknown as Response;
-    }) as typeof fetch;
-    expect(await searchArxiv("", { fetch: fakeFetch })).toEqual([]);
-    expect(await searchArxiv("   ", { fetch: fakeFetch })).toEqual([]);
-    expect(called).toBe(false);
-  });
-
-  it("fails closed (→ []) on a non-OK HTTP response", async () => {
-    const entries = await searchArxiv("x", {
-      fetch: fetchReturningText("<feed/>", { ok: false, status: 503 }),
-    });
-    expect(entries).toEqual([]);
-  });
-
-  it("fails closed (→ []) on a thrown network error", async () => {
-    const fakeFetch = (async () => {
-      throw new Error("offline");
-    }) as typeof fetch;
-    expect(await searchArxiv("x", { fetch: fakeFetch })).toEqual([]);
-  });
-
-  it("fails closed (→ []) when reading the body throws", async () => {
-    expect(
-      await searchArxiv("x", { fetch: fetchReturningText("", { throwText: true }) }),
-    ).toEqual([]);
-  });
-
-  it("fails closed (→ []) on a non-XML / empty / entry-less body", async () => {
-    expect(await searchArxiv("x", { fetch: fetchReturningText("") })).toEqual([]);
-    expect(await searchArxiv("x", { fetch: fetchReturningText("not xml at all") })).toEqual([]);
-    expect(
-      await searchArxiv("x", { fetch: fetchReturningText("<feed></feed>") }),
-    ).toEqual([]);
   });
 
   it("skips entries with no usable metadata (no title and no authors)", async () => {
@@ -200,7 +168,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
         <title>Has Title</title>
       </entry>
     </feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(1);
     expect(entries[0]!.title).toBe("Has Title");
   });
@@ -214,7 +182,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       <entry><id>http://arxiv.org/abs/c</id><title>Other</title>
         <arxiv:doi>10.3/other</arxiv:doi></entry>
     </feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(2);
     expect(entries.map((e) => e.title)).toEqual(["First", "Other"]);
   });
@@ -228,7 +196,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
         <link title="doi" href="http://dx.doi.org/10.1234/linked" rel="related"/>
       </entry>
     </feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(1);
     expect(entries[0]!.doi).toBe("10.1234/linked");
   });
@@ -243,7 +211,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       `<entry><id>http://arxiv.org/abs/1</id><title>Has Title</title>${nested}</entry>` +
       `</feed>`;
     const start = Date.now();
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     const elapsed = Date.now() - start;
     // At 800 groups the OLD regex took ~104s; 20k here must stay well under a second.
     expect(elapsed).toBeLessThan(1000);
@@ -261,7 +229,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       `<summary>${"&".repeat(50000)}safe</summary><author><name>A B</name></author></entry>` +
       `</feed>`;
     const start = Date.now();
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     const elapsed = Date.now() - start;
     expect(elapsed).toBeLessThan(1000);
     expect(entries).toHaveLength(1);
@@ -281,7 +249,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
     const big = parts.join("");
 
     const start = Date.now();
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(big), rows: 100 });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(big), rows: 100 }));
     const elapsed = Date.now() - start;
     expect(elapsed).toBeLessThan(1000);
     // Bounded by MAX_ENTRIES (500) even though 600 entries were supplied.
@@ -295,21 +263,13 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       `<feed xmlns="http://www.w3.org/2005/Atom">` +
       `<entry><id>http://arxiv.org/abs/1</id><title>Crowded</title>${many}</entry>` +
       `</feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(1);
     // MAX_AUTHORS = 200 — never the full 1000.
     expect(entries[0]!.author!.length).toBeLessThanOrEqual(200);
   });
 
-  it("fails closed (→ []) on an over-cap response body (post-read)", async () => {
-    // A body larger than MAX_RESPONSE_CHARS (5,000,000) is dropped, not parsed.
-    const huge =
-      `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1</id>` +
-      `<title>${"a".repeat(5_000_050)}</title></entry></feed>`;
-    expect(await searchArxiv("x", { fetch: fetchReturningText(huge) })).toEqual([]);
-  });
-
-  it("fails closed (→ []) when a Content-Length header advertises an over-cap body", async () => {
+  it("reports a MALFORMED failure when a Content-Length header advertises an over-cap body", async () => {
     let bodyRead = false;
     const fakeFetch = (async () =>
       ({
@@ -321,7 +281,7 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
           return "<feed/>";
         },
       }) as unknown as Response) as typeof fetch;
-    expect(await searchArxiv("x", { fetch: fakeFetch })).toEqual([]);
+    expect(await searchArxivDetailed("x", { fetch: fakeFetch })).toEqual({ ok: false, reason: "malformed" });
     // The precheck rejected it BEFORE reading the body.
     expect(bodyRead).toBe(false);
   });
@@ -332,27 +292,12 @@ describe("searchArxiv (injected fetch, fail-closed)", () => {
       `<entry><id>javascript:alert(1)</id><title>Evil Id</title></entry>` +
       `<entry><id>http://arxiv.org/abs/2001.00001</id><title>Good Id</title></entry>` +
       `</feed>`;
-    const entries = await searchArxiv("x", { fetch: fetchReturningText(feed) });
+    const entries = await found(searchArxivDetailed("x", { fetch: fetchReturningText(feed) }));
     expect(entries).toHaveLength(2);
     expect(entries[0]!.url).toBeUndefined(); // non-arxiv scheme dropped
     expect(entries[1]!.url).toBe("http://arxiv.org/abs/2001.00001");
   });
 
-  it("stays a BARE ARRAY over the detailed core (back-compat contract)", async () => {
-    // The legacy signature must keep returning CitationEntry[] — never an outcome
-    // object — so every existing caller/test is byte-for-byte unaffected.
-    const hits = await searchArxiv("x", { fetch: fetchReturningText(TWO_ENTRY_FEED) });
-    expect(Array.isArray(hits)).toBe(true);
-    expect(hits).toHaveLength(2);
-    // …and every failure mode still flattens to [], NOT to an { ok: false } object.
-    const failed = await searchArxiv("x", {
-      fetch: (async () => {
-        throw new Error("offline");
-      }) as typeof fetch,
-    });
-    expect(Array.isArray(failed)).toBe(true);
-    expect(failed).toEqual([]);
-  });
 });
 
 /**

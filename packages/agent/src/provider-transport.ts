@@ -118,23 +118,6 @@ export function providerDestination(
   };
 }
 
-export type PrivacyPosture =
-  | "local"
-  | "lan-direct"
-  | "unknown-direct"
-  | "cloud-direct"
-  | "cloud-via-proxy";
-
-/** Compatibility posture names; proxy upstream locality cannot be inferred client-side. */
-export function privacyPosture(config: ProviderConfig): PrivacyPosture {
-  const destination = providerDestination(config);
-  if (destination.mode === "proxy") return "cloud-via-proxy";
-  if (destination.scope === "loopback") return "local";
-  if (destination.scope === "lan") return "lan-direct";
-  if (destination.scope === "unknown") return "unknown-direct";
-  return "cloud-direct";
-}
-
 /** Honest first-hop disclosure; even a loopback service may forward data elsewhere. */
 export function privacyStatement(config: ProviderConfig): string {
   const { host, scope, mode } = providerDestination(config);

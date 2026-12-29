@@ -4,7 +4,6 @@ import type { ProviderConfig } from "@galley/shared";
 import {
   endpointDestination,
   providerDestination,
-  privacyPosture,
   privacyStatement,
   redactedConfig,
   resolveTransport,
@@ -135,7 +134,7 @@ describe("ollama via proxy — a self-hosted (server/cluster) Ollama", () => {
   });
 
   it("reports the proxy without guessing upstream locality or ownership", () => {
-    expect(privacyPosture(ollamaProxy)).toBe("cloud-via-proxy");
+    expect(providerDestination(ollamaProxy).mode).toBe("proxy");
     // …but the doc DOES leave the browser to the proxy, so don't claim otherwise.
     const copy = privacyStatement(ollamaProxy);
     expect(copy).not.toMatch(/stays on your machine/i);
@@ -145,13 +144,7 @@ describe("ollama via proxy — a self-hosted (server/cluster) Ollama", () => {
   });
 });
 
-describe("privacy posture & copy", () => {
-  it("classifies the three postures", () => {
-    expect(privacyPosture(ollamaLocal)).toBe("local");
-    expect(privacyPosture(openaiDirect)).toBe("cloud-direct");
-    expect(privacyPosture(openaiProxy)).toBe("cloud-via-proxy");
-  });
-
+describe("privacy copy", () => {
   it("writes honest statements that reflect each posture", () => {
     expect(privacyStatement(ollamaLocal)).toContain(
       "device-local endpoint localhost:11434",
@@ -228,17 +221,17 @@ describe("actual destination classification", () => {
   });
   it("uses the actual endpoint even when Ollama or isLocal suggests locality", () => {
     const remote = { ...ollamaLocal, baseUrl: "https://models.example/v1" };
-    expect(privacyPosture(remote)).toBe("cloud-direct");
+    expect(providerDestination(remote).scope).toBe("remote");
     expect(privacyStatement(remote)).toContain(
       "remote endpoint models.example",
     );
     expect(privacyStatement(remote)).toContain("leaves this device");
     const lan = { ...remote, baseUrl: "http://192.168.1.8:11434/v1" };
-    expect(privacyPosture(lan)).toBe("lan-direct");
+    expect(providerDestination(lan).scope).toBe("lan");
     expect(privacyStatement(lan)).toContain("LAN endpoint 192.168.1.8:11434");
     expect(
-      privacyPosture({ ...openaiDirect, baseUrl: "http://localhost/v1" }),
-    ).toBe("local");
+      providerDestination({ ...openaiDirect, baseUrl: "http://localhost/v1" }).scope,
+    ).toBe("loopback");
   });
   it("shows only the host, regardless of sensitive URL components", () => {
     const config = {

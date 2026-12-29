@@ -191,22 +191,22 @@ describe("crossFileRefDiagnostics ignores comments and raw blocks", () => {
   });
 });
 
-const refDiagnostics = (text: string, citeKeys: Iterable<string>) =>
+const brokenRefs = (text: string, citeKeys: Iterable<string>) =>
   crossFileRefDiagnostics([{ path: "/main.typ", text }], citeKeys);
 
 describe("one file's references", () => {
   it("returns no diagnostics for a doc with a real def + matching ref", () => {
     const src = "Intro <intro> see @intro here";
-    expect(refDiagnostics(src, [])).toEqual([]);
+    expect(brokenRefs(src, [])).toEqual([]);
   });
 
   it("returns no diagnostics for empty source", () => {
-    expect(refDiagnostics("", [])).toEqual([]);
+    expect(brokenRefs("", [])).toEqual([]);
   });
 
   it("flags a ref to a missing label as a warning", () => {
     const src = "See @fig-1 here";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.severity).toBe("warning");
     expect(diags[0]!.message).toContain("fig-1");
@@ -214,12 +214,12 @@ describe("one file's references", () => {
 
   it("does NOT flag a ref whose name is a citation key", () => {
     const src = "As shown by @smith2020 elsewhere";
-    expect(refDiagnostics(src, ["smith2020"])).toEqual([]);
+    expect(brokenRefs(src, ["smith2020"])).toEqual([]);
   });
 
   it("accepts a Set of citation keys", () => {
     const src = "As shown by @smith2020 elsewhere";
-    expect(refDiagnostics(src, new Set(["smith2020"]))).toEqual([]);
+    expect(brokenRefs(src, new Set(["smith2020"]))).toEqual([]);
   });
 
   it("accepts a generator of citation keys", () => {
@@ -227,25 +227,25 @@ describe("one file's references", () => {
       yield "smith2020";
     }
     const src = "As shown by @smith2020 elsewhere";
-    expect(refDiagnostics(src, keys())).toEqual([]);
+    expect(brokenRefs(src, keys())).toEqual([]);
   });
 
   it("flags one broken ref while leaving a valid cite and a valid label alone", () => {
     const src = "Fig <fig-1> see @fig-1 cite @smith2020 broken @missing end";
-    const diags = refDiagnostics(src, ["smith2020"]);
+    const diags = brokenRefs(src, ["smith2020"]);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toContain("missing");
   });
 
   it("flags every broken occurrence of the same missing name", () => {
     const src = "@x and @x again";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(2);
   });
 
   it("produces a span with correct offsets covering the ref token", () => {
     const src = "See @fig-1 here";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     const span = diags[0]!.span!;
     // "@fig-1" starts at index 4, ends (exclusive) at 10.
     expect(span.offset).toBe(4);
@@ -255,7 +255,7 @@ describe("one file's references", () => {
 
   it("derives 1-based line/column on a multi-line doc", () => {
     const src = "line one\nline two @fig-1 end\n";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     const span = diags[0]!.span!;
     // "@fig-1" is on line 2; "line two " is 9 chars before it (column 1-based -> 10).
     expect(span.start.line).toBe(2);
@@ -272,7 +272,7 @@ describe("one file's references", () => {
       line: text.slice(0, offset).split("\n").length,
       column: offset - text.lastIndexOf("\n", offset - 1),
     });
-    const spans = refDiagnostics(text, []).map((d) => d.span!);
+    const spans = brokenRefs(text, []).map((d) => d.span!);
     expect(spans.map((s) => text.slice(s.offset, s.endOffset))).toEqual(["@a", "@b", "@c", "@d", "@e", "@f"]);
     for (const s of spans) {
       expect([s.start, s.end]).toEqual([position(s.offset), position(s.endOffset)]);
@@ -281,7 +281,7 @@ describe("one file's references", () => {
 
   it("does not mutate or depend on input order of citeKeys", () => {
     const src = "@a @b";
-    expect(refDiagnostics(src, ["b", "a"])).toEqual([]);
+    expect(brokenRefs(src, ["b", "a"])).toEqual([]);
   });
 });
 
@@ -291,29 +291,29 @@ describe("one file's references", () => {
 describe("one file's references ignore comments and raw blocks", () => {
   it("does not flag a @mention inside a line comment", () => {
     const src = "// pure Typst — no @preview packages here\nBody text.";
-    expect(refDiagnostics(src, [])).toEqual([]);
+    expect(brokenRefs(src, [])).toEqual([]);
   });
 
   it("does not flag a @mention inside a block comment", () => {
     const src = "before /* see @nothere\nand @also-not */ after";
-    expect(refDiagnostics(src, [])).toEqual([]);
+    expect(brokenRefs(src, [])).toEqual([]);
   });
 
   it("does not flag a @mention inside raw blocks", () => {
     const src = "inline `@raw-ref` and fenced:\n```\n@fenced-ref\n```\ndone";
-    expect(refDiagnostics(src, [])).toEqual([]);
+    expect(brokenRefs(src, [])).toEqual([]);
   });
 
   it("still flags a real broken ref outside the comment", () => {
     const src = "// harmless @preview mention\nSee @fig-1 here";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toContain("fig-1");
   });
 
   it("a ref AFTER a comment keeps its exact line/column (strip preserves offsets)", () => {
     const src = "// a comment line\nx @broken";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     const span = diags[0]!.span!;
     expect(src.slice(span.offset, span.endOffset)).toBe("@broken");
@@ -322,28 +322,28 @@ describe("one file's references ignore comments and raw blocks", () => {
 
   it("a trailing comment does not hide a real broken ref earlier on the line", () => {
     const src = '@broken stuff // and a @commented mention';
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toContain("@broken");
   });
 
   it("// inside a string is NOT a comment (URL case)", () => {
     const src = '#link("https://example.org") then @broken';
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toContain("@broken");
   });
 
   it("a bare web address hides neither a broken ref nor a label after it", () => {
-    expect(refDiagnostics("see https://x.org then @missing", []).map((d) => d.message)).toEqual([
+    expect(brokenRefs("see https://x.org then @missing", []).map((d) => d.message)).toEqual([
       "unknown reference @missing",
     ]);
-    expect(refDiagnostics("= See https://x.org <links>\n@links", [])).toEqual([]);
+    expect(brokenRefs("= See https://x.org <links>\n@links", [])).toEqual([]);
   });
 
   it("a <label> inside a comment does not satisfy a real ref", () => {
     const src = "// <ghost> defined only in a comment\n@ghost";
-    const diags = refDiagnostics(src, []);
+    const diags = brokenRefs(src, []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toContain("@ghost");
   });
@@ -353,11 +353,11 @@ describe("one file's references ignore comments and raw blocks", () => {
 // escaped one in an email address must produce no diagnostics at all.
 describe("one file's references and an escaped at-sign", () => {
   it("reports nothing for an escaped email address", () => {
-    expect(refDiagnostics("Contact: jane.doe\\@example.com", [])).toEqual([]);
+    expect(brokenRefs("Contact: jane.doe\\@example.com", [])).toEqual([]);
   });
 
   it("still reports a genuinely broken ref in the same document", () => {
-    const diags = refDiagnostics("mail jane\\@example.com, see @nope", []);
+    const diags = brokenRefs("mail jane\\@example.com, see @nope", []);
     expect(diags).toHaveLength(1);
     expect(diags[0]!.message).toBe("unknown reference @nope");
   });

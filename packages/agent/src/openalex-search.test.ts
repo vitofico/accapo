@@ -7,7 +7,6 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  searchOpenAlex,
   searchOpenAlexDetailed,
   buildOpenAlexSearchUrl,
 } from "./openalex-search.js";
@@ -258,23 +257,8 @@ describe("searchOpenAlexDetailed (injected fetch, discriminated outcome)", () =>
   });
 });
 
-describe("searchOpenAlex (fail-closed wrapper)", () => {
-  it("returns the entries on success", async () => {
-    const r = await searchOpenAlex("attention", { fetch: okFetch([ATTENTION]) });
-    expect(r).toHaveLength(1);
-    expect(r[0]!.key).toBe("vaswani2017");
-  });
-  it("flattens any failure to []", async () => {
-    expect(await searchOpenAlex("x", { fetch: notOkFetch(503) })).toEqual([]);
-    expect(await searchOpenAlex("x", { fetch: explodingFetch })).toEqual([]);
-  });
-  it("returns [] for an empty query without touching the network", async () => {
-    expect(await searchOpenAlex("   ", { fetch: explodingFetch })).toEqual([]);
-  });
-});
-
 it("removes markup from the title and the source", async () => {
-  const [entry] = await searchOpenAlex("coli", {
+  const outcome = await searchOpenAlexDetailed("coli", {
     fetch: okFetch([
       {
         title: "The <i>E. coli</i> &amp; friends",
@@ -282,8 +266,8 @@ it("removes markup from the title and the source", async () => {
       },
     ]),
   });
-  expect(entry).toMatchObject({
-    title: "The E. coli & friends",
-    journal: "Soil & Water",
+  expect(outcome).toMatchObject({
+    ok: true,
+    entries: [{ title: "The E. coli & friends", journal: "Soil & Water" }],
   });
 });
