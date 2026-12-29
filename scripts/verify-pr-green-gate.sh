@@ -48,7 +48,15 @@ jq -e '
 
 proof_dir=$(mktemp -d)
 trap 'rm -rf "$proof_dir"' EXIT
-gh run download "$run_id" --repo "$repo" --name "full-green-gate-tree-$attempt" --dir "$proof_dir"
+# Rerunning only failed jobs starts a new attempt but keeps the proof of the
+# attempt that ran the gate, so take the newest proof this run still holds.
+artifacts=$(gh api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100")
+proof_attempt=$(jq -er '
+  [.artifacts[] | select(.expired == false) | .name
+    | capture("^full-green-gate-tree-(?<attempt>[0-9]+)$").attempt | tonumber]
+  | max
+' <<< "$artifacts")
+gh run download "$run_id" --repo "$repo" --name "full-green-gate-tree-$proof_attempt" --dir "$proof_dir"
 proof="$proof_dir/full-green-gate-tree"
 tested_sha=$(sed -n '2p' "$proof")
 [[ "$tested_sha" =~ ^[a-f0-9]{40}$ ]]
