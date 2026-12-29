@@ -19,6 +19,7 @@ import {
   type TextOpInput,
 } from "./propose-build.js";
 import {
+  briefDiagnostic,
   withLiveness,
   type ReadBinding,
   type ToolResult,
@@ -173,13 +174,7 @@ async function preview(
       mainFile: scratch.input.main,
       ok: checked.ok,
       pageCount: checked.pageCount,
-      diagnostics: checked.diagnostics.slice(0, 32).map((d) => ({
-        severity: d.severity,
-        message: d.message.slice(0, 1500),
-        path: d.path?.slice(0, 512),
-        span: d.span,
-        hints: d.hints?.slice(0, 4).map((h) => h.slice(0, 512)),
-      })),
+      diagnostics: checked.diagnostics.slice(0, 32).map(briefDiagnostic),
       truncated: checked.diagnostics.length > 32,
       ...(checked.ok
         ? { previewId }

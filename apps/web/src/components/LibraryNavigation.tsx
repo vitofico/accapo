@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Command } from "../commands/registry.js";
 import { projectSearchKey, statusCount, ui, uiFill } from "../ui-locale.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { DeskIcon } from "./DeskTools.js";
+import { ModalDialog } from "./ModalDialog.js";
 import "./library-navigation.css";
 
 interface NavigationProps {
@@ -218,13 +219,13 @@ export function LibraryNavigation(props: NavigationProps) {
   return (
     <>
       {drawer ? (
-        <NavigationDialog
+        <ModalDialog
           label={ui("Project navigation")}
           className="lib-nav-drawer"
           close={onCloseDrawer}
         >
           {navigation}
-        </NavigationDialog>
+        </ModalDialog>
       ) : (
         navigation
       )}
@@ -237,41 +238,6 @@ export function LibraryNavigation(props: NavigationProps) {
         />
       )}
     </>
-  );
-}
-
-function NavigationDialog({
-  className,
-  label,
-  close,
-  children,
-}: {
-  className: string;
-  label: string;
-  close: () => void;
-  children: React.ReactNode;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className={className}
-      aria-label={label}
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
-    >
-      {children}
-    </dialog>
   );
 }
 
@@ -320,7 +286,7 @@ function CollectionEditor({
   ).split("{name}");
   const error = collectionNameError(value, name, collections);
   return (
-    <NavigationDialog className="lib-collection" label={label} close={close}>
+    <ModalDialog className="lib-collection" label={label} close={close}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -387,7 +353,7 @@ function CollectionEditor({
           </button>
         </div>
       </form>
-    </NavigationDialog>
+    </ModalDialog>
   );
 }
 

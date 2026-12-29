@@ -63,3 +63,12 @@ test("#6 library: Insert cites a row in one click and closes the panel", async (
   // The panel closes only when the in-text cite was actually inserted.
   await expect(page.getByTestId("citation-panel")).toBeHidden({ timeout: 10_000 });
 });
+
+test("#6 library: Add all writes every reference and marks each row", async ({ page }) => {
+  await openLibraryWithEntries(page);
+  const panel = page.getByTestId("citation-panel");
+  await page.getByTestId("citation-library-add-all").click();
+  await expect(page.getByText("Added to /refs.bib: 2.")).toBeVisible();
+  await expect(panel.getByText("0 left to add", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("citation-library-add-all")).toBeDisabled();
+});

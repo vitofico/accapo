@@ -5,8 +5,7 @@
  * `@galley/agent` cores (`importReferences`, `searchLiterature`, `toHayagriva`,
  * `makeCiteKey`) and shape their output into the SAME `ResolvedCitation` the paste
  * flow produces, so a library row or a search hit flows through the panel's
- * existing review → `onInsert(@key)` / `onAddToBibliography` path with zero new
- * insertion machinery.
+ * existing review → `review.commit` path with zero new insertion machinery.
  *
  * Why re-key here: `importReferences` / `searchLiterature` assign keys against a
  * fresh, internal set — they don't know the project's existing bibliography. These
@@ -179,7 +178,7 @@ export function summariseRows(
 /**
  * #17.1 — parse a pasted BibTeX/RIS reference-library export into a reviewable,
  * de-duplicated, collision-free list of `LibraryRow`s ready for review then
- * `onAddToBibliography`. `format` selects the parser (`"auto"` detects RIS by a
+ * `review.commit`. `format` selects the parser (`"auto"` detects RIS by a
  * leading `TY  - ` tag, else BibTeX). Robust to junk/empty (returns an empty
  * result, never throws). Pure.
  */

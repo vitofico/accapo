@@ -31,6 +31,7 @@ import {
   rememberSearchDeviceOnly,
   keepRecoveredProjectLocal,
   keepVerifiedLocalCopy,
+  isCopyConfirmed,
   isLocalOnly,
   listServerCopies,
   restoreServerCopy,
@@ -90,8 +91,8 @@ async function seedEinsteinDemoOnce(
 /**
  * Server copies for the library (ADR-0035). On a deployment that keeps them:
  * lists the account's copies, and brings the copy of every project this
- * browser holds up to date in the background, one at a time, so a project
- * needs no opening to be on the server. Undefined where copies are off, and
+ * browser holds up to date in the background, so a project needs no opening to
+ * be on the server. A copy confirmed today is left alone until its project changes. Undefined where copies are off, and
  * then nothing here touches the network.
  */
 function useServerCopies(
@@ -166,6 +167,12 @@ function useServerCopies(
               (!accountPrefs.includes(p.id) || copyOf(p.id) !== undefined),
           )
         : [];
+      const confirmed = new Set(
+        pending.filter((p) => {
+          const copy = copyOf(p.id);
+          return copy !== undefined && isCopyConfirmed(p, copy);
+        }),
+      );
       setCopies(
         onServer.filter(
           (copy) => !erasedProjectIds.current.has(copy.projectId),
@@ -175,16 +182,18 @@ function useServerCopies(
         new Map(
           held.map((p) => [
             p.id,
-            pending.includes(p)
-              ? "uploading"
-              : !listed.ok && !isLocalOnly(p.id)
-                ? "unconfirmed"
-                : "local",
+            confirmed.has(p)
+              ? "server"
+              : pending.includes(p)
+                ? "uploading"
+                : !listed.ok && !isLocalOnly(p.id)
+                  ? "unconfirmed"
+                  : "local",
           ]),
         ),
       );
       queue.current = startLibraryCopyQueue(
-        pending,
+        pending.filter((p) => !confirmed.has(p)),
         async (p, signal, onProgress) => {
           if (erasedProjectIds.current.has(p.id)) return;
           const result = await uploadServerCopy(p, copyOf(p.id), syncUrl(), {

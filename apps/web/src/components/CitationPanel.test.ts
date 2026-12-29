@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   resolveCitation,
-  buildCitationSnippet,
   previewDedup,
   citationInBibliography,
   SEARCH_SOURCES,
@@ -183,18 +182,6 @@ describe("CitationPanel.citationInBibliography (#6 search-insert)", () => {
   });
   it("is false against an empty set and empty keys", () => {
     expect(citationInBibliography("anything", [], new Set())).toBe(false);
-  });
-});
-
-describe("CitationPanel.buildCitationSnippet (#6)", () => {
-  it("inserts the in-text Typst cite sigil `@<key>` (NOT the Hayagriva YAML)", async () => {
-    const r = await resolveCitation({ input: BIBTEX, fetch: explodingFetch });
-    const snippet = buildCitationSnippet(r);
-    // Only the in-text cite goes into the .typ body; the YAML entry belongs in
-    // the bibliography file and is routed via onAddToBibliography, not here.
-    expect(snippet).toBe("@vaswani2017");
-    expect(snippet).not.toContain("vaswani2017:"); // no raw YAML in the doc body
-    expect(snippet).not.toContain("type:");
   });
 });
 

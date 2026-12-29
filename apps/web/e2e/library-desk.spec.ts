@@ -405,6 +405,28 @@ test("a closed dialog gives focus back to the button that opened it", async ({
   await expect(cards).toHaveCount(1);
 });
 
+test("a click outside a library dialog closes it, a click on its edge does not", async ({
+  page,
+}) => {
+  await openProjects(page, ["Optics"]);
+  for (const name of ["Storage & recovery", "New collection"]) {
+    await page.getByRole("button", { name, exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name });
+    await expect(dialog).toBeVisible();
+    const box = (await dialog.boundingBox())!;
+    await page.mouse.click(box.x + 4, box.y + box.height / 2);
+    await expect(dialog).toBeVisible();
+    // Text selected past the edge ends its click on the backdrop.
+    await page.mouse.move(box.x + 60, box.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 20, box.y + 40);
+    await page.mouse.up();
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(box.x - 20, box.y + 40);
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test("trashed projects stay readable and are counted for screen readers", async ({
   page,
 }) => {

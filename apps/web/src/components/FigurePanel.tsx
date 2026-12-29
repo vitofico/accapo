@@ -81,12 +81,6 @@ export interface FigurePanelProps {
    * a PNG (#10). Passed by the shell from the running preview; absent today.
    */
   previewSvg?: string;
-  /**
-   * Rail & Islands (#19.2): when true the panel renders as a DOCKED card (no
-   * fixed backdrop, no modal dialog semantics) inside the shell's dock host.
-   * Default false — the modal presentation is byte-for-byte unchanged.
-   */
-  docked?: boolean;
 }
 
 export function FigurePanel({
@@ -99,7 +93,6 @@ export function FigurePanel({
   verifyCompilerFactory,
   capabilities,
   previewSvg,
-  docked,
 }: FigurePanelProps) {
   const [suggestion,setSuggestion]=useState("");
   const [description, setDescription] = useState("");
@@ -258,9 +251,9 @@ export function FigurePanel({
     }
   };
 
-  const panel = (
+  return (
     <div
-      className={`authoring-panel${docked ? " authoring-panel--docked" : ""}`}
+      className="authoring-panel authoring-panel--docked"
       data-testid="figure-panel"
       onClick={(e) => e.stopPropagation()}
     >
@@ -458,18 +451,6 @@ export function FigurePanel({
           </details>
         )}
       </div>
-    </div>
-  );
-  if (docked) return panel;
-  return (
-    <div
-      className="authoring-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Generate a figure"
-      onClick={onClose}
-    >
-      {panel}
     </div>
   );
 }

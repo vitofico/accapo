@@ -22,6 +22,7 @@ it("retains a resumable journal when another tab blocks removal, then removes al
   values.set("galley.agentSessions.other-p", "{}");
   values.set("galley.agentSessions.p", "{}");
   values.set("galley.copy.confirmed.p", "{}");
+  values.set("galley.copy.changed.p", "1");
   values.set("galley.seed.p", "{}");
   const removed: string[] = [];
   let blocked = true;

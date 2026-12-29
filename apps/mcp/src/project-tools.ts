@@ -7,6 +7,7 @@ import { registerScratchTools, type PreviewBinding } from "./scratch-tools.js";
 import type { HostedCompileInput } from "./hosted/compile-assets.js";
 import { READ_LIMITS } from "./surface.js";
 import {
+  compileDiagnostics,
   compileServiceResult,
   cursorParam,
   errorResult,
@@ -66,7 +67,7 @@ async function compileLive(b: ProjectBinding) {
       target: "live",
       ok: browser.ok,
       pageCount: browser.pageCount,
-      diagnostics: browser.diagnostics,
+      ...compileDiagnostics(browser.diagnostics),
     });
   } catch (err) {
     return errorResult(

@@ -179,7 +179,7 @@ row except `get_capabilities` and `list_projects`.
 | `check_document` | Check live writing goals, editorial markers and references, or inspect a pending edit for changed tokens. |
 | `list_bibliography` | List compact BibTeX entries. Verify display keys against source before citing. |
 | `semantic_search` | Rank related passages in one project without an external embedding service. |
-| `compile` | Check live inputs through loopback, the paired browser preview or the hosted compiler. Pending proposals are excluded. |
+| `compile` | Check live inputs through loopback, the paired browser preview or the hosted compiler. Pending proposals are excluded. Returns at most 100 diagnostics, errors first; when there were more, `data.diagnosticsTotal` counts them and `meta.truncated` is true. |
 
 ### Discovery and continuation
 

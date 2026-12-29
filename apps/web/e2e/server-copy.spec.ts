@@ -272,6 +272,47 @@ async function readBrowserFigure(page: Page, projectId: string) {
   );
 }
 
+test("the library checks a confirmed copy again only after its project changed", async ({
+  browser,
+}) => {
+  const { context, page } = await signedIn(browser);
+  const sockets: string[] = [];
+  page.on("websocket", (socket) => {
+    if (socket.url().startsWith("ws://localhost:1235")) sockets.push(socket.url());
+  });
+  const saved = async (ids: string[]) => {
+    for (const id of ids)
+      await expect(card(page, id)).toContainText("Saved on this server");
+  };
+  const visit = async () => {
+    sockets.length = 0;
+    await page.goto("/");
+  };
+  try {
+    const ids: string[] = [];
+    for (const name of ["Alpha", "Beta", "Gamma"])
+      ids.push(await createProject(page, name));
+    await visit();
+    await saved(ids);
+
+    await visit();
+    await saved(ids);
+    expect(sockets).toEqual([]);
+
+    const marker = `changed-${Date.now()}`;
+    await openAndType(page, ids[1]!, marker);
+    const [room] = await liveRoomsOf(ids[1]!);
+    await visit();
+    await expect.poll(() => sockets.length).toBe(1);
+    expect(sockets[0]).toContain(room!.roomId);
+    await saved(ids);
+    expect(sockets).toHaveLength(1);
+    expect(await storedText(room!.roomId)).toContain(marker);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a deleted project never reappears in the open library's server list", async ({
   browser,
 }) => {

@@ -338,6 +338,59 @@ export async function ensureServerCopy(
   return kept.copy;
 }
 
+// Keys end in the project id, which is how deleting a project finds them.
+const COPY_CONFIRMED_PREFIX = "galley.copy.confirmed.";
+const COPY_CHANGED_PREFIX = "galley.copy.changed.";
+const COPY_CONFIRMED_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** Note that this browser's document changed, so its last confirmed copy is out of date. */
+export function recordCopyChange(projectId: string): void {
+  try {
+    localStorage.setItem(COPY_CHANGED_PREFIX + projectId, String(Date.now()));
+  } catch {
+    // Full storage still allows removal, and without a confirmation the copy is checked.
+    try {
+      localStorage.removeItem(COPY_CONFIRMED_PREFIX + projectId);
+    } catch {
+      /* Blocked storage holds no confirmation either. */
+    }
+  }
+}
+
+/**
+ * Whether the listed copy was confirmed within the last day and nothing in
+ * this browser changed since, so the library need not check it again. A
+ * project whose changes were never recorded is always checked.
+ */
+export function isCopyConfirmed(
+  held: { id: string; name: string },
+  copy: ServerCopy,
+  now = Date.now(),
+): boolean {
+  // A project renamed here still has to rename its copy.
+  if (projectName(held.name) !== (copy.name ?? "")) return false;
+  try {
+    const confirmed: unknown = JSON.parse(
+      localStorage.getItem(COPY_CONFIRMED_PREFIX + held.id) ?? "null",
+    );
+    const changedAt = Number(
+      localStorage.getItem(COPY_CHANGED_PREFIX + held.id),
+    );
+    if (typeof confirmed !== "object" || confirmed === null) return false;
+    const { roomId, confirmedAt } = confirmed as Record<string, unknown>;
+    return (
+      roomId === copy.roomId &&
+      typeof confirmedAt === "number" &&
+      confirmedAt <= now &&
+      now - confirmedAt < COPY_CONFIRMED_FOR_MS &&
+      changedAt > 0 &&
+      changedAt < confirmedAt
+    );
+  } catch {
+    return false;
+  }
+}
+
 export type ServerCopyTextState = "uploading" | "unconfirmed" | "server";
 
 /** Keep the saved indicator tied to the most recent document state and link. */
@@ -467,6 +520,8 @@ export async function uploadServerCopy(
   syncUrl: string,
   deps: ServerCopySyncDeps = {},
 ): Promise<"synced" | "assets" | "empty" | "failed"> {
+  // An edit made from here on may miss the document loaded below.
+  const confirmedAt = Date.now();
   const project = new CollabProject();
   const store = (deps.draftStore ?? createIndexeddbDraftStore)(
     localProjectDbName(held.id),
@@ -536,11 +591,8 @@ export async function uploadServerCopy(
     signal.throwIfAborted();
     try {
       localStorage.setItem(
-        `galley.copy.confirmed.${held.id}`,
-        JSON.stringify({
-          confirmedAt: Date.now(),
-          revision: Array.from(Y.encodeStateVector(project.doc)),
-        }),
+        COPY_CONFIRMED_PREFIX + held.id,
+        JSON.stringify({ confirmedAt, roomId: copy.roomId }),
       );
     } catch {
       /* Confirmation remains valid when optional device storage is unavailable. */

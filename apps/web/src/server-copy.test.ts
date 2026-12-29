@@ -1,9 +1,88 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
 import type { CollabConnection } from "@galley/collab";
-import { listServerCopies, watchServerCopyText } from "./server-copy.js";
+import type * as HostedConnector from "./hosted-connector.js";
+import {
+  isCopyConfirmed,
+  listServerCopies,
+  recordCopyChange,
+  uploadServerCopy,
+  watchServerCopyText,
+} from "./server-copy.js";
 
-afterEach(() => vi.useRealTimers());
+// A relay that has every update as soon as it is asked.
+vi.mock("./hosted-connector.js", async (original) => ({
+  ...(await original<typeof HostedConnector>()),
+  openConnectorReplica: () => ({
+    onSynced(done: () => void) {
+      queueMicrotask(done);
+      return () => {};
+    },
+    confirmPersisted: async () => true,
+    destroy() {},
+  }),
+}));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("leaves a confirmed copy alone until the project, its name or its room changes", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  });
+  const held = { id: "p", name: "Thesis" };
+  const copy = {
+    roomId: "room",
+    projectId: "p",
+    name: "Thesis",
+    kind: "copy",
+  } as const;
+  const upload = (whileLoading = () => {}) =>
+    uploadServerCopy(held, copy, "wss://relay.example", {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      }),
+      draftStore: (_name, doc) => ({
+        whenSynced: Promise.resolve().then(async () => {
+          doc.getText("main").insert(0, "draft");
+          await vi.advanceTimersByTimeAsync(5);
+          whileLoading();
+        }),
+        destroy() {},
+      }),
+    });
+
+  // No change was ever recorded: an older tab may have edited without a trace.
+  expect(await upload()).toBe("synced");
+  expect(isCopyConfirmed(held, copy)).toBe(false);
+
+  recordCopyChange("p");
+  expect(isCopyConfirmed(held, copy)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await upload()).toBe("synced");
+  expect(isCopyConfirmed(held, copy)).toBe(true);
+  expect(isCopyConfirmed({ ...held, name: "Renamed" }, copy)).toBe(false);
+  expect(isCopyConfirmed(held, { ...copy, roomId: "another" })).toBe(false);
+
+  // An edit made while the copy was written is not in it.
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await upload(() => recordCopyChange("p"))).toBe("synced");
+  expect(isCopyConfirmed(held, copy)).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await upload()).toBe("synced");
+  expect(isCopyConfirmed(held, copy)).toBe(true);
+  await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+  expect(isCopyConfirmed(held, copy)).toBe(false);
+});
 
 it("shows a server copy only after the latest edit is acknowledged and retries after reconnect", async () => {
   vi.useFakeTimers();

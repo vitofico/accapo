@@ -881,6 +881,10 @@ const italian: Readonly<Record<string, string>> = {
   "You wrote this text for an earlier version of the document. Check it against the current changes.":
     "Hai scritto questo testo per una versione precedente del documento. Confrontalo con le modifiche attuali.",
   Hint: "Suggerimento",
+  "Added to {path}: {n}.": "Aggiunti a {path}: {n}.",
+  "Already present: {n}.": "Già presenti: {n}.",
+  "Not added, because the key now refers to a different work: {keys}. Refresh the results.":
+    "Non aggiunti, perché la chiave ora indica un’altra opera: {keys}. Aggiorna i risultati.",
 };
 const descriptions: Readonly<Record<string, string>> = {
   "einstein-1905":
