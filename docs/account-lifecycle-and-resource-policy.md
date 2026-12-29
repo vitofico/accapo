@@ -98,7 +98,8 @@ unavailable policies deny growth. No second allowance is created for binaries or
 history. Raw CRDT append-log overhead retains its separate log/compaction bound.
 
 Checkpoints are taken at durable compaction (including idle/shutdown), and via the
-editor's explicit Save Version action. History is bounded to **20 checkpoints**
+editor's explicit Save Version action. The routine folds that only keep an open
+room's log short take none. History is bounded to **20 checkpoints**
 and **30 days** by default, configurable with
 `GALLEY_SYNC_HISTORY_MAX_VERSIONS` (1–1000) and `GALLEY_SYNC_HISTORY_DAYS` (1–365).
 Age pruning runs when listing or creating history. A replacement reserves its

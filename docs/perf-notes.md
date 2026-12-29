@@ -37,11 +37,12 @@ structure in the snapshot; a long single-transaction edit run compacts far more.
   own log at `PREFERRED_TRIM_SIZE`. Do not add a second policy there: it would
   touch the seed-once / server-authority persistence logic for no gain.
 - **The sync server** appends every update to its room log (files or PostgreSQL)
-  and folds it into one snapshot when the room closes. An open room without a
-  storage quota also folds after `COMPACTION_MAX_LOG_ENTRIES` (512) appends. With
-  a quota, the log's size decides instead (`GALLEY_SYNC_COMPACT_FLOOR_BYTES`).
-  Do not add the count there: each hosted compaction stores a history checkpoint
-  and prunes the oldest, so frequent folding would evict saved versions.
+  and folds it into one snapshot when the room closes. An open room also folds
+  after `COMPACTION_MAX_LOG_ENTRIES` (512) appends, and under a storage quota when
+  the log outgrows `GALLEY_SYNC_COMPACT_FLOOR_BYTES`. A fold by count alone is
+  marked `routine`: a hosted store takes no history checkpoint for it, because
+  each checkpoint prunes the oldest and frequent folding would evict saved
+  versions. A checkpoint still follows every floor's worth of written log.
 - **The version store** holds materialized file trees per version, not CRDT
   updates, so there is no log to compact.
 

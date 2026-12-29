@@ -201,7 +201,10 @@ export interface ProjectStore {
 export interface CrdtStore {
   appendUpdate(projectId: ProjectId, update: Uint8Array): Promise<void>;
   loadUpdates(projectId: ProjectId): Promise<Uint8Array[]>;
-  compact(projectId: ProjectId): Promise<void>;
+  /** Fold the log into one snapshot. `routine` says the room is still in use and
+   * only the length of its log asked for this. That happens often, so a store that
+   * also keeps saved versions must not take one then: it would push out older ones. */
+  compact(projectId: ProjectId, options?: { routine?: boolean }): Promise<void>;
   /** Optional drain and fsync barrier. A relay can indicate that the same
    * loaded room already passed a barrier, so durable adapters need not resync
    * existing files. Rejects if durability cannot be confirmed. */

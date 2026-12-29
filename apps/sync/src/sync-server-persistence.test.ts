@@ -236,39 +236,52 @@ describe("sync server — CRDT persistence (B1.3, integration)", () => {
     }
   }, 40_000);
 
-  it("does not fold by update count under a quota: hosted compaction also prunes saved versions", async () => {
+  it("folds a long log under a quota too, and saves a version only when enough was written", async () => {
     const dir = await makeDir();
     const files = new FsCrdtStore(dir);
     const compacted = vi.fn();
     const store: CrdtStore = {
       appendUpdate: (id, update) => files.appendUpdate(id, update),
       loadUpdates: (id) => files.loadUpdates(id),
-      compact: async (id) => {
-        compacted();
+      compact: async (id, options) => {
         await files.compact(id);
+        compacted(options);
       },
     };
     const server = await startSyncServer(0, {
       crdtStore: store,
-      storageQuota: { getCaps: async () => ({ maxContentBytes: 1024 * 1024 }) },
+      storageQuota: {
+        getCaps: async () => ({ maxContentBytes: 1024 * 1024 }),
+        // One round of the edits below writes about 9 kB of log, two about 18 kB.
+        compactionFloorBytes: 14_000,
+      },
     });
     const doc = new CollabDocument("");
     const a = client(server, "proj-quota", doc);
     try {
       a.connect();
       await vi.waitFor(() => expect(server.roomCount()).toBe(1), settle);
-      for (let i = 0; i < COMPACTION_MAX_LOG_ENTRIES + 20; i++)
-        doc.transact((t) => t.insert(t.length, "x"), HUMAN);
-      await vi.waitFor(async () => {
-        expect((await persistedSource(files, "proj-quota")).length).toBe(COMPACTION_MAX_LOG_ENTRIES + 20);
-      }, { timeout: 30_000, interval: 100 });
-      expect(compacted).not.toHaveBeenCalled();
+      const round = COMPACTION_MAX_LOG_ENTRIES + 1;
+      for (const [folds, routine] of [[1, true], [2, false], [3, true]] as const) {
+        for (let i = 0; i < round; i++)
+          doc.transact((t) => t.insert(t.length, "x"), HUMAN);
+        await vi.waitFor(() => expect(compacted).toHaveBeenCalledTimes(folds), {
+          timeout: 30_000,
+          interval: 50,
+        });
+        expect(compacted).toHaveBeenLastCalledWith({ routine });
+        const stored = await files.loadUpdates("proj-quota");
+        expect(stored.length).toBeLessThan(100);
+        expect(new CollabDocument("", restoreDoc(stored)).getSource()).toBe(
+          "x".repeat(round * folds),
+        );
+      }
     } finally {
       a.destroy();
       await server.close();
       await rm(dir, { recursive: true, force: true });
     }
-  }, 40_000);
+  }, 100_000);
 
   it("close() compacts AND awaits the write — the store is flushed the moment it resolves", async () => {
     const dir = await makeDir();

@@ -345,8 +345,10 @@ interface Room {
   repairTimer?: ReturnType<typeof setTimeout>;
   durabilityToken: object;
   durabilityFlushed: boolean;
-  /** Without a quota: updates appended since the last scheduled compaction. */
+  /** Updates appended since the last scheduled compaction. */
   appendsSinceCompaction: number;
+  /** With a quota: log bytes since the last compaction that may save a version. */
+  bytesSinceVersion: number;
   /** A `store.compact` is chained + running (the in-flight flag: no double-fire). */
   compacting: boolean;
   /**
@@ -1089,21 +1091,30 @@ export function startSyncServer(
    * been folded in) that never UNDER-counts the log, so the high-water can still
    * refire. Otherwise repeated slow-compact + churn cycles would erase the tail and
    * the log would grow unbounded while the counter never crossed the high-water.
+   *
+   * `routine` marks a fold asked for by the number of files alone. It comes round
+   * every few hundred edits, so a hosted store takes no saved version for it.
    */
-  const scheduleCompaction = (name: string, room: Room): void => {
+  const scheduleCompaction = (
+    name: string,
+    room: Room,
+    routine = false,
+  ): void => {
     const store = room.store;
     if (store === undefined || room.compacting) return;
     room.compacting = true;
     room.appendsSinceCompaction = 0;
     const logBytesAtSchedule = room.logBytes;
+    const versionBytesAtSchedule = room.bytesSinceVersion;
     room.whenWritten = room.whenWritten
-      .then(() => store.compact(name))
+      .then(() => store.compact(name, { routine }))
       .then(
         () => {
           // The last peer may have disconnected mid-compaction, reaping (and
           // DESTROYING) the room's doc. Re-encoding a destroyed doc is meaningless
           // (and unsafe) — skip; the counters die with the room.
           if (rooms.get(name) !== room) return;
+          if (!routine) room.bytesSinceVersion -= versionBytesAtSchedule;
           const freshEncode = Y.encodeStateAsUpdate(room.doc).byteLength;
           const tail = Math.max(0, room.logBytes - logBytesAtSchedule); // bytes appended since schedule
           room.logBytes = freshEncode + tail;
@@ -1124,14 +1135,24 @@ export function startSyncServer(
   };
 
   /**
-   * Compaction high-water trigger, checked on every append. The log is folded
-   * only once it exceeds max(floor, 2× the exact content size), so steady editing
-   * never triggers a recompute/compact — the fresh exact is re-checked before a
-   * fold is scheduled so a large single write does not spuriously compact.
+   * Compaction trigger, checked on every append. Each update is one small file,
+   * so the log is folded after COMPACTION_MAX_LOG_ENTRIES of them; without that,
+   * typing leaves thousands of files for the next load to read and sync.
+   *
+   * With a quota it is also folded once it exceeds max(floor, 2× the exact content
+   * size). The fresh exact is re-checked before that fold is scheduled so a large
+   * single write does not spuriously compact. As much log as that, over any number
+   * of routine folds, still earns a hosted room one saved version.
    */
   const maybeCompact = (name: string, room: Room): void => {
     if (room.store === undefined || room.compacting) return;
-    const floor = quota!.compactionFloorBytes ?? DEFAULT_COMPACTION_FLOOR_BYTES;
+    const floor = quota?.compactionFloorBytes ?? DEFAULT_COMPACTION_FLOOR_BYTES;
+    if (room.appendsSinceCompaction > COMPACTION_MAX_LOG_ENTRIES) {
+      const due = Math.max(floor, 2 * room.lastExactContentBytes);
+      scheduleCompaction(name, room, room.bytesSinceVersion <= due);
+      return;
+    }
+    if (quota === undefined) return;
     if (room.logBytes <= Math.max(floor, 2 * room.lastExactContentBytes))
       return;
     const exact = recomputeExact(room);
@@ -1406,6 +1427,7 @@ export function startSyncServer(
       durabilityToken: {},
       durabilityFlushed: false,
       appendsSinceCompaction: 0,
+      bytesSinceVersion: 0,
       compacting: false,
       notifiedFull: new Map<
         WebSocket,
@@ -1429,8 +1451,10 @@ export function startSyncServer(
         // into both the raw-log size and the cheap content upper bound.
         const appendedBytes = update.byteLength;
         const epochAtAppend = room.logEpoch;
+        room.appendsSinceCompaction++;
         if (quota !== undefined) {
           room.logBytes += appendedBytes;
+          room.bytesSinceVersion += appendedBytes;
           room.bytesAppendedSinceExact += appendedBytes;
           quota.recordContent?.(
             name,
@@ -1457,12 +1481,7 @@ export function startSyncServer(
         // Fold the log if it has outgrown its snapshot (B2). Called AFTER the
         // append is chained onto `whenWritten` so the compact runs strictly after
         // the append that triggered it.
-        // A quota already bounds the log by size. Counting there too would compact
-        // often enough to push saved versions out of hosted history, because each
-        // hosted compaction also stores a checkpoint and prunes the oldest.
-        if (quota !== undefined) maybeCompact(name, room);
-        else if (++room.appendsSinceCompaction > COMPACTION_MAX_LOG_ENTRIES)
-          scheduleCompaction(name, room);
+        maybeCompact(name, room);
       }
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, messageSync);

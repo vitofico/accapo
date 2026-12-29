@@ -11,6 +11,8 @@
  * and is asserted byte-for-byte unchanged.
  */
 import { describe, it, expect, vi } from "vitest";
+import * as Y from "yjs";
+import { CollabDocument } from "@galley/collab";
 import { FsCrdtStore } from "@galley/persistence";
 import { buildSyncOptions, parseAllowedOrigins } from "./server-config.js";
 
@@ -259,6 +261,19 @@ it("opts into bounded hosted storage only with durable aggregate policy and reta
     };
     const options = buildSyncOptions(env);
     expect(options.hostedStorage).toBeDefined();
+    // A fold for the length of the log alone must not use up the saved versions.
+    const checkpoint = vi
+      .spyOn(options.hostedStorage!, "checkpoint")
+      .mockResolvedValue(undefined);
+    const crdt = options.crdtStore!;
+    const text = new CollabDocument("typed");
+    for (let i = 0; i < 2; i++)
+      await crdt.appendUpdate("room", Y.encodeStateAsUpdate(text.doc));
+    await crdt.compact("room", { routine: true });
+    expect(await crdt.loadUpdates("room")).toHaveLength(1);
+    expect(checkpoint).not.toHaveBeenCalled();
+    await crdt.compact("room");
+    expect(checkpoint).toHaveBeenCalledTimes(1);
     expect(options.revalidateConnections).toBe(true);
     expect(() =>
       buildSyncOptions({ ...env, GALLEY_SYNC_HISTORY_MAX_VERSIONS: "1001" }),

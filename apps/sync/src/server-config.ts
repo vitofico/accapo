@@ -283,8 +283,9 @@ export function buildSyncOptions(
         loadUpdates: (room) => store.loadUpdates(room),
         flush: (room, previouslyFlushed) => store.flush!(room, previouslyFlushed),
         retire: (room) => store.retire!(room),
-        compact: async (room) => {
+        compact: async (room, compactOptions) => {
           await store.compact(room);
+          if (compactOptions?.routine) return;
           const updates = await store.loadUpdates(room);
           if (updates.length) {
             // History is optional: exhausted budget must not break durable live writes.
