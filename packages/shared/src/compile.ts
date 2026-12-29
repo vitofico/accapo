@@ -115,8 +115,8 @@ export async function computeCompileArtifact(
 ): Promise<CompileArtifact> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new Error("Web Crypto SubtleCrypto is unavailable");
-  // Hash a fresh slice so a view into a larger buffer hashes only its own bytes.
-  const digest = await subtle.digest("SHA-256", bytes.slice().buffer);
+  // A view into a larger buffer hashes only its own bytes, so no copy is needed.
+  const digest = await subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
   const view = new Uint8Array(digest);
   let hash = "";
   for (const b of view) hash += b.toString(16).padStart(2, "0");

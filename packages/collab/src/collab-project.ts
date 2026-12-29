@@ -95,9 +95,29 @@ export interface SeedFile {
   text: string;
 }
 
-// One local invalidation epoch per document, shared by wrappers. A state vector
-// alone cannot observe delete-only updates and is not a cache revision token.
-const revisionEpochs = new WeakMap<Y.Doc, { value: number }>();
+/** What the wrappers of one document share about its current state. */
+interface DocState {
+  // One local invalidation epoch per document. A state vector alone cannot
+  // observe delete-only updates and is not a cache revision token.
+  epoch: number;
+  /** The last string of each file text, dropped when that text changes. */
+  readonly strings: WeakMap<Y.Text, string>;
+}
+const docStates = new WeakMap<Y.Doc, DocState>();
+
+function docState(doc: Y.Doc): DocState {
+  const existing = docStates.get(doc);
+  if (existing) return existing;
+  const state: DocState = { epoch: 0, strings: new WeakMap() };
+  docStates.set(doc, state);
+  doc.on("update", () => { state.epoch++; });
+  // Fires before any observer of the change, so none of them can read old text.
+  doc.on("beforeObserverCalls", (transaction: Y.Transaction) => {
+    for (const type of transaction.changed.keys())
+      state.strings.delete(type as unknown as Y.Text);
+  });
+  return state;
+}
 
 export class CollabProject {
   readonly doc: Y.Doc;
@@ -107,18 +127,11 @@ export class CollabProject {
   private readonly projectMeta: Y.Map<unknown>;
   private readonly genId: FileIdGenerator;
   private counter: number;
-  private readonly revisionEpoch: { value: number };
+  private readonly state: DocState;
 
   constructor(doc: Y.Doc = new Y.Doc(), opts: { newId?: FileIdGenerator } = {}) {
     this.doc = doc;
-    let epoch = revisionEpochs.get(doc);
-    if (!epoch) {
-      epoch = { value: 0 };
-      revisionEpochs.set(doc, epoch);
-      const token = epoch;
-      doc.on("update", () => { token.value++; });
-    }
-    this.revisionEpoch = epoch;
+    this.state = docState(doc);
     this.fileMeta = doc.getMap<Y.Map<unknown>>(FILE_META);
     this.fileTexts = doc.getMap<Y.Text>(FILE_TEXTS);
     this.binaryMeta = doc.getMap<Y.Map<unknown>>(BINARY_META);
@@ -340,9 +353,26 @@ export class CollabProject {
     return {
       fileId,
       path: canonicalizePath(String(meta.get("path") ?? "")),
-      text: text instanceof Y.Text ? text.toString() : "",
+      text: text instanceof Y.Text ? this.readText(text) : "",
       deleted: meta.get("deleted") === true,
     };
+  }
+
+  /**
+   * A text as a string, walking its items only when it changed since the last
+   * read. While any transaction is open or still being announced, the text may be
+   * ahead of the invalidation above, so it is read afresh and not remembered.
+   * A destroyed document announces nothing any more.
+   */
+  private readText(text: Y.Text): string {
+    if (this.doc._transactionCleanups.length > 0 || this.doc.isDestroyed)
+      return text.toString();
+    let value = this.state.strings.get(text);
+    if (value === undefined) {
+      value = text.toString();
+      this.state.strings.set(text, value);
+    }
+    return value;
   }
 
   /** All files (including tombstoned), sorted deterministically by [path, id]. */
@@ -451,7 +481,7 @@ export class CollabProject {
   /** Local O(1) cache/guard token, including delete-only updates. It is not a
    * wire state vector or content hash; awareness changes do not advance it. */
   revision(): string {
-    return String(this.revisionEpoch.value);
+    return String(this.state.epoch);
   }
 
   /**
