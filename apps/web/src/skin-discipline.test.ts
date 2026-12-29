@@ -27,3 +27,19 @@ describe("skin discipline: no brand literals in component CSS", () => {
     });
   }
 });
+
+describe("design tokens: a name that exists nowhere silently ignores the theme", () => {
+  const defined = new Set(
+    ["styles.css", "theme.css"].flatMap((f) =>
+      [...readFileSync(join(__dirname, f), "utf8").matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]),
+    ),
+  );
+  for (const f of ["rail-and-pills.css", "document-workbench.css", "hosted-runs.css"]) {
+    it(`${f} uses only tokens the theme defines`, () => {
+      const css = readFileSync(join(DIR, f), "utf8");
+      const used = [...css.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]);
+      const local = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+      expect(used.filter((name) => !defined.has(name) && !local.has(name))).toEqual([]);
+    });
+  }
+});

@@ -348,6 +348,10 @@ export function createProjectSession(
       subscribeAwareness: (cb) =>
         subscribePeerAwareness(connection.awareness, project.doc.clientID, cb),
       subscribeSynced: (cb) => connection.onSynced(cb),
+      subscribeConnected: (cb) =>
+        connection.onStatus((status) => {
+          if (status === "connected") cb();
+        }),
     });
   }
   // GC (wave-13, Security round #4): destructive orphan GC runs ONLY for a
@@ -527,6 +531,10 @@ export function connectProjectSession(
           cb,
         ),
       subscribeSynced: (cb) => connection.onSynced(cb),
+      subscribeConnected: (cb) =>
+        connection.onStatus((status) => {
+          if (status === "connected") cb();
+        }),
     });
     const innerDestroy = channel.destroy;
     channel.destroy = (): void => {
@@ -685,6 +693,8 @@ export interface BlobSyncDeps {
   subscribeAwareness: (cb: () => void) => () => void;
   /** Subscribe to the connection's first-sync signal; returns an unsubscribe. */
   subscribeSynced: (cb: () => void) => () => void;
+  /** Subscribe to every (re)open of the link; returns an unsubscribe. */
+  subscribeConnected: (cb: () => void) => () => void;
   /** Mint a rotating requestId (tests inject deterministic ids). Defaults to random. */
   mintRequestId?: () => string;
 }
@@ -718,7 +728,7 @@ export interface BlobSyncHandle {
  *   - (HOLDER) serves bytes for a peer's want ONLY when
  *     `isServable(hash) && has(hash)` — a durable local grant AND the bytes present.
  *     The peer-writable snapshot is NEVER consulted for serve authority. Work is
- *     bounded per `(clientId, hash)` to 2 attempts (initial + one retry); `requestId`
+ *     bounded per `(clientId, hash)` to 2 attempts (initial + one retry) per connected period; `requestId`
  *     carries NO authorization or dedup meaning. Multiple requesters for one hash
  *     collapse into ONE broadcast, recording every `(clientId, hash)` as attempted.
  *
@@ -736,14 +746,14 @@ export function wireBlobSync(deps: BlobSyncDeps): BlobSyncHandle {
   // Currently-registered transport expectations: hash → asserted size. The exact
   // set we have `expect()`ed on the channel (and advertise). Reconciled every pass.
   const activeExpects = new Map<string, number>();
-  // Per-connected-session serve ledger, keyed `${clientId} ${hash}` → attempt count
-  // (cap 2). Its lifetime IS this session — a reconnect / new Yjs clientID mints a
-  // fresh wireBlobSync and thus a fresh ledger. `requestId` never keys it.
+  // Serve ledger, keyed `${clientId} ${hash}` → attempt count (cap 2). It covers one
+  // connected period: every (re)connect clears it. `requestId` never keys it.
   const attempts = new Map<string, number>();
   // Hashes with a broadcast in flight — a transient guard so overlapping passes don't
   // double-broadcast the SAME bytes (distinct from the durable attempt ledger).
   const inFlight = new Set<string>();
   const hostedUploaded = new Set<string>();
+  // Upload attempts per hash (cap 2), also counted per connected period.
   const hostedAttempts = new Map<string, number>();
   const hosting = new Set<string>();
   let currentRequestId = mintRequestId();
@@ -981,10 +991,19 @@ export function wireBlobSync(deps: BlobSyncDeps): BlobSyncHandle {
     demandGen += 1;
     schedule();
   };
+  // A failure retries at once, so a short outage can spend both tries. A link that is
+  // back makes every transfer worth trying again.
+  const onConnected = (): void => {
+    attempts.clear();
+    hostedAttempts.clear();
+    demandGen += 1;
+    schedule();
+  };
   const unsubs = [
     deps.subscribeDoc(onDoc),
     deps.subscribeAwareness(schedule),
     deps.subscribeSynced(onSynced),
+    deps.subscribeConnected(onConnected),
   ];
 
   return {

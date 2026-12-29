@@ -76,6 +76,7 @@ import type { AuthUser } from "../auth-gate.js";
 import { connectedElsewhere } from "../hosted-connector.js";
 import { libraryOwnerScope, localEditTime } from "../library-activity.js";
 import { loadLibraryThumbnail } from "../library-thumbnail.js";
+import { matchesKeys } from "../use-shortcuts.js";
 import {
   isSearchDeviceOnly,
   listAccountLocalOnlyForSearch,
@@ -1374,7 +1375,7 @@ export function LibraryApp({
         }
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (matchesKeys(event, "Mod-k")) {
         event.preventDefault();
         setMenuProjectId(null);
         setPalette(true);

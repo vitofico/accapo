@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { formatKeys, type Shortcut } from "../use-shortcuts.js";
+import { detectMac, formatKeys, matchesKeys, type Shortcut } from "../use-shortcuts.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import "./command-sheet.css";
 
@@ -18,8 +18,6 @@ export interface CommandSheetProps {
   open: boolean;
   onClose: () => void;
 }
-
-import { detectMac } from "../use-shortcuts.js";
 
 const UNGROUPED = "General";
 
@@ -53,10 +51,10 @@ export function CommandSheet({ shortcuts, open, onClose }: CommandSheetProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!e.isComposing && (e.key === "Escape" ||
-        ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "/"))) {
+      if (!e.isComposing && (e.key === "Escape" || matchesKeys(e, "Mod-/"))) {
         e.preventDefault();
-        onClose();
+        // Keys still held from opening the sheet must not close it again.
+        if (!e.repeat) onClose();
       }
     };
     window.addEventListener("keydown", onKey);

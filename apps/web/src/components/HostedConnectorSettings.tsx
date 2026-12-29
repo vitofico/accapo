@@ -339,7 +339,7 @@ function ConnectorActivity({
 
   return (
     <details
-      className="settings-note"
+      className="settings-row-detail"
       data-testid="hosted-connector-activity"
       onToggle={(e) => {
         if (e.currentTarget.open) void load();
@@ -527,7 +527,8 @@ function ConnectorTokens({
               type="text"
               readOnly
               aria-label={`Token name: ${t.name}`}
-              value={`${t.name}${t.createProjects ? " · Can create Auto projects" : ""} (expires ${new Date(t.expiresAtMs).toLocaleDateString()})`}
+              aria-describedby={`connector-token-${t.tokenId}`}
+              value={t.name}
             />
             <button
               type="button"
@@ -544,6 +545,10 @@ function ConnectorTokens({
             >
               Revoke
             </button>
+            <p className="settings-row-detail" id={`connector-token-${t.tokenId}`}>
+              {t.createProjects && `${ui("Can create Auto projects")} · `}
+              {ui("Expires {date}").replace("{date}", new Date(t.expiresAtMs).toLocaleDateString())}
+            </p>
           </div>
         ))}
       </div>

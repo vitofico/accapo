@@ -5,7 +5,7 @@
  * splitter tracks sit between adjacent panes.
  *
  * Dragging a splitter resizes the two panes it joins (live). Double-clicking a
- * splitter resets the whole layout to defaults. Collapse toggles live inside the
+ * splitter, or Enter on a focused one, resets the widths to defaults. Collapse toggles live inside the
  * relevant panes (the consumer renders them); a collapsed column is driven to
  * `0fr` and its splitter hidden.
  *
@@ -14,9 +14,18 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { type ColName, type UsePanes, MIN_FR } from "../usePanes.js";
+import { ui } from "../ui-locale.js";
 import { splitKeyStepPx, splitterAria } from "./split-keyboard.js";
 
 const SPLITTER_PX = 6;
+
+/** What a reader calls each pane, which differs from the internal column name. */
+const PANE_NAMES: Record<ColName, string> = {
+  files: "files",
+  editor: "editor",
+  center: "page",
+  sidebar: "agent",
+};
 
 /**
  * The grid `grid-template-columns` track list for the rendered panes: one track
@@ -77,7 +86,13 @@ function Splitter({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={left && right ? `Resize ${left} and ${right} panes` : "Resize panes"}
+      aria-label={
+        left && right
+          ? ui("Resize {left} and {right}")
+              .replace("{left}", ui(PANE_NAMES[left]))
+              .replace("{right}", ui(PANE_NAMES[right]))
+          : ui("Resize panes")
+      }
       aria-valuenow={aria.now}
       aria-valuemin={aria.min}
       aria-valuemax={aria.max}
@@ -95,6 +110,11 @@ function Splitter({
         e.preventDefault();
       }}
       onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onReset();
+          return;
+        }
         const deltaPx = splitKeyStepPx(e.key);
         if (deltaPx === 0) return;
         e.preventDefault();

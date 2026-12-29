@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from "@playwright/test";
+import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { blockClipboard, seedProjects } from "./idb-helpers.js";
 
 /**
@@ -177,6 +177,13 @@ test("enabled, with a server that applies: the card says how to undo and lists w
     "“Tighten the opening” (/main.typ, applied), asked by Claude chat",
   );
   await expect(activity.locator("li")).toContainText("restore its checkpoint from History");
+
+  // On a phone the name stays readable and the change list gets the whole row.
+  await page.setViewportSize({ width: 360, height: 800 });
+  const row = page.locator('.settings-identity-row[data-project-id="proj-elsewhere"]');
+  const width = async (target: Locator) => (await target.boundingBox())!.width;
+  expect(await width(row.getByRole("textbox"))).toBeGreaterThanOrEqual(192);
+  expect(await width(activity)).toBeCloseTo(await width(row), 0);
 });
 
 test("the card shows its state, lists connected projects first and loads the tokens once", async ({
@@ -348,7 +355,8 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   expect(created).toEqual([{ name: "Claude chat", expiresInDays: 30, createProjects: true }]);
   // The list names the token and never carries the secret.
   const row = page.getByTestId("connector-tokens").getByLabel("Token name");
-  await expect(row).toHaveValue(/Claude chat · Can create Auto projects \(expires /);
+  await expect(row).toHaveValue("Claude chat");
+  await expect(row).toHaveAccessibleDescription(/^Can create Auto projects · Expires /);
   await expect(page.getByTestId("connector-tokens")).not.toContainText("gly_");
 
   const revoke = page.getByRole("button", { name: "Revoke Claude chat", exact: true });

@@ -17,6 +17,7 @@ test("L9: a splitter is keyboard-focusable and Arrow keys resize the panes", asy
   const splitter = page.locator('[data-testid="splitter"][data-left="editor"]');
   await expect(splitter).toBeVisible();
   await expect(splitter).toHaveAttribute("tabindex", "0");
+  await expect(splitter).toHaveAccessibleName("Resize editor and page");
 
   const valueNow = async () =>
     Number.parseInt((await splitter.getAttribute("aria-valuenow")) ?? "", 10);
@@ -34,4 +35,8 @@ test("L9: a splitter is keyboard-focusable and Arrow keys resize the panes", asy
   const grew = await valueNow();
   for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowLeft");
   await expect.poll(valueNow).toBeLessThan(grew);
+
+  // Enter restores the default widths, as a double click does.
+  await page.keyboard.press("Enter");
+  await expect.poll(valueNow).toBe(start);
 });

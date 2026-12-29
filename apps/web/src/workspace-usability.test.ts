@@ -78,7 +78,7 @@ it("ignores consumed, composing and modal keystrokes while preserving the origin
   const run = vi.fn();
   const handler = createKeydownHandler([
     { id: "export", keys: "Mod-e", label: "Export", run },
-  ]);
+  ], false);
   const event = {
     key: "e",
     ctrlKey: true,

@@ -382,6 +382,11 @@ test("Identity: the display name persists and is honest about when it applies", 
   const name = page.getByTestId("settings-display-name");
   await expect(name).toHaveValue("Ada Lovelace");
   await expect(name).toHaveAttribute("maxlength", "64");
+  await page.getByTestId("settings-display-name-save").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveCSS("outline-style", "solid");
+  await expect(name).toHaveCSS("outline-width", "2px");
 
   // A browser that refuses to store the name must not say it is saved.
   await page.evaluate(() => {

@@ -1173,12 +1173,68 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     await handle.replan();
     await flush();
     await handle.replan();
     await flush();
     expect(uploaded).toEqual([H("a")]);
+    handle.destroy();
+  });
+
+  it("tries a failed upload and a failed serve again after the link reconnects, twice per connected period", async () => {
+    const order: string[] = [];
+    let online = false;
+    let uploads = 0;
+    let reconnect = (): void => {};
+    const hash = H("a");
+    const channel = {
+      ...fakeChannel(order),
+      persist: async () => {
+        uploads += 1;
+        if (!online) throw new Error("offline");
+      },
+    };
+    const handle = wireBlobSync({
+      awareness: fakeAwareness(
+        new Map([
+          [2, { [BLOB_WANTS_FIELD]: { v: 1, requestId: "r2", hashes: [hash] } }],
+        ]),
+        {},
+        order,
+      ),
+      clientId: 1,
+      snapshot: () => binSnap([binFile({ hash })]),
+      store: fakeBlobStore({
+        held: new Set([hash]),
+        servable: new Set([hash]),
+        bytesByHash: new Map([[hash, new Uint8Array(3)]]),
+      }),
+      channel,
+      subscribeDoc: noop,
+      subscribeAwareness: noop,
+      subscribeSynced: noop,
+      subscribeConnected: (cb) => {
+        reconnect = cb;
+        return () => {};
+      },
+    });
+    const settle = async () => {
+      for (let i = 0; i < 6; i++) await flush();
+    };
+    for (let i = 0; i < 3; i++) {
+      await handle.replan();
+      await settle();
+    }
+    expect(uploads).toBe(2);
+    expect(channel.sends).toHaveLength(2);
+
+    online = true;
+    reconnect();
+    await settle();
+    expect(uploads).toBe(3);
+    expect(channel.sends).toHaveLength(4);
     handle.destroy();
   });
 
@@ -1199,6 +1255,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
       mintRequestId: () => "req-1",
     });
     await handle.replan();
@@ -1230,6 +1287,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
       mintRequestId: () => "req-1",
     });
     await handle.replan();
@@ -1262,6 +1320,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     await handle.replan();
     await flush(); // the send is fire-and-forget (store.get → channel.send)
@@ -1299,6 +1358,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     await handle.replan();
     await flush();
@@ -1328,6 +1388,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     for (const rid of ["r0", "r1", "r2"]) {
       state2[BLOB_WANTS_FIELD] = { v: 1, requestId: rid, hashes: [hash] };
@@ -1359,6 +1420,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     await handle2.replan();
     await flush();
@@ -1390,6 +1452,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
     });
     await handle.replan();
     await flush();
@@ -1428,6 +1491,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeDoc: noop,
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
       mintRequestId: () => `req-${rid++}`,
     });
     await handle.replan();
@@ -1478,6 +1542,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       },
       subscribeAwareness: noop,
       subscribeSynced: noop,
+      subscribeConnected: noop,
       mintRequestId: () => "req",
     });
     const p = handle.replan(); // reads snap {a}, captures gen 0, awaits store.has(a)
@@ -1515,6 +1580,7 @@ describe("wireBlobSync (D1 online-only blob-sync, servable-provenance)", () => {
       subscribeAwareness: () => () => {
         aware += 1;
       },
+      subscribeConnected: noop,
       subscribeSynced: () => () => {
         synced += 1;
       },

@@ -6919,7 +6919,6 @@ export function ProjectApp({
       }}/>}
       {activeFile && (
         <DocumentWorkbench
-          key={`workbench:${activeFile.fileId}`}
           files={allLiveFiles.map((f) => ({
             fileId: f.fileId,
             path: f.path,

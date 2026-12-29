@@ -6,6 +6,7 @@ import {
   emptyWorkbench,
   evidenceStatus,
   importedValue,
+  parseCsv,
   readWorkbench,
   refreshedBinding,
   responseLetter,
@@ -45,6 +46,14 @@ describe("living numbers", () => {
     expect(() =>
       importedValue('a\n"unterminated', "/data.csv", "1.a"),
     ).toThrow();
+  });
+  it("reads the semicolon and tab separated files that spreadsheets write, and leaves comma files as they were", () => {
+    expect(parseCsv("a;b\n1,5;2\n")).toEqual([["a", "b"], ["1,5", "2"]]);
+    expect(parseCsv('"a;1";b\n"x;y";2')).toEqual([["a;1", "b"], ["x;y", "2"]]);
+    expect(parseCsv("a\tb\n1,5\t2;3")).toEqual([["a", "b"], ["1,5", "2;3"]]);
+    expect(parseCsv('"a,1";b\n1;2')).toEqual([["a,1", "b"], ["1", "2"]]);
+    expect(parseCsv("a,b;c\n1,2;3")).toEqual([["a", "b;c"], ["1", "2;3"]]);
+    expect(importedValue("anno;ricavi\n2025;1,5", "/dati.csv", "1.ricavi")).toBe("1,5");
   });
   it("retains original provenance and proposes a scoped immutable refresh", () => {
     const next = refreshedBinding(binding, files);

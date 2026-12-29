@@ -239,7 +239,20 @@ export function sourceValueChoices(
   return out;
 }
 
+/** The separator of the first record: a comma where there is one, otherwise the
+ * semicolon or tab that spreadsheets write where the comma is a decimal mark. */
+function csvDelimiter(text: string): string {
+  let quoted = false;
+  const found = new Set<string>();
+  for (const c of text) {
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c === "\n") break;
+    else if (!quoted) found.add(c);
+  }
+  return [",", ";", "\t"].find((c) => found.has(c)) ?? ",";
+}
 export function parseCsv(text: string): string[][] {
+  const delimiter = csvDelimiter(text);
   const rows: string[][] = [];
   let row: string[] = [],
     field = "",
@@ -251,7 +264,7 @@ export function parseCsv(text: string): string[][] {
         field += '"';
         i++;
       } else quoted = !quoted;
-    } else if (!quoted && (c === "," || c === "\n")) {
+    } else if (!quoted && (c === delimiter || c === "\n")) {
       row.push(field.replace(/\r$/, ""));
       field = "";
       if (c === "\n") {

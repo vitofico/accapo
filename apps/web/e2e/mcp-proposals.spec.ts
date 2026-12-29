@@ -204,6 +204,7 @@ test("ADR-0024 §4: the global pending-review badge stays visible with the agent
     // The GLOBAL badge surfaces the count even though the sidebar is collapsed —
     // historically the only review surface was inside that now-`inert` sidebar.
     const badge = page.getByTestId("pending-review-badge");
+    await expect(badge).toHaveAccessibleName(/^\d+ pending reviews?$/);
     await expect(badge).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("pending-review-count")).toHaveText("1");
     // Nothing has changed yet — the gate is mandatory.

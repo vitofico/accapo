@@ -42,6 +42,8 @@ export interface KeyEventLike {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  /** The physical key, for layouts whose letters are not Latin. */
+  code?: string;
 }
 
 /** Canonical modifier order so chord specs compare regardless of authoring order. */
@@ -60,30 +62,51 @@ export function normalizeKeys(keys: string): string {
   return [...ordered, base.toLowerCase()].join("-");
 }
 
+/** The base key of an event. Greek and Cyrillic letters fall back to the Latin
+ * letter printed on the same physical key. */
+function eventKey(event: KeyEventLike): string {
+  const latin = /^Key([A-Z])$/.exec(event.code ?? "")?.[1];
+  const key = latin && /^[^\x00-\x7f]$/.test(event.key) ? latin : event.key;
+  return key.toLowerCase();
+}
+
 /**
  * Build the normalized chord that an actual event represents. Mirrors
- * {@link normalizeKeys} so the two can be string-compared. `metaKey || ctrlKey`
- * collapses to the `mod` token.
+ * {@link normalizeKeys} so the two can be string-compared. `Mod` is ⌘ on a Mac
+ * and Ctrl elsewhere. The other of the two keys belongs to the system, for
+ * example Ctrl+E for the end of a line on a Mac, so it never matches.
  */
-function eventChord(event: KeyEventLike): string {
+function eventChord(event: KeyEventLike, isMac: boolean): string | undefined {
+  if (isMac ? event.ctrlKey : event.metaKey) return undefined;
+  const key = eventKey(event);
   const mods: string[] = [];
-  if (event.metaKey || event.ctrlKey) mods.push("mod");
+  if (isMac ? event.metaKey : event.ctrlKey) mods.push("mod");
   if (event.altKey) mods.push("alt");
-  if (event.shiftKey) mods.push("shift");
-  return [...mods, event.key.toLowerCase()].join("-");
+  // Many layouts need Shift to type a punctuation mark, for example "/".
+  if (event.shiftKey && !/^[^\p{L}\p{N}\s]$/u.test(key)) mods.push("shift");
+  return [...mods, key].join("-");
+}
+
+/** PURE: whether `event` is the chord `keys`, for surfaces with one binding. */
+export function matchesKeys(
+  event: KeyEventLike,
+  keys: string,
+  isMac = detectMac(),
+): boolean {
+  return normalizeKeys(keys) === eventChord(event, isMac);
 }
 
 /**
  * PURE: return the first shortcut whose chord matches `event`, or undefined.
- * `Mod` matches metaKey OR ctrlKey; letter keys are case-insensitive; shift and
- * alt must match exactly (so `Mod-e` does not swallow `Mod-Shift-e`).
+ * Letter keys are case-insensitive; shift (on letters) and alt must match
+ * exactly (so `Mod-e` does not swallow `Mod-Shift-e`).
  */
 export function matchShortcut(
   event: KeyEventLike,
   shortcuts: readonly Shortcut[],
+  isMac = detectMac(),
 ): Shortcut | undefined {
-  const chord = eventChord(event);
-  return shortcuts.find((s) => normalizeKeys(s.keys) === chord);
+  return shortcuts.find((s) => matchesKeys(event, s.keys, isMac));
 }
 
 const KEY_GLYPHS_MAC: Record<string, string> = {
@@ -145,6 +168,7 @@ function isEditableTarget(target: unknown): boolean {
 interface HandlerEvent extends KeyEventLike {
   defaultPrevented?: boolean;
   isComposing?: boolean;
+  repeat?: boolean;
   preventDefault: () => void;
   target: unknown;
 }
@@ -153,19 +177,21 @@ interface HandlerEvent extends KeyEventLike {
  * Build the keydown handler used by {@link useShortcuts}. Exported so the
  * matching + editable-guard + preventDefault behaviour is unit-testable without
  * a DOM. On a match it runs the command and calls `preventDefault`; non-global
- * bindings are suppressed while focus is in an editable element.
+ * bindings are suppressed while focus is in an editable element. Holding the
+ * keys down runs the command once.
  */
 export function createKeydownHandler(
   shortcuts: readonly Shortcut[],
+  isMac = detectMac(),
 ): (event: HandlerEvent) => void {
   return (event: HandlerEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"], dialog[open]')) return;
-    const hit = matchShortcut(event, shortcuts);
+    const hit = matchShortcut(event, shortcuts, isMac);
     if (!hit) return;
     if (!hit.global && isEditableTarget(event.target)) return;
     event.preventDefault();
-    hit.run();
+    if (!event.repeat) hit.run();
   };
 }
 

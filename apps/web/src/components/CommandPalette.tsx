@@ -34,7 +34,7 @@ export interface CommandPaletteProps {
   onClose: () => void;
 }
 
-import { detectMac } from "../use-shortcuts.js";
+import { detectMac, matchesKeys } from "../use-shortcuts.js";
 
 /**
  * PURE: the palette's result pipeline — availability gate, then the fuzzy
@@ -153,10 +153,11 @@ export function CommandPalette({ commands, open, onClose, onPractice, history, i
       aria-label={ui("Command palette")}
       onKeyDown={(event) => {
         if (!event.nativeEvent.isComposing && (event.key === "Escape" ||
-          ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k"))) {
+          matchesKeys(event.nativeEvent, "Mod-k"))) {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
+          // Keys still held from opening the palette must not close it again.
+          if (!event.repeat) onClose();
         }
       }}
       onClick={onClose}

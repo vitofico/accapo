@@ -188,7 +188,7 @@ export type UsePanes = {
   /** Continuous drag update (pointer move). */
   dragTo: (clientX: number, containerPx: number) => void;
   endResize: () => void;
-  /** Reset the whole layout to defaults (double-click a splitter). */
+  /** Reset the widths to defaults (double-click a splitter). Closed panes stay closed. */
   reset: () => void;
 };
 
@@ -196,14 +196,6 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
   const [state, setState] = useState<PanesState>(() => loadState(layout, initiallyCollapsed));
   const drag = useRef<{ index: number; startX: number; startSizes: Record<string, number> } | null>(
     null,
-  );
-
-  const commit = useCallback(
-    (next: PanesState) => {
-      setState(next);
-      saveState(layout, next);
-    },
-    [layout],
   );
 
   const beginResize = useCallback(
@@ -249,7 +241,13 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
     [layout],
   );
 
-  const reset = useCallback(() => commit(defaultState(layout)), [commit, layout]);
+  const reset = useCallback(() => {
+    setState((s) => {
+      const next = { ...s, sizes: { ...DEFAULTS[layout] } };
+      saveState(layout, next);
+      return next;
+    });
+  }, [layout]);
 
   const isCollapsed = useCallback((col: ColName) => state.collapsed[col] === true, [state.collapsed]);
 

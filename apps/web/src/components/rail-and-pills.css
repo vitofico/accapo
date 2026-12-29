@@ -180,7 +180,7 @@ button.brand:hover {
 .pill-project-name--btn:hover,
 .pill-project-name--btn:focus-visible {
   color: var(--ink);
-  background: var(--chrome-hover, rgba(0, 0, 0, 0.05));
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   outline: none;
   /* L10: an IMMEDIATE "this is editable — click to rename" cue on hover/focus
      (the rest state stays deliberately quiet, per the design above). Replaces
@@ -310,7 +310,7 @@ button.brand:hover {
   flex: none;
   border: none;
   background: transparent;
-  color: var(--text-muted, inherit);
+  color: var(--ink-soft);
   font-size: 0.9rem;
   line-height: 1;
   padding: 0.35rem 0.5rem;
@@ -319,7 +319,7 @@ button.brand:hover {
 }
 
 .durability-dismiss:hover {
-  background: var(--surface-hover, rgba(0, 0, 0, 0.06));
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
 /* The editor/preview/agent tiles read as one raised surface over the bed. */
@@ -1144,3 +1144,20 @@ button.brand:hover {
 .status-popover { max-height: min(80dvh, 42rem); overflow: auto; overflow-wrap: anywhere; }
 .reading-trail :is(input,button), [data-testid="before-send"] textarea { max-width: 100%; }
 .reading-trail label, [data-testid="before-send"] label { display:block; }
+
+/* Fingers need more room than the pointer sizes above. */
+@media (pointer: coarse) {
+  .docked-panel-close,
+  .first-run-dismiss {
+    min-width: var(--touch-height);
+    min-height: var(--touch-height);
+  }
+  /* The editor shell sizes its pill buttons by this token. */
+  .share-popover {
+    --control-height: var(--touch-height);
+  }
+  .share-popover button,
+  .share-role-option {
+    min-height: var(--touch-height);
+  }
+}

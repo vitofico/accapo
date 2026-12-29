@@ -558,6 +558,14 @@ button:disabled {
   touch-action: none;
   user-select: none;
 }
+/* A finger needs a wider hit area than the 6px track, which stays as drawn. */
+@media (pointer: coarse) {
+  .pane-splitter::before {
+    content: "";
+    position: absolute;
+    inset: 0 -12px;
+  }
+}
 .pane-splitter-grip {
   position: absolute;
   inset: 0 auto 0 50%;

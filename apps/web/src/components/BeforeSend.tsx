@@ -10,6 +10,7 @@ import {
 } from "../pdf-submission.js";
 import { inspectPdfInWorker } from "../pdf-inspect-client.js";
 import { downloadBytes } from "../download.js";
+import { NumberField } from "./NumberField.js";
 
 export function BeforeSend({
   projectInput=null,journalStyle,
@@ -130,21 +131,12 @@ export function BeforeSend({
       )}
       <label>
         Maximum pages{" "}
-        <input
-          aria-label="Maximum pages"
-          type="number"
-          min="1"
-          max="10000"
+        <NumberField
+          label="Maximum pages"
+          min={1}
+          max={10000}
           value={profile.maxPages}
-          onChange={(e) =>
-            setProfile({
-              ...profile,
-              maxPages: Math.max(
-                1,
-                Math.min(10000, Number(e.target.value) || 1),
-              ),
-            })
-          }
+          onChange={(maxPages) => setProfile({ ...profile, maxPages })}
         />
       </label>
       <label>
@@ -166,20 +158,13 @@ export function BeforeSend({
       </label>
       <label>
         Maximum PDF size (MiB){" "}
-        <input
-          aria-label="Maximum PDF size (MiB)"
-          type="number"
-          min="1"
-          max="64"
+        <NumberField
+          label="Maximum PDF size (MiB)"
+          min={1}
+          max={64}
           value={profile.maxBytes / 1048576}
-          onChange={(e) =>
-            setProfile({
-              ...profile,
-              maxBytes: Math.round(
-                Math.max(1, Math.min(64, Number(e.target.value) || 1)) *
-                  1048576,
-              ),
-            })
+          onChange={(size) =>
+            setProfile({ ...profile, maxBytes: Math.round(size * 1048576) })
           }
         />
       </label>

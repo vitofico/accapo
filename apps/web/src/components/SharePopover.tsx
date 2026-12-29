@@ -207,6 +207,13 @@ export function SharePopover({
     ["ws:", "wss:"],
   );
 
+  const linkShown =
+    Boolean(link) &&
+    actionPending !== "check" &&
+    actionPending !== "start" &&
+    connectPhase !== "connecting" &&
+    connectPhase !== "unreachable";
+
   return (
     <div className="share-popover-wrap" ref={rootRef}>
       <button
@@ -364,7 +371,7 @@ export function SharePopover({
               message={SHARE_UNREACHABLE_MESSAGE}
             />
           ) : link ? (
-            <div className="share-bar" data-testid="share-bar" role="status">
+            <div className="share-bar" data-testid="share-bar">
               <span className="share-bar-label">
                 {managed
                   ? ui("Signed-in people with this link can join:")
@@ -397,6 +404,9 @@ export function SharePopover({
               )}
             </div>
           ) : null}
+          <p className="sr-only" role="status" data-testid="share-status">
+            {linkShown && ui(copied ? "Link copied" : "Share link ready")}
+          </p>
           {connected && (
             <div
               className={`share-popover-room${stalePresence ? " share-popover-room--stale" : ""}`}
