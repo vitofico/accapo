@@ -353,6 +353,7 @@ import type {
   CompileDiagnostics,
 } from "./control-responder.js";
 import { downloadBytes } from "./download.js";
+import { LatexExport } from "./components/LatexExport.js";
 import { usePngExport } from "./components/use-png-export.js";
 import { RecoveryRehearsal } from "./components/RecoveryRehearsal.js";
 import { recordVerifiedCopy } from "./portable-receipt.js";
@@ -5484,6 +5485,7 @@ export function ProjectApp({
    * canvas seam; pure splitting/packing lives in export-raster.ts. Read-only —
    * nothing is written back to the document. No-op until a render exists.
    */
+  const [latexOpen, setLatexOpen] = useState(false);
   const png = usePngExport(renderFresh ? svg : null, message => setNotice(errorNotice(message)));
   const onExportPng = () => png.start();
 
@@ -5850,6 +5852,8 @@ export function ProjectApp({
       keywords:["picture","raster","share","screenshot"], hint:pngReady ? "Page image (.png / .tar)" : "Wait for a successful preview of this revision", run:onExportPng},
     {section:"Export", testId:"export-png-range", label:"PNG page range", disabled:!pngReady,
       hint:pngReady ? "Choose pages to export" : "Wait for a successful preview of this revision", run:()=>png.start(true)},
+    {section:"Project source", testId:"export-latex", label:"LaTeX manuscript", title:"Export LaTeX",
+      keywords:["journal","template","tex","overleaf"], hint:"Journal template and assets (.zip)", run:()=>setLatexOpen(true)},
     {section:"Project source", testId:"export-bundle", label:"Source bundle", title:"Export source bundle (.tar)",
       keywords:["archive","download"], hint:".typ project tar", run:onExportBundle},
     {section:"Project source", testId:"export-git-repo", label:"Git repository", title:"Export git repository (.git.tar)",
@@ -8113,6 +8117,9 @@ export function ProjectApp({
       </div>}
       {backupWorking && <div role="status" data-testid="backup-progress">Preparing recovery copy…</div>}
       {png.controls}
+      {latexOpen && <LatexExport snapshot={snapshot}
+        load={hash => blobStore?.get(hash) ?? Promise.resolve(undefined)}
+        close={() => setLatexOpen(false)} />}
       {rehearsalOpen && <RecoveryRehearsal project={project} live={renderFresh ? svg : null}
         close={() => setRehearsalOpen(false)} onVerified={(view, revision) => {
           if (libraryProjectId) return recordVerifiedCopy(libraryProjectId, view, revision).then(()=>setCopyReminder(false));

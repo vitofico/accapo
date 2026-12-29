@@ -56,6 +56,7 @@ const COPY_ENV = {
 };
 
 const SMOKE = [
+  "**/export-latex.spec.ts",
   "**/generated-image.spec.ts",
   "**/managed-provider.spec.ts",
   "**/semantic-project-search.spec.ts",
