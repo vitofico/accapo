@@ -9,7 +9,7 @@ import {
 import type { AutoAcceptCtx } from "./auto-accept.js";
 import { AutoAcceptAudit } from "./auto-accept-audit.js";
 import { autoApplierLockName, type LockManagerLike } from "./auto-applier-lock.js";
-import type { ProposalRecord, ProjectSnapshot, ProposalScope } from "@galley/collab";
+import type { FileProposalRecord, ProposalRecord, ProjectSnapshot, ProposalScope } from "@galley/collab";
 import type { SessionStoreLike } from "./session-store.js";
 
 /**
@@ -170,6 +170,22 @@ describe("runAgentApply — drives the SAME decision core (no fork)", () => {
     expect(h.volume.ops).toBe(1);
     expect(h.volume.bytes).toBe(1); // "y"
     expect(h.audit.list().some((e) => e.state === "applied")).toBe(true);
+  });
+
+  it("charges a multi-file proposal its text and the size of its binary files", async () => {
+    const h = harness({ ctx: { binaryPresent: async () => ({ ok: true }) } });
+    const binaryAsset = { type: "binary" as const, hash: "a".repeat(64), size: 5000, mime: "image/png" };
+    const { baseText, filePath: _filePath, ...rest } = singleRecord();
+    const record: FileProposalRecord = {
+      ...rest,
+      ops: [
+        { kind: "edit", path: "/main.typ", baseText, proposedText: "è", blocks: [{ search: "x", replace: "è" }] },
+        { kind: "create-binary", path: "/logo.png", baseText: "", proposedText: "", blocks: [], binaryAsset },
+      ],
+    };
+    await runAgentApply({ kind: "file", record }, h.deps);
+    expect(h.applied).toEqual(["rec-1"]);
+    expect(h.volume.bytes).toBe(5002); // "è" is two bytes
   });
 
   it("an UNVERIFIED signature never applies (decision core rejects → manual)", async () => {
