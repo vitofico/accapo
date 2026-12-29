@@ -297,7 +297,7 @@ export function SettingsApp() {
     },
     onUseDemo() {
       if (provider && !window.confirm(
-        ui("Switch to the demo model? The saved connection to {name} and its API key will be removed from this browser.")
+        ui("Switch to the demo model? The saved connection to {name}, with any API key, will be removed from this browser.")
           .replace("{name}", provider.label ?? ui("your provider")),
       )) return;
       if (!clearStoredProvider().ok) {

@@ -444,6 +444,21 @@ describe("auth router — security", () => {
     );
   });
 
+  it("explains a failed callback in Italian to an Italian browser", async () => {
+    const { app } = setup();
+    const read = async (language: string) =>
+      (
+        await app.request("/callback?error=access_denied", {
+          headers: { "accept-language": language },
+        })
+      ).text();
+    const page = await read("it-IT,it;q=0.9,en;q=0.8");
+    expect(page).toContain('<html lang="it">');
+    expect(page).toContain("L'accesso è stato annullato.");
+    expect(page).toContain('<a href="/auth/login">Accedi di nuovo</a>');
+    expect(await read("en-GB,it;q=0.8")).toContain("Sign-in was cancelled.");
+  });
+
   it("sends a signed-in browser home from a used or replaced callback, without a new session", async () => {
     const { app, puts, sessionStore, tokenRequests } = setup();
     const { state, cookie } = await login(app, puts);

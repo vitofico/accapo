@@ -504,8 +504,10 @@ export function joinControlRoom(
     { author: MCP_AUTHOR },
   );
   let connected = false;
+  let links = 0; // how often the relay link opened
   connection.onStatus((status) => {
     connected = status === "connected";
+    if (connected) links++;
   });
   connection.connect();
 
@@ -530,10 +532,13 @@ export function joinControlRoom(
           accept: (candidate) => verifyControlResponseSig(candidate, id, config.responseKey),
         });
         // With no link to the relay the request never left this machine, so
-        // the answer cannot come: do not spend the whole budget on it.
+        // the answer cannot come: do not spend the whole budget on it. A link
+        // that only dropped after the request went out comes back by itself.
+        const wasConnected = connected;
+        const linksBefore = links;
         const offline = new Promise<never>((_, reject) => {
           graceTimer = setTimeout(() => {
-            if (!connected) reject(new Error(RELAY_UNREACHABLE));
+            if (!wasConnected && links === linksBefore) reject(new Error(RELAY_UNREACHABLE));
           }, opts.relayGraceMs ?? RELAY_GRACE_MS);
         });
         const response = await Promise.race([answer, offline]);

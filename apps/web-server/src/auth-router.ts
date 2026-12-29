@@ -59,7 +59,7 @@ import {
   type ManagedProviderConfig,
 } from "./managed-provider.js";
 import { logFailure } from "./log-failure.js";
-import { signInProblemPage } from "./sign-in-problem.js";
+import { signInProblemPage, type SignInProblem } from "./sign-in-problem.js";
 
 export interface AuthRouterDeps {
   config: OidcProviderConfig;
@@ -271,12 +271,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   // IdP redirect-back: validate state, exchange code, verify the ID token, open a session.
   app.get("/callback", async (c) => {
     c.header("cache-control", "no-store");
+    const problem = (kind: SignInProblem, status: 400 | 401 | 502) =>
+      c.html(signInProblemPage(kind, c.req.header("accept-language")), status);
     const parsed = parseCallback(c.req.query());
     if (!parsed.ok)
-      return c.html(
-        signInProblemPage(parsed.error === "access_denied" ? "cancelled" : "invalid"),
-        400,
-      );
+      return problem(parsed.error === "access_denied" ? "cancelled" : "invalid", 400);
     // A second tab, or Back after signing in: this browser already has its session.
     const signedIn = async () =>
       (await sessionFromCookie(c.req.header("cookie"))) !== null;
@@ -287,13 +286,13 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     if (pending !== parsed.state)
       return (await signedIn())
         ? c.redirect("/")
-        : c.html(signInProblemPage(pending ? "otherTab" : "expired"), 400);
+        : problem(pending ? "otherTab" : "expired", 400);
     c.header("set-cookie", clearSessionCookie(loginCookieCfg));
     const ls = await loginStateStore.consume(parsed.state, now()); // one-time, expiry-checked
     if (!ls)
       return (await signedIn())
         ? c.redirect("/")
-        : c.html(signInProblemPage("expired"), 400);
+        : problem("expired", 400);
 
     let tokenJson: unknown;
     try {
@@ -310,12 +309,12 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       if (!resp.ok) {
         await resp.body?.cancel();
         logFailure("sign-in token exchange", resp.status);
-        return c.html(signInProblemPage("unavailable"), 502);
+        return problem("unavailable", 502);
       }
       tokenJson = await resp.json();
     } catch (error) {
       logFailure("sign-in token exchange", error);
-      return c.html(signInProblemPage("unavailable"), 502);
+      return problem("unavailable", 502);
     }
 
     let idToken: string;
@@ -323,7 +322,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       idToken = parseTokenResponse(tokenJson).id_token;
     } catch (error) {
       logFailure("sign-in token response", error);
-      return c.html(signInProblemPage("unavailable"), 502);
+      return problem("unavailable", 502);
     }
 
     const verified = await verifyIdToken(idToken, {
@@ -336,7 +335,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     if (!verified.ok) {
       // The reason names the failed check or the error class, never a claim.
       logFailure("sign-in token check", verified.reason);
-      return c.html(signInProblemPage("rejected"), 401);
+      return problem("rejected", 401);
     }
 
     const createdAtMs = now();

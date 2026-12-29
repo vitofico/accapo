@@ -203,6 +203,30 @@ describe("a refused or undelivered control request", () => {
   });
 });
 
+describe("control session over an unsteady link", () => {
+  it("keeps waiting for the answer when the relay link only drops for a moment", async () => {
+    const room = "ctl-link-drop";
+    let socket: WebSocketLike | undefined;
+    const control = joinControlRoom(
+      { syncUrl, room, responseKey: RESPONSE_KEY },
+      { socketFactory: (url) => (socket = quietSocket(url)), relayGraceMs: 20 },
+    );
+    let responder: { stop(): void } | undefined;
+    try {
+      await vi.waitFor(() => expect(control.relayConnected()).toBe(true));
+      const answer = control.rpc("list_projects", {}, 10_000);
+      socket!.close();
+      await vi.waitFor(() => expect(control.relayConnected()).toBe(false));
+      await new Promise((resolve) => setTimeout(resolve, 40)); // past the grace period
+      responder = startFakeControlResponder({ syncUrl, controlRoom: room, projects: PROJECTS, responseKey: RESPONSE_KEY });
+      expect(await answer).toMatchObject({ ok: true });
+    } finally {
+      responder?.stop();
+      control.destroy();
+    }
+  });
+});
+
 describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", () => {
   it("pairs and lists the project library (bounded, validated metadata)", async () => {
     const room = "ctl-list-projects";

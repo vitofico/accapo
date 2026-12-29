@@ -346,8 +346,8 @@ const italian: Readonly<Record<string, string>> = {
     "{modified} modificati, {added} aggiunti, {removed} rimossi, {unchanged} invariati",
   "Could not save in this browser.": "Impossibile salvare in questo browser.",
   "your provider": "il tuo provider",
-  "Switch to the demo model? The saved connection to {name} and its API key will be removed from this browser.":
-    "Passare al modello demo? La connessione salvata a {name} e la sua chiave API saranno rimosse da questo browser.",
+  "Switch to the demo model? The saved connection to {name}, with any API key, will be removed from this browser.":
+    "Passare al modello demo? La connessione salvata a {name}, con l’eventuale chiave API, sarà rimossa da questo browser.",
   "Disconnect “{name}”? Its copy on this server, with any checkpoints and the record of changes, will be erased. The project on this device stays.":
     "Disconnettere “{name}”? La copia su questo server, con i checkpoint e il registro delle modifiche, sarà cancellata. Il progetto su questo dispositivo resta.",
   "Revoke the token “{name}”? The client that uses it loses access at once. This cannot be undone.":

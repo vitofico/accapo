@@ -257,8 +257,14 @@ test("a provider saved on /settings reaches the editor's agent panel (the headli
   // "Use Demo" clears it again, shared the same way.
   await page.keyboard.press("ControlOrMeta+,");
   await expect(page.getByTestId("settings-page")).toBeVisible();
-  page.once("dialog", (dialog) => void dialog.dismiss());
+  let question = "";
+  page.once("dialog", (dialog) => {
+    question = dialog.message();
+    void dialog.dismiss();
+  });
   await page.getByTestId("provider-use-demo").click();
+  // This connection has no key, so the question must not claim one is removed.
+  expect(question).toContain("with any API key, will be removed");
   await expect(page.getByTestId("settings-provider-current")).toContainText("test-model");
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByTestId("provider-use-demo").click();
