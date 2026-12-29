@@ -53,10 +53,9 @@ export function isAuthEnabled(config: unknown): boolean {
 
 /**
  * Ask the server who we are (GET /auth/me, same-origin cookie included).
- * Anything that isn't a well-shaped authenticated answer — 401, a network
- * error, malformed JSON, a missing userId — resolves to `unauthenticated`:
- * the gate fails CLOSED to the sign-in screen (signing in again is always
- * safe; rendering the app without a session is not).
+ * Only a well-shaped answer counts as signed in or signed out. A network error,
+ * malformed JSON or a missing userId resolves to `unavailable`, never to
+ * `authenticated`: rendering the app without a session is not safe.
  *
  * `cache: "no-store"` because this answer is the boot AUTHORITY: a cached
  * `authenticated: true` could render the app after logout/expiry or mask a
@@ -64,11 +63,6 @@ export function isAuthEnabled(config: unknown): boolean {
  * client half of the same guarantee (and covers any intermediary the server
  * header didn't reach).
  */
-export async function fetchAuthState(fetchImpl: AuthFetch): Promise<AuthState> {
-  const state = await checkSession(fetchImpl);
-  return state.kind === "unavailable" ? {kind:"unauthenticated"} : state;
-}
-
 export async function checkSession(fetchImpl: AuthFetch, timeoutMs = 10_000): Promise<AuthState> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;

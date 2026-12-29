@@ -62,8 +62,6 @@ export interface AgentSession {
   id: string;
   /** Human-readable title (derived from first user msg or renamed). */
   title: string;
-  /** Optional model preference for this session. */
-  modelId?: string;
   /** Optional conversation text is kept only in memory for private sessions. */
   ephemeral?: boolean;
   /** Messages in chronological order (oldest first). */
@@ -370,8 +368,7 @@ function isSession(v: unknown): v is AgentSession {
     typeof s.title === "string" &&
     Array.isArray(s.messages) &&
     typeof s.createdAt === "number" &&
-    typeof s.updatedAt === "number" &&
-    (s.modelId === undefined || typeof s.modelId === "string")
+    typeof s.updatedAt === "number"
   );
 }
 
@@ -400,7 +397,6 @@ function normalizeSession(s: AgentSession): AgentSession {
     messages,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
-    ...(s.modelId !== undefined ? { modelId: s.modelId } : {}),
     ...(s.ephemeral === true ? { ephemeral: true } : {}),
   };
 }

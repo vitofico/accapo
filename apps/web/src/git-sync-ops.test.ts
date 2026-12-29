@@ -4,12 +4,12 @@ import {
   fetchGitRemote,
   pushGithubSnapshot,
   fetchGithubSnapshot,
-  projectIdbName,
   MAX_IDENTITY_CHARS,
 } from "./git-sync-ops.js";
 import type { RemoteConfig, RemoteSync } from "@galley/persistence/browser";
 import type { VersionedFile } from "@galley/shared";
 import type { GithubFetch } from "./github-api.js";
+import { localProjectDbName } from "./project-db-name.js";
 
 /**
  * Host-side git-sync orchestration (#17.2 / ADR-0019). Driven with a FAKE
@@ -395,8 +395,8 @@ describe("pushGithubSnapshot (Connect GitHub v0)", () => {
     expect(out.error).not.toContain(SECRET);
   });
 
-  it("projectIdbName matches createProjectSession's per-project db scheme", () => {
-    expect(projectIdbName("default")).toBe("galley-local-project-v1-default");
+  it("localProjectDbName matches createProjectSession's per-project db scheme", () => {
+    expect(localProjectDbName("default")).toBe("galley-local-project-v1-default");
   });
 
   it("pushes to the EXACT repo target passed in — storage is never re-consulted (TOCTOU)", async () => {

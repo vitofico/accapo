@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PROJECT_TEMPLATES, findTemplate, isBlankTemplate, BLANK_TEMPLATE_ID } from "../templates/index.js";
+import { PROJECT_TEMPLATES, findTemplate, BLANK_TEMPLATE_ID } from "../templates/index.js";
 import type { ProjectTemplate } from "../templates/index.js";
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
 import {
@@ -54,10 +54,7 @@ describe("PROJECT_TEMPLATES catalog (#2)", () => {
     for (const t of PROJECT_TEMPLATES) {
       // The blank "start from scratch" entry (B8) has NO files, so its `main` is a
       // placeholder with nothing to point at — exempt by design.
-      if (isBlankTemplate(t)) {
-        expect(t.files.length).toBe(0);
-        continue;
-      }
+      if (t.id === BLANK_TEMPLATE_ID) continue;
       expect(t.files.some((f) => f.path === t.main)).toBe(true);
     }
   });
@@ -66,7 +63,7 @@ describe("PROJECT_TEMPLATES catalog (#2)", () => {
     for (const t of PROJECT_TEMPLATES) {
       expect(t.name.length).toBeGreaterThan(0);
       expect(t.description.length).toBeGreaterThan(0);
-      if (!isBlankTemplate(t)) expect(t.files.length).toBeGreaterThan(0);
+      if (t.id !== BLANK_TEMPLATE_ID) expect(t.files.length).toBeGreaterThan(0);
     }
   });
 
@@ -119,7 +116,6 @@ describe("blank template (B8)", () => {
     const blank = findTemplate(BLANK_TEMPLATE_ID);
     expect(blank).toBeDefined();
     expect(blank!.files).toEqual([]);
-    expect(isBlankTemplate(blank!)).toBe(true);
     // Listed last so it never displaces the flagship default highlight.
     expect(PROJECT_TEMPLATES[PROJECT_TEMPLATES.length - 1]!.id).toBe(BLANK_TEMPLATE_ID);
   });

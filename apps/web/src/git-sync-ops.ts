@@ -1,4 +1,3 @@
-import { localProjectDbName as projectIdbName } from "./project-db-name.js";
 /**
  * Lane S / ADR-0019 — the host-side git-sync ORCHESTRATION, factored out of
  * `ProjectApp` so it is pure and Node-testable (the apps/web vitest env has no
@@ -308,8 +307,6 @@ export async function fetchGithubSnapshot(
     return { ok: false, error: raw.split(conn.token).join("[redacted]") };
   }
 }
-
-export { projectIdbName };
 
 /** Read saved CRDT state through the shared read-only loader, retaining Git's binary refusal. */
 export async function materializeProjectTreeFromIdb(

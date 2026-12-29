@@ -173,11 +173,6 @@ export const BLANK_TEMPLATE_ID = "blank";
  */
 export const EINSTEIN_TEMPLATE_ID = "einstein-1905";
 
-/** Whether a template is the empty/no-op "start from scratch" entry (B8). */
-export function isBlankTemplate(template: ProjectTemplate): boolean {
-  return template.files.length === 0;
-}
-
 /** Look up a template by id (stable across the picker and the instantiation path). */
 export function findTemplate(id: string): ProjectTemplate | undefined {
   return PROJECT_TEMPLATES.find((t) => t.id === id);

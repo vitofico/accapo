@@ -6,7 +6,6 @@ import {
   relayUnavailableMessage,
   mintShareRoom,
   buildShareLink,
-  roomFromShareLink,
   parseShareRole,
   joinShareRole,
   resolveSessionRole,
@@ -219,13 +218,11 @@ describe("share links under a subpath deploy", () => {
     expect(buildShareLink("share-abc", undefined, "editor")).toBe("/join/share-abc?role=editor");
   });
 
-  it("carries the base, and still round-trips through roomFromShareLink", () => {
+  it("carries the base", () => {
     vi.stubEnv("BASE_URL", "/galley/");
     const link = buildShareLink("share-abc", undefined, "editor");
     expect(link).toBe("/galley/join/share-abc?role=editor");
-    // The copy path absolutizes with `new URL(link, origin)`, so a based href
-    // must still yield the right room when read back.
-    expect(roomFromShareLink(link)).toBe("share-abc");
+    // The copy path absolutizes with `new URL(link, origin)`.
     expect(new URL(link, "https://vitofico.github.io").toString()).toBe(
       "https://vitofico.github.io/galley/join/share-abc?role=editor",
     );

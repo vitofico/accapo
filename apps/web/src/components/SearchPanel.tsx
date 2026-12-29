@@ -54,9 +54,8 @@ export const EMPTY_SEARCH: SearchDraft = {
  * ALL-OR-NOTHING base check) and returns whether they landed. This panel never
  * touches file content or the editor view. The matching itself is delegated to
  * the PURE `searchProjectFiles` helper and the replace planning to the PURE
- * `planReplacements`/`planSingleReplacement` (both unit-tested separately,
- * sharing the exact same match semantics — what search shows is exactly what
- * replace changes); this component just renders.
+ * `planSearchResults` (unit-tested separately, planning from the shown result
+ * itself — what search shows is exactly what replace changes); this component just renders.
  *
  * CONFLICT SAFETY: every change ships `beforeText` (the text the plan was
  * computed from). If the host reports the transaction aborted — a concurrent
