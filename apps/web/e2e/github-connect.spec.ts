@@ -113,6 +113,8 @@ test("settings: paste PAT → Validate shows the login; Disconnect clears; no re
   await expect(page.getByTestId("github-login")).toHaveText("octocat");
   await expect(page.getByTestId("github-status")).toHaveAttribute("data-ok", "true");
   await expect(page.getByTestId("github-disconnect")).toBeFocused();
+  await expect(section).toContainText("Fetch brings remote changes back");
+  await expect(section).not.toContainText(/never fetches|ends when you reload/);
 
   // The repo selection is NOT on the device-scoped Settings card — it's per-project.
   await expect(page.getByTestId("github-repo-owner")).toHaveCount(0);
@@ -127,6 +129,14 @@ test("settings: paste PAT → Validate shows the login; Disconnect clears; no re
   await page.getByTestId("github-disconnect").click();
   await expect(page.getByTestId("github-token-input")).toBeFocused();
   await expect(page.getByTestId("github-login")).toHaveCount(0);
+
+  // Not remembered: the card says that a reload ends it, and it does.
+  await page.getByRole("checkbox", { name: "Remember GitHub on this device" }).uncheck();
+  await page.getByTestId("github-token-input").fill(TOKEN);
+  await page.getByTestId("github-validate").click();
+  await expect(section).toContainText("octocat. This connection ends when you reload the page.");
+  await page.reload();
+  await expect(page.getByTestId("github-token-input")).toBeVisible({ timeout: 30_000 });
 });
 
 test("chooser always offers GitHub; with no connection, picking it shows the inline connect", async ({
@@ -203,6 +213,12 @@ test("pre-seeded connection: picking GitHub goes straight to the repo picker", a
   await expect(page.getByTestId("git-sync-connect")).toHaveCount(0);
   await expect(page.getByTestId("git-sync-github")).toBeVisible();
   await expect(page.getByTestId("github-repo-owner")).toHaveValue("octocat");
+  await expect(page.getByTestId("git-sync-github-identity")).toHaveText("Connected as octocat");
+  // Phone keyboards must not capitalise or correct a repository name.
+  for (const field of ["owner", "name", "branch"]) {
+    await expect(page.getByTestId(`github-repo-${field}`)).toHaveAttribute("autocapitalize", "none");
+    await expect(page.getByTestId(`github-repo-${field}`)).toHaveAttribute("autocorrect", "off");
+  }
 
   await page.getByTestId("github-repo-name").fill("paper");
   await page.getByTestId("github-repo-save").click();

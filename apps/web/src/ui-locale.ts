@@ -356,6 +356,51 @@ const italian: Readonly<Record<string, string>> = {
     "Revocare l'accesso agente? Il client associato perde subito l'accesso e tutti i permessi sui file terminano. Per usarlo di nuovo dovrai ripetere l'associazione.",
   "Created {repo} on GitHub, but it could not be saved here. {reason} Try again with “Use this repository”.":
     "{repo} è stato creato su GitHub, ma non è stato possibile salvarlo qui. {reason} Riprova con “Use this repository”.",
+  Copy: "Copia",
+  Copied: "Copiato",
+  "Copy manually": "Copia a mano",
+  "The browser blocked copying. The text is selected, copy it by hand.":
+    "Il browser ha bloccato la copia. Il testo è selezionato, copialo a mano.",
+  "Try again": "Riprova",
+  "No projects yet. Create one, then connect it here.":
+    "Ancora nessun progetto. Creane uno, poi connettilo qui.",
+  "Loading changes…": "Caricamento delle modifiche…",
+  "one of your tokens": "uno dei tuoi token",
+  "Loading tokens…": "Caricamento dei token…",
+  "No access tokens yet.": "Ancora nessun token di accesso.",
+  "Done, hide token": "Fatto, nascondi il token",
+  "The browser could not reach this address. It may be offline or may not allow browser requests.":
+    "Il browser non è riuscito a raggiungere questo indirizzo. Potrebbe essere offline o non accettare richieste dal browser.",
+  "This address did not return a model list. Check the base URL.":
+    "Questo indirizzo non ha restituito un elenco di modelli. Controlla l'URL di base.",
+  "No model list at this address. Check the base URL, or enter the text model ID.":
+    "Nessun elenco di modelli a questo indirizzo. Controlla l'URL di base o inserisci l'ID del modello di testo.",
+  "Could not load models. The provider answered with error {status}. Try again later, or enter the text model ID.":
+    "Impossibile caricare i modelli. Il provider ha risposto con l'errore {status}. Riprova più tardi o inserisci l'ID del modello di testo.",
+  "This connection cannot list models. Enter the text model ID.":
+    "Questa connessione non può elencare i modelli. Inserisci l'ID del modello di testo.",
+  "{model} answered but cannot use tools, which the agent needs. Choose another model.":
+    "{model} ha risposto ma non può usare gli strumenti, necessari all'agente. Scegli un altro modello.",
+  "Could not use {model}. Try again or choose another model.":
+    "Impossibile usare {model}. Riprova o scegli un altro modello.",
+  "Save choice": "Salva la scelta",
+  "This connection ends when you reload the page.":
+    "Questa connessione termina quando ricarichi la pagina.",
+  "Choose which repository each project uses in its Git panel. Pushing replaces the branch contents with that project’s current files. Fetch brings remote changes back for you to review before they are imported.":
+    "Scegli il repository di ogni progetto nel suo pannello Git. L'invio sostituisce il contenuto del branch con i file attuali del progetto. Il recupero riporta qui le modifiche remote, che puoi rivedere prima di importarle.",
+  "Could not save your name in this browser. Check browser storage and try again.":
+    "Impossibile salvare il tuo nome in questo browser. Controlla lo spazio di archiviazione del browser e riprova.",
+  "Could not save your name in this browser. It lasts only until you reload the page.":
+    "Impossibile salvare il tuo nome in questo browser. Resta solo finché non ricarichi la pagina.",
+  Share: "Condividi",
+  Shared: "Condiviso",
+  "Share for live collaboration": "Condividi per collaborare dal vivo",
+  "Shared, open live collaboration":
+    "Condiviso, apri la collaborazione dal vivo",
+  "Anyone signed in with this link can":
+    "Chi ha questo link e ha effettuato l'accesso può",
+  "Signed-in people with this link can join:":
+    "Chi ha effettuato l'accesso può entrare con questo link:",
 };
 const descriptions: Readonly<Record<string, string>> = {
   "einstein-1905":
@@ -446,3 +491,14 @@ export function nameCollator(locale: string) {
   return new Intl.Collator(locale, { sensitivity: "accent", numeric: true });
 }
 export const projectCollator = nameCollator(projectLocale);
+/** Projects an outside client can reach first, then by name. */
+export function exposedFirst<T extends { id: string; name: string }>(
+  projects: readonly T[],
+  exposed: (id: string) => boolean,
+): T[] {
+  return [...projects].sort(
+    (a, b) =>
+      Number(exposed(b.id)) - Number(exposed(a.id)) ||
+      projectCollator.compare(a.name, b.name),
+  );
+}

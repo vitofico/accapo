@@ -19,6 +19,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { endpointDestination } from "@galley/agent";
 import { currentRoute } from "../router.js";
+import { MAX_DISPLAY_NAME_LENGTH } from "../local-profile.js";
+import { ui } from "../ui-locale.js";
 import type { Presence } from "@galley/collab";
 import {
   configuredSyncUrlOverride,
@@ -103,8 +105,9 @@ export interface SharePopoverProps {
    * the moment of sharing instead of leaving the generic "Editor" and only
    * finding the fix buried in Settings. Absent → the row is hidden (e.g. a joiner
    * visiting someone else's room, who was already prompted on the way in).
+   * Returns whether this browser stored the name; the live session shows it anyway.
    */
-  onSetDisplayName?: (name: string) => void;
+  onSetDisplayName?: (name: string) => boolean;
 }
 
 export function SharePopover({
@@ -151,7 +154,10 @@ export function SharePopover({
     seededName.current = displayName ?? "";
     setNameDraft(displayName ?? "");
   }
-  const [nameSaved, setNameSaved] = useState(false);
+  const [nameSaved, setNameSaved] = useState<boolean | null>(null);
+  const saveName = () => {
+    if (nameDraft.trim()) setNameSaved(onSetDisplayName?.(nameDraft.trim()) ?? null);
+  };
   const rootRef = useRef<HTMLDivElement | null>(null);
   // M5: when a copy fails, focus the link input (its onFocus selects it) so the
   // user can ⌘C manually instead of getting no feedback at all.
@@ -215,7 +221,11 @@ export function SharePopover({
             ? "This project is shared — the join link and who's in the room"
             : "Share for live collaboration"
         }
-        aria-label="Share for live collaboration"
+        aria-label={
+          connected
+            ? ui("Shared, open live collaboration")
+            : ui("Share for live collaboration")
+        }
         onClick={() => {
           if (open) {
             close("action");
@@ -224,7 +234,7 @@ export function SharePopover({
           setOpen(true);
         }}
       >
-        {connected ? "Shared" : "Share"}
+        {ui(connected ? "Shared" : "Share")}
       </button>
       {open && (
         <div
@@ -263,30 +273,32 @@ export function SharePopover({
                   className="share-bar-link"
                   data-testid="share-display-name"
                   placeholder="Your name (otherwise “Editor”)"
+                  maxLength={MAX_DISPLAY_NAME_LENGTH}
                   value={nameDraft}
                   onChange={(e) => {
                     setNameDraft(e.target.value);
-                    setNameSaved(false);
+                    setNameSaved(null);
                   }}
                   onKeyDown={(e) => {
-                    if (!e.nativeEvent.isComposing && e.key === "Enter" && nameDraft.trim()) {
-                      onSetDisplayName(nameDraft.trim());
-                      setNameSaved(true);
-                    }
+                    if (!e.nativeEvent.isComposing && e.key === "Enter") saveName();
                   }}
                 />
                 <button
                   type="button"
                   data-testid="share-display-name-save"
                   disabled={!nameDraft.trim()}
-                  onClick={() => {
-                    onSetDisplayName(nameDraft.trim());
-                    setNameSaved(true);
-                  }}
+                  onClick={saveName}
                 >
                   {nameSaved ? "Saved" : "Save"}
                 </button>
               </div>
+              {nameSaved === false && (
+                <Notice
+                  severity="warning"
+                  testId="share-display-name-unsaved"
+                  message={ui("Could not save your name in this browser. It lasts only until you reload the page.")}
+                />
+              )}
             </div>
           )}
           {error && (
@@ -294,7 +306,11 @@ export function SharePopover({
           )}
           {role && onRoleChange && (
             <fieldset className="share-role" data-testid="share-role">
-              <legend className="share-bar-label">Anyone with this link can</legend>
+              <legend className="share-bar-label">
+                {managed
+                  ? ui("Anyone signed in with this link can")
+                  : "Anyone with this link can"}
+              </legend>
               <label className="share-role-option">
                 <input
                   type="radio"
@@ -350,7 +366,9 @@ export function SharePopover({
           ) : link ? (
             <div className="share-bar" data-testid="share-bar" role="status">
               <span className="share-bar-label">
-                Anyone holding this link can join:
+                {managed
+                  ? ui("Signed-in people with this link can join:")
+                  : "Anyone holding this link can join:"}
               </span>
               <input
                 ref={linkInputRef}

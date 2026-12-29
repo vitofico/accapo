@@ -46,6 +46,7 @@ test("git-sync panel: generic destination persists across reload, errors are red
   // Save a remote with a token. Use an unreachable host so a later Push fails
   // fast without a real git server.
   await page.getByTestId("git-sync-url").fill(REMOTE_URL);
+  await expect(page.getByTestId("git-sync-ref")).toHaveAttribute("autocapitalize", "none");
   await page.getByTestId("git-sync-ref").fill("main");
   await page.getByTestId("git-sync-token").fill(TOKEN_SENTINEL);
   await page.getByTestId("git-sync-token").press("Enter"); // the form submits like any other

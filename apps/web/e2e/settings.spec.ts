@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
+import { blockClipboard, seedProjects } from "./idb-helpers.js";
 
 /**
  * M1 settings surface: configure a provider, see the honest privacy copy, and
@@ -39,9 +40,12 @@ async function expectProjectShell(page: Page) {
 test("direct-load /settings renders every section; Back returns home (Projects)", async ({
   page,
 }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "platform", { get: () => "Win32" }));
   await page.goto("/settings");
-  await expect(page.getByTestId("settings-page")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("main", { name: "Settings" })).toBeVisible({ timeout: 30_000 });
   expect(new URL(page.url()).pathname).toBe("/settings");
+  await expect(page.getByTestId("settings-section-appearance").locator("kbd")).toHaveText("Ctrl+J");
 
   for (const section of ["appearance", "editor", "compile", "ai", "identity"]) {
     await expect(page.getByTestId(`settings-section-${section}`)).toBeVisible();
@@ -375,7 +379,18 @@ test("Identity: the display name persists and is honest about when it applies", 
 
   // And the field reflects the stored value on a fresh load.
   await page.reload();
-  await expect(page.getByTestId("settings-display-name")).toHaveValue("Ada Lovelace");
+  const name = page.getByTestId("settings-display-name");
+  await expect(name).toHaveValue("Ada Lovelace");
+  await expect(name).toHaveAttribute("maxlength", "64");
+
+  // A browser that refuses to store the name must not say it is saved.
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new Error("denied"); };
+  });
+  await name.fill("Grace Hopper");
+  await page.getByTestId("settings-display-name-save").click();
+  await expect(page.getByTestId("settings-display-name-unsaved")).toContainText("Could not save your name");
+  await expect(page.getByTestId("settings-display-name-saved")).toHaveCount(0);
 });
 
 /**
@@ -422,6 +437,12 @@ test("Identity: prefills from the signed-in account when auth is on, and the ove
   await page.reload();
   await expect(page.getByTestId("settings-page")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("settings-display-name")).toHaveValue("Grace Hopper");
+
+  // Clearing it returns to the account name.
+  await page.getByTestId("settings-display-name").fill("");
+  await page.getByTestId("settings-display-name-save").click();
+  await page.reload();
+  await expect(page.getByTestId("settings-display-name")).toHaveValue("Test User");
 });
 
 test("settings is off the editor chrome: no rail gear/prefs dock; ⌘, opens it; the status popover deep-links #compile", async ({
@@ -560,16 +581,99 @@ test("available models come from the chosen endpoint and discovery failures allo
     "The provider rejected the API key.",
   );
   await expect(page.getByTestId("provider-model")).toHaveValue("private-model");
-  await page.route("https://models.example/v1/models", (route) =>
-    route.fulfill({ status: 500, body: "" }),
-  );
-  await page.getByTestId("provider-load-models").click();
-  await expect(page.getByTestId("provider-model-status")).toContainText(
-    "Could not load models",
-  );
+  let answer: Parameters<Page["route"]>[1] = (route) => route.fulfill({ status: 500, body: "" });
+  await page.route("https://models.example/v1/models", (route, request) => answer(route, request));
+  const problems: [typeof answer, string][] = [
+    [answer, "Could not load models. The provider answered with error 500."],
+    [(route) => route.fulfill({ status: 404, body: "" }), "No model list at this address."],
+    [(route) => route.fulfill({ json: { hello: 1 } }), "This address did not return a model list."],
+    [(route) => route.abort(), "The browser could not reach this address."],
+  ];
+  for (const [response, message] of problems) {
+    answer = response;
+    await page.getByTestId("provider-load-models").click();
+    await expect(page.getByTestId("provider-model-status")).toContainText(message);
+  }
   await page.getByTestId("provider-kind").selectOption("anthropic");
   await expect(page.getByTestId("provider-model-status")).toHaveCount(0);
   await expect(page.getByTestId("provider-text-model")).toHaveCount(0);
+});
+
+test("editing a connection keeps the image model and saves pasted values without spaces", async ({ page }) => {
+  await page.goto("/settings");
+  await page.evaluate(() => localStorage.setItem("galley.provider", JSON.stringify({
+    kind: "openai-compatible", label: "Example", baseUrl: "https://models.example/v1",
+    model: "write", imageModel: "custom-image", isLocal: false,
+    transport: { mode: "direct", apiKey: "old-key" },
+  })));
+  await page.reload();
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("galley.provider")!));
+  const edited = page.getByRole("button", { name: "Discard connection edits" });
+  await expect(edited).toHaveCount(0);
+  await page.getByTestId("provider-apikey").fill("  new-key ");
+  await page.getByTestId("provider-baseurl").fill("https://models.example/v2 ");
+  await page.getByTestId("provider-save").click();
+  expect(await saved()).toMatchObject({
+    baseUrl: "https://models.example/v2",
+    imageModel: "custom-image",
+    transport: { mode: "direct", apiKey: "new-key" },
+  });
+  await expect(edited).toHaveCount(0);
+
+  // A look at the proxy form and back does not lose it either.
+  await page.getByText("Advanced connection settings", { exact: true }).click();
+  const proxy = page.getByTestId("provider-mode");
+  await proxy.check();
+  for (const field of ["provider-model", "provider-proxyurl", "provider-upstream"]) {
+    await expect(page.getByTestId(field)).toHaveAttribute("autocapitalize", "none");
+    await expect(page.getByTestId(field)).toHaveAttribute("autocorrect", "off");
+    await expect(page.getByTestId(field)).toHaveAttribute("spellcheck", "false");
+  }
+  await proxy.uncheck();
+  await expect(page.getByTestId("provider-baseurl")).toHaveAttribute("autocapitalize", "none");
+  await expect(page.getByTestId("provider-baseurl")).toHaveAttribute("inputmode", "url");
+  await page.getByTestId("provider-apikey").fill("   ");
+  await page.getByTestId("provider-save").click();
+  expect(await saved()).toMatchObject({ imageModel: "custom-image", transport: { mode: "direct" } });
+  expect((await saved()).transport).not.toHaveProperty("apiKey");
+
+  await proxy.check();
+  await page.getByTestId("provider-proxyurl").fill(" https://proxy.example ");
+  await page.getByTestId("provider-upstream").fill(" openai ");
+  await page.getByTestId("provider-save").click();
+  expect((await saved()).transport).toEqual({
+    mode: "proxy", proxyUrl: "https://proxy.example", upstreamId: "openai",
+  });
+  await expect(edited).toHaveCount(0);
+});
+
+test("Agent Access: a blocked clipboard reveals the pairing command, and granted projects come first", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByTestId("agent-access-enable")).toBeVisible({ timeout: 30_000 });
+  await seedProjects(page, [
+    { id: "zeta", name: "Zeta" },
+    { id: "beta", name: "Beta" },
+    { id: "alpha", name: "Alpha" },
+  ]);
+  await page.getByTestId("agent-access-enable").click();
+  const pairing = page.getByTestId("agent-access-pairing");
+  await expect(pairing).toHaveAttribute("type", "password");
+  await blockClipboard(page);
+  await page.getByTestId("agent-access-copy").click();
+  await expect(pairing).toHaveAttribute("type", "text");
+  await expect(pairing).toBeFocused();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(await pairing.inputValue());
+  await expect(page.getByTestId("agent-access-copy")).toHaveText("Copy manually");
+
+  const names = () =>
+    page.getByTestId("agent-content-projects").getByLabel("Project name").evaluateAll((fields) =>
+      fields.map((field) => (field as HTMLInputElement).value));
+  await expect.poll(names).toEqual(["Alpha", "Beta", "Zeta"]);
+  await page.getByRole("button", { name: "Allow file access until revoked for Zeta" }).click();
+  await expect(page.getByTestId("agent-content-granted")).toBeVisible();
+  expect(await names()).toEqual(["Alpha", "Beta", "Zeta"]);
+  await page.reload();
+  await expect.poll(names).toEqual(["Zeta", "Alpha", "Beta"]);
 });
 
 test("a model-list response from a previous provider is discarded", async ({ page }) => {

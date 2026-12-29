@@ -1,6 +1,7 @@
-import { McpCheck, McpSnippet } from "./McpSetup.js";
-import { ui } from "../ui-locale.js";
+import { CopyStatus, McpCheck, McpSnippet, useCopyField } from "./McpSetup.js";
+import { exposedFirst, ui } from "../ui-locale.js";
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   getControlResponderManager,
   type ControlResponderMountState,
@@ -39,10 +40,10 @@ export function AgentAccessSettings() {
   const [state, setState] = useState<ControlResponderMountState>(() =>
     manager.getState(),
   );
-  const [copied, setCopied] = useState(false);
+  const pairing = useCopyField();
   // The pairing command is a bearer secret → masked by default (shoulder-surf
-  // resistance), but revealable so the user can read/verify/manually copy it if
-  // the clipboard write is blocked.
+  // resistance), but revealable so the user can read/verify it. A blocked
+  // clipboard write reveals it for a manual copy.
   const [revealed, setRevealed] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   // Bumped after every grant/revoke so the rows re-read the consent store.
@@ -75,8 +76,15 @@ export function AgentAccessSettings() {
       try {
         const userId = loadLocalProfile().userId;
         const rows = await new IdbProjectStore().listProjectsForUser(userId);
+        // Ordered once per load, so a row stays put when its button is pressed.
+        const store = consentStore();
         if (!cancelled)
-          setProjects(rows.map((p) => ({ id: p.id, name: p.name })));
+          setProjects(
+            exposedFirst(
+              rows.map((p) => ({ id: p.id, name: p.name })),
+              (id) => isContentGranted(store, id),
+            ),
+          );
       } catch {
         if (!cancelled) setProjects([]); // fail-soft: no list, no toggles, no grants
       }
@@ -86,16 +94,8 @@ export function AgentAccessSettings() {
     };
   }, [state.enabled]);
 
-  const copyPairing = async () => {
-    if (state.pairingCommand === null) return;
-    try {
-      await navigator.clipboard.writeText(state.pairingCommand);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard can be blocked; the command stays selectable in the field.
-    }
-  };
+  const copyPairing = (command: string) =>
+    pairing.copy(command, () => flushSync(() => setRevealed(true)));
 
   const store = consentStore();
   const bump = () => setGrantsVersion((v) => v + 1);
@@ -199,6 +199,7 @@ export function AgentAccessSettings() {
               </p>
               <div className="settings-identity-row">
                 <input
+                  ref={pairing.field}
                   type={revealed ? "text" : "password"}
                   autoComplete="off"
                   readOnly
@@ -220,10 +221,11 @@ export function AgentAccessSettings() {
                   type="button"
                   className="settings-primary"
                   data-testid="agent-access-copy"
-                  onClick={copyPairing}
+                  onClick={() => void copyPairing(state.pairingCommand!)}
                 >
-                  {copied ? "Copied" : "Copy"}
+                  {ui(pairing.status || "Copy")}
                 </button>
+                <CopyStatus status={pairing.status} />
               </div>
               <p
                 className="settings-note"

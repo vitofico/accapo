@@ -3,6 +3,7 @@ import {
   loadGithubConnection,
   loadRedactedGithubConnection,
   type RedactedGithubConnection,
+  GITHUB_CONNECT_KEY,
 } from "../github-connect.js";
 import {
   loadRepoTarget,
@@ -14,6 +15,8 @@ import { saveSyncDestination } from "../sync-destination.js";
 import { clearRemoteConfig, type ConfigStorage } from "../git-remote-config.js";
 import { InlineGithubConnect } from "./InlineGithubConnect.js";
 import { ui } from "../ui-locale.js";
+import { isTemporaryConnection } from "../connection-storage.js";
+import { TECHNICAL_FIELD } from "./technical-field.js";
 
 /**
  * GitHub destination configuration — inline connect (if the device has no GitHub
@@ -175,11 +178,14 @@ export function GithubDestination({
     >
       <p className="git-sync-label git-dest-identity" data-testid="git-sync-github-identity">
         Connected as <strong>{github.login}</strong>
+        {isTemporaryConnection(GITHUB_CONNECT_KEY) &&
+          `. ${ui("This connection ends when you reload the page.")}`}
       </p>
       <div className="git-sync-github-repo" data-testid="git-sync-github">
         <input
           className="authoring-input git-sync-input"
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-owner"
           aria-label="Repository owner"
           placeholder="owner"
@@ -191,6 +197,7 @@ export function GithubDestination({
           className="authoring-input git-sync-input"
           ref={nameRef}
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-name"
           aria-label="Repository name"
           placeholder="repository"
@@ -201,6 +208,7 @@ export function GithubDestination({
         <input
           className="authoring-input git-sync-input"
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-branch"
           aria-label="Branch"
           placeholder="main"

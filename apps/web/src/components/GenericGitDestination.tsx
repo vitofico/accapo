@@ -9,6 +9,7 @@ import {
 } from "../git-remote-config.js";
 import { saveSyncDestination } from "../sync-destination.js";
 import { clearRepoTarget } from "../github-repo-target.js";
+import { TECHNICAL_FIELD } from "./technical-field.js";
 
 /**
  * Generic git destination — the self-contained URL / branch / token form for any
@@ -114,6 +115,7 @@ export function GenericGitDestination({
         <span className="git-sync-label">Branch (ref)</span>
         <input
           className="authoring-input git-sync-input"
+          {...TECHNICAL_FIELD}
           data-testid="git-sync-ref"
           type="text"
           placeholder="main"

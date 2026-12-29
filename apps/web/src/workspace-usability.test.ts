@@ -29,7 +29,8 @@ it("keeps English fallback strings, plural labels and language tags consistent",
 });
 
 it("translates every message the assistant panel and composer look up", () => {
-  const source = ["AgentPanel", "AgentComposer", "SessionBar", "ProviderSettings"]
+  const source = ["AgentPanel", "AgentComposer", "SessionBar", "ProviderSettings",
+    "ManagedProviderSettings", "HostedConnectorSettings", "McpSetup", "SharePopover"]
     .map((name) => readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8"))
     .join("\n");
   const messages = Array.from(

@@ -2820,10 +2820,11 @@ export function ProjectApp({
   // set so the joiner-side one-time prompt never re-fires on this browser.
   const onSetDisplayName = (name: string) => {
     const trimmed = name.trim();
-    if (trimmed.length === 0) return;
-    updateLocalProfile({ displayName: trimmed, namePromptSeen: true });
+    if (trimmed.length === 0) return false;
+    const { saved } = updateLocalProfile({ displayName: trimmed, namePromptSeen: true });
     setDisplayName(trimmed);
     setSessionDisplayName(session, trimmed);
+    return saved;
   };
 
   const attachHumanShare = useCallback((room: string) => {

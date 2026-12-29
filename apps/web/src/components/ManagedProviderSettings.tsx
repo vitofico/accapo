@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createModelClient } from "@galley/agent";
-import type { ManagedModelCatalog, ProviderConfig } from "@galley/shared";
+import type {
+  ManagedModelCatalog,
+  ProviderCapabilities,
+  ProviderConfig,
+} from "@galley/shared";
 import {
   isManagedProvider,
   loadManagedCatalog,
@@ -14,6 +18,7 @@ import {
 import { ProviderSettings } from "./ProviderSettings.js";
 import { isTemporaryConnection } from "../connection-storage.js";
 import { PROVIDER_KEY } from "../provider-storage.js";
+import { ui } from "../ui-locale.js";
 
 type CatalogState =
   | { status: "loading" }
@@ -98,6 +103,10 @@ export function ManagedProviderSettings({
         (config.responsesApi === true) === (model.api === "responses"))
   );
 
+  // The model in use, with a different choice about remembering it.
+  const rememberChanged =
+    selectedIsActive && remember === isTemporaryConnection(PROVIDER_KEY);
+
   const refreshModels = () => {
     setNotice(undefined);
     setCatalogState({ status: "loading" });
@@ -106,6 +115,8 @@ export function ManagedProviderSettings({
 
   const useModel = async () => {
     if (!model || checking) return;
+    // Already tested and in use: do not repeat the billed tool test.
+    if (rememberChanged && config) return onSave(config, remember);
     const provider = managedProviderConfig(model);
     if (!provider) return;
     provider.modelTimeoutMs = config?.modelTimeoutMs ?? 300_000;
@@ -113,19 +124,29 @@ export function ManagedProviderSettings({
     const request = ++attempt.current;
     setChecking(true);
     setNotice(undefined);
-    let reachable = false;
+    let capabilities: ProviderCapabilities | undefined;
     try {
-      const capabilities = await createModelClient(provider).probe({ capability: "tools", refresh: true });
-      reachable = capabilities.reachable && capabilities.supportsToolCalls;
+      capabilities = await createModelClient(provider).probe({ capability: "tools", refresh: true });
     } catch {
       // Preserve the current model if the check cannot run.
     }
     if (attempt.current !== request) return;
     setChecking(false);
-    if (reachable) onSave(provider, remember);
+    const name = managedModelLabel(model);
+    // A probe error means the check did not finish, even for a model that answered before.
+    if (capabilities?.reachable && capabilities.supportsToolCalls)
+      onSave(provider, remember);
+    else if (capabilities?.reachable && capabilities.error === undefined)
+      setNotice(
+        ui("{model} answered but cannot use tools, which the agent needs. Choose another model.")
+          .replace("{model}", name),
+      );
     else
       setNotice(
-        `Could not use ${managedModelLabel(model)}. Try again or choose another model.`,
+        [
+          ui("Could not use {model}. Try again or choose another model.").replace("{model}", name),
+          capabilities?.error,
+        ].filter(Boolean).join(" "),
       );
   };
 
@@ -177,12 +198,14 @@ export function ManagedProviderSettings({
                   <div className="settings-actions">
                     <button
                       type="button"
-                      disabled={!model || checking || selectedIsActive}
+                      disabled={!model || checking || (selectedIsActive && !rememberChanged)}
                       onClick={() => void useModel()}
                     >
                       {checking
                         ? "Checking text model…"
-                        : selectedIsActive
+                        : rememberChanged
+                          ? ui("Save choice")
+                          : selectedIsActive
                           ? "Text model connected"
                           : "Use this text model"}
                     </button>

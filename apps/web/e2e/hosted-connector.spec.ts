@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
+import { blockClipboard, seedProjects } from "./idb-helpers.js";
 
 /**
  * Hosted connector settings (ADR-0033 §1, §3), in a real browser.
@@ -178,6 +179,104 @@ test("enabled, with a server that applies: the card says how to undo and lists w
   await expect(activity.locator("li")).toContainText("restore its checkpoint from History");
 });
 
+test("the card shows its state, lists connected projects first and loads the tokens once", async ({
+  page,
+}) => {
+  await signedIn(page, true);
+  const connected = (projectId: string, room: string, name?: string) => ({
+    roomId: `share-${room.repeat(32)}`,
+    projectId,
+    ...(name ? { name } : {}),
+    reviewMode: "auto",
+    connectedAtMs: 1,
+  });
+  let projects = [connected("zeta", "a"), connected("eta", "b", "Eta")];
+  let release: (() => void) | undefined;
+  const list = (route: Route) =>
+    route.fulfill({ json: { ok: true, appliesChanges: true, projects } });
+  let answer = list;
+  await page.route("**/auth/connector/projects", (route) => answer(route));
+  await page.route("**/auth/capability-rooms", (route) => {
+    projects = [...projects, connected("beta", "c")];
+    return route.fulfill({ json: { ok: true } });
+  });
+  let tokenLists = 0;
+  await page.route("**/auth/connector/tokens", (route) => {
+    tokenLists++;
+    return route.fulfill({
+      json: {
+        ok: true,
+        tokens: [{ tokenId: "a".repeat(16), name: "Claude chat", createdAtMs: 1, expiresAtMs: 2e12 }],
+      },
+    });
+  });
+  const activityRooms: string[] = [];
+  let releaseActivity = () => {};
+  const activityReady = new Promise<void>((resolve) => { releaseActivity = resolve; });
+  await page.route("**/auth/connector/projects/*/activity", async (route) => {
+    activityRooms.push(route.request().url());
+    await activityReady;
+    await route.fulfill({
+      json: {
+        ok: true,
+        changes: [{
+          version: 1, changeId: "c1", state: "applied", atMs: 1_800_000_000_000, tokenId: "a".repeat(16),
+          request: "Tighten", files: ["/main.typ"], ops: 1, bytes: 40,
+          checkpointId: `${"1".repeat(13)}-${"a".repeat(64)}`, restorable: true,
+        }],
+      },
+    });
+  });
+
+  await page.goto("/settings#agent-access");
+  const card = page.getByTestId("hosted-connector-projects");
+  await expect(card.getByLabel("Project name")).toHaveCount(2, { timeout: 60_000 });
+  await seedProjects(page, [
+    { id: "beta", name: "Beta" },
+    { id: "zeta", name: "Zeta" },
+    { id: "alpha", name: "Alpha" },
+  ]);
+
+  // Slow, then failed, then answered.
+  answer = async (route) => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    await route.fulfill({ status: 503, json: {} });
+  };
+  await page.reload();
+  await expect(card.getByRole("status")).toHaveText("Loading projects…");
+  await expect.poll(() => release !== undefined).toBe(true);
+  release!();
+  await expect(page.getByTestId("hosted-connector-error")).toContainText("did not answer");
+  await expect(card.getByRole("status")).toHaveCount(0);
+  answer = list;
+  tokenLists = 0;
+  await page.getByTestId("hosted-connector-retry").click();
+  await expect(page.getByTestId("hosted-connector-error")).toHaveCount(0);
+
+  const names = () =>
+    card.getByLabel("Project name").evaluateAll((fields) =>
+      fields.map((field) => (field as HTMLInputElement).value));
+  await expect.poll(names).toEqual(["Eta (not on this device)", "Zeta", "Alpha", "Beta"]);
+  // Connecting a project does not move its row until the next visit.
+  await card.getByRole("button", { name: "Connect Beta" }).click();
+  await expect(card.getByRole("button", { name: "Disconnect Beta" })).toBeEnabled();
+  expect(await names()).toEqual(["Eta (not on this device)", "Zeta", "Alpha", "Beta"]);
+
+  const changes = card.getByTestId("hosted-connector-activity");
+  await changes.nth(0).locator("summary").click();
+  await expect(changes.nth(0).getByRole("status")).toHaveText("Loading changes…");
+  await changes.nth(1).locator("summary").click();
+  releaseActivity();
+  await expect(changes.nth(0).locator("li")).toContainText("asked by Claude chat");
+  await expect(changes.nth(1).locator("li")).toContainText("asked by Claude chat");
+  await expect(changes.nth(0).getByRole("status")).toHaveCount(0);
+  expect(activityRooms).toHaveLength(2);
+  expect(tokenLists).toBe(0);
+
+  await page.reload();
+  await expect.poll(names).toEqual(["Beta", "Eta (not on this device)", "Zeta", "Alpha"]);
+});
+
 test("enabled: a token is created, shown once, listed without its secret, and revoked", async ({
   page,
 }) => {
@@ -216,6 +315,8 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await page.goto("/settings#agent-access");
   const create = page.getByTestId("connector-token-create");
   await expect(create).toBeDisabled({ timeout: 60_000 }); // a token needs a name
+  await expect(page.getByTestId("hosted-connector-projects")).toHaveText(/No projects yet/);
+  await expect(page.getByTestId("connector-tokens")).toHaveText("No access tokens yet.");
   await page.getByTestId("connector-token-name").fill("Claude chat");
   await page.getByTestId("connector-token-lifetime").selectOption("30");
   const permission = page.getByRole("checkbox", { name: /Allow this new token/ });
@@ -237,6 +338,13 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(page.getByTestId("connector-token-created")).toContainText(
     "only this once",
   );
+  // Shown once, so a blocked clipboard must not look like a copy.
+  await blockClipboard(page);
+  await page.getByRole("button", { name: "Copy New access token" }).click();
+  await expect(page.getByTestId("connector-token-secret")).toBeFocused();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(secret);
+  await expect(page.getByRole("button", { name: "Copy New access token" })).toHaveText("Copy manually");
+  await expect(page.getByRole("status").filter({ hasText: "copy it by hand" })).toHaveCount(1);
   expect(created).toEqual([{ name: "Claude chat", expiresInDays: 30, createProjects: true }]);
   // The list names the token and never carries the secret.
   const row = page.getByTestId("connector-tokens").getByLabel("Token name");
@@ -256,6 +364,16 @@ test("enabled: a token is created, shown once, listed without its secret, and re
   await expect(
     page.getByTestId("connector-tokens").getByLabel("Token name"),
   ).toHaveCount(0);
+  // A revoked token has nothing left to copy.
+  await expect(page.getByTestId("connector-token-secret")).toHaveCount(0);
+  await expect(page.getByTestId("connector-token-address")).toHaveCount(0);
+
+  await page.getByTestId("connector-token-name").fill("Claude chat");
+  await create.click();
+  await expect(page.getByTestId("connector-token-secret")).toHaveValue(secret);
+  await page.getByRole("button", { name: "Done, hide token" }).click();
+  await expect(page.getByTestId("connector-token-secret")).toHaveCount(0);
+  await expect(page.getByTestId("connector-token-name")).toBeFocused();
   // The secret is not re-fetchable: a reload shows no token and no secret.
   await page.reload();
   await expect(page.getByTestId("connector-token-create")).toBeVisible({

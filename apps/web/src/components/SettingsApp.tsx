@@ -68,7 +68,12 @@ import {
   saveStoredProvider,
   clearStoredProvider,
 } from "../provider-storage.js";
-import { loadLocalProfile, updateLocalProfile } from "../local-profile.js";
+import {
+  loadLocalProfile,
+  MAX_DISPLAY_NAME_LENGTH,
+  updateLocalProfile,
+} from "../local-profile.js";
+import { detectMac, formatKeys } from "../use-shortcuts.js";
 import { getActiveAuthUser } from "../auth-gate.js";
 import {
   clearGithubConnection,
@@ -208,6 +213,8 @@ function GithubConnectSettings() {
           <p className="settings-github-connected">
             Connected as{" "}
             <strong data-testid="github-login">{view.login}</strong>.{" "}
+            {isTemporaryConnection(GITHUB_CONNECT_KEY) &&
+              `${ui("This connection ends when you reload the page.")} `}
             <button
               ref={disconnectRef}
               type="button"
@@ -219,9 +226,7 @@ function GithubConnectSettings() {
             </button>
           </p>
           <p className="settings-note">
-            Choose which repository each project pushes to from its Git panel —
-            pushing replaces the branch contents with that project’s current
-            files (one-way; Accapo never fetches from GitHub in this version).
+            {ui("Choose which repository each project uses in its Git panel. Pushing replaces the branch contents with that project’s current files. Fetch brings remote changes back for you to review before they are imported.")}
           </p>
         </>
       )}
@@ -317,12 +322,12 @@ export function SettingsApp() {
   // When login is on, the boot AuthGate publishes the signed-in user before any
   // shell mounts (null in every auth-off run) — read it ONCE, same pattern as
   // ProjectApp. Prefill priority: a name the user already saved locally wins
-  // (an explicit override), else the auth-provided display, else empty.
+  // (an explicit override, unless cleared), else the auth-provided display, else empty.
   const [authUser] = useState(() => getActiveAuthUser());
   const [displayName, setDisplayName] = useState<string>(
-    () => loadLocalProfile().displayName ?? authUser?.display ?? "",
+    () => loadLocalProfile().displayName?.trim() || authUser?.display || "",
   );
-  const [nameSaved, setNameSaved] = useState(false);
+  const [nameSaved, setNameSaved] = useState<boolean | null>(null);
 
   // Deep link (#19.7 R8): `/settings#compile` etc. scrolls the section into
   // view (a pushState navigation never auto-scrolls), also from this page.
@@ -341,9 +346,8 @@ export function SettingsApp() {
 
   const saveName = () => {
     const trimmed = displayName.trim();
-    updateLocalProfile({ displayName: trimmed });
+    setNameSaved(updateLocalProfile({ displayName: trimmed }).saved);
     setDisplayName(trimmed);
-    setNameSaved(true);
   };
 
   const sectionTitle = (id: SettingsSectionId) =>
@@ -351,7 +355,11 @@ export function SettingsApp() {
 
   const returnTo = settingsReturnHref(window.location.search);
   return (
-    <div className="settings-page" data-testid="settings-page">
+    <main
+      className="settings-page"
+      aria-labelledby="settings-title"
+      data-testid="settings-page"
+    >
       <div className="settings-page-inner">
         <div className="settings-topbar">
           <button
@@ -370,7 +378,7 @@ export function SettingsApp() {
         </div>
 
         <header className="settings-header">
-          <h1 className="settings-title">Settings</h1>
+          <h1 id="settings-title" className="settings-title">Settings</h1>
           <p className="settings-subtitle">
             Preferences for this browser — they apply everywhere you write, not
             to any one project. Project things (sharing, git remotes) live with
@@ -428,10 +436,11 @@ export function SettingsApp() {
                   data-testid="settings-display-name"
                   aria-label="Display name"
                   placeholder="Your name as collaborators see it"
+                  maxLength={MAX_DISPLAY_NAME_LENGTH}
                   value={displayName}
                   onChange={(e) => {
                     setDisplayName(e.target.value);
-                    setNameSaved(false);
+                    setNameSaved(null);
                   }}
                   onKeyDown={(e) => {
                     if (!e.nativeEvent.isComposing && e.key === "Enter") saveName();
@@ -455,6 +464,15 @@ export function SettingsApp() {
                   Saved. It takes effect the next time you join or share a live
                   session — peers already in a room keep seeing your old name
                   until then.
+                </p>
+              )}
+              {nameSaved === false && (
+                <p
+                  className="settings-note"
+                  data-testid="settings-display-name-unsaved"
+                  role="alert"
+                >
+                  {ui("Could not save your name in this browser. Check browser storage and try again.")}
                 </p>
               )}
               <AccountDataPanel user={authUser} />
@@ -593,7 +611,7 @@ export function SettingsApp() {
                 </button>
               </div>
               <p className="settings-note">
-                Also one keystroke away anywhere: <kbd>⌘J</kbd> toggles the
+                Also one keystroke away anywhere: <kbd>{formatKeys("Mod-j", detectMac())}</kbd> toggles the
                 theme.
               </p>
             </section>
@@ -711,6 +729,6 @@ export function SettingsApp() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

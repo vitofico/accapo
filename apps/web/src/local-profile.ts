@@ -32,6 +32,9 @@ export interface LocalProfile {
   namePromptSeen?: boolean;
 }
 
+/** The longest display name an input accepts: rosters and cursor labels show it. */
+export const MAX_DISPLAY_NAME_LENGTH = 64;
+
 /** The slice of `Storage` we use — injectable so tests pass a fake. */
 export interface ProfileStorage {
   getItem(key: string): string | null;
@@ -110,22 +113,24 @@ export function loadLocalProfile(store?: ProfileStorage): LocalProfile {
  * Merge a patch into the persisted profile and write it back (#19.4 — the join
  * prompt stores the chosen `displayName` / the `namePromptSeen` flag here). The
  * stable `userId` can never be patched away: it always comes from the loaded
- * (or freshly minted) profile. Returns the merged profile; persistence stays
- * best-effort like `loadLocalProfile`.
+ * (or freshly minted) profile. Returns the merged profile; `saved` is false when
+ * the browser refused to store it, so it lasts only until reload.
  */
 export function updateLocalProfile(
   patch: Partial<Omit<LocalProfile, "userId">>,
   store?: ProfileStorage,
-): LocalProfile {
+): { profile: LocalProfile; saved: boolean } {
   const storage = store ?? defaultStorage();
   const current = storage ? loadLocalProfile(storage) : loadLocalProfile();
   const next: LocalProfile = { ...current, ...patch, userId: current.userId };
+  let saved = false;
   if (storage) {
     try {
       storage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(next));
+      saved = true;
     } catch {
-      // best-effort
+      // Reported through `saved`.
     }
   }
-  return next;
+  return { profile: next, saved };
 }

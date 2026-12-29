@@ -82,7 +82,7 @@ describe("listModels", () => {
     expect(await listModels(OPENAI, throwingFetch)).toEqual({ ok: false, reason: "network" });
     for (const status of [401, 403])
       expect(await listModels(OPENAI, jsonFetch({}, false, status))).toEqual({ ok: false, reason: "unauthorized" });
-    expect(await listModels(OPENAI, jsonFetch({}, false, 500))).toEqual({ ok: false, reason: "server" });
+    expect(await listModels(OPENAI, jsonFetch({}, false, 404))).toEqual({ ok: false, reason: "server", status: 404 });
     expect(await listModels(OPENAI, jsonFetch({ nope: 1 }))).toEqual({ ok: false, reason: "malformed" });
   });
 

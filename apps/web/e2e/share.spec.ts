@@ -61,6 +61,8 @@ test("Share opens a live collaborative session from the UI (no hand-edited URL)"
     // A is now collaborative.
     await expect(a.getByTestId("collab-indicator")).toBeVisible();
     await expect(a.getByTestId("share-button")).toHaveText("Shared");
+    await expect(a.getByTestId("share-button")).toHaveAccessibleName("Shared, open live collaboration");
+    await expect(a.getByTestId("share-bar")).toContainText("Anyone holding this link can join:");
 
     // BUG-2 regression guard: the OWNER stays a full editor the INSTANT Share
     // connects — no read-only flash, no reload needed. Before the fix, merely
@@ -213,6 +215,11 @@ test("Hosted Share opens distinct viewer and editor links, survives reload, and 
     await expect(a.getByTestId("share-link")).toBeVisible({ timeout: 30_000 });
     const viewerUrl = await a.getByTestId("share-link").inputValue();
     expect(new URL(viewerUrl).pathname).toMatch(/^\/join\/view-/);
+
+    // Joining needs an account here, so the popover never says "anyone".
+    await expect(a.getByTestId("share-popover")).toContainText("Anyone signed in with this link can");
+    await expect(a.getByTestId("share-bar")).toContainText("Signed-in people with this link can join:");
+    await expect(a.getByTestId("share-popover")).not.toContainText(/Anyone with this link|Anyone holding/);
 
     await a.getByTestId("share-role-editor").check();
     const editorUrl = await a.getByTestId("share-link").inputValue();

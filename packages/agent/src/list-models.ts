@@ -29,10 +29,9 @@ const MAX_MODEL_ID_LEN = 200;
 /** A models list is tiny; reject an oversized body up front (Content-Length). */
 const MAX_RESPONSE_BYTES = 2_000_000;
 
-type ListingFailure = {
-  ok: false;
-  reason: "unsupported" | "unauthorized" | "network" | "server" | "malformed";
-};
+type ListingFailure =
+  | { ok: false; reason: "unsupported" | "unauthorized" | "network" | "malformed" }
+  | { ok: false; reason: "server"; status: number };
 type TextApi = "chat/completions" | "responses" | "messages";
 export type ListModelsResult = { ok: true; models: string[] } | ListingFailure;
 export type ListProviderModelsResult =
@@ -205,10 +204,9 @@ export async function listProviderModels(
     return { ok: false, reason: "network" };
   }
   if (!res.ok)
-    return {
-      ok: false,
-      reason: res.status === 401 || res.status === 403 ? "unauthorized" : "server",
-    };
+    return res.status === 401 || res.status === 403
+      ? { ok: false, reason: "unauthorized" }
+      : { ok: false, reason: "server", status: res.status };
 
   // Reject a declared oversized body before parsing.
   const declared = Number(res.headers?.get("content-length"));
