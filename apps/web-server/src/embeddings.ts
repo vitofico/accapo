@@ -92,11 +92,17 @@ async function readVectors(
   return embeddings;
 }
 
+const ROUTES_KEPT_MS = 30_000;
+
 export function createEmbeddingHandler(
   config: { baseUrl: string; token: string },
   readLocalRoutes: () => Promise<EmbeddingRoute[]>,
   request: typeof fetch,
 ): Handler {
+  // Building a search index sends many batches in a row, so the routes are kept
+  // for a moment. The gateway still confirms the route of every batch; anything
+  // but its confirmed answer drops them.
+  let kept: { routes: EmbeddingRoute[]; until: number } | undefined;
   return async (c) => {
     if (
       c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() !==
@@ -140,7 +146,12 @@ export function createEmbeddingHandler(
     }
 
     try {
-      const routes = await readLocalRoutes();
+      const known =
+        kept && Date.now() < kept.until
+          ? kept
+          : { until: Date.now() + ROUTES_KEPT_MS, routes: await readLocalRoutes() };
+      kept = undefined;
+      const { routes } = known;
       const model =
         routes.find((route) => isNomic(route.upstreamModel)) ?? routes[0];
       if (!model)
@@ -202,11 +213,9 @@ export function createEmbeddingHandler(
         await response.body?.cancel();
         throw new UpstreamError("local embedding model not confirmed");
       }
-      return c.json({
-        model: model.id,
-        revision,
-        embeddings: await readVectors(response, input.length),
-      });
+      const embeddings = await readVectors(response, input.length);
+      kept = known;
+      return c.json({ model: model.id, revision, embeddings });
     } catch (error) {
       if (!c.req.raw.signal.aborted) logFailure("embedding request", error);
       return c.json(
