@@ -3476,7 +3476,7 @@ export function ProjectApp({
       const history = includeHistory ? await localBackupHistory(latest) : [];
       const recovery = await buildRecoveryBackup(saved, (hash) => blobStore?.get(hash) ?? Promise.resolve(undefined), history);
       const download = () => {
-        downloadBytes(recovery.bytes, includeHistory ? "project-with-history.tar" : "project.tar");
+        downloadBytes(recovery.bytes, fileStem(projectName, "project") + (includeHistory ? "-with-history.tar" : ".tar"));
         if (libraryProjectId) remember(libraryProjectId, {requested:{revision:requestedRevision,at:Date.now()}});
         setBackupProblem(null);
       };
@@ -7325,6 +7325,8 @@ export function ProjectApp({
               }
               return target;
             }}
+            shared={connection !== undefined || humanShare !== null}
+            onStopSharing={onUnshare}
             proposalStatus={(ref) => {
               const proposalId = /^doc:[^:]+:(.+)$/.exec(ref)?.[1];
               return proposalId
@@ -7566,6 +7568,7 @@ export function ProjectApp({
             store={versionStore}
             projectId={projectId}
             onRestore={onRestoreVersion}
+            canRestore={canMutate}
             onCompare={onCompareVersions}
             onSaveVersion={onSaveVersion}
             autoSnapshotEnabled={autoSnapshotPolicy.enabled}

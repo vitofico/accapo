@@ -377,3 +377,211 @@ test("library fields are large enough that a phone does not zoom in", async ({
   await expect(page.getByLabel("Tag selected projects")).toBeVisible();
   expect(await small()).toEqual([]);
 });
+
+/** Refuse writes of projects with this name until it is called with null. */
+async function refuseUpdates(page: Page, name: string | null) {
+  await page.evaluate((refused) => {
+    const state = window as unknown as {
+      refused: string | null;
+      put?: IDBObjectStore["put"];
+    };
+    state.refused = refused;
+    if (state.put) return;
+    const put = (state.put = IDBObjectStore.prototype.put);
+    IDBObjectStore.prototype.put = function (value, ...rest) {
+      if (this.name === "projects" && value.id && state.refused) {
+        const name = document.querySelector(
+          `[data-project-id="${value.id}"] [data-testid="project-menu"]`,
+        );
+        if (name?.getAttribute("aria-label")?.endsWith(state.refused))
+          throw new Error("No room for " + value.id);
+      }
+      return put.call(this, value, ...rest);
+    };
+  }, name);
+}
+
+test("a project update that fails keeps the typed text and is not reported as done", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["Optics"]);
+  const notice = page.getByTestId("library-notice");
+  const menu = cards.getByTestId("project-menu");
+  await refuseUpdates(page, "Optics");
+
+  await menu.click();
+  await cards.getByTestId("rename-project").click();
+  const rename = cards.getByTestId("rename-project-input");
+  await rename.fill("Wave optics");
+  await rename.press("Enter");
+  await expect(notice).toContainText("Could not update this project");
+  await expect(rename).toHaveValue("Wave optics");
+  await expect(rename).toBeFocused();
+  await rename.press("Escape");
+  await expect(menu).toBeFocused();
+
+  await menu.click();
+  await cards.getByTestId("edit-tags").click();
+  const tag = cards.getByTestId("add-tag-input");
+  await tag.fill("physics");
+  await tag.press("Enter");
+  await expect(notice).toBeVisible();
+  await expect(tag).toHaveValue("physics");
+  await refuseUpdates(page, null);
+  await tag.press("Enter");
+  await expect(cards.getByTestId("project-tag")).toHaveText("physics");
+  await expect(tag).toHaveValue("");
+
+  await cards.getByTestId("delete-project").click();
+  await cards.getByTestId("delete-project-confirm").click();
+  await expect(cards).toHaveCount(0);
+  await page.getByTestId("show-archived").check();
+  await refuseUpdates(page, "Optics");
+  await menu.click();
+  await cards.getByTestId("archive-project").click();
+  await expect(notice).toContainText("Could not update this project");
+  await expect(cards).toHaveAttribute("data-archived", "true");
+
+  // The bulk result names the project too, and never its internal id.
+  await page.getByLabel("Select Optics", { exact: true }).check();
+  await page.getByRole("button", { name: "Restore selected" }).click();
+  await expect(notice).toContainText("1 failed: Optics: No room for Optics");
+  await expect(notice).not.toContainText("proj-");
+});
+
+test("keyboard focus stays in the list after renaming and removing cards", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["Optics", "Thermodynamics"]);
+  const card = (name: string) => cards.filter({ hasText: name });
+  await card("Optics").getByTestId("open-project").focus();
+  await page.keyboard.press("F2");
+  await page.getByTestId("rename-project-input").fill("Waves");
+  await page.keyboard.press("Enter");
+  await expect(card("Waves").getByTestId("project-menu")).toBeFocused();
+
+  for (const name of ["Waves", "Thermodynamics"]) {
+    await card(name).getByTestId("project-menu").press("Enter");
+    await card(name).getByTestId("delete-project").press("Enter");
+    await card(name).getByTestId("delete-project-confirm").press("Enter");
+    await expect(card(name)).toHaveCount(0);
+    await expect(
+      name === "Waves"
+        ? card("Thermodynamics").getByTestId("project-menu")
+        : page.getByTestId("library-search"),
+    ).toBeFocused();
+  }
+});
+
+test("a library that cannot be read offers another try instead of looking empty", async ({
+  page,
+}) => {
+  await openProjects(page, ["Optics"]);
+  await page.addInitScript(() => {
+    const { transaction } = IDBDatabase.prototype;
+    Object.assign(window, { unreadable: true });
+    IDBDatabase.prototype.transaction = function (...args) {
+      if ((window as unknown as { unreadable: boolean }).unreadable)
+        throw new Error("busy");
+      return transaction.apply(this, args);
+    };
+  });
+  await page.reload();
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByTestId("library-empty")).toHaveCount(0);
+
+  // Recovery reports the same problem inside its own dialog.
+  await page.getByRole("button", { name: "Storage & recovery" }).click();
+  await page.getByText("Recover projects from this browser").click();
+  await expect(
+    page.getByRole("dialog").getByRole("alert"),
+  ).toContainText("Could not read the projects in this browser");
+  await page.keyboard.press("Escape");
+
+  await page.evaluate(() => Object.assign(window, { unreadable: false }));
+  await retry.click();
+  await expect(page.getByTestId("project-card")).toContainText("Optics");
+  await expect(page.getByTestId("library-notice")).toHaveCount(0);
+});
+
+test("a second library tab keeps saved views and shows projects renamed elsewhere", async ({
+  page,
+  context,
+}) => {
+  const cards = await openProjects(page, ["Optics"]);
+  const other = await context.newPage();
+  await other.goto("/library");
+  await expect(other.getByTestId("project-card")).toHaveCount(1);
+  const save = async (tab: Page, name: string) => {
+    await tab.locator(".library-views summary").click();
+    await tab.getByLabel("New view name").fill(name);
+    await tab.getByLabel("New view name").press("Enter");
+  };
+  await save(page, "First");
+  await expect(
+    other.getByLabel("Saved view", { exact: true }).locator("option"),
+  ).toHaveText(["Choose a view", "First"]);
+  await save(other, "Second");
+  await expect(
+    page.getByLabel("Saved view", { exact: true }).locator("option"),
+  ).toHaveText(["Choose a view", "First", "Second"]);
+
+  await other.getByTestId("project-menu").click();
+  await other.getByTestId("rename-project").click();
+  await other.getByTestId("rename-project-input").fill("Waves");
+  await other.keyboard.press("Enter");
+  await expect(other.getByTestId("project-card")).toContainText("Waves");
+  await expect(cards).toContainText("Optics");
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(cards).toContainText("Waves");
+});
+
+test("active filters repeat the words of the filter menu", async ({ page }) => {
+  await openProjects(page, ["Optics"]);
+  await page.locator(".desk-filter summary").click();
+  await page.getByLabel("Ownership").selectOption({ label: "My projects" });
+  await page.getByLabel("Last edit").selectOption({ label: "Past 30 days" });
+  await expect(
+    page.getByRole("button", { name: "Remove filter: Past 30 days" }),
+  ).toBeVisible();
+  const mine = page.getByRole("button", { name: "Remove filter: My projects" });
+  await expect(mine).toHaveText("My projects ×");
+  await mine.click();
+  await expect(mine).toHaveCount(0);
+});
+
+test("one named backup is prepared however often its button is pressed", async ({
+  page,
+}) => {
+  const cards = await openProjects(page, ["Tesi città"]);
+  await cards.getByTestId("project-menu").click();
+  await cards.getByTestId("delete-project").click();
+  await cards.getByTestId("delete-project-confirm").click();
+  await page.getByTestId("show-archived").check();
+  await cards.getByTestId("project-menu").click();
+  await cards.getByTestId("delete-project").click();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/account-device-data*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const names: string[] = [];
+  page.on("download", (file) => names.push(file.suggestedFilename()));
+  await cards
+    .getByRole("button", { name: "Back up files and device-only history" })
+    .dblclick();
+  await expect(
+    cards.getByRole("button", { name: "Preparing backup…" }),
+  ).toBeDisabled();
+  release();
+  await expect(
+    cards.getByRole("button", {
+      name: "Back up files and device-only history",
+    }),
+  ).toBeEnabled();
+  await expect.poll(() => names).toEqual(["Tesi-città-with-history.tar"]);
+});

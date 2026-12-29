@@ -26,7 +26,7 @@ test("export bundle downloads the project as a .tar (#17.5)", async ({ page }) =
     page.waitForEvent("download"),
     page.getByTestId("export-bundle").click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/\.tar$/);
+  expect(download.suggestedFilename()).toBe("Annus-Mirabilis-1905.tar");
 });
 
 test("export git repo downloads the project as a clone-ready bare-repo tar (#17.5)", async ({

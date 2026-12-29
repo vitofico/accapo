@@ -127,3 +127,93 @@ test("a comparison that fails after another one started shows no error", async (
   await expect(page.getByTestId("version-compare")).toBeVisible();
   await expect(page.getByTestId("accept-notice")).toHaveCount(0);
 });
+
+test("a version that cannot be saved keeps its name and message", async ({
+  page,
+}) => {
+  await gotoEditor(page, { id: "history-save-fails" });
+  await expect(page.getByTestId("status")).toContainText("page(s)", {
+    timeout: 60000,
+  });
+  await chooseWorkspaceAction(page, "version-history");
+  await page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    Object.assign(window, { full: true });
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "trees" && (window as unknown as { full: boolean }).full)
+        throw new Error("No room left");
+      return put.apply(this, args);
+    };
+  });
+  const name = page.getByTestId("save-version-name");
+  const message = page.getByTestId("save-version-message");
+  await name.fill("Chapter one");
+  await message.fill("Reworked the opening");
+  await message.press("Enter");
+  await expect(page.getByTestId("accept-notice")).toContainText("No room left");
+  await expect(name).toHaveValue("Chapter one");
+  await expect(message).toHaveValue("Reworked the opening");
+  await page.evaluate(() => Object.assign(window, { full: false }));
+  await page.getByTestId("save-version").click();
+  const row = page.getByTestId("history-version");
+  await expect(row).toContainText("Reworked the opening");
+  await expect(name).toHaveValue("");
+  await expect(message).toHaveValue("");
+  const saved = await row.locator("time").getAttribute("datetime");
+  expect(Math.abs(Date.now() - Date.parse(saved!))).toBeLessThan(120_000);
+});
+
+test("Restore shows its progress and holds the other Restore buttons", async ({
+  page,
+}) => {
+  await page.goto("/?seed=einstein");
+  await expect(page.getByTestId("status")).toContainText("page(s)", {
+    timeout: 60000,
+  });
+  await chooseWorkspaceAction(page, "version-history");
+  await expect(page.getByTestId("history-version")).toHaveCount(4);
+  await page.evaluate(() => {
+    const { get } = IDBObjectStore.prototype;
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name !== "trees") return get.call(this, key);
+      // Never answers, so the restore stays under way.
+      this.transaction.oncomplete = null;
+      return get.call(this, key);
+    };
+  });
+  const restore = page.getByTestId("restore-version");
+  await restore.nth(1).click();
+  await expect(restore.nth(1)).toHaveText("Restoring…");
+  await expect(restore.nth(1)).toHaveAttribute("aria-disabled", "true");
+  await expect(restore.nth(0)).toBeDisabled();
+});
+
+test("a viewer sees why versions cannot be restored", async ({ browser }) => {
+  const hosting = await browser.newContext();
+  const viewing = await browser.newContext();
+  try {
+    const host = await hosting.newPage();
+    await gotoEditor(host, { id: "history-viewer" });
+    await host.getByTestId("share-button").click();
+    await host.getByTestId("start-share").click();
+    await expect(host.getByTestId("share-link")).toBeVisible({
+      timeout: 30_000,
+    });
+    const link = new URL(await host.getByTestId("share-link").inputValue());
+    link.searchParams.set("role", "viewer");
+    const viewer = await viewing.newPage();
+    await viewer.goto(link.toString());
+    await viewer.getByTestId("join-name-submit").click({ timeout: 30_000 });
+    await expect(viewer.getByTestId("open-library")).toBeVisible({
+      timeout: 30_000,
+    });
+    await chooseWorkspaceAction(viewer, "version-history");
+    await expect(viewer.getByTestId("restore-unavailable")).toBeVisible();
+    await viewer.getByTestId("save-version-name").fill("As I saw it");
+    await viewer.getByTestId("save-version").click();
+    await expect(viewer.getByTestId("restore-version")).toBeDisabled();
+  } finally {
+    await hosting.close();
+    await viewing.close();
+  }
+});

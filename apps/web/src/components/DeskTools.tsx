@@ -139,6 +139,47 @@ export function RemoteCard({
   );
 }
 
+export const OWNERSHIP_LABELS: Record<Criteria["ownership"], string> = {
+  any: "Everyone",
+  mine: "My projects",
+  shared: "Shared with me",
+};
+export const STORAGE_LABELS: Record<Criteria["storage"], string> = {
+  any: "Anywhere",
+  device: "Browser only",
+  server: "Saved on server",
+  remote: "Not on this device",
+  attention: "Needs attention",
+};
+export const pastDays = (days: number) =>
+  ui("Past {n} days").replace("{n}", String(days));
+
+export function FilterChip({
+  label,
+  onRemove,
+}: {
+  label: string;
+  onRemove: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={ui("Remove filter: {label}").replace("{label}", () => label)}
+      onClick={onRemove}
+    >
+      <bdi>{label}</bdi> ×
+    </button>
+  );
+}
+
+function labelOptions(labels: Record<string, string>) {
+  return Object.entries(labels).map(([value, label]) => (
+    <option key={value} value={value}>
+      {ui(label)}
+    </option>
+  ));
+}
+
 export function LibraryFilters({
   criteria,
   setCriteria,
@@ -175,9 +216,7 @@ export function LibraryFilters({
               })
             }
           >
-            <option value="any">Everyone</option>
-            <option value="mine">My projects</option>
-            <option value="shared">Shared with me</option>
+            {labelOptions(OWNERSHIP_LABELS)}
           </select>
         </label>
         <label>
@@ -194,7 +233,7 @@ export function LibraryFilters({
             <option value={0}>Any time</option>
             {[7, 30, 90].map((days) => (
               <option key={days} value={days}>
-                Past {days} days
+                {pastDays(days)}
               </option>
             ))}
           </select>
@@ -211,11 +250,7 @@ export function LibraryFilters({
                 })
               }
             >
-              <option value="any">Anywhere</option>
-              <option value="device">Browser only</option>
-              <option value="server">Saved on server</option>
-              <option value="remote">Not on this device</option>
-              <option value="attention">Needs attention</option>
+              {labelOptions(STORAGE_LABELS)}
             </select>
           </label>
         )}
