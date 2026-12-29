@@ -386,6 +386,11 @@ test("hosted queued cancellation survives reload without another create", async 
     );
     await expect(page.getByTestId("hosted-run")).toContainText("Queued");
     f.state.unreachable = false;
+    // An empty or wrong key name does not stop the updates of a run.
+    await page.getByLabel("Stored key name").fill("");
+    f.runs[0]!.state = "running";
+    await expect(page.getByTestId("hosted-run")).toContainText("Running", { timeout: 15_000 });
+    await page.getByLabel("Stored key name").fill("default");
     await page.getByRole("button", { name: "Cancel hosted run" }).click();
     await expect(page.getByTestId("hosted-run")).toContainText("Canceled");
     await page.reload();

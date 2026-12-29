@@ -74,13 +74,17 @@ export function HostedRunsPanel({
   const acknowledgments = useRef(new Set<string>());
   useFocusTrap(dialog, consent !== null);
   const validName = /^[A-Za-z0-9_-]{1,64}$/.test(keyName);
+  // Runs belong to the account, so a half-typed name must not stop their updates.
+  const checkedName = useRef(keyName);
+  if (validName) checkedName.current = keyName;
+  const askedName = checkedName.current;
   const started = useRef(false);
   const refresh = useCallback(async () => {
     const stamp = ++generation.current;
     try {
-      const value = await client.status(keyName);
+      const value = await client.status(askedName);
       if (mounted.current && stamp === generation.current) {
-        setStatus({ ...value, keyName });
+        setStatus({ ...value, keyName: askedName });
         setUpdatedAt(Date.now());
         setConnectionError(null);
         polling.current?.schedule(value.runs.some(run => run.state === "running" || run.state === "queued") ? "active" : "idle");
@@ -95,22 +99,22 @@ export function HostedRunsPanel({
         polling.current?.schedule("failed");
       }
     }
-  }, [client, keyName]);
+  }, [client, askedName]);
   useEffect(() => {
     mounted.current = true;
-    const poll = validName ? hostedPolling(refresh) : null;
+    const poll = hostedPolling(refresh);
     polling.current = poll;
     // Wait for a pause in typing the key name; the first check runs at once.
-    const start = setTimeout(() => poll?.resume(), started.current ? 400 : 0);
+    const start = setTimeout(() => poll.resume(), started.current ? 400 : 0);
     started.current = true;
     return () => {
       clearTimeout(start);
-      poll?.stop();
+      poll.stop();
       polling.current = null;
       mounted.current = false;
       generation.current++;
     };
-  }, [refresh, validName]);
+  }, [refresh]);
   useEffect(() => setStatus(null), [client]);
   useEffect(() => {
     if (!consent) return;
