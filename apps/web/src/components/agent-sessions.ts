@@ -558,7 +558,10 @@ export function saveSessions(
     if (bounded.sessions.length === 0) s.removeItem(sessionsKey(id));
     else {
       if (!bounded.sessions.some(session => session.id === bounded.activeId)) bounded.activeId = bounded.sessions[0]!.id;
-      s.setItem(sessionsKey(id), JSON.stringify(bounded));
+      const text = JSON.stringify(bounded);
+      // A tab that only opened the project changed nothing: writing here could
+      // undo what another tab is saving at this moment.
+      if (s.getItem(sessionsKey(id)) !== text) s.setItem(sessionsKey(id), text);
     }
     s.removeItem(threadKey(id));
     return true;

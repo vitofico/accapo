@@ -62,7 +62,7 @@ export function hostedConnectorEnabled(
 }
 
 const ERROR_NOT_SIGNED_IN = "You're not signed in. Sign in and try again.";
-const ERROR_EXISTS =
+export const ERROR_EXISTS =
   "This project is already connected. Reload to see its current state.";
 const ERROR_CAP =
   "You have reached this server's limit. Remove one you no longer need and try again.";

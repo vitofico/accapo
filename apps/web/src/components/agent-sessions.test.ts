@@ -5,7 +5,7 @@
  * Mirrors agent-thread.test.ts conventions.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { threadKey } from "./agent-thread.js";
 import {
   loadSessions,
@@ -451,6 +451,16 @@ describe("two tabs of one project", () => {
     expect(saved.sessions.find((s) => s.id === id)!.messages.map((m) => m.text)).toEqual(["shared", "from two"]);
     // The first tab stays on its own chat.
     expect(withStoredSessions(store, "p", one).activeId).toBe(one.activeId);
+  });
+
+  it("writes nothing when a tab only opens the project", () => {
+    const { store } = base();
+    const write = vi.spyOn(store, "setItem");
+    const opened = loadSessions(store, "p");
+    expect(saveSessions(store, "p", opened)).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    saveSessions(store, "p", createSession(opened, 10));
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("does not bring back text that the other tab deleted", () => {

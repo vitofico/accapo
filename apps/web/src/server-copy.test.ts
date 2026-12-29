@@ -4,11 +4,13 @@ import type { CollabConnection } from "@galley/collab";
 import type * as HostedConnector from "./hosted-connector.js";
 import {
   isCopyConfirmed,
+  keepServerCopy,
   listServerCopies,
   recordCopyChange,
   uploadServerCopy,
   watchServerCopyText,
 } from "./server-copy.js";
+import { mintShareRoom } from "./share.js";
 
 // A relay that has every update as soon as it is asked.
 vi.mock("./hosted-connector.js", async (original) => ({
@@ -82,6 +84,16 @@ it("leaves a confirmed copy alone until the project, its name or its room change
   expect(isCopyConfirmed(held, copy)).toBe(true);
   await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
   expect(isCopyConfirmed(held, copy)).toBe(false);
+});
+
+it("uses the copy that a page closed meanwhile had just registered", async () => {
+  const replica = { roomId: mintShareRoom(), projectId: "p", name: "Thesis", kind: "copy" };
+  const answer = (listed: unknown[]) => async (url: string) =>
+    url === "/auth/capability-rooms"
+      ? { ok: false, status: 409, json: async () => ({ ok: false, code: "exists" }) }
+      : { ok: true, status: 200, json: async () => ({ ok: true, replicas: listed }) };
+  expect(await keepServerCopy("p", "Thesis", answer([replica]))).toEqual({ ok: true, copy: replica });
+  expect(await keepServerCopy("p", "Thesis", answer([]))).toMatchObject({ ok: false });
 });
 
 it("shows a server copy only after the latest edit is acknowledged and retries after reconnect", async () => {

@@ -34,6 +34,7 @@ import {
 } from "./collab-session.js";
 import {
   call,
+  ERROR_EXISTS,
   connectProject,
   disconnectProject,
   openConnectorReplica,
@@ -179,7 +180,13 @@ export async function keepServerCopy(
     },
     fetchImpl,
   );
-  if (!res.ok) return res;
+  if (!res.ok) {
+    if (res.error !== ERROR_EXISTS) return res;
+    // A page or tab that was closed or reloaded had just registered it: use that one.
+    const listed = await listServerCopies(fetchImpl);
+    const copy = listed.ok ? listed.copies.find((c) => c.projectId === projectId) : undefined;
+    return copy ? { ok: true, copy } : res;
+  }
   return {
     ok: true,
     copy: {

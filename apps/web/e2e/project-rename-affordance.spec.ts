@@ -31,7 +31,8 @@ test("L10: the project-name pill shows an editable cue on hover", async ({ page 
 
 test("the browser tab names the open project and page", async ({ page }) => {
   await gotoEditor(page);
-  await page.getByTestId("project-name").click();
+  // Until the project is loaded its name is plain text, which a click would not open.
+  await page.locator('[data-testid="project-name"][role="button"]').click();
   await page.getByTestId("project-name-input").fill("Tidal notes");
   await page.getByTestId("project-name-input").press("Enter");
   await expect(page).toHaveTitle("Tidal notes · Accapo");
