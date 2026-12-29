@@ -130,6 +130,13 @@ describe("kernel config — fail-loud CLI/env parsing", () => {
       parseKernelConfig(["--sync", "ws://h:1", "--room", "r", "--file", "/a.typ", "--rooom", "x"]),
     ).toThrow(/unknown argument: --rooom/);
     expect(() => parseKernelConfig(["--sync"])).toThrow(/--sync requires a value/);
+    // A mistyped flag or a stray value must not put its secret in the client's log.
+    for (const args of [["--respons-key=c2VjcmV0"], ["c2VjcmV0"]]) {
+      let message = "";
+      try { parseKernelConfig(args); } catch (error) { message = (error as Error).message; }
+      expect(message).toMatch(/unknown argument/);
+      expect(message).not.toContain("c2VjcmV0");
+    }
   });
 
   // --- Loopback-only compile URL (Security-Analyst finding 2) ----------------

@@ -20,9 +20,13 @@ import {
   keepVerifiedLocalCopy,
   registerRestoredProject,
   restoreServerCopy,
+  uploadServerCopy,
 } from "./server-copy.js";
 
 const probe = vi.hoisted(() => vi.fn(async (_project: CollabProject) => true));
+const copyAssets = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
+
+vi.mock("./server-copy-assets.js", () => ({ syncCopyAssets: copyAssets }));
 
 vi.mock("./hosted-connector.js", async (original) => ({
   ...(await original<typeof import("./hosted-connector.js")>()),
@@ -102,6 +106,9 @@ describe("device recovery", () => {
       getItem: (key: string) => rows.get(key) ?? null,
       setItem: (key: string, value: string) => {
         rows.set(key, value);
+      },
+      removeItem: (key: string) => {
+        rows.delete(key);
       },
     };
     recordDeletion("p", { remote: true, phase: "confirmed" }, storage);
@@ -198,6 +205,40 @@ describe("device recovery", () => {
     await tick(40);
     expect(save.mock.calls.length).toBeGreaterThan(2);
     scheduler.stop();
+  });
+
+  it("lets a large copy finish while assets keep arriving and stops a stalled one", async () => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const transfer = (durations: number[]) => async (...args: unknown[]) => {
+      const signal = args[5] as AbortSignal;
+      const onCompleted = args.at(-1) as () => void;
+      for (const ms of durations) {
+        await wait(ms);
+        signal.throwIfAborted();
+        onCompleted();
+      }
+    };
+    const upload = () => uploadServerCopy(
+      { id: "p", name: "Large" },
+      { roomId: "room", kind: "copy", projectId: "p", name: "Large" },
+      "ws://localhost",
+      {
+        draftStore: (_name, doc) => {
+          doc.getText("draft").insert(0, "Held");
+          return { whenSynced: Promise.resolve(), destroy() {} };
+        },
+        fetchImpl: async () => new Response("{}", { status: 200 }),
+      },
+    );
+    copyAssets.mockImplementationOnce(transfer(Array(5).fill(20_000)));
+    const large = upload();
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(await large).toBe("synced");
+    copyAssets.mockImplementationOnce(transfer([20_000, 31_000]));
+    const stalled = upload();
+    await vi.advanceTimersByTimeAsync(51_000);
+    expect(await stalled).toBe("assets");
   });
 
   it("only requests removal of the exact replica whose text committed locally", async () => {

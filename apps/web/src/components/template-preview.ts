@@ -15,6 +15,10 @@ export function templatePaper(template: ProjectTemplate): string {
   }
   return "Template-defined paper";
 }
+/** The letter and the CV print no document title: `title:` in the CV is the person's job. */
+export function printsDocumentTitle(template: ProjectTemplate): boolean {
+  return !["letter", "cv"].includes(template.id);
+}
 export function personalizeTemplate(
   template: ProjectTemplate,
   title: string,
@@ -49,7 +53,7 @@ export function personalizeTemplate(
         .replace('authors: "Accapo demonstration"', () => "authors: " + byline);
       return { ...file, text };
     }
-    if (title.trim()) {
+    if (title.trim() && printsDocumentTitle(template)) {
       if (template.id === "report")
         text = text.replace(
           "[Throughput of the Galley Pipeline]",

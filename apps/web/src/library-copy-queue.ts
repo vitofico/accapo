@@ -1,7 +1,12 @@
-/** Bounded background work. Every item has its own cancellation/deadline. */
+import { startStallTimeout } from "./stall-timeout.js";
+
+/**
+ * Bounded background work. Every item has its own cancellation, and a deadline
+ * that `run` restarts by reporting progress.
+ */
 export function startLibraryCopyQueue<T extends { id: string }>(
   items: readonly T[],
-  run: (item: T, signal: AbortSignal) => Promise<void>,
+  run: (item: T, signal: AbortSignal, progress: () => void) => Promise<void>,
   options: {
     concurrency?: number;
     timeoutMs?: number;
@@ -18,22 +23,18 @@ export function startLibraryCopyQueue<T extends { id: string }>(
       if (cancelled.has(item.id)) continue;
       const controller = new AbortController();
       active.set(item.id, controller);
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = startStallTimeout(options.timeoutMs ?? 30_000, () => controller.abort());
       let abort: (() => void) | undefined;
       try {
-        const deadline = new Promise<never>((_, reject) => {
+        const aborted = new Promise<never>((_, reject) => {
           abort = () => reject(new Error("Background copy cancelled"));
           controller.signal.addEventListener("abort", abort, { once: true });
-          timer = setTimeout(
-            () => controller.abort(),
-            options.timeoutMs ?? 30_000,
-          );
         });
-        await Promise.race([run(item, controller.signal), deadline]);
+        await Promise.race([run(item, controller.signal, deadline.progress), aborted]);
       } catch {
         if (!stopped && !cancelled.has(item.id)) options.onFailure?.(item);
       } finally {
-        clearTimeout(timer);
+        deadline.clear();
         if (abort) controller.signal.removeEventListener("abort", abort);
         active.delete(item.id);
       }

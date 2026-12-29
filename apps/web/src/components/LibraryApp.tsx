@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   deskKey,
+  forgetProject,
   readDesk,
   defaultDesk,
   readCriteria,
@@ -749,6 +750,13 @@ export function LibraryApp({
           await store.deleteProject(id);
           rememberSearchDeviceOnly(id, false);
           finishDeletion(id);
+          try {
+            const saved = readDesk(localStorage.getItem(key));
+            localStorage.setItem(key, JSON.stringify(forgetProject(saved, id)));
+          } catch {
+            /* Library preferences are optional. */
+          }
+          setDesk((current) => forgetProject(current, id));
           setUndo((previous) => previous.filter((item) => item !== id));
           setNotice(
             remote
@@ -781,6 +789,7 @@ export function LibraryApp({
       user,
       acceptLoss,
       deletingId,
+      key,
     ],
   );
 

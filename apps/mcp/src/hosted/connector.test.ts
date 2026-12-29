@@ -286,7 +286,7 @@ describe("the token is the only way in", () => {
 
   it("sheds load past its concurrency limit", async () => {
     const res = await post(
-      createConnectorApp({ ...deps, maxConcurrent: 0 }),
+      createConnectorApp({ ...deps, maxConcurrent: 0, maxWaiting: 0 }),
       `/mcp/${aliceToken}`,
     );
     expect(res.status).toBe(503);

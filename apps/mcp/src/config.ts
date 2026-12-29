@@ -183,7 +183,9 @@ function parseFlags(argv: string[]): Map<string, string> {
     if (arg === "--") continue;
     const eq = arg.indexOf("=");
     const flag = eq === -1 ? arg : arg.slice(0, eq);
-    if (!known.has(flag)) fail(`unknown argument: ${arg}`);
+    // Never the value: a mistyped --response-key would put the secret in the client's log.
+    if (!known.has(flag))
+      fail(`unknown argument: ${flag.startsWith("-") ? flag : "a value without a flag"}`);
     const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
     if (value === undefined || value === "") fail(`${flag} requires a value`);
     out.set(flag, value);

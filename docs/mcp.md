@@ -253,7 +253,7 @@ for `historySourcesConfigured` and `pdfExport`. A configured source can be offli
   cover non-reserved text files up to 24,000 UTF-16 code units each. No
   checkpoint is restored by these calls. Reviewed restore is paired only.
 - `export_document` uses the live project. Paired mode returns a local artifact
-  handle. Call `export_document` again with `delivery: "save"`, `project`, `hash` and a new `.pdf` destination in `destPath`. Hosted mode returns a metadata text block and an
+  handle. Call `export_document` again with `delivery: "save"`, `project`, `hash` and an absolute path to a new `.pdf` file in `destPath`. The bridge holds the most recent exports, so save one before you make many more. Hosted mode returns a metadata text block and an
   embedded MCP resource containing the PDF, with a SHA-256 URI. Use a client
   that can save embedded resources. The connector creates no public download
   link or persistent PDF. A client or its model provider may retain the file.

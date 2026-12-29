@@ -114,7 +114,8 @@ export interface KernelBlobSession {
    * PIN an already-verified blob into the hash-keyed buffer keyed by `blob.hash`
    * so a later {@link takeBlob}(hash) can fetch it — used by export_document to
    * retain the exported PDF for export_document with save delivery. Returns false if the buffer cannot
-   * hold it (count/byte cap). Idempotent for the same hash; pinned, never evicted.
+   * hold it (count/byte cap). Idempotent for the same hash. The oldest retained blobs
+   * give way to a newer export; a blob delivered through {@link expect} never does.
    */
   retainBlob(blob: ReceivedBlob): boolean;
   /** Whether a verified inbound blob with `hash` is currently buffered. */
@@ -215,6 +216,9 @@ export function createKernelBlobSession(
   const reserved = new Map<string, number>();
   let reservedBytes = 0;
   const pinned = new Set<string>();
+  // Hashes pinned by retainBlob, oldest first. Nobody may ever save an export, so
+  // these make room for a newer one instead of blocking every later export.
+  const retained = new Set<string>();
   const subscribers = new Set<(blob: ReceivedBlob) => void>();
   let enabled = false;
   const expKey = (hash: string, size: number): string => `${hash}:${size}`;
@@ -224,6 +228,28 @@ export function createKernelBlobSession(
   const wouldFit = (addCount: number, addBytes: number): boolean =>
     buffer.size + reserved.size + transferReserved.size + addCount <= maxBlobs &&
     bufferedBytes + reservedBytes + transferReservedBytes + addBytes <= maxBytes;
+
+  const take = (hash: string): ReceivedBlob | undefined => {
+    const blob = buffer.get(hash);
+    if (blob) {
+      buffer.delete(hash);
+      pinned.delete(hash);
+      retained.delete(hash);
+      bufferedBytes -= blob.size;
+    }
+    return blob;
+  };
+  /** Make room for one export by dropping the oldest retained ones, if that is enough. */
+  const makeRoom = (bytes: number): boolean => {
+    let retainedBytes = 0;
+    for (const hash of retained) retainedBytes += buffer.get(hash)!.size;
+    if (!wouldFit(1 - retained.size, bytes - retainedBytes)) return false;
+    for (const hash of retained) {
+      if (wouldFit(1, bytes)) break;
+      take(hash);
+    }
+    return true;
+  };
 
   const transport = new BlobTransport(() => makeSocket(url), {
     ...(opts.terminalSigner ? { terminalSigner: opts.terminalSigner } : {}),
@@ -262,6 +288,7 @@ export function createKernelBlobSession(
       buffer.set(blob.hash, blob);
       bufferedBytes += blob.size;
       pinned.add(blob.hash);
+      retained.delete(blob.hash);
       for (const cb of [...subscribers]) {
         try {
           cb(blob);
@@ -311,7 +338,7 @@ export function createKernelBlobSession(
         if (existing !== maxBytes) return false; // conflicting re-reservation
         return transport.expectTransfer(transferId, maxBytes);
       }
-      if (!wouldFit(1, maxBytes)) return false;
+      if (!makeRoom(maxBytes)) return false;
       if (!transport.expectTransfer(transferId, maxBytes)) return false;
       transferReserved.set(transferId, maxBytes);
       transferReservedBytes += maxBytes;
@@ -333,27 +360,24 @@ export function createKernelBlobSession(
       subscribers.add(cb);
       return () => subscribers.delete(cb);
     },
-    takeBlob(hash) {
-      const blob = buffer.get(hash);
-      if (blob) {
-        buffer.delete(hash);
-        pinned.delete(hash);
-        bufferedBytes -= blob.size;
-      }
-      return blob;
-    },
+    takeBlob: take,
     retainBlob(blob) {
       // PIN an already-verified blob into the hash-keyed buffer (e.g. the export
       // tool retains the exported PDF for a later export_document with save delivery). Does NOT touch
       // transferReserved — the caller still owns the transferId reservation and
       // withdraws it via unexpectTransfer right after this returns, so the account
       // ordering is net-neutral: retain charges one buffer slot, then the transfer
-      // reservation (already >= blob.size) is freed. Pinned ⇒ never evicted.
-      if (buffer.has(blob.hash)) return true;
-      if (!wouldFit(1, blob.size)) return false;
+      // reservation (already >= blob.size) is freed.
+      if (buffer.has(blob.hash)) {
+        // The same PDF again: it is now the most recent export.
+        if (retained.delete(blob.hash)) retained.add(blob.hash);
+        return true;
+      }
+      if (!makeRoom(blob.size)) return false;
       buffer.set(blob.hash, blob);
       bufferedBytes += blob.size;
       pinned.add(blob.hash);
+      retained.add(blob.hash);
       return true;
     },
     takeBlobByTransfer(transferId) {
@@ -421,6 +445,7 @@ export function createKernelBlobSession(
       subscribers.clear();
       buffer.clear();
       pinned.clear();
+      retained.clear();
       reserved.clear();
       transferReserved.clear();
       transferBuffer.clear();

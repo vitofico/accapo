@@ -38,7 +38,8 @@ import { CONTROL_LIMITS } from "@galley/collab";
  * timeout-bounded and fail-closed (control.ts); there are no retries.
  */
 import { randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { open, unlink, type FileHandle } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { CONTRACT_VERSION, type Capabilities, type ToolSink } from "./catalog.js";
 import { projectsSpec } from "./project-tools.js";
 import { z } from "zod";
@@ -467,8 +468,8 @@ const projectArg = z
 
 /** Deps for {@link registerExportDocumentTool} (A1) — the control RPC + the joined session. */
 export interface ExportDocumentToolDeps {
-  /** Injected only in tests. Production exclusively creates a new local PDF. */
-  writeFile?: (path: string, data: Uint8Array) => Promise<void>;
+  /** Injected only in tests: fills the new, exclusively created PDF. */
+  writeFile?: (file: FileHandle, data: Uint8Array) => Promise<void>;
   rpc(op: string, params: Record<string, unknown>, timeoutMs?: number): Promise<ControlRpcOutcome>;
   /**
    * The blob channel of the room this session joined for `project` (opt-in —
@@ -505,9 +506,9 @@ const expectBlobResultSchema = z.object({
  *   2. ensure the blob channel is connected, then ASK the browser to RESERVE
  *      inbound capacity via the `expect_blob {projectId, hash, size}` control RPC
  *      (the descriptor + the bytes race on different sockets, so the reservation
- *      must exist before the push). A non-ok RPC / a `{reserved:false}` →
- *      `blob_quota_exceeded` (the browser refused — no channel / not authenticated
- *      / buffer full); publish NOTHING.
+ *      must exist before the push). A non-ok RPC → `browser_unavailable`; a
+ *      `{reserved:false}` → `blob_quota_exceeded` (no channel / not authenticated /
+ *      buffer full); publish NOTHING.
  *   3. `putBlob(bytes, mime)` — push the bytes; resolves ONLY on the browser's
  *      MAC-verified COMPLETE. A reject → `push_failed`; publish NOTHING.
  * Returns the content-addressed `{hash,size,mime}` pointer on success. Fail-closed
@@ -532,21 +533,13 @@ export function buildBinaryUploader(deps: BinaryUploaderDeps): NonNullable<Kerne
     deps.blob.connect(); // opt-in; idempotent
     // RESERVE on the browser BEFORE pushing — the bytes may arrive before the
     // browser would otherwise expect them, and an unexpected inbound transfer is
-    // rejected. A non-ok/`reserved:false` means the browser declined (no channel,
-    // unauthenticated, or buffer full) → fail closed, push nothing.
-    let reserved = false;
-    let compatible = false;
-    try {
-      const outcome = await deps.rpc("expect_blob", { projectId: deps.projectId, hash, size });
-      if (outcome.ok) {
-        const parsed = expectBlobResultSchema.safeParse(outcome.result);
-        reserved = parsed.success && parsed.data.reserved;
-        compatible = parsed.success && parsed.data.protocol === "galley-blob-v1";
-      }
-    } catch {
-      reserved = false;
-    }
-    if (!reserved) {
+    // rejected. Anything but `reserved:true` → fail closed, push nothing.
+    const outcome = await deps.rpc("expect_blob", { projectId: deps.projectId, hash, size });
+    // Nobody answered, or the request was refused: a smaller file would not help.
+    if (!outcome.ok) return { ok: false, reason: "browser_unavailable", message: outcome.error };
+    const parsed = expectBlobResultSchema.safeParse(outcome.result);
+    const compatible = parsed.success && parsed.data.protocol === "galley-blob-v1";
+    if (!parsed.success || !parsed.data.reserved) {
       return {
         ok: false,
         reason: "blob_quota_exceeded",
@@ -674,7 +667,7 @@ export function buildBrowserCompiler(deps: {
       await new Promise((resolve) => setTimeout(resolve, deps.pendingRetryMs ?? COMPILE_PENDING_RETRY_MS));
       outcome = await deps.rpc("compile", { projectId: deps.projectId });
     }
-    if (!outcome.ok) return { error: outcome.error };
+    if (!outcome.ok) return { error: outcome.error, ...(outcome.code !== undefined && { code: outcome.code }) };
     const parsed = compileBrowserResultSchema.safeParse(outcome.result);
     if (!parsed.success) return { error: "the browser returned an invalid compile result" };
     return {
@@ -745,9 +738,9 @@ export function registerExportDocumentTool(server: ToolSink, deps: ExportDocumen
       // aborts a bound in-flight transfer), so a delivered blob is never orphaned and
       // the quota is freed exactly once. `unexpectTransfer` itself drops the buffered
       // candidate, so this is leak-free.
-      const fail = (message: string): ReturnType<typeof errorResult> => {
+      const fail = (message: string, code?: string): ReturnType<typeof errorResult> => {
         blob.unexpectTransfer(transferId);
-        return errorResult(message);
+        return errorResult(message, code);
       };
       // ONE absolute deadline for the WHOLE handshake (rd-A1 §6): the RPC wait AND
       // the blob wait share it, so the export honors the single documented budget
@@ -759,7 +752,7 @@ export function registerExportDocumentTool(server: ToolSink, deps: ExportDocumen
           { projectId: project, transferId, maxBytes },
           timeoutMs,
         );
-        if (!outcome.ok) return fail(`export_document: ${outcome.error}`);
+        if (!outcome.ok) return fail(`export_document: ${outcome.error}`, outcome.code);
         const parsed = exportCompiledResultSchema.safeParse(outcome.result);
         if (!parsed.success) {
           return fail(
@@ -804,7 +797,7 @@ export function registerExportDocumentTool(server: ToolSink, deps: ExportDocumen
           hash: received.hash,
           size: received.size,
           mime: descriptor.mime,
-          note: "Use export_document with the same project, delivery='save', hash and a new .pdf destPath.",
+          note: "Use export_document with the same project, delivery='save', hash and an absolute, new .pdf destPath.",
         });
       } catch (err) {
         return fail(`export_document: ${err instanceof Error ? err.message : String(err)}`);
@@ -813,23 +806,52 @@ export function registerExportDocumentTool(server: ToolSink, deps: ExportDocumen
   );
 }
 
+const SAVE_FAILURES: Record<string, string> = {
+  EEXIST: "a file already exists at destPath and is never overwritten",
+  ENOENT: "the folder of destPath does not exist",
+  EACCES: "there is no permission to write at destPath",
+  EPERM: "there is no permission to write at destPath",
+  ENOSPC: "the disk is full",
+};
+
+/** Create `path` exclusively. A write that fails midway leaves no partial file. */
+async function writeNewFile(
+  path: string,
+  bytes: Uint8Array,
+  write: NonNullable<ExportDocumentToolDeps["writeFile"]>,
+) {
+  const file = await open(path, "wx", 0o600);
+  try {
+    try {
+      await write(file, bytes);
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    await unlink(path).catch(() => {});
+    throw error;
+  }
+}
+
 /** Consume the pin once. A failed exclusive create can be retried at a new path. */
 async function saveHeldPdf(
   blob: KernelBlobSession,
   hash: string,
   destPath: string,
-  write: NonNullable<ExportDocumentToolDeps["writeFile"]> = (path, bytes) =>
-    writeFile(path, bytes, { flag: "wx", mode: 0o600 }),
+  write: NonNullable<ExportDocumentToolDeps["writeFile"]> = (file, bytes) => file.writeFile(bytes),
 ) {
+  if (!isAbsolute(destPath))
+    return errorResult("export_document: destPath must be an absolute path (no ~ and no relative path).");
   const artifact = blob.takeBlob(hash);
   if (!artifact)
     return errorResult("export_document: no held artifact with that hash. Run export_document with delivery='artifact' first.");
   try {
-    await write(destPath, artifact.bytes);
+    await writeNewFile(destPath, artifact.bytes, write);
     return jsonResult({ status: "saved", path: destPath, size: artifact.size });
-  } catch {
+  } catch (error) {
+    const reason = SAVE_FAILURES[(error as NodeJS.ErrnoException)?.code ?? ""];
     const held = blob.retainBlob(artifact);
-    return errorResult("export_document: could not write a new PDF. " +
+    return errorResult("export_document: could not write a new PDF" + (reason ? `: ${reason}. ` : ". ") +
       (held ? "Retry with a new writable .pdf path." : "Export again before retrying."));
   }
 }
@@ -883,7 +905,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
         return errorResult(consentRequiredError(tool, projectId), "consent_required");
       }
-      return errorResult(`${tool}: ${outcome.error}`);
+      return errorResult(`${tool}: ${outcome.error}`, outcome.code);
     }
     if (tool === "list_files") {
       const page = parsePage(outcome.result, z.object({
@@ -937,7 +959,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
         return errorResult(consentRequiredError("get_version", projectId), "consent_required");
       }
-      return errorResult(`get_version: ${outcome.error}`);
+      return errorResult(`get_version: ${outcome.error}`, outcome.code);
     }
     if (tool === "list_version_files") {
       const offset = Number(params["offset"]);
@@ -1004,7 +1026,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
       if (outcome.error.includes(CONSENT_REQUIRED_MARKER)) {
         return errorResult(consentRequiredError("request_restore", projectId), "consent_required");
       }
-      return errorResult(`request_restore: ${outcome.error}`);
+      return errorResult(`request_restore: ${outcome.error}`, outcome.code);
     }
     const parsed = restoreVersionResultSchema.safeParse(outcome.result);
     if (!parsed.success) {
@@ -1038,6 +1060,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
     {
       title: "List a granted project's bibliography",
       description: registryDescription("list_bibliography") + consentNote,
+      annotations: { readOnlyHint: true, openWorldHint: false },
       inputSchema: { project: projectArg },
     },
     async ({ project }) => runContentTool("list_bibliography", project, {}),
@@ -1052,7 +1075,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
   registerVersionReaders(server, "paired", {
     async list(projectId, offset) {
       const outcome = await deps.rpc("list_versions", { projectId, offset });
-      if (!outcome.ok) return errorResult(`list_versions: ${outcome.error}`);
+      if (!outcome.ok) return errorResult(`list_versions: ${outcome.error}`, outcome.code);
       const page = parsePage(outcome.result, versionEntrySchema, offset, CONTROL_TOOL_LIMITS.maxVersionEntries, true);
       if (!page) return errorResult("list_versions: the responder returned an invalid response or cannot continue this page");
       const versions = page.items
@@ -1094,6 +1117,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
         "when a proposal was created, or { status: 'no_changes' } when the project already matches " +
         "the version. The project must be OPEN in Galley and file access granted for it." +
         consentNote,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: { project: projectArg, versionId: versionIdArg },
     },
     async ({ project, versionId }) => runRestoreVersionTool(project, versionId),
@@ -1145,7 +1169,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
     async ({ cursor }) => {
       const offset = Number(cursor ?? 0);
       const outcome = await deps.rpc("list_projects", { offset });
-      if (!outcome.ok) return errorResult(`list_projects: ${outcome.error}`);
+      if (!outcome.ok) return errorResult(`list_projects: ${outcome.error}`, outcome.code);
       const page = parsePage(outcome.result, projectEntrySchema, offset, CONTROL_TOOL_LIMITS.maxProjectEntries, true);
       if (!page) return errorResult("list_projects: the responder returned an invalid response or cannot continue this page");
       const projects = page.items
@@ -1179,6 +1203,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
         "with the given name and add it to the library. Returns its { projectId, name }. The " +
         "project opens with blank starter content the first time a human opens it in Galley. " +
         "Requires Galley open with Agent Access enabled; fails with a timeout otherwise.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: {
         name: z
           .string()
@@ -1189,7 +1214,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
     },
     async ({ name }) => {
       const outcome = await deps.rpc("create_project", { name });
-      if (!outcome.ok) return errorResult(`create_project: ${outcome.error}`);
+      if (!outcome.ok) return errorResult(`create_project: ${outcome.error}`, outcome.code);
       const parsed = createProjectResultSchema.safeParse(outcome.result);
       if (!parsed.success) {
         return errorResult(
@@ -1220,6 +1245,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
         "tools (list_files, read_file, get_context, propose_changes, compile, " +
         "export_document) answer for that project. ONE project per kernel session: " +
         "reopening the same project reuses its approved access; restart the kernel to switch projects.",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       inputSchema: { project: projectArg },
     },
     async ({ project: projectId }) => {
@@ -1266,7 +1292,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
               message: "Galley could not switch to this project by itself. Open it in the paired Galley tab (the one with Agent Access enabled, not a new tab), then retry.",
             });
           }
-          return errorResult(`open_project: ${outcome.error}`);
+          return errorResult(`open_project: ${outcome.error}`, outcome.code);
         }
         const parsed = openProjectSchema.safeParse(outcome.result);
         if (!parsed.success) {

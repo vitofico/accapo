@@ -448,6 +448,34 @@ describe("kernel blob-session — retainBlob (F11 export-artifact pin for save_a
     kernel.destroy();
   });
 
+  it("keeps accepting new exports by dropping the oldest unsaved one", () => {
+    const { b } = makePair();
+    const kernel = createKernelBlobSession("ws://x", "retain5", { socketFactory: () => b });
+    const hash = (n: number) => n.toString(16).padStart(64, "0");
+    for (let n = 1; n <= 40; n++) {
+      const transferId = `t-${n}`;
+      expect(kernel.expectTransfer(transferId, 64)).toBe(true);
+      expect(kernel.retainBlob(blobOf(hash(n), 4))).toBe(true);
+      kernel.unexpectTransfer(transferId);
+      // The first PDF is exported again and again: it stays among the recent ones.
+      expect(kernel.retainBlob(blobOf(hash(1), 4))).toBe(true);
+    }
+    expect(kernel.hasBlob(hash(2))).toBe(false);
+    expect(kernel.hasBlob(hash(1))).toBe(true);
+    expect(kernel.hasBlob(hash(40))).toBe(true);
+    kernel.destroy();
+  });
+
+  it("does not drop held exports for one that could not fit anyway", () => {
+    const { b } = makePair();
+    const kernel = createKernelBlobSession("ws://x", "retain6", { socketFactory: () => b, maxBufferedBytes: 8 });
+    const held = blobOf("a".repeat(64), 4);
+    expect(kernel.retainBlob(held)).toBe(true);
+    expect(kernel.retainBlob(blobOf("c".repeat(64), 16))).toBe(false);
+    expect(kernel.hasBlob(held.hash)).toBe(true);
+    kernel.destroy();
+  });
+
   it("a retained blob is PINNED — exceeding the count cap with other expectations never evicts it", () => {
     const { b } = makePair();
     const kernel = createKernelBlobSession("ws://x", "retain4", {

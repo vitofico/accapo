@@ -233,6 +233,8 @@ export class IndexeddbBlobBackend implements BlobBackend {
         req.onsuccess = () => {
           const db = req.result;
           db.onversionchange = () => { db.close(); this.dbPromise = undefined; };
+          // Closed by the browser (storage pressure, cleared site data).
+          db.onclose = () => { this.dbPromise = undefined; };
           resolve(db);
         };
         req.onerror = () => reject(req.error ?? new Error("blob db open failed"));

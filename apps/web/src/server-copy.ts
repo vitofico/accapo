@@ -15,6 +15,7 @@ import { localProjectDbName } from "./project-db-name.js";
  * Pure of React (injectable fetch, socket and draft store).
  */
 import { syncCopyAssets } from "./server-copy-assets.js";
+import { startStallTimeout } from "./stall-timeout.js";
 import * as Y from "yjs";
 import {
   CollabProject,
@@ -425,6 +426,8 @@ export interface ServerCopySyncDeps {
   timeoutMs?: number;
   fetchImpl?: CapabilityFetch;
   signal?: AbortSignal;
+  /** Called when the text is stored and after each asset, to restart an outer deadline. */
+  onProgress?: () => void;
 }
 
 const hasContent = (doc: Y.Doc): boolean =>
@@ -474,7 +477,11 @@ export async function uploadServerCopy(
   const stop = () => controller.abort();
   deps.signal?.addEventListener("abort", stop, { once: true });
   if (deps.signal?.aborted) controller.abort();
-  const timer = setTimeout(stop, deps.timeoutMs ?? 30_000);
+  const deadline = startStallTimeout(deps.timeoutMs ?? 30_000, stop);
+  const progress = () => {
+    deadline.progress();
+    deps.onProgress?.();
+  };
   const signal = controller.signal;
   const fetchImpl: CapabilityFetch = (url, init) =>
     (deps.fetchImpl ?? defaultFetch())(url, { ...init, signal });
@@ -517,9 +524,11 @@ export async function uploadServerCopy(
       return "failed";
     if (deps.verifyAssets && project.allBinaryFiles().length &&
         !(await import("./blob-session.js")).hostedStorageEnabled()) return "assets";
+    progress();
     try {
       await wait(
-        syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal),
+        syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal,
+          undefined, undefined, undefined, progress),
       );
     } catch {
       return "assets";
@@ -540,7 +549,7 @@ export async function uploadServerCopy(
   } catch {
     return "failed";
   } finally {
-    clearTimeout(timer);
+    deadline.clear();
     deps.signal?.removeEventListener("abort", stop);
     controller.abort();
     connection?.destroy();
@@ -630,7 +639,12 @@ export async function keepVerifiedLocalCopy(
     await store.flush();
     if (!hasContent(local.doc)) throw new Error();
     const localRevision = local.revision();
-    await syncCopyAssets(local,copy.projectId,syncUrl,copy.roomId,true,timeoutSignal(10_000));
+    const stalled = new AbortController();
+    const deadline = startStallTimeout(30_000, () => stalled.abort());
+    try {
+      await syncCopyAssets(local,copy.projectId,syncUrl,copy.roomId,true,stalled.signal,
+        undefined,undefined,undefined,deadline.progress);
+    } finally { deadline.clear(); }
     if (hasContent(remote.doc) && !await connection.confirmPersisted(deps.timeoutMs ?? 10_000))
       throw new Error();
     if (remote.revision() !== revision || local.revision() !== localRevision ||

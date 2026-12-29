@@ -6,6 +6,7 @@ export const PENDING_DELETION_KEY = "galley.project-deletions.v1";
 interface DeletionStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 export function pendingProjectDeletions(
   storage?: DeletionStorage,
@@ -74,7 +75,7 @@ export function recordDeletion(id:string, intent:DeletionIntent, storage:Deletio
 }
 export function finishDeletion(id:string, storage:DeletionStorage=localStorage) {
   journal(id,false,storage);
-  storage.setItem(progressKey(id),"");
+  storage.removeItem(progressKey(id));
 }
 function journal(id: string, pending: boolean, storage: DeletionStorage) {
   const ids = new Set(pendingProjectDeletions(storage));
@@ -104,7 +105,7 @@ export async function removeProjectLocalData(
   id: string,
   options: {
     factory?: IDBFactory;
-    storage?: DeletionStorage;
+    storage?: DeletionStorage & Pick<Storage, "key" | "length">;
     deleteVersions?: (id: string) => Promise<void>;
     awaitRegistry?: boolean;
   } = {},
@@ -118,7 +119,11 @@ export async function removeProjectLocalData(
     options.deleteVersions ??
     ((projectId) => new IdbVersionStore().deleteProjectVersions(projectId))
   )(id);
-  storage.setItem(`galley.copy.confirmed.${id}`, "");
-  storage.setItem(`galley.seed.${id}`, "");
+  // Chats, seeds and other settings of this project all end in its id. The
+  // journal's own entry stays until the deletion finishes.
+  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+  for (const key of keys)
+    if (key?.startsWith("galley.") && key.endsWith(`.${id}`) && key !== progressKey(id))
+      storage.removeItem(key);
   if (!options.awaitRegistry) finishDeletion(id, storage);
 }

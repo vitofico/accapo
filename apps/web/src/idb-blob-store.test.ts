@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   InMemoryBlobBackend,
   IndexeddbBlobBackend,
@@ -460,4 +460,15 @@ describe("IndexeddbBlobBackend — durable servable markers across reopen (fake 
     await store.markServable(asset.hash);
     expect(await store.isServable(asset.hash)).toBe(true);
   });
+});
+
+it("opens the db again after the browser closed the connection", async () => {
+  const factory = memoryIdbFactory();
+  const open = vi.spyOn(factory, "open");
+  const store = new PersistentBlobStore(new IndexeddbBlobBackend("closed-by-browser", factory));
+  const asset = await store.put(PNG);
+  const opened = open.mock.calls.length;
+  for (const { value } of open.mock.results) (value.result as IDBDatabase).onclose?.(new Event("close"));
+  expect(await store.get(asset.hash)).toEqual(PNG);
+  expect(open.mock.calls.length).toBe(opened + 1);
 });

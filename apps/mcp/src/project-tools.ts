@@ -59,7 +59,7 @@ async function compileLive(b: ProjectBinding) {
         message:
           "Compile service not configured. Start the kernel with --compile-url or open a paired browser.",
       });
-    if ("error" in browser) return errorResult("compile: " + browser.error);
+    if ("error" in browser) return errorResult("compile: " + browser.error, browser.code);
     return withLiveness(b, {
       status: "ok",
       source: "browser",

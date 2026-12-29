@@ -52,7 +52,7 @@ If the browser can only send a numbered preview, `read_file` returns
 | `read_version_file` | `get_version` | Supply `path` instead of `cursor`. Read `data.text`. |
 | `request_restore_version` | `request_restore` | Paired only. Restore requires review. |
 | `export_compiled` | `export_document` | Pass `project`. Paired defaults to `artifact`, hosted to `embedded`. |
-| `save_artifact` | `export_document` | Paired only. Pass `project`, `delivery: "save"`, retained `hash` and a new `.pdf` path in `destPath`. |
+| `save_artifact` | `export_document` | Paired only. Pass `project`, `delivery: "save"`, retained `hash` and an absolute path to a new `.pdf` file in `destPath`. |
 | `create_project` | `create_project` | Paired clients open the new ID. Hosted clients with `projectCreation: "auto"` use it directly and can retry with `resumeProjectId`. |
 | `open_project` | `open_project` | Paired only. Check `data.status` and consent outcome. |
 

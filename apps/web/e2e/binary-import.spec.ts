@@ -221,6 +221,26 @@ test("an archive can be dropped on the dialog, and picked again after an error",
   await expect(panel).not.toHaveAttribute("data-dropping");
   await expect(report).toBeVisible();
   expect(page.url()).toBe(url);
+
+  // A project that cannot be registered leaves no database that nobody can delete.
+  await page.evaluate(() => {
+    const transact = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      const [stores, mode] = args;
+      if (mode === "readwrite" && Array.isArray(stores) && stores.includes("projects") && stores.includes("members")) {
+        IDBDatabase.prototype.transaction = transact;
+        throw new DOMException("Registration unavailable", "QuotaExceededError");
+      }
+      return transact.apply(this, args);
+    };
+  });
+  const projectDatabases = () => page.evaluate(async () =>
+    (await indexedDB.databases()).map((db) => db.name).filter((name) => /^galley(\.blobs\.|-local-project-)/.test(name!)));
+  expect(await projectDatabases()).toEqual([]);
+  await page.getByTestId("import-project-accept").click();
+  await expect(page.getByTestId("import-project-error")).toBeVisible();
+  await expect.poll(projectDatabases).toEqual([]);
+  expect(page.url()).toBe(url);
 });
 
 test("a backup of two projects can be read back one project at a time", async ({

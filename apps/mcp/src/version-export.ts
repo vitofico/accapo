@@ -74,7 +74,7 @@ export const exportDocumentDefinition = {
     title,
     description:
       "For the open project, delivery='artifact' (default) compiles in the browser and holds the verified " +
-      "PDF locally. Use delivery='save' with that hash and a new .pdf destPath on this computer to save it once.",
+      "PDF locally. Use delivery='save' with that hash and an absolute, new .pdf destPath on this computer to save it once.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

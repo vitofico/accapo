@@ -258,6 +258,9 @@ export class IndexeddbKeyValueBackend implements KeyValueBackend {
             db.close();
             this.dbPromise = undefined;
           };
+          // The browser closed the connection (storage pressure, cleared site
+          // data): open a new one on the next call.
+          db.onclose = () => { this.dbPromise = undefined; };
           resolve(db);
         };
         req.onerror = () => {

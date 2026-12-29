@@ -117,6 +117,8 @@ function useServerCopies(
     new Map(),
   );
   const [accountLocalOnly, setAccountLocalOnly] = useState<string[]>([]);
+  const [listingFailed, setListingFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const setState = (id: string, state: ServerCopyState) =>
     setStates((prev) => new Map(prev).set(id, state));
   const uploadState = (
@@ -145,6 +147,7 @@ function useServerCopies(
         store.listProjectsForUser(userId),
       ]);
       if (cancelled) return;
+      setListingFailed(!listed.ok);
       const onServer = listed.ok ? listed.copies : [];
       const accountPrefs = listed.ok ? listed.localOnly : [];
       if (listed.ok) {
@@ -190,10 +193,11 @@ function useServerCopies(
       );
       queue.current = startLibraryCopyQueue(
         pending,
-        async (p, signal) => {
+        async (p, signal, onProgress) => {
           if (erasedProjectIds.current.has(p.id)) return;
           const result = await uploadServerCopy(p, copyOf(p.id), syncUrl(), {
             signal,
+            onProgress,
           });
           if (cancelled || signal.aborted || erasedProjectIds.current.has(p.id))
             return;
@@ -218,7 +222,16 @@ function useServerCopies(
         controller.abort();
       manualUploads.current.clear();
     };
-  }, [enabled, store, userId]);
+  }, [enabled, store, userId, attempt]);
+
+  // What the last attempt could not confirm is tried again once the connection is back.
+  const unconfirmed = listingFailed || [...states.values()].includes("unconfirmed");
+  useEffect(() => {
+    if (!enabled || !unconfirmed) return;
+    const resume = () => setAttempt((current) => current + 1);
+    window.addEventListener("online", resume);
+    return () => window.removeEventListener("online", resume);
+  }, [enabled, unconfirmed]);
 
   if (!enabled) return undefined;
   return {

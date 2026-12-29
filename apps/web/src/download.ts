@@ -37,7 +37,7 @@ export function downloadBytes(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  // The browser reads the blob after click() returns. Revoking the URL in the
-  // same tick gives an empty or failed download in some engines.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // The browser reads the blob after click() returns, and phones first ask the
+  // person to confirm. Revoking the URL too early gives an empty or failed save.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

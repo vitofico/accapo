@@ -1,7 +1,7 @@
 import { createLocalServer } from "./local-server.js";
 import { envelope } from "./catalog.js";
 import { jsonResult } from "./read-tools.js";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -50,6 +50,8 @@ async function inputSchemas(server: McpServer): Promise<Map<string, Schema>> {
     client.connect(clientTransport),
   ]);
   const { tools } = await client.listTools();
+  // Without these a client treats a read as a possible deletion and asks each time.
+  expect(tools.filter((t) => !t.annotations).map((t) => t.name)).toEqual([]);
   const result = await client.callTool({
     name: "get_capabilities",
     arguments: {},
@@ -274,4 +276,24 @@ describe("contract v2 discovery", () => {
       project.destroy();
     }
   });
+});
+
+it("logs a crashed tool by name and error class only", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const server = createLocalServer({mode:"paired",
+    rpc: async () => { throw new TypeError("room share-secret of /Users/someone"); },
+    configuredSyncUrl: "ws://localhost:1234",
+    controlRoom: "control-room",
+    responseKey: new Uint8Array(32),
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "crash", version: "0.0.0" });
+  try {
+    await Promise.all([server.connect(a), client.connect(b)]);
+    expect((await client.callTool({ name: "list_projects", arguments: {} })).isError).toBe(true);
+    expect(log.mock.calls).toEqual([["galley mcp: list_projects failed unexpectedly (TypeError)"]]);
+  } finally {
+    await client.close();
+    log.mockRestore();
+  }
 });

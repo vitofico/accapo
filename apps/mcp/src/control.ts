@@ -64,6 +64,16 @@ export const PAIRING_CLAIM_OP = "pairing_claim";
 /** A human-less pairing wait: the operator may take a moment to click Enable + paste. */
 export const PAIRING_HANDSHAKE_TIMEOUT_MS = 120_000;
 
+/** The socket never opened, so no browser could have seen the request. No URL: it is deployment detail. */
+const RELAY_UNREACHABLE =
+  "the sync relay could not be reached — check that it is running and that --sync names the " +
+  "relay shown in Settings → Agent Access";
+/** The relay works, but no browser answered the one-time code. */
+const PAIRING_UNANSWERED =
+  "pairing failed: no Galley tab answered — keep the tab open on Settings → Agent Access, use a " +
+  "pairing code that is less than ten minutes old and has not been used, and check that --sync " +
+  "names the relay that tab uses";
+
 /** What a successful handshake yields: the durable control pairing + the relay it used. */
 export interface PairingHandshakeResult {
   controlRoom: string;
@@ -112,6 +122,7 @@ export async function runPairingHandshake(
 
   // The pairing-room host: a test-injected in-memory doc, or a real relay join.
   let connection: CollabConnection | undefined;
+  let relayReached = opts.host !== undefined;
   let ownsHost = false;
   let host: DocHost;
   if (opts.host !== undefined) {
@@ -141,6 +152,9 @@ export async function runPairingHandshake(
       new WebSocketTransport(() => makeSocket(url)),
       { author: MCP_AUTHOR },
     );
+    connection.onStatus((status) => {
+      if (status === "connected") relayReached = true;
+    });
     connection.connect();
   }
 
@@ -171,7 +185,9 @@ export async function runPairingHandshake(
       requestId,
     );
     published = true;
-    const response = await awaitControlResponse(host, requestId, { timeoutMs });
+    const response = await awaitControlResponse(host, requestId, { timeoutMs }).catch(() => {
+      throw new Error(relayReached ? PAIRING_UNANSWERED : `pairing failed: ${RELAY_UNREACHABLE}`);
+    });
     if (!response.ok) {
       throw new Error(`pairing handshake refused: ${response.error}`);
     }
@@ -261,8 +277,13 @@ export async function runPairingHandshake(
   }
 }
 
-/** A structured RPC outcome (never throws across the tool boundary). */
-export type ControlRpcOutcome = { ok: true; result: unknown } | { ok: false; error: string };
+/**
+ * A structured RPC outcome (never throws across the tool boundary). `code`
+ * names a failure the wire envelope has a recovery line for.
+ */
+export type ControlRpcOutcome =
+  | { ok: true; result: unknown }
+  | { ok: false; error: string; code?: string };
 
 /**
  * The kernel's LOCAL consent-required line (MEDIUM-3): when a VERIFIED browser
@@ -293,38 +314,105 @@ export const OPEN_JOINED_SESSION_REFUSAL =
 export const COMPILE_PENDING_REFUSAL =
   "compile-pending: the Galley preview is still compiling — retry shortly";
 
+const NOT_OPEN_REFUSAL =
+  "project-not-open: this project is not the one open in Galley — open it there, then retry";
+const JOINED_SESSION_REFUSAL =
+  "joined-session: the paired Galley tab is viewing a project shared by someone else, which it " +
+  "cannot compile or export for an agent";
+const CHECK_TOO_LARGE_REFUSAL = "check-too-large: the project is too large to check in the browser";
+const CHECK_STALE_REFUSAL =
+  "check-stale: the operations no longer match the project, or their proposal is no longer " +
+  "pending — read the files again";
+const CHECK_ASSET_REFUSAL =
+  "check-asset: a file this draft needs is missing, changed or too large in Galley";
+
 /**
  * VERIFIED responder refusals the kernel recognises, keyed by the EXACT text the
  * browser sends (apps/web agent-open-handler.ts, control-responder-mount.ts,
  * ProjectApp.tsx). Each maps to a line authored HERE, so a recognised refusal
  * tells the agent what happened without one wire byte reaching the MCP client.
  */
-const KNOWN_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["only the currently-open project can be shared with the agent right now", OPEN_PROJECT_REQUIRED_REFUSAL],
-  ["no project is open to share with the agent", OPEN_PROJECT_REQUIRED_REFUSAL],
-  ["the request to share this project was declined", OPEN_DENIED_REFUSAL],
-  ["the request to share this project was not approved in time", OPEN_TIMEOUT_REFUSAL],
-  ["another agent request is awaiting your decision", OPEN_BUSY_REFUSAL],
+const KNOWN_REFUSALS: ReadonlyMap<string, { error: string; code?: string }> = new Map([
+  ["only the currently-open project can be shared with the agent right now", { error: OPEN_PROJECT_REQUIRED_REFUSAL }],
+  ["no project is open to share with the agent", { error: OPEN_PROJECT_REQUIRED_REFUSAL }],
+  ["the request to share this project was declined", { error: OPEN_DENIED_REFUSAL, code: "approval_denied" }],
+  ["the request to share this project was not approved in time", { error: OPEN_TIMEOUT_REFUSAL, code: "approval_timeout" }],
+  ["another agent request is awaiting your decision", { error: OPEN_BUSY_REFUSAL, code: "approval_busy" }],
   [
     "this session joined someone else's shared project — only a project this browser owns can be shared with the agent",
-    OPEN_JOINED_SESSION_REFUSAL,
+    { error: OPEN_JOINED_SESSION_REFUSAL },
   ],
-  ["the document is not ready to compile yet", COMPILE_PENDING_REFUSAL],
+  ["the document is not ready to compile yet", { error: COMPILE_PENDING_REFUSAL, code: "compile_pending" }],
   [
     "the current document compile is still pending; retry when the preview settles",
-    COMPILE_PENDING_REFUSAL,
+    { error: COMPILE_PENDING_REFUSAL, code: "compile_pending" },
   ],
+  ["unknown project", {
+    error: "unknown-project: this Galley library has no project with that id",
+    code: "project_unavailable",
+  }],
+  ["unknown project or version", {
+    error: "unknown-version: this Galley library has no such project or version — call list_versions",
+  }],
+  ["no file exists at that path in this version", { error: "unknown-file: that version has no file at this path" }],
+  // compile + export_compiled (ProjectApp.tsx)
+  ["no project is open to compile for that id", { error: NOT_OPEN_REFUSAL }],
+  ["no project is open to export for that id", { error: NOT_OPEN_REFUSAL }],
+  ["this session is viewing a shared project — it cannot compile it for the agent", { error: JOINED_SESSION_REFUSAL }],
+  ["this session is viewing a shared project — it cannot export it for the agent", { error: JOINED_SESSION_REFUSAL }],
+  ["the document is not ready to export yet", {
+    error: "export-not-ready: the document is still loading in Galley — retry shortly",
+    code: "project_not_ready",
+  }],
+  ["no compiled PDF is available to export right now", {
+    error: "export-unavailable: Galley has no PDF of this document — it is still compiling, or its packages need a compile server",
+    code: "export_unavailable",
+  }],
+  ["the document could not be compiled for export", {
+    error: "export-failed: the document did not compile — call compile, fix the errors, then export again",
+  }],
+  ["the project's byte channel is not connected", {
+    error: "channel-unavailable: the project's file channel is not connected yet — retry shortly",
+    code: "project_not_ready",
+  }],
+  ["the project's byte channel is not securely authenticated for the agent", {
+    error: "channel-unverified: the project's file channel is not authenticated for this agent — pair it again in Settings → Agent Access",
+  }],
+  ["the compiled PDF could not be delivered to the agent", {
+    error: "export-interrupted: the PDF transfer did not finish — export again",
+    code: "export_unavailable",
+  }],
+  // Isolated draft checks (paired-scratch.ts, control-responder.ts)
+  ["A scratch check is still running.", {
+    error: "check-busy: Galley is still running another check — retry shortly",
+    code: "compile_pending",
+  }],
+  ["The live project cannot fit a complete scratch preview.", { error: CHECK_TOO_LARGE_REFUSAL, code: "too_large" }],
+  ["Scratch inputs exceed the 4 MiB limit.", { error: CHECK_TOO_LARGE_REFUSAL, code: "too_large" }],
+  ["Scratch operations are invalid or no longer pending.", { error: CHECK_STALE_REFUSAL, code: "stale_preview" }],
+  ["Scratch changes conflict with the current project.", { error: CHECK_STALE_REFUSAL, code: "stale_preview" }],
+  ["Project changed during scratch check.", { error: CHECK_STALE_REFUSAL, code: "stale_preview" }],
+  ["Scratch asset is unavailable or too large.", { error: CHECK_ASSET_REFUSAL }],
+  ["Scratch asset is missing or changed.", { error: CHECK_ASSET_REFUSAL }],
+  ["The local scratch compiler is unavailable.", {
+    error: "check-unavailable: the compiler in Galley could not run this check",
+    code: "compile_unavailable",
+  }],
+  ["The browser cannot confirm this scratch check.", {
+    error: "check-unconfirmed: this Galley tab cannot confirm the check — reload it to update",
+  }],
 ]);
 
 /**
- * Classify a VERIFIED responder failure into a LOCAL error string (MEDIUM-3 —
+ * Classify a VERIFIED responder failure into a LOCAL line and code (MEDIUM-3 —
  * peer-text reflection): even though the refusal is HMAC-authenticated browser
  * text, NO wire bytes ride into the MCP client. Only the locally generated
  * lines above (and the kernel's own timeout/config messages) ever surface.
  */
-function classifyRefusal(wireError: string): string {
-  if (wireError.startsWith("consent-required")) return CONSENT_REQUIRED_REFUSAL;
-  return KNOWN_REFUSALS.get(wireError) ?? GENERIC_REFUSAL;
+export function classifyRefusal(wireError: string): { error: string; code?: string } {
+  if (wireError.startsWith("consent-required"))
+    return { error: CONSENT_REQUIRED_REFUSAL, code: "consent_required" };
+  return KNOWN_REFUSALS.get(wireError) ?? { error: GENERIC_REFUSAL };
 }
 
 /**
@@ -370,7 +458,12 @@ export interface ControlSession {
   destroy(): void;
 }
 
+/** How long a call waits for the relay link before it reports the relay. */
+const RELAY_GRACE_MS = 5_000;
+
 export interface JoinControlRoomOptions {
+  /** Override {@link RELAY_GRACE_MS} in tests. */
+  relayGraceMs?: number;
   /** Injectable socket for tests; defaults to the `ws` package. */
   socketFactory?: (url: string) => WebSocketLike;
 }
@@ -408,6 +501,10 @@ export function joinControlRoom(
     new WebSocketTransport(() => makeSocket(url)),
     { author: MCP_AUTHOR },
   );
+  let connected = false;
+  connection.onStatus((status) => {
+    connected = status === "connected";
+  });
   connection.connect();
 
   return {
@@ -419,25 +516,36 @@ export function joinControlRoom(
         // Publish-side cap violations (oversize, pending-cap) — honest line.
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         // HIGH-1: settle ONLY on a response whose HMAC verifies under the
         // pairing key — forged/unsigned responses are silently ignored and the
         // wait continues (the browser's overwrite publish can still land).
-        const response = await awaitControlResponse(host, id, {
+        const answer = awaitControlResponse(host, id, {
           timeoutMs,
           // HIGH-2: verify over the id THIS rpc is awaiting — a signed response
           // replayed from another request can never pass for this one.
           accept: (candidate) => verifyControlResponseSig(candidate, id, config.responseKey),
         });
+        // With no link to the relay the request never left this machine, so
+        // the answer cannot come: do not spend the whole budget on it.
+        const offline = new Promise<never>((_, reject) => {
+          graceTimer = setTimeout(() => {
+            if (!connected) reject(new Error(RELAY_UNREACHABLE));
+          }, opts.relayGraceMs ?? RELAY_GRACE_MS);
+        });
+        const response = await Promise.race([answer, offline]);
         // MEDIUM-3: even a VERIFIED failure surfaces as a LOCAL string only —
         // the consent marker keeps its meaning, everything else goes generic.
         // No wire bytes ever ride into an MCP-client-visible error.
         return response.ok
           ? { ok: true, result: response.result }
-          : { ok: false, error: classifyRefusal(response.error) };
+          : { ok: false, ...classifyRefusal(response.error) };
       } catch {
+        if (!connected) return { ok: false, code: "relay_unreachable", error: RELAY_UNREACHABLE };
         return {
           ok: false,
+          code: "browser_unavailable",
           error:
             `no responder answered '${op}' within ${timeoutMs}ms — open Galley in the browser ` +
             "and make sure Agent Access is enabled for this control room (responses without a " +
@@ -445,6 +553,7 @@ export function joinControlRoom(
             "pairing command)",
         };
       } finally {
+        clearTimeout(graceTimer);
         // Requester self-GC: the pair is withdrawn once the RPC settles —
         // after a timeout too (best-effort revocation of the abandoned ask).
         withdrawControlRequest(host, id, MCP_AUTHOR);

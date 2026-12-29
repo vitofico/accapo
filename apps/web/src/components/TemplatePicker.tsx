@@ -8,7 +8,7 @@ import { PROJECT_TEMPLATES, EINSTEIN_TEMPLATE_ID } from "../templates/index.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import { TemplateProof } from "./TemplateProof.js";
 import { UniverseTemplateSetup } from "./UniverseTemplateSetup.js";
-import { personalizeTemplate, templateCategory, templatePaper } from "./template-preview.js";
+import { personalizeTemplate, printsDocumentTitle, templateCategory, templatePaper } from "./template-preview.js";
 import "./template-picker.css";
 
 // First pages rendered from the bundled defaults. The selected proof below
@@ -284,7 +284,7 @@ export function TemplatePicker({ open, onClose, templates, onPick }: TemplatePic
             <input type="checkbox" checked={clean} onChange={event => setClean(event.target.checked)} />
             {ui("Start with an outline only (no example text)")}
           </label>}
-          {editable && <><label>{ui("Document title")}<input value={documentTitle} placeholder={selected?.name}
+          {editable && <><label>{ui(selected && !printsDocumentTitle(selected) ? "Project name" : "Document title")}<input value={documentTitle} placeholder={selected?.name}
             onChange={event => setDocumentTitle(event.target.value)} /></label>
           <label>{ui("Author")}<input value={author} onChange={event => setAuthor(event.target.value)} /></label>
           {documentTitle && !documentTitle.trim() && <small role="status">

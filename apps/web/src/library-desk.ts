@@ -123,6 +123,17 @@ export function assignCollection(
   );
 }
 
+/** Drop a permanently deleted project from pins, collections and recents. */
+export function forgetProject(desk: Desk, id: string): Desk {
+  const keep = (list: string[]) => list.filter((item) => item !== id);
+  return {
+    ...desk,
+    pins: keep(desk.pins),
+    opened: keep(desk.opened),
+    collections: desk.collections.map((c) => ({ ...c, ids: keep(c.ids) })),
+  };
+}
+
 export function isShared(p: Project, userId: string) {
   return p.ownerId !== userId || !!p.ownerGroupId;
 }

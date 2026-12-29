@@ -1,4 +1,4 @@
-import { SERVER_VERSION } from "../catalog.js";
+import { errorClass, SERVER_VERSION } from "../catalog.js";
 /**
  * The hosted connector's HTTP surface (ADR-0033): an MCP endpoint at `/mcp`
  * that works with no Galley tab open.
@@ -32,6 +32,9 @@ import { registerHostedTools } from "./tools.js";
 export const MAX_REQUEST_BYTES = 1024 * 1024;
 /** Calls served at once. Each one holds a websocket and a project replica. */
 export const DEFAULT_MAX_CONCURRENT = 8;
+/** Calls that may wait for a free place, and for how long, before they are told to retry. */
+export const DEFAULT_MAX_WAITING = 16;
+export const DEFAULT_MAX_WAIT_MS = 2_000;
 
 export interface ConnectorAppDeps {
   /** Resolve a well-formed token to its owner, or null. Must not throw. */
@@ -50,9 +53,44 @@ export interface ConnectorAppDeps {
    */
   auto?: Pick<AutoApply, "checkpoints" | "activity" | "serialize">;
   maxConcurrent?: number;
+  maxWaiting?: number;
+  maxWaitMs?: number;
   checkReadiness?: () => Promise<boolean>;
   isDraining?: () => boolean;
   operations?: OperationalEndpoints;
+}
+
+/**
+ * `limit` places, plus a short bounded queue: one agent sends calls in
+ * parallel, and a brief burst should wait rather than fail.
+ */
+function createPlaces(limit: number, maxWaiting: number, maxWaitMs: number) {
+  let taken = 0;
+  const waiting = new Set<(granted: boolean) => void>();
+  return {
+    acquire(): Promise<boolean> {
+      if (taken < limit) {
+        taken++;
+        return Promise.resolve(true);
+      }
+      if (waiting.size >= maxWaiting) return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const settle = (granted: boolean) => {
+          clearTimeout(timer);
+          waiting.delete(settle);
+          resolve(granted);
+        };
+        const timer = setTimeout(settle, maxWaitMs, false);
+        waiting.add(settle);
+      });
+    },
+    /** The place goes straight to the longest waiting call. */
+    release(): void {
+      const [next] = waiting;
+      if (next) next(true);
+      else taken--;
+    },
+  };
 }
 
 const BASE_HEADERS = {
@@ -84,7 +122,11 @@ function presentedToken(c: Context): string | null {
 export function createConnectorApp(deps: ConnectorAppDeps): Hono {
   const app = new Hono();
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
-  let inFlight = 0;
+  const places = createPlaces(
+    maxConcurrent,
+    deps.maxWaiting ?? DEFAULT_MAX_WAITING,
+    deps.maxWaitMs ?? DEFAULT_MAX_WAIT_MS,
+  );
   const metrics = createOperationMetrics();
 
   app.get("/healthz", (c) => c.text("ok"));
@@ -92,11 +134,16 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
     const ok = !deps.isDraining?.() && (deps.checkReadiness ? await deps.checkReadiness().catch(() => false) : true);
     return c.json({ ok }, ok ? 200 : 503);
   });
-  for (const path of ["/metrics", "/internal/installation"]) app.get(path, async (c) =>
+  const operationalRoutes = ["/metrics", "/internal/installation"];
+  for (const path of operationalRoutes) app.get(path, async (c) =>
     (await operationalResponse(path, c.req.header("authorization"), { ...deps.operations, metrics: metrics.snapshot }))!);
 
   const handle = async (c: Context): Promise<Response> => {
-    if (deps.isDraining?.()) { metrics.refuse(); return json(503, { error: "draining" }, { "retry-after": "2" }); }
+    const refuse = (error: "draining" | "busy") => {
+      metrics.refuse();
+      return json(503, { error }, { "retry-after": "2" });
+    };
+    if (deps.isDraining?.()) return refuse("draining");
     // POST only: with no session there is no server-to-client stream to open
     // (GET) and nothing to end (DELETE).
     if (c.req.method !== "POST")
@@ -113,9 +160,11 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
         { "www-authenticate": 'Bearer realm="galley-connector"' },
       );
 
-    if (inFlight >= maxConcurrent) { metrics.refuse();
-      return json(503, { error: "busy" }, { "retry-after": "2" }); }
-    inFlight++;
+    if (!(await places.acquire())) return refuse("busy");
+    if (deps.isDraining?.()) {
+      places.release();
+      return refuse("draining");
+    }
     const finish = metrics.begin();
     let succeeded = false;
     const server = new McpServer({ name: "galley", version: SERVER_VERSION });
@@ -159,7 +208,7 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
       return res;
     } finally {
       finish(succeeded);
-      inFlight--;
+      places.release();
       void server.close().catch(() => {});
     }
   };
@@ -167,7 +216,11 @@ export function createConnectorApp(deps: ConnectorAppDeps): Hono {
   app.all("/mcp", handle);
   app.all("/mcp/:token", handle);
   app.notFound(() => json(404, { error: "not_found" }));
-  // Never a stack, never the request line (the path may be a token).
-  app.onError(() => json(500, { error: "internal" }));
+  // Never a stack, a message or the request line (the path may be a token).
+  app.onError((error, c) => {
+    const route = operationalRoutes.find((path) => path === c.req.path) ?? "/mcp";
+    console.error(`galley connector: ${route} failed unexpectedly (${errorClass(error)})`);
+    return json(500, { error: "internal" });
+  });
   return app;
 }

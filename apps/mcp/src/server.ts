@@ -71,7 +71,7 @@ export interface KernelTools {
    */
   compileBrowser?: (scratch?: import("./scratch-tools.js").ScratchRequest) => Promise<
     | { ok: boolean; pageCount: number | null; diagnostics: Diagnostic[]; scratchDigest?:string }
-    | { error: string; code?: "too_large" }
+    | { error: string; code?: string }
     | { unavailable: true }
   >;
   /**
@@ -99,7 +99,7 @@ export interface KernelTools {
    * browser to RESERVE inbound capacity (the `expect_blob` control RPC), then
    * `putBlob`s the bytes (resolving only on the browser's verified COMPLETE).
    * Returns the `{hash,size,mime}` pointer on success, or a STRUCTURED reason
-   * (`blob_too_large` / `blob_quota_exceeded` / `push_failed`) on failure — the
+   * (`blob_too_large` / `browser_unavailable` / `blob_quota_exceeded` / `push_failed`) on failure — the
    * propose_changes handler publishes NO proposal if any upload fails. ABSENT (a
    * local/sync-only join with no blob channel) → propose_changes refuses any
    * create-binary op with `binary_unsupported`, leaving text-only behavior
@@ -110,7 +110,7 @@ export interface KernelTools {
     mime: string,
   ) => Promise<
     | { ok: true; hash: string; size: number; mime: string }
-    | { ok: false; reason: "blob_too_large" | "blob_quota_exceeded" | "push_failed" | "binary_protocol_unsupported"; message: string }
+    | { ok: false; reason: "blob_too_large" | "browser_unavailable" | "blob_quota_exceeded" | "push_failed" | "binary_protocol_unsupported"; message: string }
   >;
   /**
    * Best-effort blob RELEASE seam (A2 / C1). When an upload fails partway through a

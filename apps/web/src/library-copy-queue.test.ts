@@ -24,6 +24,27 @@ it("a stuck draft cannot block later healthy projects and stop releases active w
   expect(failed).toEqual(["stuck"]);
   expect(signals[0]!.aborted).toBe(true);
 });
+it("a large project may take longer than the limit while its assets keep arriving", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const finished: string[] = [];
+  const failed: string[] = [];
+  const queue = startLibraryCopyQueue(
+    [{ id: "large" }, { id: "stalled" }],
+    async (item, _signal, progress) => {
+      for (let asset = 0; asset < 5; asset++) {
+        await wait(item.id === "stalled" && asset === 3 ? 31_000 : 20_000);
+        progress();
+      }
+      finished.push(item.id);
+    },
+    { onFailure: (item) => failed.push(item.id) },
+  );
+  await vi.advanceTimersByTimeAsync(100_000);
+  await queue.done;
+  expect(finished).toEqual(["large"]);
+  expect(failed).toEqual(["stalled"]);
+});
 it("cancels deleted queued projects and active tasks on unmount", async () => {
   const started: string[] = [];
   const signals: AbortSignal[] = [];

@@ -139,6 +139,7 @@ export async function syncCopyAssets(
   completed = new Set<string>(),
   getShareRoom?: () => string | undefined,
   onStored?: () => void,
+  onCompleted?: () => void,
 ) {
   const hosted = hostedStorageEnabled();
   if (!hosted && !restore) return;
@@ -171,6 +172,7 @@ export async function syncCopyAssets(
         );
         signal.throwIfAborted();
         completed.add(key);
+        onCompleted?.();
       } catch {
         signal.throwIfAborted();
         incomplete = true;
