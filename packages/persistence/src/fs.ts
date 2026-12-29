@@ -18,7 +18,6 @@ import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
-  writeFile,
   readdir,
   rm,
   rename,
@@ -464,14 +463,20 @@ export class FsCrdtStore implements CrdtStore {
     const out: Uint8Array[] = [];
     const snap = await this.readBin(join(this.dir(projectId), "snapshot.bin"));
     if (snap) out.push(snap);
-    for (const seq of await this.seqs(projectId)) {
-      const u = await this.readBin(
-        join(
-          this.updatesDir(projectId),
-          `${String(seq).padStart(12, "0")}.bin`,
+    const seqs = await this.seqs(projectId);
+    // One file per update: read a bounded group at a time, keeping log order.
+    for (let i = 0; i < seqs.length; i += 32) {
+      const group = await Promise.all(
+        seqs.slice(i, i + 32).map((seq) =>
+          this.readBin(
+            join(
+              this.updatesDir(projectId),
+              `${String(seq).padStart(12, "0")}.bin`,
+            ),
+          ),
         ),
       );
-      if (u) out.push(u);
+      for (const u of group) if (u) out.push(u);
     }
     return out;
   }

@@ -58,6 +58,7 @@ export function HostedRunsPanel({
   const acknowledgments = useRef(new Set<string>());
   useFocusTrap(dialog, consent !== null);
   const validName = /^[A-Za-z0-9_-]{1,64}$/.test(keyName);
+  const started = useRef(false);
   const refresh = useCallback(async () => {
     const stamp = ++generation.current;
     try {
@@ -80,8 +81,11 @@ export function HostedRunsPanel({
     const poll = validName ? hostedPolling(refresh) : null;
     polling.current = poll;
     setStatus(null);
-    poll?.resume();
+    // Wait for a pause in typing the key name; the first check runs at once.
+    const start = setTimeout(() => poll?.resume(), started.current ? 400 : 0);
+    started.current = true;
     return () => {
+      clearTimeout(start);
       poll?.stop();
       polling.current = null;
       mounted.current = false;

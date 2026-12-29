@@ -21,7 +21,6 @@ import {
   renameSession,
   saveSessions,
   selectSession,
-  setSessionModel,
   purgeConversationText,
 } from "./agent-sessions.js";
 
@@ -38,7 +37,6 @@ export interface UseAgentSessionsResult {
   rename(id: string, title: string): void;
   remove(id: string): void;
   appendMessage(sessionId: string, msg: SessionMessage): void;
-  setModel(id: string, modelId: string): void;
   setPrivate(id: string, value: boolean): void;
   purgeText(): void;
   clearState: "idle" | "failed" | "cleared";
@@ -124,14 +122,6 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     });
   }
 
-  function setModel(id: string, modelId: string): void {
-    setState((prev) => {
-      const next = setSessionModel(prev, id, modelId);
-      saveSessions(undefined, projectId, next);
-      return next;
-    });
-  }
-
   function setPrivate(id: string, value: boolean) {
     setState(previous => {
       const next = { ...previous, sessions: previous.sessions.map(session => session.id === id ? { ...session, ephemeral: value } : session) };
@@ -178,7 +168,6 @@ export function useAgentSessions(projectId?: string): UseAgentSessionsResult {
     rename,
     remove,
     appendMessage,
-    setModel,
     setPrivate,
     purgeText,
     clearState,

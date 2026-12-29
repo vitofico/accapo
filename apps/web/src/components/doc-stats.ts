@@ -72,14 +72,15 @@ export function parseHeadings(source: string): Heading[] {
   // match index for the absolute UTF-16 offset.
   const re = /^(=+)[ \t]+(.*?)[ \t]*\r?$/gm;
   let m: RegExpExecArray | null;
+  // 1-based line of `counted`; each heading only counts the newlines since the last.
+  let line = 1;
+  let counted = 0;
   while ((m = re.exec(source)) !== null) {
     const offset = m.index;
     const level = (m[1] ?? "").length;
     const title = (m[2] ?? "").trim();
-    // 1-based line = count of newlines before the offset, + 1.
-    let line = 1;
-    for (let i = 0; i < offset; i++) {
-      if (source.charCodeAt(i) === 10 /* \n */) line++;
+    for (; counted < offset; counted++) {
+      if (source.charCodeAt(counted) === 10 /* \n */) line++;
     }
     headings.push({ level, title, offset, line });
   }

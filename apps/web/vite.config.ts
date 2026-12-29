@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { buildSocialMetaTags } from "./src/social-meta.js";
 
@@ -23,6 +24,27 @@ function offlineBundle(): Plugin {
       const assets = JSON.stringify(entries);
       writeFileSync(resolve(directory,"offline-worker.js"),
         `const version="${hash(source+assets)}", assets=${assets};\n${source}`);
+    },
+  };
+}
+
+/**
+ * Write a gzip copy beside each text and font file. The web server sends it to
+ * every browser that accepts gzip; nothing in front of it compresses.
+ */
+function compressedCopies(): Plugin {
+  let directory = "";
+  return {
+    name: "accapo-compressed-copies",
+    apply: "build",
+    configResolved(config) {directory = resolve(config.root,config.build.outDir);},
+    closeBundle() {
+      for (const file of readdirSync(directory,{recursive:true,withFileTypes:true})) {
+        // The server rewrites index.html per deployment, so it is sent as it is.
+        if (!file.isFile() || file.name==="index.html" || !/\.(?:js|css|html|svg|json|ttf|otf)$/.test(file.name)) continue;
+        const path = resolve(file.parentPath,file.name);
+        writeFileSync(path+".gz",gzipSync(readFileSync(path),{level:9}));
+      }
     },
   };
 }
@@ -60,7 +82,7 @@ export default defineConfig(({ mode }) => {
   // way it does for every other VITE_ variable the app reads.
   const env = loadEnv(mode, process.cwd(), "");
   return {
-  plugins: [react(), socialMeta(env["VITE_GALLEY_PUBLIC_URL"]), offlineBundle()],
+  plugins: [react(), socialMeta(env["VITE_GALLEY_PUBLIC_URL"]), offlineBundle(), compressedCopies()],
   worker: { format: "es" },
   server: { port: 5173, strictPort: true },
   preview: { port: 4173, strictPort: true },

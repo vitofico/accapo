@@ -97,6 +97,9 @@ export function endOfRun(
   return { running: false, stopped: false, result: null, error };
 }
 
+/** How long streamed text may wait to be rendered together. */
+const TEXT_FLUSH_MS = 50;
+
 export function useAgent() {
   const compilerRef = useRef<AgentCheckCompiler | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -144,10 +147,24 @@ export function useAgent() {
         error: null,
         stopped: false,
       });
+      // Text arrives in many tiny chunks. Collect it and render at most once per
+      // interval; every other event shows at once, after the text before it.
+      let batch: AgentEvent[] = [];
+      let flushTimer: ReturnType<typeof setTimeout> | undefined;
+      const flush = () => {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+        const events = batch;
+        batch = [];
+        if (events.length && abortRef.current === controller)
+          set((s) => ({ ...s, events: [...s.events, ...events] }));
+      };
       try {
         const base = createAgentCheckCompiler(options.compileMode, (message) => {
-          if (abortRef.current === controller && !controller.signal.aborted)
-            set((s) => ({ ...s, events: [...s.events, { type: "tool_result", tool: "compile", summary: message }] }));
+          if (abortRef.current === controller && !controller.signal.aborted) {
+            batch.push({ type: "tool_result", tool: "compile", summary: message });
+            flush();
+          }
         });
         compilerRef.current = base;
         const compiler = { check: (scratch: string) => base.check(capturedInput ? capturedInput(scratch) : scratch) };
@@ -189,10 +206,12 @@ export function useAgent() {
           // stop pulling its generator so it can't keep streaming. We return outright
           // (not break) so the superseded driver also skips its terminal patch.
           if (abortRef.current !== controller) return;
-          const event = next.value;
-          set((s) => ({ ...s, events: [...s.events, event] }));
+          batch.push(next.value);
+          if (next.value.type === "assistant_text") flushTimer ??= setTimeout(flush, TEXT_FLUSH_MS);
+          else flush();
           next = await gen.next();
         }
+        flush();
         // A user Stop (abort) yields a CLEAN stopped state — never a held result or
         // an error — even though the generator returns a "cancelled" result. The
         // partial trace stays for context; no DiffReview is offered.
@@ -203,6 +222,7 @@ export function useAgent() {
         // must not clobber the in-flight run's state.
         if (abortRef.current === controller) set((s) => ({ ...s, ...patch }));
       } catch (err) {
+        flush();
         // An abort that surfaces as a thrown AbortError is still a clean Stop, not
         // an error: the run was cancelled by the user, so present the stopped state.
         const patch = controller.signal.aborted

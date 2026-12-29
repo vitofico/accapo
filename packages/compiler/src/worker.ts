@@ -84,7 +84,6 @@ export function serveWorker(scope: WorkerScope): void {
     if (data.type === "render" && data.deferSourceMap) navigation.set(data.jobId, ticket);
     jobs = jobs
       .then(async () => {
-        if (data.resetAssets) assets.clear();
         for (const id of data.releaseAssets ?? []) assets.delete(id);
         const once = new Map<number, Uint8Array>();
         for (const asset of data.newAssets ?? [])

@@ -4,7 +4,6 @@ import {
   estimateStorage,
   durabilityStatus,
   DEFAULT_PRESSURE_THRESHOLD,
-  type PersistState,
   type StorageEstimateResult,
 } from "./storage-durability.js";
 

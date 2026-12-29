@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./project-patch": "./src/project-patch.ts",
-    "./browser": "./src/browser.ts"
+    "./browser": "./src/browser.ts",
+    "./browser-git": "./src/browser-git.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

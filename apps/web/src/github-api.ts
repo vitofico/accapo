@@ -574,19 +574,11 @@ export interface FetchSnapshotTarget {
 
 /**
  * Decode a base64 string (GitHub wraps blob `content` at 60 chars with `\n`) to
- * a UTF-8 string, runtime-neutral — `atob` when present (browser/worker), else a
- * small pure fallback. The mirror of {@link base64Utf8}; kept here, not in the
+ * a UTF-8 string. The mirror of {@link base64Utf8}; kept here, not in the
  * persistence core, because only this REST read path needs to DECODE.
  */
 function utf8FromBase64(input: string): string {
-  const clean = input.replace(/\s+/g, "");
-  const g = globalThis as unknown as { atob?: (s: string) => string };
-  let binary: string;
-  if (typeof g.atob === "function") {
-    binary = g.atob(clean);
-  } else {
-    binary = binaryFromBase64(clean);
-  }
+  const binary = atob(input.replace(/\s+/g, ""));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   try {
@@ -594,29 +586,6 @@ function utf8FromBase64(input: string): string {
     if (!text.includes("\0")) return text;
   } catch { /* Invalid UTF-8 is not a text snapshot. */ }
   throw new GithubApiError("invalid", "Cannot review binary content in this Git snapshot. Use a project archive instead.");
-}
-
-/** Pure base64 → binary (Latin-1) string — fallback when `atob` is absent. */
-function binaryFromBase64(b64: string): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const lookup = new Int16Array(128).fill(-1);
-  for (let i = 0; i < chars.length; i++) lookup[chars.charCodeAt(i)] = i;
-  let binary = "";
-  let buffer = 0;
-  let bits = 0;
-  for (let i = 0; i < b64.length; i++) {
-    const c = b64.charCodeAt(i);
-    if (c === 0x3d /* '=' */) break;
-    const v = c < 128 ? lookup[c]! : -1;
-    if (v < 0) continue; // skip any stray non-alphabet char defensively
-    buffer = (buffer << 6) | v;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      binary += String.fromCharCode((buffer >> bits) & 0xff);
-    }
-  }
-  return binary;
 }
 
 /** One entry of GitHub's recursive tree response we care about. */

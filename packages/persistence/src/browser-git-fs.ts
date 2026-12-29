@@ -114,11 +114,6 @@ function dirname(path: string): string {
   return i <= 0 ? "/" : n.slice(0, i);
 }
 
-function basename(path: string): string {
-  const n = normalize(path);
-  return n.slice(n.lastIndexOf("/") + 1);
-}
-
 function toBytes(data: unknown): Uint8Array {
   if (typeof data === "string") return encoder.encode(data);
   if (data instanceof Uint8Array) return data;

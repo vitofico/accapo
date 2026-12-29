@@ -18,7 +18,6 @@ import {
   BLOB_WANT_BATCH_MAX,
   type SeedFile,
   type WebSocketLike,
-  type BinaryAsset,
   type BlobStore,
   type BlobPointer,
   type PeerBlobWant,
@@ -39,7 +38,6 @@ import {
   type VersionedFile,
   type VersionStore,
 } from "@galley/shared";
-import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
 import { authorColor, authorLabel } from "./attribution-style.js";
 import {

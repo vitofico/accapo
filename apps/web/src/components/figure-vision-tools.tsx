@@ -99,27 +99,6 @@ export async function runSuggestAltText(args: {
   });
 }
 
-/**
- * Judge the live preview's layout. Captures the preview SVG to a PNG via the
- * injected capture seam (fail-closed → null) and asks `judgeLayout`. Returns the
- * structured ADVISORY feedback, or null when capture failed (so the caller can
- * show an honest "couldn't capture the preview" hint WITHOUT calling the model).
- */
-export async function runJudgeLayout(args: {
-  source: string;
-  previewSvg: string;
-  model: LanguageModelClient;
-  capture: SvgToPngCapture;
-}): Promise<LayoutFeedback | null> {
-  const png = await args.capture(args.previewSvg);
-  if (!png) return null;
-  return judgeLayout({
-    source: args.source,
-    image: { data: png, mimeType: "image/png" },
-    model: args.model,
-  });
-}
-
 /** Review only selected page images; never attach the whole manuscript source. */
 export async function runJudgeSelectedPages(args: {
   previewSvg: string;

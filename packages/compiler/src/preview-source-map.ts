@@ -396,12 +396,6 @@ function extractTselText(svg: string, fromIndex: number): string {
   return textContent(svg.slice(fromIndex, close));
 }
 
-/** Length of a source range's text, in characters, ignoring line wraps. */
-function rangeLength(start: SourceLineCol, end: SourceLineCol): number {
-  if (end.line !== start.line) return Number.POSITIVE_INFINITY; // multi-line: don't gate
-  return Math.max(0, end.column - start.column);
-}
-
 /**
  * Build the forward source→preview index by aligning AST text leaves with SVG
  * text runs in document order. The two streams are produced in the same reading
@@ -942,6 +936,3 @@ function positionWithFile(entry: PreviewSourceEntry): SourcePositionWithFile {
     ? { ...entry.start, filePath: entry.filePath }
     : { ...entry.start };
 }
-
-/** Re-export the soft alignment metric for tests/quality reasoning. */
-export { rangeLength };

@@ -62,7 +62,7 @@ export function CommentThreadCard({
   onReopen: () => void;
   onClose: () => void;
 }) {
-  const { rootRef, position, close } = useCommentPopover(anchor, onClose);
+  const { rootRef, position } = useCommentPopover(anchor, onClose);
   const messages = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState("");

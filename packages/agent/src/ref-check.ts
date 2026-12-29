@@ -18,7 +18,7 @@
  * `Diagnostic` TYPE from `@galley/shared`.
  */
 import type { Diagnostic, SourceSpan, SourcePosition } from "@galley/shared";
-import { buildLabelIndex, findBrokenRefs, findUnusedLabels } from "./labels.js";
+import { buildLabelIndex, findBrokenRefs } from "./labels.js";
 import { stripTypstComments } from "./typst-comments.js";
 
 /**
@@ -85,22 +85,4 @@ export function refDiagnostics(
   }
 
   return diagnostics;
-}
-
-/**
- * Diagnostics for labels that are defined but never referenced. Each unused
- * `<label>` yields a `severity:"warning"` spanning the def token. Pure and
- * independent of citation keys (an unused label is unused regardless of cites).
- */
-export function unusedLabelDiagnostics(source: string): Diagnostic[] {
-  // Same comment/raw strip as `refDiagnostics` (#20.2): a `<label>` inside a
-  // comment is not a definition, so it must be neither "unused" nor able to
-  // satisfy a real `@ref`. Offsets are preserved, so spans stay exact.
-  const index = buildLabelIndex(stripTypstComments(source, true));
-  return findUnusedLabels(index).map((def) => ({
-    severity: "warning",
-    message: `unused label <${def.name}>`,
-    span: spanAt(source, def.start, def.end),
-    hints: [`reference it with @${def.name}, or remove the label`],
-  }));
 }

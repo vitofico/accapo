@@ -1,6 +1,6 @@
 import {matchWork, removedUses} from "../writing-citations.js";
 import type {SourceFile} from "../writing-paths.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   detectInputKind,
   parseBibtex,
@@ -389,6 +389,10 @@ export function CitationPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  const entries=useMemo(()=>open?parseBibtex(bibliographySource??""):[],[open,bibliographySource]);
+  // Matching walks the whole library, and each row asks up to three times per render.
+  const works=useMemo(()=>new WeakMap<ResolvedCitation["entry"],ReturnType<typeof matchWork>>(),[entries]);
+
   if (!open) return null;
 
   const kind = detectInputKind(input);
@@ -426,8 +430,11 @@ export function CitationPanel({
     setError(null);
   };
 
-  const entries=parseBibtex(bibliographySource??"");
-  const work=(row:ResolvedCitation)=>matchWork(entries,row.entry);
+  const work=(row:ResolvedCitation)=>{
+    let match=works.get(row.entry);
+    if(!match)works.set(row.entry,match=matchWork(entries,row.entry));
+    return match;
+  };
   const matchLabel=(row:ResolvedCitation)=>{
     const {same, similar}=work(row);
     if(same)return "Reuse @"+same.key;

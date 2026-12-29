@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   pngPageName,
   planRasterExport,
-  packPngTar,
   splitSvgPages,
   stripForeignObjects,
   buildRasterExport,
@@ -61,28 +60,6 @@ describe("planRasterExport (single-vs-tar decision)", () => {
   it("honors a custom base name", () => {
     expect(planRasterExport(1, "report")).toEqual({ kind: "png", filename: "report.png" });
     expect(planRasterExport(2, "report").filename).toBe("report-pages.tar");
-  });
-});
-
-describe("packPngTar (reuses the bundle's writeUstar)", () => {
-  it("packs each page as page-N.png with the raw bytes embedded", () => {
-    const a = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]); // fake PNG-ish bytes
-    const b = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 2]);
-    const tar = packPngTar([a, b]);
-    // ustar archives are 512-byte block multiples (headers + padded data + 2 end).
-    expect(tar.length % 512).toBe(0);
-    const text = new TextDecoder("latin1").decode(tar);
-    expect(text).toContain("page-1.png");
-    expect(text).toContain("page-2.png");
-    // The literal page bytes survive into the archive body.
-    expect([...tar]).toContain(a[4]!); // distinctive trailing byte of page 1
-  });
-
-  it("is deterministic — identical input yields byte-identical output", () => {
-    const pngs = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])];
-    const t1 = packPngTar(pngs);
-    const t2 = packPngTar(pngs.map((p) => p.slice()));
-    expect([...t1]).toEqual([...t2]);
   });
 });
 

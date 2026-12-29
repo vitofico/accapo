@@ -14,6 +14,7 @@ describes current review and Auto controls.
 
 - **Find and review changes.** Exclude files from replacements, filter versions and comparisons, and search rendered text. Check the selected range and filename before exporting PNGs.
 - **Check source material.** Preview CSV cells before inserting a table, filter literature results locally and keep a pasted citation draft while reviewing a search result.
+- **Open faster and type smoothly.** Scripts and styles download at about a third of their previous size, and warnings no longer slow down typing in long documents.
 - **Organize projects.** Reapply a saved library view, invert a selection and check exactly which projects will move to trash.
 
 - **From first draft to submission.** Start a report or article with a clean outline, personalize a journal example or save a private template. Use **Before you send** to check your own submission rules.

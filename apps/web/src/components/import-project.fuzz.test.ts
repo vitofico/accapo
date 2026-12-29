@@ -23,7 +23,6 @@ import {
   toSafeProjectFiles,
   ZipImportError,
   MAX_ENTRY_BYTES,
-  MAX_TOTAL_BYTES,
   MAX_ENTRY_COUNT,
   MAX_ZIP_BYTES,
 } from "./import-project.js";

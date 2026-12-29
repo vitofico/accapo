@@ -1103,7 +1103,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
   // Same names and input shapes as the hosted connector's. They are registered
   // once, here, and `bound` decides per call what they answer: the attached
   // session for the open project, a structured refusal otherwise.
-  const notOpen = (project: string): { refusal: ToolResult } => ({
+  const notOpen = (): { refusal: ToolResult } => ({
     refusal: jsonResult(
       bound === undefined
         ? {
@@ -1122,7 +1122,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
   });
   registerProjectTools(
     server,
-    (project) => (bound?.projectId === project ? bound.attachment : notOpen(project)),
+    (project) => (bound?.projectId === project ? bound.attachment : notOpen()),
     // A project that is not open here can still be READ through the browser,
     // under its per-project file-access grant.
     { readElsewhere: (tool, project, params) => runContentTool(tool, project, params) },
@@ -1132,7 +1132,7 @@ export function registerControlTools(server: ToolSink, deps: ControlToolDeps, ca
   registerExportDocumentTool(server, {
     rpc: deps.rpc,
     blob: (project) => {
-      if (bound?.projectId !== project) return notOpen(project);
+      if (bound?.projectId !== project) return notOpen();
       return (
         bound.session.blob ?? {
           refusal: errorResult("export_document: this session has no secure byte channel"),

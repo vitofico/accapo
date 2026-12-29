@@ -15,7 +15,6 @@
  * All CSS ships via `EditorView.baseTheme(...)` with token vars + fallbacks, so
  * this never touches `styles.css`.
  */
-import { EditorView } from "@codemirror/view";
 import type {
   Completion,
   CompletionContext,
@@ -74,19 +73,3 @@ export function citeCompletionSource(getKeys: () => string[]): CompletionSource 
     };
   };
 }
-
-/**
- * Optional theme for the cite completion tokens. Composable: a host may add this
- * extension alongside the source. Uses token vars with fallbacks; never edits
- * `styles.css`.
- */
-export const citeCompletionTheme = EditorView.baseTheme({
-  ".cm-completionLabel": {
-    fontFamily: "var(--cite-font, var(--mono-font, ui-monospace, monospace))",
-  },
-  ".cm-completionDetail": {
-    color: "var(--cite-detail, var(--muted, #6b7280))",
-    fontStyle: "normal",
-    marginLeft: "0.5em",
-  },
-});

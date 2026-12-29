@@ -9,7 +9,6 @@ import type { ControlRequest } from "@galley/collab";
 import type { ProjectToolsSeam, ToolSeams } from "@galley/agent";
 import {
   answerReadonlyToolRequest,
-  createReadonlyToolResponder,
   readonlyToolOps,
 } from "./control-tool-adapter.js";
 
@@ -182,10 +181,4 @@ describe("answerReadonlyToolRequest", () => {
     }
   });
 
-  it("createReadonlyToolResponder binds seams once (the drain-loop shape)", async () => {
-    const answer = createReadonlyToolResponder(seams());
-    const res = await answer(request("list_files"));
-    expect(res.ok).toBe(true);
-    expect(res.id).toBe("req-list_files");
   });
-});

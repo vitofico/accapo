@@ -7,7 +7,7 @@
  * `@name` shares the `@` sigil for both, so the label core alone over-reports.
  */
 import { describe, it, expect } from "vitest";
-import { refDiagnostics, unusedLabelDiagnostics } from "./ref-check.js";
+import { refDiagnostics, } from "./ref-check.js";
 
 describe("refDiagnostics", () => {
   it("returns no diagnostics for a doc with a real def + matching ref", () => {
@@ -87,27 +87,6 @@ describe("refDiagnostics", () => {
   });
 });
 
-describe("unusedLabelDiagnostics", () => {
-  it("returns no diagnostics when every label is referenced", () => {
-    const src = "<intro> ... @intro";
-    expect(unusedLabelDiagnostics(src)).toEqual([]);
-  });
-
-  it("flags a label that is defined but never referenced", () => {
-    const src = "Heading <orphan> with no ref.";
-    const diags = unusedLabelDiagnostics(src);
-    expect(diags).toHaveLength(1);
-    expect(diags[0]!.severity).toBe("warning");
-    expect(diags[0]!.message).toContain("orphan");
-    const span = diags[0]!.span!;
-    expect(src.slice(span.offset, span.endOffset)).toBe("<orphan>");
-  });
-
-  it("returns no diagnostics for empty source", () => {
-    expect(unusedLabelDiagnostics("")).toEqual([]);
-  });
-});
-
 // First-boot lint fix (#20.2): `@…` mentioned inside a Typst comment (or raw
 // block) is TEXT, not a reference — the demo's main.typ has a header comment
 // mentioning `@preview` and must boot warning-free.
@@ -164,11 +143,7 @@ describe("refDiagnostics ignores comments and raw blocks", () => {
     expect(diags[0]!.message).toContain("@ghost");
   });
 
-  it("a <label> inside a comment is not reported as unused", () => {
-    const src = "// <ghost> only in a comment\nreal <used> @used";
-    expect(unusedLabelDiagnostics(src)).toEqual([]);
   });
-});
 
 // The bug this fixes, at the diagnostic layer: a document whose only `@` is an
 // escaped one in an email address must produce no diagnostics at all.

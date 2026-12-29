@@ -48,7 +48,6 @@ export type CompileRequest = (
   /** Immutable byte registrations, scoped to this worker generation. */
   assetRefs?: Array<{ path: string; id: number }>;
   newAssets?: Array<{ id: number; bytes: Uint8Array }>;
-  resetAssets?: boolean;
   releaseAssets?: number[];
 };
 

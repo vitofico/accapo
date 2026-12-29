@@ -56,32 +56,6 @@
   color: var(--ink);
 }
 
-.doc-statusbar-outline {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  border: 1px solid var(--line);
-  background: var(--paper-sunk);
-  color: var(--ink-soft);
-  font: inherit;
-  padding: 0.2rem 0.5rem;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.doc-statusbar-outline:hover,
-.doc-statusbar-outline[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--ink);
-  border-color: var(--accent-deep);
-}
-
-.doc-statusbar-outline:focus-visible {
-  outline: 2px solid var(--accent-deep);
-  outline-offset: 1px;
-}
-
 /* --- Inline outline pop (single-file shell, no rail to dock into). --- */
 .doc-outline-pop {
   margin: 0 0.75rem 0.6rem;

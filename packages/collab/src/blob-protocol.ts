@@ -59,12 +59,6 @@ export const BLOB_MAX_REASON_BYTES = 255;
 /** Max bytes in a terminal-frame MAC (base64url HMAC-SHA256 ≈ 43 chars). */
 export const BLOB_MAX_MAC_BYTES = 64;
 
-// Derived: with the chunk cap, totalChunks can never exceed this — a HEADER that
-// declares more is malformed (and would blow the in-flight chunk map). Computed
-// from the byte cap so the two stay in lockstep.
-export const BLOB_MAX_CHUNKS =
-  Math.ceil(BLOB_MAX_TRANSFER_BYTES / BLOB_CHUNK_BYTES) + 1;
-
 // Shared text codecs + the canonical sha256-hex shape, hoisted so the field
 // validators (below) and the binary codec (further down) both use them.
 const utf8 = new TextEncoder();

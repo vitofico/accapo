@@ -5,7 +5,6 @@ import {
   CollabConnection,
   InMemoryNetwork,
   applyAgentEdits,
-  type Presence,
   type Transport,
 } from "./index.js";
 

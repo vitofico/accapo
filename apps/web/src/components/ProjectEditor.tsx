@@ -346,9 +346,10 @@ export function ProjectEditor({
   }, [showAuthorship, project, ytext, fileId, awareness, readOnly, sessions, filePath]);
 
   // Push diagnostics into the existing view (no remount). Undefined → cleared.
+  // The remaining dependencies replace the view, which then starts unmarked.
   useEffect(() => {
     if (viewRef.current) setDiagnostics(viewRef.current, diagnostics);
-  }, [diagnostics]);
+  }, [diagnostics, ytext, fileId, awareness, project, readOnly, sessions, filePath]);
 
   return <div ref={host} className="project-editor-host" />;
 }

@@ -45,60 +45,7 @@ export function compactUpdates(updates: Uint8Array[]): Uint8Array {
 }
 
 /**
- * Roadmap #23.2 — the compaction POLICY thresholds (the WHEN, separate from the
- * WHAT, which is `compactUpdates`). An accumulating `Uint8Array[]` update log
- * (e.g. a snapshot-store accumulator that isn't backed by `y-indexeddb`'s own
- * trim) should be compacted down to a single snapshot once it gets long or large.
- *
- * Two independent triggers — whichever trips first:
- *   - COUNT: many small ops dominate a long editing session; each op carries
- *     framing overhead, so a high op COUNT is the usual reason a log bloats well
- *     before its bytes do.
- *   - BYTES: a few large ops (e.g. a paste / file import) can blow the byte
- *     budget without hitting the count, so we also cap total accumulated bytes.
- *
- * The constants are deliberately generous: compaction replays the whole log into
- * a throwaway doc (O(total bytes)), so triggering too eagerly wastes work. These
- * values keep an accumulator from growing without bound while compacting rarely.
+ * Appended updates after which the sync server folds an open room's log into one
+ * snapshot, where no storage quota bounds that log (docs/perf-notes.md).
  */
 export const COMPACTION_MAX_LOG_ENTRIES = 512;
-export const COMPACTION_MAX_LOG_BYTES = 1 << 20; // 1 MiB of accumulated raw updates.
-
-/**
- * Pure predicate: should this accumulated update log be compacted to a snapshot?
- * True once EITHER the entry count or the total byte size crosses its threshold.
- * No IO, no mutation — a tripwire a caller checks before deciding to compact.
- * Below both thresholds it returns false (caller leaves the log untouched).
- */
-export function shouldCompact(
-  log: Uint8Array[],
-  limits: { maxEntries?: number; maxBytes?: number } = {},
-): boolean {
-  const maxEntries = limits.maxEntries ?? COMPACTION_MAX_LOG_ENTRIES;
-  const maxBytes = limits.maxBytes ?? COMPACTION_MAX_LOG_BYTES;
-  if (log.length > maxEntries) return true;
-  let bytes = 0;
-  for (const u of log) {
-    bytes += u.byteLength;
-    if (bytes > maxBytes) return true;
-  }
-  return false;
-}
-
-/**
- * Apply the compaction policy to an accumulated log: if it has grown past a
- * threshold (`shouldCompact`), replace it with a single equivalent snapshot;
- * otherwise return it unchanged. The result is ALWAYS a `Uint8Array[]` that
- * `restoreDoc` rebuilds to byte-identical converged state — compaction never
- * loses data (it keeps all reachable state incl. tombstones). Returns a NEW array
- * when compacted (the caller swaps its accumulator); returns the SAME array
- * reference when below threshold (no behavior change). Additive + default-safe:
- * nothing calls this until a caller opts in.
- */
-export function compactLogIfNeeded(
-  log: Uint8Array[],
-  limits: { maxEntries?: number; maxBytes?: number } = {},
-): Uint8Array[] {
-  if (!shouldCompact(log, limits)) return log;
-  return [compactUpdates(log)];
-}

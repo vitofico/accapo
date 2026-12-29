@@ -14,7 +14,6 @@ import { randomBytes, createHash } from "node:crypto";
 import {
   mkdir,
   readFile,
-  writeFile,
   rm,
   readdir,
   rename,

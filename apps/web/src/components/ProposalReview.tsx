@@ -255,6 +255,21 @@ export function ProposalReview({
       selectedInput,
     );
   }, [pending, conflict, selectedInput, selected, other, passages, side]);
+  // Both versions for the side-by-side view. Linked scrolling re-renders on every
+  // scroll step, so neither the passage search nor the joined SVG may run there.
+  const layouts = useMemo(() => compareLayout ? ([
+    ["Current", current, proposed, currentInput], ["Proposed", proposed, current, proposedInput],
+  ] as const).map(([label, state, other, input]) => {
+    const version = label === "Current" ? "current" as const : "proposed" as const;
+    return {
+      label, version,
+      svg: state.status === "done" && hasPreview(state) ? state.result.pages.map(page => page.svg).join("\n") : null,
+      highlight: state.status === "done" && input && !pending ? locateProofPassage(
+        passages[version], passages[version === "current" ? "proposed" : "current"], state.proof,
+        other.status === "done" ? other.proof : undefined, input,
+      ) : undefined,
+    };
+  }) : [], [compareLayout, current, proposed, currentInput, proposedInput, pending, passages]);
   const fallback = !pending && !location;
   const mobileView = viewOverride ?? (fallback ? "source" : "preview");
   const svg =
@@ -406,16 +421,9 @@ export function ProposalReview({
                 </div>
               )}
               {compareLayout ? <div className="proposal-layout-comparison" data-selected={side}>
-                {([["Current", current], ["Proposed", proposed]] as const).map(([label, state]) => {
-                  const version = label === "Current" ? "current" : "proposed";
-                  const input = version === "current" ? currentInput : proposedInput;
-                  const other = version === "current" ? proposed : current;
-                  const highlight = state.status === "done" && input && !pending ? locateProofPassage(
-                    passages[version], passages[version === "current" ? "proposed" : "current"], state.proof,
-                    other.status === "done" ? other.proof : undefined, input,
-                  ) : undefined;
+                {layouts.map(({ label, version, svg, highlight }) => {
                   return <section key={label} data-version={version} aria-label={`${label} layout`}>
-                  <h3>{label}</h3><Preview svg={state.status === "done" && hasPreview(state) ? state.result.pages.map(page => page.svg).join("\n") : null}
+                  <h3>{label}</h3><Preview svg={svg}
                     placeholder={`${label} preview unavailable`}
                     windowPages
                     {...(highlight ? { proofHighlight: highlight.rect } : {})}

@@ -16,13 +16,6 @@ export interface DocStatusBarProps {
   source: string;
   /** Compiled page count, when the preview knows it. */
   pageCount?: number;
-  /**
-   * Open the document outline. The project shell docks the outline in the rail;
-   * the single-file shell toggles an inline panel. Omit to hide the toggle.
-   */
-  onShowOutline?: () => void;
-  /** Whether the outline is currently shown (drives the toggle's pressed state). */
-  outlineOpen?: boolean;
   selection?: string;
   renderedSvg?: string | null;
   renderFresh?: boolean;
@@ -33,7 +26,7 @@ function formatReadingTime(minutes: number): string {
   return `${minutes} min`;
 }
 
-export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, selection = "", renderedSvg, renderFresh = true }: DocStatusBarProps) {
+export function DocStatusBar({ source, pageCount, selection = "", renderedSvg, renderFresh = true }: DocStatusBarProps) {
   const [scope, setScope] = useState<"source" | "selection" | "rendered">("source");
   const [languageAware, setLanguageAware] = useState(false);
   const rendered = useMemo(() => scope === "rendered" ? renderedProjectText(renderedSvg ?? null) : "", [renderedSvg, scope]);
@@ -105,19 +98,6 @@ export function DocStatusBar({ source, pageCount, onShowOutline, outlineOpen, se
           </div>
         )}
       </dl>
-      {onShowOutline && (
-        <button
-          type="button"
-          className="doc-statusbar-outline"
-          data-testid="doc-outline-toggle"
-          aria-label="Outline"
-          aria-pressed={outlineOpen ?? false}
-          title="Outline — jump to a heading"
-          onClick={onShowOutline}
-        >
-          <span aria-hidden="true">❡</span> Outline
-        </button>
-      )}
     </div>
   );
 }

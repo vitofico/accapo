@@ -1,4 +1,3 @@
-import { findProposalTarget } from "@galley/agent-apply";
 import type { ProposalRecord } from "@galley/collab";
 import { DiffReview } from "./DiffReview.js";
 

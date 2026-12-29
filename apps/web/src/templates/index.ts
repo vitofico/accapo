@@ -42,8 +42,8 @@ import meetingNotesMain from "./meeting-notes/main.typ?raw";
 
 // Einstein 1905 (#20.3 encore) — the "Annus Mirabilis" demo workspace, referenced
 // from the demo module (single source of truth; zero content duplication). The
-// template carries ONLY the live eight-file tree: instantiating it is the normal
-// additive CRDT transaction (project-template.ts) and NEVER seeds version history
+// template carries ONLY the live eight-file tree: creating a project from
+// it NEVER seeds version history
 // — `DEMO_HISTORY` belongs exclusively to the first-boot seed path (#20.2).
 import { DEMO_FILES, DEMO_MAIN } from "../demo/einstein-1905.js";
 import { JOURNAL_STYLES } from "../demo/journal-format.js";
@@ -149,9 +149,8 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     main: "/main.typ",
     files: [{ path: "/main.typ", text: meetingNotesMain }],
   },
-  // Blank (B8) — start from scratch. A no-op template (empty `files`) so
-  // `instantiateTemplate` returns early (no seed, no merge): picking it just
-  // leaves the project as-is / empty. Listed LAST so it never displaces the
+  // Blank (B8) — start from scratch. Empty `files`: picking it just
+  // leaves the project empty. Listed LAST so it never displaces the
   // flagship default highlight, and `main` is a placeholder that intentionally
   // does NOT exist in `files` (the only catalog entry exempt from the
   // "main exists in files" invariant — there is nothing to point at).

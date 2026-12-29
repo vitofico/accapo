@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { CollabProject, materializeProject, sha256Hex } from "@galley/collab";
+import { CollabProject, sha256Hex } from "@galley/collab";
 import { InMemoryVersionStore } from "@galley/persistence";
 import * as Y from "yjs";
 import {
