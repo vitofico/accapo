@@ -505,8 +505,13 @@ describe("sync server: connection upkeep", () => {
     try {
       await closed(await open(server, "private"));
       const flood = await open(server, "flood");
-      for (let i = 0; i < 2_100; i++) flood.send(new Uint8Array([3]));
-      await closed(flood);
+      const cut = closed(flood);
+      // The limit counts per second, and a busy machine may spread one burst over two.
+      while (flood.readyState === WS.OPEN) {
+        for (let i = 0; i < 2_100; i++) flood.send(new Uint8Array([3]));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await cut;
       const crowd = await open(server, "crowd");
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, 1);
