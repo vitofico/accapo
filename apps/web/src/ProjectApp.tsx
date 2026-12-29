@@ -228,7 +228,6 @@ import { pendingProjectDeletions } from "./project-deletion.js";
 import { hostedStorageEnabled } from "./blob-session.js";
 import {
   ensureServerCopy,
-  recordCopyChange,
   serverCopyEnabled,
   keepRecoveredProjectLocal,
   watchServerCopyText,
@@ -661,18 +660,8 @@ function obtainProjectSession(
     SESSION_CACHE.set(key, session);
     const cached = session;
     const releaseLiveSession = registerLiveProjectSession(config.connectedProjectId ?? config.room ?? "default", cached);
-    // Every change to the stored document, whoever made it, and again once it is
-    // written: a copy taken in between lacks it. Loading the document is no change.
-    const { room, syncUrl } = config;
-    const { persistence } = cached;
-    const stopCopyChanges = room && syncUrl === undefined && serverCopyEnabled()
-      ? persistence?.subscribe?.(() => {
-          if (persistence.getState?.().revision) recordCopyChange(room);
-        })
-      : undefined;
     registerProjectRetirement(config.connectedProjectId ?? config.room ?? "default", () => {
       if (SESSION_CACHE.get(key) === cached) SESSION_CACHE.delete(key);
-      stopCopyChanges?.();
       releaseLiveSession();
       cached.destroy();
     });

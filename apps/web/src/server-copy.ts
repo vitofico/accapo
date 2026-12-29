@@ -358,6 +358,18 @@ export function recordCopyChange(projectId: string): void {
 }
 
 /**
+ * Record every change to the stored document until its store closes, whoever made
+ * it, and again once it is written: a copy taken in between lacks it. Loading the
+ * document is no change.
+ */
+export function recordCopyChanges(projectId: string, store: DraftStore): void {
+  if (!serverCopyEnabled()) return;
+  store.subscribe?.(() => {
+    if (store.getState?.().revision) recordCopyChange(projectId);
+  });
+}
+
+/**
  * Whether the listed copy was confirmed within the last day and nothing in
  * this browser changed since, so the library need not check it again. A
  * project whose changes were never recorded is always checked.

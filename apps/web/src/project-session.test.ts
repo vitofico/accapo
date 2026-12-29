@@ -276,6 +276,41 @@ describe("createProjectSession (local-draft persistence)", () => {
     expect(versions.created).toHaveLength(0);
     session.destroy();
   });
+
+  it("records changes for the server copy in every local session, also without the editor", async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      setItem: (key: string, value: string) => void values.set(key, value),
+    });
+    vi.stubGlobal("__GALLEY_CONFIG__", { auth: true, serverCopy: true });
+    try {
+      const changed = "galley.copy.changed.p";
+      const listeners = new Set<() => void>();
+      let revision = 0;
+      const session = createProjectSession([], "/main.typ", { ...LOCAL, room: "p" }, {
+        draftStore: () => ({
+          whenSynced: Promise.resolve(),
+          getState: () => ({ hydrated: true, revision, committedRevision: 0, error: null }),
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+          destroy() {},
+        }),
+        versionStore: fakeVersions().store,
+      });
+      const emit = () => listeners.forEach((listener) => listener());
+      emit(); // Loading the document is no change.
+      expect(values.has(changed)).toBe(false);
+      revision = 1;
+      emit();
+      expect(Number(values.get(changed))).toBeGreaterThan(0);
+      await session.whenReady;
+      session.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("createProjectSession demo-history seeding (project-model redesign §2)", () => {

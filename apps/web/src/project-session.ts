@@ -55,6 +55,7 @@ import { IdbVersionStore } from "./idb-version-store.js";
 import { writeProjectInstructions } from "./instructions-write.js";
 import { seedDemoHistory } from "./seed-demo-history.js";
 import type { ShareRole } from "./share.js";
+import { recordCopyChanges } from "./server-copy.js";
 
 /** Project-session deps: the collab seams plus the version store (#20.2). */
 export interface ProjectSessionDeps extends CollabDeps {
@@ -184,6 +185,7 @@ export function createProjectSession(
       dbName,
       project.doc,
     );
+    if (config.room) recordCopyChanges(config.room, store);
     const seed = async (persisted: boolean) => {
         // Seed FIRST (registering an author writes history, which would suppress a
         // pristine-gated seed), THEN record this peer's clientID → author.

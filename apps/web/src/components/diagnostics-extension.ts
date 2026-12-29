@@ -34,6 +34,7 @@ import {
   StateField,
 } from "@codemirror/state";
 import type { Diagnostic } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 
 /** A resolved, paintable diagnostic range in absolute UTF-16 offsets. */
 export interface DiagnosticRange {
@@ -217,7 +218,7 @@ const diagnosticTooltip = hoverTooltip((view, pos, side) => {
       };
       for (const { diagnostic } of found) {
         line(`diag-${diagnostic.severity}`, `${diagnostic.severity}: ${diagnostic.message}`);
-        for (const hint of diagnostic.hints ?? []) line("diag-hint", `Hint · ${hint}`);
+        for (const hint of diagnostic.hints ?? []) line("diag-hint", `${ui("Hint")} · ${hint}`);
       }
       return { dom };
     },
