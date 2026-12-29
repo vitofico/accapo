@@ -62,12 +62,12 @@ import {
 // — they live here because the run functions below are their only producers).
 // ---------------------------------------------------------------------------
 
-/** Render source with 1-based, right-aligned line numbers for `read_document`. */
-export function lineNumbered(source: string): string {
+/** Render source with right-aligned line numbers, counted from `first`, for the read tools. */
+export function lineNumbered(source: string, first = 1): string {
   const lines = source.split("\n");
-  const width = String(lines.length).length;
+  const width = String(first + lines.length - 1).length;
   return lines
-    .map((line, i) => `${String(i + 1).padStart(width, " ")}| ${line}`)
+    .map((line, i) => `${String(first + i).padStart(width, " ")}| ${line}`)
     .join("\n");
 }
 
@@ -94,9 +94,12 @@ export function formatCheckForModel(check: CheckResult): string {
   return [`Compilation failed with ${errorCount(check)} error(s):`, ...detail].join("\n");
 }
 
-/** Explain edit failures so the model can correct and retry (all-or-nothing). */
-export function formatFailuresForModel(failures: EditFailure[]): string {
-  const lines = failures.map((f) => {
+/**
+ * Explain edit failures so the model can correct and retry (all-or-nothing).
+ * `edits` is the whole batch, so each failure can name its edit.
+ */
+export function formatFailuresForModel(failures: EditFailure[], edits: EditBlock[]): string {
+  const explain = (f: EditFailure): string => {
     switch (f.reason) {
       case "no_match":
         return `no_match: the search text was not found. Re-read the document and copy the exact text.`;
@@ -112,7 +115,10 @@ export function formatFailuresForModel(failures: EditFailure[]): string {
         return `unknown failure: ${String(_x)}`;
       }
     }
-  });
+  };
+  const lines = failures.map(
+    (f) => `edit ${edits.indexOf(f.block) + 1} ("${sanitizeEcho(f.block.search, 80)}"): ${explain(f)}`,
+  );
   return [`No edits were applied (all-or-nothing). Fix and retry:`, ...lines].join("\n");
 }
 
@@ -368,7 +374,7 @@ export function escapeControlChars(text: string): string {
   });
 }
 
-function sanitizeEcho(text: string, max: number): string {
+export function sanitizeEcho(text: string, max: number): string {
   const pre = text.length > max ? text.slice(0, max) : text;
   const escaped = escapeControlChars(pre);
   const truncated = text.length > max || escaped.length > max;
@@ -516,9 +522,9 @@ const LIST_FILES_SPEC: ToolSpec = {
 const READ_FILE_SPEC: ToolSpec = {
   name: "read_file",
   description:
-    "Return the full text of one project file by its path (as shown by list_files), with " +
-    "line numbers for reference. Read-only: edits still go through propose_edit on the " +
-    "active document.",
+    "Return the text of one project file by its path (as shown by list_files), with " +
+    "line numbers for reference. A long file is cut: pass startLine (and endLine) to read " +
+    "the rest. Read-only: edits still go through propose_edit on the active document.",
   parameters: {
     type: "object",
     properties: {
@@ -526,6 +532,8 @@ const READ_FILE_SPEC: ToolSpec = {
         type: "string",
         description: "The project path of the file to read (e.g. /main.typ).",
       },
+      startLine: { type: "integer", description: "First line to read (1-based). Default 1." },
+      endLine: { type: "integer", description: "Last line to read (inclusive). Default: the last line." },
     },
     required: ["path"],
     additionalProperties: false,
@@ -609,8 +617,10 @@ async function* runProposeEdit(
     let end = seams.selection.to;
     for (const edit of parsed.edits) {
       const search = edit.search.replace(/\r\n/g, "\n");
-      const start = candidate.indexOf(search);
-      if (start < seams.selection.from || start + search.length > end) {
+      // An earlier copy of the text is not what was selected. `applyEdits` still
+      // refuses text that is not unique in the document.
+      const start = candidate.indexOf(search, seams.selection.from);
+      if (start < 0 || start + search.length > end) {
         st.failedConsecutive++;
         return { resultText: "The edit is outside the approved selected passage. Only edit that passage.", summary: "edit outside selected context" };
       }
@@ -622,8 +632,11 @@ async function* runProposeEdit(
   if (!applied.ok) {
     st.failedConsecutive += 1;
     yield { type: "edit_failed", failures: applied.failures };
+    const advice = seams.selection && applied.failures.some((f) => f.reason === "multiple_matches")
+      ? "\nTake the added context from within the selected passage."
+      : "";
     return {
-      resultText: formatFailuresForModel(applied.failures),
+      resultText: formatFailuresForModel(applied.failures, parsed.edits) + advice,
       summary: `${applied.failures.length} edit failure(s)`,
     };
   }
@@ -662,6 +675,12 @@ function stringArg(args: unknown, key: string): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+/** The line number at `key`: null when absent, NaN when it is no positive whole number. */
+function lineArg(args: unknown, key: string): number | null {
+  const value = (args as Record<string, unknown>)[key] ?? null;
+  return value === null || (Number.isSafeInteger(value) && Number(value) > 0) ? (value as number | null) : NaN;
 }
 
 async function* runSearchProject(
@@ -770,18 +789,37 @@ async function* runReadFile(
       summary: "file not found",
     };
   }
+  const lines = text.split("\n");
+  const first = lineArg(args, "startLine") ?? 1;
+  const last = Math.min(lineArg(args, "endLine") ?? lines.length, lines.length);
+  if (!(first <= last)) {
+    return {
+      resultText: `Invalid arguments: 'startLine' and 'endLine' must be whole numbers in ascending order. The file has ${lines.length} line(s).`,
+      summary: "invalid arguments",
+    };
+  }
+  // Take whole lines, so that the next read starts where this one ends. The second
+  // budget counts the "NN| " prefixes (HIGH-b): numbering a newline-heavy file
+  // expands it far past the raw cap. It leaves room for the note below.
   const cap = PROJECT_TOOL_CAPS.readFileMaxChars;
-  const truncated = text.length > cap;
-  const body = truncated ? text.slice(0, cap) : text;
-  const tail = truncated
-    ? `\n… truncated: showing the first ${cap} of ${text.length} characters …`
-    : "";
-  // The raw cap above bounds the WORK; the budget bites AFTER numbering via
-  // clampResult (HIGH-b): a newline-heavy file would otherwise expand its
-  // per-line "NN| " prefixes far past the raw cap.
+  const prefix = String(last).length + 3;
+  let end = first - 1;
+  let chars = 0;
+  while (end < last) {
+    chars += lines[end]!.length;
+    if (chars > cap || chars + (end - first + 2) * prefix > PROJECT_TOOL_CAPS.resultMaxChars - 300) break;
+    end++;
+  }
+  const longLine = end < first;
+  const body = longLine ? lines[first - 1]!.slice(0, cap) : lines.slice(first - 1, end).join("\n");
+  if (longLine) end = first;
+  const notes = [
+    ...(longLine ? [`line ${first} is cut after ${cap} of ${lines[first - 1]!.length} characters`] : []),
+    ...(end < last ? [`truncated after line ${end} of ${lines.length}: read on with startLine ${end + 1}`] : []),
+  ];
   return {
-    resultText: clampResult(`${lineNumbered(body)}${tail}`),
-    summary: `${safePath}: ${body.split("\n").length} lines${truncated ? " (truncated)" : ""}`,
+    resultText: clampResult([lineNumbered(body, first), ...notes.map((note) => `… ${note} …`)].join("\n")),
+    summary: `${safePath}: ${end - first + 1} lines${notes.length ? " (truncated)" : ""}`,
   };
 }
 
@@ -1013,13 +1051,15 @@ export function offeredEntry(
  * The tool list quoted in the loop's unknown-tool nudge. The core trio keeps
  * the EXACT legacy wording/order ("read_document, propose_edit, compile" —
  * note: NOT the array order) so the default-path tool-result text stays
- * byte-for-byte; project tools append only when offered.
+ * byte-for-byte; the project tools and propose_files append only when offered.
  */
-export function availableToolsLine(hasProjectTools: boolean): string {
-  const core = ["read_document", "propose_edit", "compile"];
-  const names = hasProjectTools
-    ? [...core, ...PROJECT_ENTRIES.map((e) => e.spec.name)]
-    : core;
-  return names.join(", ");
+export function availableToolsLine(hasProjectTools: boolean, projectEditing = false): string {
+  return [
+    "read_document",
+    "propose_edit",
+    "compile",
+    ...(hasProjectTools ? PROJECT_ENTRIES.map((e) => e.spec.name) : []),
+    ...(projectEditing ? [PROPOSE_FILES_SPEC.name] : []),
+  ].join(", ");
 }
 

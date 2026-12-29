@@ -58,8 +58,13 @@ test("copy success shows Copied and does not force-focus the link (M5)", async (
   const linkInput = page.getByTestId("share-link");
   await expect(linkInput).toBeVisible({ timeout: 30_000 });
 
+  // Only a short message is announced, never the link field and its button.
+  const status = page.getByTestId("share-status");
+  await expect(status).toHaveText("Share link ready");
+  await expect(page.getByTestId("share-popover").locator("[role=status] :is(input, button)")).toHaveCount(0);
   await page.getByTestId("copy-share-link").click();
   await expect(page.getByTestId("copy-share-link")).toHaveText("Copied");
+  await expect(status).toHaveText("Link copied");
   await expect(linkInput).not.toBeFocused();
 });
 

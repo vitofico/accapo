@@ -72,6 +72,10 @@ test("project shell: the agent sidebar collapses and re-expands from the rail", 
   await page.getByTestId("collapse-sidebar").click();
   await expect(sidebar).toHaveAttribute("aria-hidden", "true");
 
+  // Evening out the other panes leaves it closed.
+  await page.locator('[data-testid="splitter"][data-left="editor"]').dblclick();
+  await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+
   // Re-expand from the header Agent entry; the chosen preference is persisted.
   await page.getByTestId("rail-agent").click();
   await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");

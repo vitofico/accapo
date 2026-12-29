@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { currentRoute, homeShowsEditor, navigate, parseRoute, routeHref } from "./router.js";
+import {
+  canGoBackInApp,
+  currentRoute,
+  homeShowsEditor,
+  navigate,
+  parseRoute,
+  routeHref,
+} from "./router.js";
 import { joinBase, stripBaseFrom } from "./base.js";
 
 describe("parseRoute", () => {
@@ -193,19 +200,41 @@ describe("currentRoute / navigate — the browser half of the seam", () => {
         location: { pathname: "/galley/", search: "" },
       });
       navigate("/library");
-      expect(pushState).toHaveBeenCalledWith(null, "", "/galley/library");
+      expect(pushState).toHaveBeenCalledWith(
+        expect.anything(),
+        "",
+        "/galley/library",
+      );
     });
 
     it("rewrites the current entry instead when asked to replace", () => {
       const pushState = vi.fn();
       const replaceState = vi.fn();
       vi.stubGlobal("window", {
-        history: { pushState, replaceState },
+        history: { state: null, pushState, replaceState },
         location: { pathname: "/c/proj-1", search: "" },
       });
       navigate("/p/proj-1", { replace: true });
       expect(replaceState).toHaveBeenCalledWith(null, "", "/p/proj-1");
       expect(pushState).not.toHaveBeenCalled();
+    });
+
+    it("knows whether going back stays inside the app", () => {
+      const history = {
+        state: null as unknown,
+        pushState: (state: unknown) => (history.state = state),
+        replaceState: (state: unknown) => (history.state = state),
+      };
+      vi.stubGlobal("window", {
+        history,
+        location: { pathname: "/", search: "" },
+      });
+      navigate("/library", { replace: true });
+      expect(canGoBackInApp()).toBe(false);
+      navigate("/p/proj-1");
+      expect(canGoBackInApp()).toBe(true);
+      navigate("/p/proj-2", { replace: true });
+      expect(canGoBackInApp()).toBe(true);
     });
 
     it("pushes exactly the app-absolute href at the default base", () => {
@@ -215,7 +244,7 @@ describe("currentRoute / navigate — the browser half of the seam", () => {
         location: { pathname: "/", search: "" },
       });
       navigate("/library");
-      expect(pushState).toHaveBeenCalledWith(null, "", "/library");
+      expect(pushState).toHaveBeenCalledWith(expect.anything(), "", "/library");
     });
   });
 });

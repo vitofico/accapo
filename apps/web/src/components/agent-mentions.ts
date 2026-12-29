@@ -19,8 +19,16 @@ export interface MentionableFile {
  *  cheap way to balloon a request). Truncated content is marked. */
 export const MENTION_ATTACH_MAX_CHARS = 16_000;
 
-/** A mention token: `@` then a run of non-space, non-`@` characters. */
-const MENTION_TOKEN_RE = /@[^\s@]+/g;
+/** A mention token: `@"any path"`, or `@` then a run of non-space, non-`@` characters. */
+const MENTION_TOKEN_RE = /@(?:"([^"\n]+)"|([^\s@]+))/g;
+
+/** Sentence punctuation that can follow an unquoted mention. */
+const TRAILING_PUNCTUATION_RE = /[.,;:!?)\]}'"]$/;
+
+/** The mention that {@link resolveFileMentions} resolves back to `path`. */
+export function mentionToken(path: string): string {
+  return /[\s@]/.test(path) ? `@"${path}"` : `@${path}`;
+}
 
 /** Normalize a typed path token to canonical leading-slash form for matching. */
 function canonical(token: string): string {
@@ -43,7 +51,8 @@ export function activeMentionQuery(text: string): string | null {
  * Files whose path is `@`-mentioned anywhere in `text`. A token matches a file
  * when its canonical (leading-slash) form equals the file's path — so `@main.typ`
  * and `@/main.typ` both resolve `/main.typ`, while a partial like `@main` does
- * NOT (exact match avoids ambiguous prefixes). Deduped, in first-mention order.
+ * NOT (exact match avoids ambiguous prefixes). Punctuation after an unquoted path
+ * is dropped only when the path is unknown with it. Deduped, in first-mention order.
  * Pure.
  */
 export function resolveFileMentions(
@@ -55,10 +64,12 @@ export function resolveFileMentions(
   const out: MentionableFile[] = [];
   const seen = new Set<string>();
   for (const match of text.matchAll(MENTION_TOKEN_RE)) {
-    const path = canonical(match[0].slice(1));
-    const file = byPath.get(path);
-    if (file && !seen.has(path)) {
-      seen.add(path);
+    let token = match[1] ?? match[2]!;
+    while (match[2] && !byPath.has(canonical(token)) && TRAILING_PUNCTUATION_RE.test(token))
+      token = token.slice(0, -1);
+    const file = byPath.get(canonical(token));
+    if (file && !seen.has(file.path)) {
+      seen.add(file.path);
       out.push(file);
     }
   }

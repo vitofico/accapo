@@ -60,6 +60,7 @@ async function fixture(
     saves: [] as string[],
     removed: 0,
     unauthorized: false,
+    unreachable: false,
     gets: 0,
   };
   await page.route("**/cloud/api/**", async (route) => {
@@ -72,6 +73,7 @@ async function fixture(
         body: JSON.stringify(body),
       });
     if (state.unauthorized) return json({ error: "unauthorized" }, 401);
+    if (state.unreachable) return json({ error: "unavailable" }, 503);
     if (path.endsWith("/model-keys/default")) {
       if (req.method() === "PUT") {
         state.saves.push(req.postDataJSON().secret);
@@ -377,6 +379,13 @@ test("hosted queued cancellation survives reload without another create", async 
     await gotoEditor(page, { id: "hosted-cancel" });
     await start(page);
     await expect(page.getByTestId("hosted-run")).toContainText("Queued");
+    f.state.unreachable = true;
+    await page.getByRole("button", { name: "Refresh status" }).click();
+    await expect(page.getByTestId("hosted-stale")).toContainText(
+      /Last updated .*, retrying/,
+    );
+    await expect(page.getByTestId("hosted-run")).toContainText("Queued");
+    f.state.unreachable = false;
     await page.getByRole("button", { name: "Cancel hosted run" }).click();
     await expect(page.getByTestId("hosted-run")).toContainText("Canceled");
     await page.reload();
@@ -469,9 +478,27 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
     await expect(
       page.getByRole("alert").filter({ hasText: "allowance is used" }),
     ).toBeVisible();
+    // The room opened for the refused run is still there, and can be closed here.
+    const leftShared = page.getByTestId("hosted-still-shared");
+    await leftShared.getByRole("button", { name: "Stop sharing" }).click();
+    await expect(leftShared).toHaveCount(0);
+    await expect(page.getByTestId("share-button")).toHaveAccessibleName(
+      "Share for live collaboration",
+    );
     f.state.access = "upgrade_required";
     await page.getByRole("button", { name: "Refresh status" }).click();
-    await page.getByRole("button", { name: "Remove stored key" }).click();
+    const remove = page.getByRole("button", { name: "Remove stored key" });
+    page.once("dialog", (dialog) => {
+      expect(dialog.message()).toContain("“default”");
+      void dialog.dismiss();
+    });
+    await remove.click();
+    await expect(page.getByTestId("hosted-key-status")).toContainText(
+      "A key is stored",
+    );
+    expect(f.state.removed).toBe(0);
+    page.once("dialog", (dialog) => void dialog.accept());
+    await remove.click();
     await expect(page.getByTestId("hosted-key-status")).toContainText(
       "No key is stored",
     );
@@ -481,6 +508,7 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
     await expect(
       page.getByRole("alert").filter({ hasText: "Sign in" }),
     ).toBeVisible();
+    await expect(page.getByTestId("hosted-key-status")).toHaveCount(0);
   } finally {
     f.close();
   }

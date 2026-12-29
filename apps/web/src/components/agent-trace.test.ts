@@ -1,14 +1,18 @@
 import { describe as suite, it, expect } from "vitest";
-import type { AgentEvent } from "@galley/shared";
+import { ANSWER_CUT_NOTE } from "@galley/agent";
+import type { AgentEvent, AgentRunOutcome } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 import {
   coalesce,
   describe,
   describeArgs,
+  outcomeLabel,
   stepRole,
   loadShowSteps,
   saveShowSteps,
   TRACE_STEPS_KEY,
   type TraceStorage,
+  currentStep,
 } from "./agent-trace.js";
 
 /**
@@ -40,6 +44,10 @@ suite("coalesce — interleaves text and steps chronologically", () => {
   it("merges only CONSECUTIVE text chunks into one growing row", () => {
     const rows = coalesce([txt("Let "), txt("me "), txt("read.")]);
     expect(rows).toEqual([{ kind: "text", text: "Let me read." }]);
+  });
+
+  it("has a translation for the note that ends a cut answer", () => {
+    expect(ui(ANSWER_CUT_NOTE, "it")).not.toBe(ANSWER_CUT_NOTE);
   });
 
   it("keeps step rows BETWEEN text turns in arrival order (no pooling)", () => {
@@ -99,9 +107,17 @@ suite("describe — one-line step summaries (unchanged contract)", () => {
     );
     expect(describe({ type: "tool_result", tool: "x" as never, summary: "1 page" })).toBe("↳ 1 page");
     expect(describe({ type: "iteration", index: 2, max: 6 })).toBe("↻ iteration 2/6");
-    expect(describe(diagErr() as never)).toBe("⚠ 1 error(s)");
+    expect(describe(diagErr() as never)).toBe("⚠ 1 error");
+    const error = { severity: "error" };
+    expect(describe({ type: "diagnostics", diagnostics: [error, error] } as never)).toBe("⚠ 2 errors");
+    const edits = (n: number) => Array.from({ length: n }, () => ({}));
+    expect([0, 1, 2].map((n) => describe({ type: "edit_applied", blocks: edits(n) } as never)))
+      .toEqual(["✎ applied 0 edits", "✎ applied 1 edit", "✎ applied 2 edits"]);
+    expect([1, 2].map((n) => describe({ type: "edit_failed", failures: edits(n) } as never)))
+      .toEqual(["✗ 1 edit failed", "✗ 2 edits failed"]);
     expect(describe(diagClean() as never)).toBe("✓ compiled clean");
     expect(describe({ type: "error", message: "boom" })).toBe("error: boom");
+    expect(describe({ type: "run_finished", runId: "r", outcome: "no_edits" })).toBe("■ finished: no changes proposed");
   });
 
   it("appends a compact args rendering to a tool_call line", () => {
@@ -214,5 +230,26 @@ suite("show-steps persistence — galley.* pattern, default collapsed", () => {
     };
     expect(loadShowSteps(throwing)).toBe(false);
     expect(() => saveShowSteps(false, throwing)).not.toThrow();
+  });
+});
+
+suite("currentStep — what a run is doing now", () => {
+  it("names the last step, without the text around it or the tool arguments", () => {
+    const events: AgentEvent[] = [];
+    expect(currentStep(events)).toBe("Starting the compiler…");
+    events.push({ type: "tool_call", tool: "propose_edit", args: { search: "secret" } } as AgentEvent);
+    events.push({ type: "assistant_text", text: "Working" });
+    expect(currentStep(events)).toBe("🔧 propose_edit");
+  });
+});
+
+suite("outcomeLabel", () => {
+  it("says every run outcome in words and keeps other review names", () => {
+    const outcomes: AgentRunOutcome[] = ["compiled_clean", "max_iters_reached", "no_edits", "cancelled", "error"];
+    for (const outcome of outcomes) {
+      expect(outcomeLabel(outcome)).not.toBe(outcome);
+      expect(outcomeLabel(outcome)).not.toContain("_");
+    }
+    expect(outcomeLabel("citation")).toBe("citation");
   });
 });

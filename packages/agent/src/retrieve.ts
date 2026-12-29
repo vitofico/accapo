@@ -9,6 +9,7 @@
  * injected, fake in tests — no model in the gate).
  */
 import type { Chunk } from "./chunk.js";
+import { spaceUnspacedWords } from "./unspaced-words.js";
 
 export interface Retrieved {
   chunk: Chunk;
@@ -23,7 +24,7 @@ export interface SelectOptions {
 }
 
 function tokenize(s: string): string[] {
-  return s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return spaceUnspacedWords(s.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 /** A chunk's searchable text includes its heading path (high-signal terms). */

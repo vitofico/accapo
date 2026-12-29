@@ -13,6 +13,9 @@
 import { useCallback, useRef, useState } from "react";
 import { useProfilePhoto } from "../profile-photo.js";
 import { signOut, verifySignedOut, type AuthUser } from "../auth-gate.js";
+import { withBase } from "../base.js";
+import { navigate } from "../router.js";
+import { settingsHrefHere } from "../settings-sections.js";
 import { useDismissable, type DismissReason } from "./use-dismissable.js";
 import "./rail-and-pills.css";
 import "./auth-gate.css";
@@ -56,6 +59,7 @@ export function AccountChip({
     }
   };
 
+  const deviceDataHref = settingsHrefHere("identity");
   const photo = useProfilePhoto("account:" + user.userId);
   // The avatar glyph: the display name's first character (uppercased).
   const initial = (
@@ -132,7 +136,15 @@ export function AccountChip({
             Signing out ends this account session. Documents, assets, saved
             history and pending local edits remain on this device.
           </p>
-          <a href="/settings#identity">
+          <a
+            href={withBase(deviceDataHref)}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              close("action");
+              navigate(deviceDataHref);
+            }}
+          >
             Device data, backups and account closure
           </a>
         </div>

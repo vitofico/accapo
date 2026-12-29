@@ -53,6 +53,11 @@ function canonicalize(path: string): string {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
+/** A size for a message about a limit, rounded up so it never reads as the limit itself. */
+export function megabytes(size: number): string {
+  return `${Math.ceil(size / (1024 * 1024))} MB`;
+}
+
 /**
  * A compact human size hint for a binary row (e.g. `812 B`, `4.2 KB`, `1.5 MB`).
  * Decimal units, one decimal place above a kilobyte. Pure + deterministic.

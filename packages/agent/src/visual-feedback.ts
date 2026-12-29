@@ -30,6 +30,8 @@ export interface VisualFeedbackInput {
   /** The rendered preview thumbnail to judge. */
   image: FeedbackImage;
   model: LanguageModelClient;
+  /** Stops the model call; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -81,6 +83,7 @@ export async function judgeLayout(input: VisualFeedbackInput): Promise<LayoutFee
     system: VISUAL_FEEDBACK_SYSTEM_PROMPT,
     messages: [userMessage],
     tools: [],
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 
   return parseLayoutFeedback(step.text);
@@ -112,15 +115,14 @@ export function parseLayoutFeedback(text: string): LayoutFeedback {
     return { summary: "No feedback produced.", observations: [] };
   }
 
-  const summaryMatch = trimmed.match(/^\s*summary\s*:\s*(.+)$/im);
-  const suggestedMatch = trimmed.match(/^\s*suggested\s+edits\s*:\s*([\s\S]*?)$/im);
-
-  const observations = extractObservations(trimmed);
-
   // Structured reply: honor the template.
-  if (summaryMatch) {
-    const summary = summaryMatch[1]!.trim();
-    const suggestedEdits = cleanSuggested(suggestedMatch?.[1]);
+  const sections = splitSections(trimmed);
+  const summary = sections.get("summary")?.split(/\r?\n/, 1)[0]?.trim();
+  if (summary) {
+    const observations = extractObservations(
+      sections.get("observations") ?? sections.get("summary")!,
+    );
+    const suggestedEdits = cleanSuggested(sections.get("suggested edits"));
     return suggestedEdits !== undefined
       ? { summary, observations, suggestedEdits }
       : { summary, observations };
@@ -128,9 +130,24 @@ export function parseLayoutFeedback(text: string): LayoutFeedback {
 
   // Unstructured fallback: first line is the gist, bullets/lines are observations.
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const summary = lines[0] ?? trimmed;
-  const obs = observations.length > 0 ? observations : lines.slice(1);
-  return { summary, observations: obs };
+  const observations = extractObservations(trimmed);
+  return {
+    summary: lines[0] ?? trimmed,
+    observations: observations.length > 0 ? observations : lines.slice(1),
+  };
+}
+
+/** The body under each template label. Models often set the labels in bold or
+ * as headings, so `*` and `#` around a label are accepted. */
+function splitSections(text: string): Map<string, string> {
+  const label = /^[ \t]*[*#]*[ \t]*(summary|observations|suggested[ \t]+edits)[ \t]*[*]*[ \t]*:(?:[*]+(?=\s))?/gim;
+  const labels = [...text.matchAll(label)];
+  return new Map(
+    labels.map((match, index) => [
+      match[1]!.toLowerCase().replace(/\s+/g, " "),
+      text.slice(match.index + match[0].length, labels[index + 1]?.index).trim(),
+    ]),
+  );
 }
 
 /** Pull "- " / "* " bullet lines out of the reply. */

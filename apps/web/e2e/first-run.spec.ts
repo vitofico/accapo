@@ -25,3 +25,41 @@ test("first boot surfaces a demo chooser; dismissal is permanent", async ({ page
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await expect(page.getByTestId("first-run-chooser")).toHaveCount(0);
 });
+
+test("the chooser stays, with an explanation, when the demo cannot be created", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.evaluate(() => {
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      if (this.name === "galley-registry-v1" && args[1] === "readwrite") {
+        IDBDatabase.prototype.transaction = transaction;
+        throw new DOMException("Test quota", "QuotaExceededError");
+      }
+      return transaction.apply(this, args);
+    };
+  });
+  await page.getByTestId("first-run-demo").click();
+  await expect(page.getByTestId("accept-notice")).toContainText("Could not create this project");
+  await expect(page.getByTestId("first-run-chooser")).toBeVisible();
+
+  // The next try works, and the new project does not ask again.
+  await page.getByTestId("first-run-demo").click();
+  await expect(page).not.toHaveURL(/\/p\/e2e/);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(page.getByTestId("first-run-chooser")).toHaveCount(0);
+});
+
+test("a double click on the demo creates one project", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.getByTestId("first-run-demo").evaluate((button: HTMLElement) => {
+    button.click();
+    button.click();
+  });
+  await expect(page).toHaveURL(/\/p\//);
+  await expect(page.getByTestId("first-run-chooser")).toHaveCount(0);
+  await page.goto("/library");
+  // The starter project, the demo and the library's own sample.
+  await expect(page.getByTestId("project-card")).toHaveCount(3);
+});

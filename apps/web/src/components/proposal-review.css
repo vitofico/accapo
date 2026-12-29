@@ -323,9 +323,21 @@
     overflow: auto;
   }
 
-  .proposal-review-heading p,
-  .proposal-review-workspace .diff-head > span:first-child {
+  .proposal-review-heading p {
     display: none;
+  }
+  /* Why Accept is unavailable, or what it leaves unverified: two lines beside
+     the buttons, and the rest scrolls. */
+  .proposal-review-workspace .diff-head > span:first-child {
+    flex: 1 1 10rem;
+    min-width: 0;
+    max-height: 2.6em;
+    overflow: auto;
+    font-size: 0.75rem;
+    line-height: 1.3;
+  }
+  .proposal-review-workspace .diff-actions {
+    width: auto;
   }
 }
 .diff-word-add { font-weight: 700; text-decoration: underline; background: color-mix(in srgb, var(--ok) 24%, transparent); }
@@ -338,9 +350,11 @@
 .proposal-layout-comparison h3 { margin: 0.35rem; font-size: 0.9rem; }
 .proposal-conflict-resolution { flex: 0 0 auto; max-height: 45%; overflow: auto; padding: 0.7rem; }
 .proposal-conflict-versions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
+.proposal-conflict-changes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 0.6rem; }
+.proposal-conflict-changes .diff-body { max-height: 12rem; overflow: auto; }
 .proposal-conflict-versions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 .proposal-conflict-resolution textarea { width: 100%; font-size: 1rem; }
-@media (max-width: 760px) { .proposal-layout-toggle { display: none; } .proposal-conflict-versions { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .proposal-layout-toggle { display: none; } :is(.proposal-conflict-changes, .proposal-conflict-versions) { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .proposal-layout-comparison { grid-template-columns: minmax(0, 1fr); }
   .proposal-layout-comparison[data-selected="current"] > [data-version="proposed"],

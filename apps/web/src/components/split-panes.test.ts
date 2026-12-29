@@ -51,6 +51,15 @@ describe("buildTrackList", () => {
     expect(tracks.filter((t) => t === "6px").length).toBe(1);
   });
 
+  it("center collapsed: one splitter joins the editor to the sidebar", () => {
+    const tracks = buildTrackList([...SINGLE_COLS], collapsedIn(["center"]));
+    expect(tracks).toEqual([
+      "var(--col-editor)",
+      "var(--col-center)", "6px",
+      "var(--col-sidebar)",
+    ]);
+  });
+
   it("honors a custom splitterPx (the param is real)", () => {
     const tracks = buildTrackList([...PROJECT_COLS], collapsedIn([]), 8);
     expect(tracks.filter((t) => t === "8px").length).toBe(3);

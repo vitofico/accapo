@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import type { PreviewSourceMap, PreviewRect, SourceLineCol } from "@galley/shared";
 import { lookupPreviewRegion } from "@galley/compiler";
@@ -46,12 +47,14 @@ import { RenderedTextReader } from "./RenderedTextReader.js";
 import type { OutlineFile } from "./document-navigation.js";
 import { pageInBounds } from "./proof-tools.js";
 import { PageThumbnails } from "./PageThumbnails.js";
+import { ui } from "../ui-locale.js";
 
 export function Preview({
   svg,
   placeholder,
   staleNotice,
   sourceMap,
+  sourceLinks = sourceMap !== undefined,
   activeSourcePos,
   proofHighlight,
   navigationTarget,
@@ -69,7 +72,7 @@ export function Preview({
   testId?: string;
   temporary?: boolean;
   svg: string | null;
-  placeholder: string;
+  placeholder: ReactNode;
   /**
    * OPTIONAL L4 edge-banner text. When a rendered page is shown but the latest
    * compile failed, the preview keeps the last GOOD render — this surfaces that
@@ -84,6 +87,9 @@ export function Preview({
    * routes) → the preview behaves exactly as before.
    */
   sourceMap?: PreviewSourceMap;
+  /** Pages of this document link to their source, also while the map of the
+   * current text is still being made: keep the controls that use it in place. */
+  sourceLinks?: boolean;
   /** OPTIONAL editor cursor position (1-based line, 0-based column). */
   activeSourcePos?: SourceLineCol;
   /** Exact visual change location in a frozen proposal proof. */
@@ -198,24 +204,35 @@ export function Preview({
       setCurrentPage(page);
     }
   };
-  useLayoutEffect(() => {
+  const restoreReadingAnchor = () => {
     const container = previewRef.current;
     const rendered = pageRef.current?.querySelector("svg");
+    const anchor = readingAnchor.current;
+    if (!container || !rendered || !pages.length || !anchor) return;
+    const y = geometry.anchorY(anchor);
+    const rect = rendered.getBoundingClientRect();
+    const total = geometry.total;
+    if (y === null || rect.height <= 0 || total <= 0) return;
+    const delta =
+      rect.top -
+      container.getBoundingClientRect().top +
+      (y * rect.height) / total;
+    // Any assignment, even of the same value, stops a smooth scroll under way.
+    if (Math.abs(delta) < 1) return;
+    // The top of the document includes the margin above its first page.
+    if (delta > 0 && anchor.page === 0 && anchor.fraction === 0) return;
+    container.scrollTop += delta;
+  };
+  const restoreReadingAnchorRef = useRef(restoreReadingAnchor);
+  restoreReadingAnchorRef.current = restoreReadingAnchor;
+  useLayoutEffect(() => {
+    const container = previewRef.current;
     if(reader&&container&&readingAnchor.current){
       if(readingAnchor.current.page>0)jumpToPage(readingAnchor.current.page+1);
       else container.scrollTop=0;
       return;
     }
-    if (!container || !rendered || !pages.length || !readingAnchor.current)
-      return;
-    const y = geometry.anchorY(readingAnchor.current);
-    const rect = rendered.getBoundingClientRect();
-    const total = geometry.total;
-    if (y === null || rect.height <= 0 || total <= 0) return;
-    container.scrollTop +=
-      rect.top -
-      container.getBoundingClientRect().top +
-      (y * rect.height) / total;
+    restoreReadingAnchor();
   }, [svg, pages, geometry, reader]);
   useLayoutEffect(() => {
     const container = previewRef.current;
@@ -395,6 +412,8 @@ export function Preview({
     if (!container || !frame) return;
     const cRect = container.getBoundingClientRect();
     const fRect = frame.getBoundingClientRect();
+    // A hidden pane has no width to scroll in.
+    if (fRect.height <= 0) return;
     // On-screen y of the region's top, expressed in the container's scroll space.
     const regionTop =
       fRect.top -
@@ -421,6 +440,8 @@ export function Preview({
     const viewRight = viewLeft + container.clientWidth;
     const moveLeft = regionLeft < viewLeft || regionLeft > viewRight;
     if (top === null && !moveLeft) return;
+    // This destination replaces the reading position a resize would restore.
+    readingAnchor.current = null;
     // A second scrollTo on the other axis would cancel a smooth scroll.
     container.scrollTo({
       ...(top !== null ? { top } : {}),
@@ -456,18 +477,19 @@ export function Preview({
     const ro = new ResizeObserver(() => {
       const w = container.clientWidth;
       const h = container.clientHeight;
-      if (!primed) {
-        primed = true;
-        lastWidth = w;
-        lastHeight = h;
-        return;
-      }
       // Only react to genuine WIDTH changes (height-only changes don't affect the
       // fit). The 1px guard avoids sub-pixel thrash during a drag.
       const widthChanged = Math.abs(w - lastWidth) >= 1;
       const heightChanged = Math.abs(h - lastHeight) >= 1;
       lastWidth = w;
       lastHeight = h;
+      // The width scales the page, and a pane hidden by another view loses its
+      // scroll position altogether.
+      if (widthChanged) restoreReadingAnchorRef.current();
+      if (!primed) {
+        primed = true;
+        return;
+      }
       // Respect a deliberate actual-size reading; re-fit any other level.
       if (!refitForResize(zoomModeRef.current, widthChanged, heightChanged)) return;
       fitWidthRef.current();
@@ -490,10 +512,14 @@ export function Preview({
   // offset without any manual matrix math — keeping it consistent with how the
   // page (and the forward-sync highlight inside it) is rendered.
   const inverseEnabled = Boolean(sourceMap && onSourceClick);
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
   const handlePreviewClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (!sourceMap || !onSourceClick) return;
       const host = e.currentTarget;
+      // Dragging across text to select it ends in a click too.
+      const from = pressedAt.current;
+      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4) return;
       const svgEl = host.querySelector("svg");
       if (!svgEl) return;
       const rect = svgEl.getBoundingClientRect();
@@ -519,6 +545,9 @@ export function Preview({
   // rendered DOM is byte-for-byte identical to the default preview.
   const sourceClickProps = inverseEnabled
     ? {
+        onMouseDown: (e: React.MouseEvent) => {
+          pressedAt.current = { x: e.clientX, y: e.clientY };
+        },
         onClick: handlePreviewClick,
         "data-source-clickable": "true" as const,
       }
@@ -536,6 +565,7 @@ export function Preview({
     } else {
       page.style.removeProperty("--preview-page-w");
     }
+    restoreReadingAnchorRef.current();
   }, [scale, svg, docSize]);
 
   return (
@@ -579,22 +609,28 @@ export function Preview({
           readingAnchor.current = { page: currentPage - 1, fraction: 0 };
         }}>{reader ? "Visual proof" : "Text reader"}</button>
         {pages.length > 1 && <button ref={thumbTrigger} type="button" aria-expanded={thumbnails} onClick={() => setThumbnails(value => !value)}>Thumbnails</button>}
-        {sourceMap && onSourceClick && <button type="button" aria-pressed={followSource}
+        {sourceLinks && onSourceClick && <button type="button" aria-pressed={followSource}
           title={followSource ? "Preview follows your text cursor. Jump to a page to pause." : "Following paused. Resume tracking the text cursor."} onClick={() => setFollowSource(value => !value)}>Follow editor</button>}
       </form>}
       {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onClose={closeThumbnails} onPage={page => { closeThumbnails(); requestAnimationFrame(() => jumpToPage(page)); }} />}
       {svg && staleNotice && (
-        <div
-          className="preview-stale-notice"
-          data-testid="preview-stale-notice"
-          role="status"
-        >
-          {staleNotice}
+        <div className="preview-stale-anchor">
+          <div
+            className="preview-stale-notice"
+            data-testid="preview-stale-notice"
+            role="status"
+          >
+            {staleNotice}
+          </div>
         </div>
       )}
       <div
         className="preview"
         data-testid={testId}
+        // A focusable scroller: the proof itself has nothing to focus.
+        tabIndex={0}
+        role="region"
+        aria-label={ui("Document proof")}
         ref={previewRef}
         onScroll={recordReadingAnchor}
       >

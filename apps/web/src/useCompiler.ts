@@ -28,6 +28,7 @@ import type {
   RenderResult,
 } from "@galley/shared";
 import {
+  compileErrorText,
   createServerCompiler,
   initCompiler,
   readServerUrlInputs,
@@ -42,6 +43,7 @@ import {
   resolveTransport,
   shouldFallback,
 } from "./components/compiler-mode.js";
+import { downloadBytes } from "./download.js";
 
 // Keep the existing debounce for scheduled remote renders. A live local
 // failure in Auto can still trigger its one-shot fallback immediately.
@@ -95,6 +97,9 @@ export interface UseCompilerOptions {
 
 export interface UseCompiler {
   ready: boolean;
+  /** The compiler could not start and nothing replaced it. `retryInit` starts it again. */
+  initFailed: boolean;
+  retryInit: () => void;
   /** True only when the displayed SVG was successfully rendered for this input. */
   renderFresh: boolean;
   /** Diagnostics belong to the current input and compile mode, including failures. */
@@ -117,7 +122,12 @@ export interface UseCompiler {
    * passes it to `<Preview>`, which scrolls + highlights the active region.
    */
   sourceMap: PreviewSourceMap | null;
-  exportPdf: () => Promise<void>;
+  /**
+   * The last page answered with a source map. Unlike `sourceMap`, which is `null`
+   * from each new page until its map follows, this holds still while typing.
+   */
+  sourceLinks: boolean;
+  exportPdf: (stem: string) => Promise<void>;
   /**
    * Compile + return the current document's PDF BYTES (A1 export channel) without
    * the DOM download — the same package-aware routing as {@link exportPdf}. Null
@@ -179,6 +189,8 @@ export function useCompiler(
   const mountedRef = useRef(true);
   const fallbackRef = useRef<FallbackState>(createFallbackState());
   const [ready, setReady] = useState(false);
+  const [initFailed, setInitFailed] = useState(false);
+  const [initAttempt, setInitAttempt] = useState(0);
   const [compilerGeneration, setCompilerGeneration] = useState(0);
   const lastLocal = useRef<LocalPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -189,6 +201,7 @@ export function useCompiler(
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [sourceMap, setSourceMap] = useState<PreviewSourceMap | null>(null);
+  const [sourceLinks, setSourceLinks] = useState(false);
   const [serverActive, setServerActive] = useState(false);
   const [fallbackActive, setFallbackActive] = useState(false);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
@@ -255,6 +268,7 @@ export function useCompiler(
     fallbackRef.current = createFallbackState();
     lastLocal.current = null;
     setReady(false);
+    setInitFailed(false);
     setFallbackActive(false);
     setFallbackReason(null);
     // C2: clear package-routing state on a mode change and dispose any package
@@ -304,13 +318,14 @@ export function useCompiler(
         // `disposed` flag: a stale init rejection (the [mode] effect re-ran while
         // this init was in flight) must NOT clobber the new effect's compiler ref
         // or write stale fallback state — the new effect runs its own fallback.
-        maybeFallback(
+        const replaced = maybeFallback(
           () => {
             if (disposed) return;
             setReady(true);
           },
           () => disposed,
         );
+        if (!replaced && !disposed) setInitFailed(true);
       });
     return () => {
       disposed = true;
@@ -318,35 +333,36 @@ export function useCompiler(
       compilerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mode is the only opt-in input
-  }, [mode]);
+  }, [mode, initAttempt]);
 
   /**
    * Attempt the one-shot auto fallback to the server compiler. VISIBLE: sets the
    * status fields so the toggle/shell can show the downgrade. Never silent, never
-   * loops. `onReady` runs when a compiler became available.
+   * loops. `onReady` runs, and the result is true, when a compiler became available.
    *
    * INFO-LEAK DEFENSE (E2 review H2): the visible reason is the GENERIC
    * {@link markFallbackActive} string only — the underlying error is logged to
    * the console by the caller, never interpolated into the DOM-visible badge.
    */
-  function maybeFallback(onReady: () => void, isDisposed: () => boolean): void {
+  function maybeFallback(onReady: () => void, isDisposed: () => boolean): boolean {
     // A superseded effect (mode changed mid-init) must do nothing: bail BEFORE
     // touching the compiler ref or any state — the live effect owns fallback now.
-    if (isDisposed()) return;
+    if (isDisposed()) return false;
     const inputs = readServerUrlInputs();
-    if (!shouldFallback(mode, fallbackRef.current, inputs)) return;
+    if (!shouldFallback(mode, fallbackRef.current, inputs)) return false;
     const remote = createServerCompiler(inputs);
-    if (!remote) return; // fail closed: no server configured
+    if (!remote) return false; // fail closed: no server configured
     const next = markFallbackActive();
     fallbackRef.current = next;
     const old = compilerRef.current;
     compilerRef.current = remote;
     if (old !== remote) old?.dispose();
-    if (!mountedRef.current) return;
+    if (!mountedRef.current) return true;
     setServerActive(true);
     setFallbackActive(true);
     setFallbackReason(next.reason);
     onReady();
+    return true;
   }
 
   useEffect(() => {
@@ -433,7 +449,9 @@ export function useCompiler(
           ? {
               sourceMap: true,
               onSourceMap: (map: PreviewSourceMap | null) => {
-                if (fresh()) setSourceMap(map);
+                if (!fresh()) return;
+                setSourceMap(map);
+                setSourceLinks(map !== null);
               },
             }
           : {}),
@@ -517,6 +535,8 @@ export function useCompiler(
             // remote path (no map from the server) → null, so Preview's
             // highlight/scroll stays inert there and the default is unchanged.
             setSourceMap(res.sourceMap ?? null);
+            // The worker route sends the map after the page (`onSourceMap`).
+            if (res.sourceMap || !route.requestSourceMap) setSourceLinks(Boolean(res.sourceMap));
           }
         })
         .catch((err) => {
@@ -529,10 +549,7 @@ export function useCompiler(
             setDiagnostics([
               {
                 severity: "error",
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Preview compilation failed.",
+                message: compileErrorText(error) ?? "Preview compilation failed.",
               },
             ]);
             setSettledKey(`${mode}\0${inputKey}`);
@@ -573,6 +590,7 @@ export function useCompiler(
                     // SVG is one `pages` entry, not the page count.
                     setPageCount(res.pageCount ?? res.pages.length);
                     setSourceMap(res.sourceMap ?? null);
+                    setSourceLinks(Boolean(res.sourceMap));
                   }
                 })
                 .catch((e) => {
@@ -662,28 +680,19 @@ export function useCompiler(
     return res.pdf;
   };
 
-  const exportPdf = async (): Promise<void> => {
+  /** Download the PDF as `<stem>.pdf`. */
+  const exportPdf = async (stem: string): Promise<void> => {
     const pdf = await exportPdfBytes();
     // null ⇒ not ready / blocked (the blocked-compile notice was already surfaced
     // by exportPdfBytes); nothing to download. A genuine failure threw above.
     if (pdf === null) return;
-    // Cast at the Blob boundary: TS types Uint8Array as Uint8Array<ArrayBufferLike>,
-    // which the DOM's BlobPart (ArrayBufferView<ArrayBuffer>) rejects. The bytes
-    // are a plain ArrayBuffer at runtime.
-    const blob = new Blob([pdf as BlobPart], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "document.pdf";
-    a.click();
-    // Defer the revoke: revoking synchronously right after click() can race the
-    // browser's asynchronous read of the blob URL for the download, which in some
-    // engines yields an empty/failed save. A later tick is safely past the read.
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBytes(pdf, `${stem}.pdf`, "application/pdf");
   };
 
   return {
     ready,
+    initFailed,
+    retryInit: () => setInitAttempt((attempt) => attempt + 1),
     diagnosticsFresh: ready && settledKey === `${mode}\0${inputKey}`,
     renderFresh:
       ready && svg !== null && renderedKey === `${mode}\0${inputKey}`,
@@ -693,6 +702,7 @@ export function useCompiler(
     diagnostics,
     pageCount,
     sourceMap,
+    sourceLinks,
     exportPdf,
     exportPdfBytes,
     serverActive,

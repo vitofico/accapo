@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { gitRemoteKey, loadRedactedConfig, type ConfigStorage } from "../git-remote-config.js";
 import { GITHUB_CONNECT_KEY, loadRedactedGithubConnection } from "../github-connect.js";
 import { githubRepoKey, loadRepoTarget } from "../github-repo-target.js";
@@ -6,7 +6,6 @@ import {
   loadSyncDestination,
   syncDestinationKey,
   saveSyncDestination,
-  clearSyncDestination,
   deriveSyncDestinationKind,
   type SyncDestinationKind,
 } from "../sync-destination.js";
@@ -14,6 +13,7 @@ import { DestinationChooser } from "./DestinationChooser.js";
 import { GithubDestination } from "./GithubDestination.js";
 import { GenericGitDestination } from "./GenericGitDestination.js";
 import { ConfiguredDestination, type ConfiguredSummary } from "./ConfiguredDestination.js";
+import { dialogUsesEscape, isFreeEscape, usesEscape } from "./escape-key.js";
 import "./authoring-panels.css";
 import "./git-sync-panel.css";
 
@@ -101,6 +101,10 @@ export function GitSyncPanel({
   const [summary, setSummary] = useState<ConfiguredSummary | null>(null);
   const [generation, invalidate] = useState(0);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const operation = useRef<AbortController | null>(null);
+  // Set by a step the user makes, so opening the panel does not take focus.
+  const moved = useRef(false);
 
   // Build the configured-card summary for a committed kind, reading only redacted
   // views. Returns null if the underlying store is somehow empty (treat as
@@ -188,36 +192,45 @@ export function GitSyncPanel({
     return () => window.removeEventListener("storage", sync);
   });
 
+  // The pressed button leaves with its step: carry keyboard focus to the new one.
+  useEffect(() => {
+    if (!moved.current) return;
+    moved.current = false;
+    bodyRef.current?.querySelector<HTMLElement>("input:not([type=checkbox]), button:enabled")?.focus();
+  });
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
+      // Closing would abort a running push or fetch.
+      if (!isFreeEscape(e) || operation.current) return;
+      // A dock stays open while an open dialog or the editor uses the key.
+      const inside = bodyRef.current?.contains(e.target as Node | null);
+      if (docked && (dialogUsesEscape(e.target) || (!inside && usesEscape(e.target)))) return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, onClose, docked]);
 
   if (!open) return null;
 
-  // A child committed a destination → re-resolve to the configured card.
-  const onChildSaved = () => resolveRoute();
-
-  // "Change" from the card → clear the kind marker (keep the credentials so the
-  // user can re-pick without re-entering) and show the chooser.
-  const onChange = () => {
-    clearSyncDestination(projectId);
-    setStatus(null);
-    setSummary(null);
-    setRoute("chooser");
+  // A child committed a destination, or the user kept the current one.
+  const showConfigured = () => {
+    moved.current = true;
+    resolveRoute();
   };
 
-  // "← Back" from a sub-flow → return to the chooser without committing.
-  const onBack = () => {
+  // A step the user asked for. "Change" and "← Back" save nothing: the current
+  // destination stays until a sub-flow commits another.
+  const goTo = (next: Route) => {
+    moved.current = true;
+    setRoute(next);
+  };
+  const showChooser = () => {
     setStatus(null);
-    setRoute("chooser");
+    goTo("chooser");
   };
 
   const body = (() => {
@@ -227,8 +240,8 @@ export function GitSyncPanel({
           <GithubDestination
             projectId={projectId}
             storage={storage}
-            onSaved={onChildSaved}
-            onBack={onBack}
+            onSaved={showConfigured}
+            onBack={showChooser}
             setStatus={setStatus}
           />
         );
@@ -237,8 +250,8 @@ export function GitSyncPanel({
           <GenericGitDestination
             projectId={projectId}
             storage={storage}
-            onSaved={onChildSaved}
-            onBack={onBack}
+            onSaved={showConfigured}
+            onBack={showChooser}
             setStatus={setStatus}
           />
         );
@@ -251,8 +264,9 @@ export function GitSyncPanel({
             summary={summary}
             onPush={onPush}
             onFetch={onFetch}
-            onChange={onChange}
+            onChange={showChooser}
             setStatus={setStatus}
+            active={operation}
           />
         ) : null;
       case "chooser":
@@ -260,8 +274,9 @@ export function GitSyncPanel({
         return (
           <DestinationChooser
             onChoose={(kind) =>
-              setRoute(kind === "github" ? "configure-github" : "configure-git")
+              goTo(kind === "github" ? "configure-github" : "configure-git")
             }
+            {...(summary ? { onKeep: showConfigured } : {})}
           />
         );
     }
@@ -280,7 +295,7 @@ export function GitSyncPanel({
         </button>
       </header>
 
-      <div className="authoring-body">
+      <div className="authoring-body" ref={bodyRef}>
         {body}
 
         {status && (

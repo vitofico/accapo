@@ -39,4 +39,38 @@ test("in-editor diagnostics: a marker appears and a list item jumps to source", 
   // list is no longer the only way to find an error's position.
   await page.getByTestId("diagnostic").first().click();
   await expect(page.locator('[data-testid="editor"] .cm-editor.cm-focused')).toBeVisible();
+  // The caret is ON the reported character, so a fix can be typed at once.
+  await page.keyboard.type("Z");
+  await expect(editor).toContainText("#Zundefined_var");
+});
+
+test("an error in Write view explains itself and stays on its words while typing", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("= Title\n\n#undefined_var");
+  const mark = page.locator('[data-testid="editor"] .cm-diagnostic-error');
+  await expect(mark).toHaveText("undefined_var", { timeout: 30_000 });
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await mark.hover();
+  await expect(page.locator(".cm-diagnostic-tooltip")).toContainText("error: unknown variable: undefined_var");
+  await expect(page.locator(".cm-diagnostic-gutter-error")).toHaveAttribute("title", /unknown variable/);
+
+  // Every painted state, before and after each compile, marks the same words.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { marked: seen });
+    const sample = () => {
+      const marks = [...document.querySelectorAll('[data-testid="editor"] .cm-diagnostic-error')];
+      if (marks.length > 0) seen.add(marks.map((m) => m.textContent).join("|"));
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type("Intro\n\nmore\n\n", { delay: 30 });
+  await expect(page.getByTestId("status")).toContainText(/error/);
+  expect(await page.evaluate(() => [...(window as unknown as { marked: Set<string> }).marked])).toEqual(["undefined_var"]);
 });

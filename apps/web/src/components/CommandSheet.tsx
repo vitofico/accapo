@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { formatKeys, type Shortcut } from "../use-shortcuts.js";
+import { detectMac, formatKeys, matchesKeys, type Shortcut } from "../use-shortcuts.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import "./command-sheet.css";
 
@@ -13,22 +13,23 @@ import "./command-sheet.css";
  * No global listeners or side effects run at module scope; the only listener is
  * an Escape handler attached while the sheet is open and removed when it closes.
  */
+/** What a row shows. Keys bound elsewhere (the editor's own) need no action here. */
+export type CommandSheetEntry = Pick<Shortcut, "id" | "keys" | "label" | "group">;
+
 export interface CommandSheetProps {
-  shortcuts: readonly Shortcut[];
+  shortcuts: readonly CommandSheetEntry[];
   open: boolean;
   onClose: () => void;
 }
-
-import { detectMac } from "../use-shortcuts.js";
 
 const UNGROUPED = "General";
 
 /** Group shortcuts by `group`, preserving first-seen order of both groups and items. */
 function groupShortcuts(
-  shortcuts: readonly Shortcut[],
-): Array<{ group: string; items: Shortcut[] }> {
+  shortcuts: readonly CommandSheetEntry[],
+): Array<{ group: string; items: CommandSheetEntry[] }> {
   const order: string[] = [];
-  const buckets = new Map<string, Shortcut[]>();
+  const buckets = new Map<string, CommandSheetEntry[]>();
   for (const s of shortcuts) {
     const g = s.group ?? UNGROUPED;
     let bucket = buckets.get(g);
@@ -53,10 +54,10 @@ export function CommandSheet({ shortcuts, open, onClose }: CommandSheetProps) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!e.isComposing && (e.key === "Escape" ||
-        ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "/"))) {
+      if (!e.isComposing && (e.key === "Escape" || matchesKeys(e, "Mod-/"))) {
         e.preventDefault();
-        onClose();
+        // Keys still held from opening the sheet must not close it again.
+        if (!e.repeat) onClose();
       }
     };
     window.addEventListener("keydown", onKey);

@@ -32,11 +32,10 @@ describe("latexToTypst — inline markup", () => {
     expect(latexToTypst("\\texttt{code}").typst).toContain("`code`");
   });
 
-  it("widens the texttt fence so an interior backtick can't break out", () => {
-    const { typst } = latexToTypst("\\texttt{a`b}");
-    // A single-backtick span would close early at the interior `; we must emit a
-    // longer fence (>=2 backticks) that preserves the interior backtick.
-    expect(typst).toContain("``a`b``");
+  it("quotes a texttt body so an interior backtick can't break out", () => {
+    // Typst reads two backticks as an empty span, so a longer fence is no way out.
+    expect(latexToTypst("\\texttt{a`b}").typst).toBe('#raw("a`b")');
+    expect(latexToTypst('\\texttt{``"x\\y}[1]').typst).toBe('#raw("``\\"x\\\\y");\\[1\\]');
     // plain bodies still use the single-backtick form.
     expect(latexToTypst("\\texttt{x}").typst).toContain("`x`");
   });
@@ -162,7 +161,7 @@ describe("latexToTypst — escaping plain text", () => {
     expect(typst).toContain("x\\_y");
     expect(typst).toContain("\\@ref");
     expect(typst).toContain("a\\<b");
-    expect(typst).toContain("\\`tick\\`");
+    expect(typst).toContain("'tick'");
   });
 });
 
@@ -269,16 +268,23 @@ describe("latexToTypst — figure/table → #figure (G3)", () => {
     ].join("\n");
     const { typst, unconverted } = latexToTypst(src);
     expect(typst).toBe(
-      '#figure(\n  image("figures/gap"),\n  caption: [Histogram of values.],\n) <fig:gap>',
+      '#figure(\n  image("figures/gap", width: 70%),\n  caption: [Histogram of values.],\n) <fig:gap>',
     );
     expect(unconverted.filter((u) => u.kind === "environment")).toHaveLength(0);
   });
 
-  it("strips the includegraphics optional [...] options from the path", () => {
-    const src = "\\begin{figure}\n\\includegraphics[scale=0.5]{a/b.png}\n\\end{figure}";
-    const { typst } = latexToTypst(src);
+  it("reports an includegraphics option that has no counterpart", () => {
+    const src =
+      "\\begin{figure}\n\\includegraphics[scale=0.5]{a/b.png}\n\\end{figure}";
+    const { typst, unconverted } = latexToTypst(src);
     expect(typst).toContain('image("a/b.png")');
-    expect(typst).not.toContain("scale=0.5");
+    expect(unconverted).toEqual([
+      {
+        kind: "image-option",
+        line: 2,
+        snippet: "\\includegraphics[scale=0.5]",
+      },
+    ]);
   });
 
   it("runs inline conversion on the caption text", () => {
@@ -387,15 +393,16 @@ describe("latexToTypst — unmatched environments are bounded (SEC-22.2-7)", () 
   });
 
   it("nested distinct envs resolve their ends correctly (global /g extraction)", () => {
-    // A `quote` env wrapping a `verbatim` env: the global marker scan must index
-    // BOTH names so `findEnvEnd("quote", …)` pairs with the OUTER `\end{quote}`
-    // (line 5), not the inner `\end{verbatim}` — exactly as the forward scan did.
-    const tex = "\\begin{quote}\n\\begin{verbatim}\ncode\n\\end{verbatim}\ntext\n\\end{quote}";
+    // A `theorem` env wrapping a `verbatim` env: the global marker scan must index
+    // BOTH names so the opener pairs with the OUTER `\end{theorem}`, not the inner
+    // `\end{verbatim}` — exactly as the forward scan did.
+    const tex =
+      "\\begin{theorem}\n\\begin{verbatim}\ncode\n\\end{verbatim}\ntext\n\\end{theorem}";
     const { typst } = latexToTypst(tex);
-    // `quote` is non-list/non-math → the whole block (through \end{quote}) is kept
+    // `theorem` is unknown → the whole block (through \end{theorem}) is kept
     // verbatim as comments, proving the outer end was found.
-    expect(typst).toContain("// \\begin{quote}");
-    expect(typst).toContain("// \\end{quote}");
+    expect(typst).toContain("// \\begin{theorem}");
+    expect(typst).toContain("// \\end{theorem}");
     expect(typst).toContain("// \\begin{verbatim}");
   });
 
@@ -438,5 +445,352 @@ describe("escapeTypstString / escapeTypstComment (SEC-22.2-8)", () => {
     const marker = typst.slice(typst.indexOf("/* TODO"));
     expect(marker.indexOf("*/")).toBe(marker.lastIndexOf("*/")); // exactly one close
     expect(marker.includes("* /")).toBe(true); // the injected one was neutralized
+  });
+});
+
+describe("latexToTypst — text around environment markers", () => {
+  const typst = (tex: string): string => latexToTypst(tex).typst;
+
+  it("keeps a one-line list and the text on either side of it", () => {
+    expect(
+      typst("Before \\begin{itemize}\\item a\\item b\\end{itemize} tail"),
+    ).toBe("Before \n- a\n- b\ntail");
+    expect(
+      typst("\\begin{itemize}\n\\item a\n\\item b \\end{itemize} tail"),
+    ).toBe("- a\n- b\ntail");
+    expect(typst("\\begin{verbatim}a\nb\\end{verbatim} tail")).toBe(
+      "```\na\nb\n```\ntail",
+    );
+    expect(typst("\\begin{tabular}{l}a\\end{tabular} tail")).toBe(
+      "// \\begin{tabular}{l}a\\end{tabular}\ntail",
+    );
+  });
+
+  it("leaves markers alone in a macro definition, in \\verb and in a comment", () => {
+    const { typst: out, unconverted } = latexToTypst(
+      "\\newcommand{\\be}{\\begin{equation}}\n\\verb|\\begin{itemize}|\n% \\begin{center}\ntext",
+    );
+    expect(out).toContain("text");
+    expect(out).not.toContain("#align");
+    expect(unconverted.every((u) => u.kind === "unknown-command")).toBe(true);
+  });
+
+  it("reports an environment that never closes and converts what follows", () => {
+    const { typst: out, unconverted } = latexToTypst(
+      "\\begin{verbatim}\n\\emph{a}",
+    );
+    expect(out).toBe("// \\begin{verbatim}\n_a_");
+    expect(unconverted).toEqual([
+      { kind: "environment", line: 1, snippet: "\\begin{verbatim}" },
+    ]);
+  });
+});
+
+describe("latexToTypst — wrapped source lines", () => {
+  it("converts math and emphasis that cross a line break", () => {
+    expect(
+      latexToTypst("the value $a +\nb$ and \\emph{this is % note\nwrapped}")
+        .typst,
+    ).toBe("the value $a +\nb$ and _this is \nwrapped_");
+    // A percent sign in an address is no comment, and a comment line ends nothing.
+    expect(
+      latexToTypst("\\emph{a\n% {note}\nb} \\url{x%20y} end").typst,
+    ).toMatch(/^_a\nb_ .*x%20y.* end$/);
+  });
+
+  it("reports the source line of each construct in a paragraph", () => {
+    const { unconverted } = latexToTypst(
+      "one\n% two\n\\emph{three\n\\todo{x}} $a$\n\\cite{k}",
+    );
+    expect(unconverted.map((u) => [u.kind, u.line])).toEqual([
+      ["unknown-command", 4],
+      ["cite", 5],
+    ]);
+    expect(latexToTypst("a\n$b\n\\alpha$", { math: true }).unconverted).toEqual(
+      [{ kind: "untranslated-math", line: 3, snippet: "\\alpha" }],
+    );
+  });
+
+  it("ends a paragraph at a blank line", () => {
+    expect(latexToTypst("costs $5\n\nand $6").typst).toBe(
+      "costs \\$5\n\nand \\$6",
+    );
+  });
+});
+
+describe("latexToTypst — title block", () => {
+  const paper = (body: string): string =>
+    `\\documentclass{book}\n\\title{My\n  Title}\n\\author{Ann}\n\\begin{document}\n${body}\n\\end{document}`;
+
+  it("prints the title and author where \\maketitle stands", () => {
+    expect(latexToTypst(paper("\\maketitle\nHi")).typst).toBe(
+      '#set document(title: [My Title], author: ("Ann",))\n#align(center)[\n' +
+        '  #text(size: 1.5em, weight: "bold")[My Title]\n\n  Ann\n]\nHi',
+    );
+  });
+
+  it("keeps the end of a title, name or caption from escaping its bracket", () => {
+    const { typst } = latexToTypst(
+      "\\title{Left // right \\\\}\n\\author{Ann}\n\\begin{document}\n\\maketitle\n" +
+        "\\begin{figure}\\includegraphics{a}\\caption{Dots\\ }\\end{figure}\n\\end{document}",
+    );
+    expect(typst).toContain("title: [Left \\// right \\ ]");
+    expect(typst).toContain("caption: [Dots\\ ]");
+  });
+
+  it("keeps slashes that are no web address, and math delimiters in a sentence", () => {
+    expect(latexToTypst("a // b, https://x.org/a//b").typst).toBe(
+      "a \\// b, https://x.org/a//b",
+    );
+    expect(latexToTypst("so \\[ a \\] holds").typst).toBe(
+      "so \\\\\\[ a \\\\\\] holds",
+    );
+  });
+
+  it("reports them when nothing prints them", () => {
+    const { typst, unconverted } = latexToTypst(paper("Hi"));
+    expect(typst).toBe("Hi");
+    expect(unconverted.map((u) => [u.line, u.snippet])).toEqual([
+      [1, "documentclass: book"],
+      [2, "title: My Title"],
+      [4, "author: Ann"],
+    ]);
+  });
+});
+
+describe("latexToTypst — prose environments, nested lists and listings", () => {
+  const env = (name: string, body: string): string =>
+    `\\begin{${name}}\n${body}\n\\end{${name}}`;
+
+  it.each([
+    [
+      "abstract",
+      "#heading(numbering: none, outlined: false)[Abstract]\n\nA _b_",
+    ],
+    ["quote", "#quote(block: true)[\nA _b_\n]"],
+    ["quotation", "#quote(block: true)[\nA _b_\n]"],
+    ["center", "#align(center)[\nA _b_\n]"],
+    ["flushleft", "#align(left)[\nA _b_\n]"],
+    ["flushright", "#align(right)[\nA _b_\n]"],
+  ])("converts the text of %s", (name, expected) => {
+    expect(latexToTypst(env(name, "A \\emph{b}"))).toEqual({
+      typst: expected,
+      unconverted: [],
+    });
+  });
+
+  it("keeps a bracket in the text from closing the block around it", () => {
+    expect(latexToTypst(env("quote", 'a] #read("x")')).typst).toBe(
+      '#quote(block: true)[\na\\] \\#read("x")\n]',
+    );
+  });
+
+  it("nests a list and a listing under their item", () => {
+    const inner = env("enumerate", "\\item x\n\\item y");
+    expect(
+      latexToTypst(env("itemize", `\\item a\n${inner}\n\\item b`)),
+    ).toEqual({
+      typst: "- a\n  + x\n  + y\n- b",
+      unconverted: [],
+    });
+    expect(
+      latexToTypst(
+        env("itemize", `\\item a\n${env("verbatim", "x\n  \\item")}`),
+      ).typst,
+    ).toBe("- a\n  ```\n  x\n    \\item\n  ```");
+  });
+
+  it("bounds hostile nesting and reports what it did not enter", () => {
+    const { typst, unconverted } = latexToTypst(
+      "\\begin{center}".repeat(5000) + "x" + "\\end{center}".repeat(5000),
+    );
+    expect(typst).toContain("x");
+    expect(unconverted).toHaveLength(1);
+  });
+
+  it("keeps the language of listings", () => {
+    expect(
+      latexToTypst(
+        "\\begin{lstlisting}[language=Python, caption={A [b]}]\nx\n\\end{lstlisting}",
+      ).typst,
+    ).toBe("```python\nx\n```");
+    expect(
+      latexToTypst("\\begin{minted}[linenos]{python}\nx\n\\end{minted}").typst,
+    ).toBe("```python\nx\n```");
+    expect(latexToTypst("\\begin{minted}{a b}\nx\n\\end{minted}").typst).toBe(
+      "```\nx\n```",
+    );
+  });
+});
+
+describe("latexToTypst — figure details", () => {
+  const figure = (options: string, rest = "", star = ""): string =>
+    `\\begin{figure${star}}\n\\includegraphics${options}{a.png}\n${rest}\\end{figure${star}}`;
+
+  it("keeps a caption that runs over several lines", () => {
+    expect(
+      latexToTypst(figure("", "\\caption{Hi there % note\n  more words}\n"))
+        .typst,
+    ).toBe('#figure(\n  image("a.png"),\n  caption: [Hi there more words],\n)');
+  });
+
+  it("spans both columns for a starred float", () => {
+    expect(
+      latexToTypst(figure("", "\\caption{C}\\label{fig:a}\n", "*")).typst,
+    ).toBe(
+      '#figure(\n  image("a.png"),\n  caption: [C],\n  scope: "parent",\n  placement: auto,\n) <fig:a>',
+    );
+  });
+
+  it.each([
+    ["[width=0.5\\textwidth]", ", width: 50%"],
+    ["[width=\\linewidth]", ", width: 100%"],
+    ["[width = .33\\columnwidth]", ", width: 33%"],
+    ["[width=7.5cm]", ", width: 7.5cm"],
+    ["[width=cm]", ""],
+  ])("reads the width in %s", (options, expected) => {
+    expect(latexToTypst(figure(options)).typst).toContain(
+      `image("a.png"${expected})`,
+    );
+  });
+
+  it("does not measure a share of the page against a grid cell", () => {
+    const { typst, unconverted } = latexToTypst(
+      figure("[width=0.4\\textwidth]", "\\includegraphics[width=3cm]{b.png}\n"),
+    );
+    expect(typst).toContain(
+      'grid(columns: 2, image("a.png"), image("b.png", width: 3cm))',
+    );
+    expect(unconverted.map((u) => u.snippet)).toEqual([
+      "\\includegraphics[width=0.4\\textwidth]",
+    ]);
+  });
+});
+
+describe("latexToTypst — ordinary text of a paper", () => {
+  const convert = (tex: string): string => {
+    const { typst, unconverted } = latexToTypst(tex);
+    expect(unconverted).toEqual([]);
+    return typst;
+  };
+
+  it("writes accented and special letters", () => {
+    expect(
+      convert(
+        String.raw`Schr\"odinger, Poincar\'e, Fran\c{c}ois, caf\'{e}, \u{g}, {\"o}l, Stra\ss e, \O{}re`,
+      ),
+    ).toBe("Schrödinger, Poincaré, François, café, ğ, öl, Straße, Øre");
+  });
+
+  it("reports an accent it cannot write, without breaking the document", () => {
+    const { typst, unconverted } = latexToTypst(
+      String.raw`\u{q} \foo{\u{g} a\_b \#set}`,
+    );
+    // In Typst `\u{` opens a Unicode escape, which accepts only a code point.
+    expect(typst).toBe(String.raw`\\u{q} \foo{\\u{g} a\_b \#set}`);
+    expect(unconverted).toHaveLength(2);
+  });
+
+  it("turns TeX quotation marks into quotes", () => {
+    expect(convert("``hello'' and `hi', don't")).toBe(
+      `"hello" and 'hi', don't`,
+    );
+  });
+
+  it("does not split a paragraph at a comment line", () => {
+    expect(convert("First line\n% note\nsecond line")).toBe(
+      "First line\nsecond line",
+    );
+  });
+
+  it("marks a part of a word with the call form", () => {
+    expect(
+      convert(
+        String.raw`\textbf{P}rincipal \textbf{P}\'etat a\emph{b}(c) H\textbf{T}; \textbf{x}(y)`,
+      ),
+    ).toBe("#strong[P]rincipal #strong[P]état a#emph[b];(c) H#strong[T];; *x*(y)");
+  });
+
+  it("keeps bold text apart from a slash, a marker comment or a web address", () => {
+    // `*/` ends a comment in Typst, and an address takes a star that follows it.
+    expect(convert(String.raw`\textbf{yes}/no \textbf{/usr/bin} \textbf{and/} or`)).toBe(
+      "#strong[yes]/no #strong[/usr/bin] #strong[and/] or",
+    );
+    expect(latexToTypst(String.raw`\textbf{Smith}\cite{x} \textbf{\ref{y}}`).typst).toBe(
+      "#strong[Smith]/* TODO cite: x */ #strong[/* TODO ref: y */]",
+    );
+    expect(convert(String.raw`\textbf{https://x.org} \emph{see https://x.org} \textbf{T}\LaTeX`)).toBe(
+      "#strong[https://x.org] #emph[see https://x.org] #strong[T]LaTeX",
+    );
+  });
+
+  it("keeps two slashes outside a web address as text", () => {
+    expect(convert("a // b /* c */ https://x.org")).toBe(
+      String.raw`a \// b /\* c \*/ https://x.org`,
+    );
+  });
+
+  it("converts links and footnotes", () => {
+    expect(
+      convert(
+        String.raw`\url{https://x.org/a\_b%20c\#d} \href{https://y.org} {the \emph{site}}; now\footnote{A \textbf{note}.}`,
+      ),
+    ).toBe(
+      '#link("https://x.org/a_b%20c#d") #link("https://y.org")[the _site_];; now#footnote[A *note*.]',
+    );
+    expect(convert(String.raw`\url{a"b}`)).toBe(String.raw`#link("a\"b")`);
+  });
+
+  it("drops layout commands and writes the common text ones", () => {
+    expect(
+      convert("\\noindent Start \\ldots{} \\LaTeX\\ is \\TeX{}nical \\copyright{} x\n\\bigskip\ny"),
+    ).toBe("Start ... LaTeX is TeXnical © x\n\ny");
+    expect(convert("\\today")).toMatch(/^#datetime\.today\(\)/);
+    expect(convert("\\noindent 1. First\n\\bigskip - x")).toBe("1\\. First\n \\- x");
+    expect(convert("a \\newpage{} b")).toBe("a \n#pagebreak()\nb");
+  });
+
+  it("reports a page break inside a container, where Typst refuses it", () => {
+    const { typst, unconverted } = latexToTypst(
+      "\\begin{itemize}\n\\item a\n\\newpage\n\\end{itemize}",
+    );
+    expect(typst).not.toContain("pagebreak");
+    expect(unconverted.map((u) => u.snippet)).toEqual(["\\newpage"]);
+  });
+});
+
+describe("latexToTypst — headings of longer documents", () => {
+  it("attaches a label written on a line below its heading", () => {
+    expect(
+      latexToTypst("\\section{Intro}\n\n% c\n\\label{sec:intro}\nText").typst,
+    ).toBe("= Intro <sec:intro>\nText");
+  });
+
+  it("moves sections below the chapters", () => {
+    expect(
+      latexToTypst(
+        "\\chapter{One}\\label{ch}\n\\section{Sec}\n\\subsubsection*{Deep}\n\\chapter*[S]{Two}",
+      ),
+    ).toEqual({
+      typst: "= One <ch>\n== Sec\n==== Deep\n= Two",
+      unconverted: [],
+    });
+  });
+
+  it("starts a paragraph with its run-in title", () => {
+    expect(latexToTypst("Text\n\\paragraph{Aim.}We say").typst).toBe(
+      "Text\n\n*Aim.* We say",
+    );
+  });
+});
+
+describe("latexToTypst — start of a line", () => {
+  it("escapes text that Typst would read as a heading, a term or a list", () => {
+    const body = "= a\n/ b\n- c\n+ d\n1. e = f - g\n\n\\begin{itemize}\n\\item - x\n\\end{itemize}";
+    expect(latexToTypst(body).typst).toBe("\\= a\n\\/ b\n\\- c\n\\+ d\n1\\. e = f - g\n\n- \\- x");
+  });
+
+  it("does not let a slash and bold text open a comment", () => {
+    expect(latexToTypst("and/\\textbf{or} x").typst).toBe("and\\/*or* x");
   });
 });

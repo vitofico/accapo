@@ -1,3 +1,4 @@
+import { openFilesDock } from "./files-dock.js";
 import { test, expect } from "@playwright/test";
 import { gotoEditor } from "./app-helpers.js";
 
@@ -74,4 +75,21 @@ test("#13: the review modal closes on Cancel without mutating the document", asy
   await expect(page.getByTestId("diff-review")).toHaveCount(0);
   await expect(page.getByTestId("accept")).toHaveCount(0);
   await expect(editor).not.toContainText("Author Contributions");
+});
+
+test("a refused insertion keeps the drafted statement for another try", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  // With no text file left there is nowhere to insert the statement.
+  await openFilesDock(page);
+  await page.locator('[data-testid="delete-file"][data-path="/main.typ"]').click();
+  await expect(page.getByTestId("project-file")).toHaveCount(0);
+
+  await page.getByTestId("palette-button").click();
+  await page.getByTestId("command-palette-input").fill("contribution statement");
+  await page.keyboard.press("Enter");
+  const modal = page.getByTestId("contribution-statement-modal");
+  await page.getByTestId("contribution-statement-insert").click();
+  await expect(modal.getByTestId("insert-failed")).toBeVisible();
+  await expect(page.getByTestId("contribution-statement-preview")).toContainText("Author Contributions");
 });

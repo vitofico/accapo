@@ -10,7 +10,7 @@
  * proposed text is always computed here, never taken from the model.
  */
 import { z } from "zod";
-import { applyEdits } from "@galley/agent";
+import { applyEdits, normalizeNewlines } from "@galley/agent";
 import { FILE_PROPOSAL_LIMITS, type FileProposalOp } from "@galley/collab";
 import {
   isSafeProjectPath,
@@ -32,12 +32,14 @@ function truncateEcho(text: string): string {
 }
 
 /**
- * The failing blocks, as data the client model can act on. Only a bounded
- * prefix of each `search` is echoed: a failure payload must not become a
- * second oversized channel.
+ * The failing blocks, as data the client model can act on. `index` is the
+ * block's place in the submitted `edits`. Only a bounded prefix of each
+ * `search` is echoed: a failure payload must not become a second oversized
+ * channel.
  */
-export function describeEditFailures(failures: EditFailure[]) {
+export function describeEditFailures(failures: EditFailure[], blocks: EditBlock[]) {
   return failures.map((f) => ({
+    index: blocks.indexOf(f.block),
     reason: f.reason,
     ...(f.matchCount !== undefined ? { matchCount: f.matchCount } : {}),
     search: truncateEcho(f.block.search),
@@ -66,6 +68,19 @@ export function claimPath(seen: Set<string>, path: string): Refusal | null {
   }
   seen.add(path);
   return null;
+}
+
+/**
+ * Refuse a create or a move onto a live file: Accept always refuses it, so the
+ * reviewer would get a card that can only be rejected.
+ */
+export function refuseLivePath(surface: ToolSurface, path: string): Refusal | null {
+  if (!surface.hasLivePath(path)) return null;
+  return {
+    status: "path_exists",
+    path,
+    message: `No proposal was published: ${path} already exists. Edit that file, or choose another path.`,
+  };
 }
 
 /**
@@ -160,6 +175,8 @@ export function buildTextOp(
   seen: Set<string>,
 ): { op: FileProposalOp } | { refusal: Refusal } {
   if (op.kind === "create") {
+    const refusal = refuseLivePath(surface, op.path);
+    if (refusal !== null) return { refusal };
     return {
       op: {
         kind: "create",
@@ -172,16 +189,19 @@ export function buildTextOp(
   }
   if (op.kind === "rename" || op.kind === "delete") {
     if (op.kind === "rename") {
-      const refusal = claimPath(seen, op.newPath);
+      const refusal = claimPath(seen, op.newPath) ?? refuseLivePath(surface, op.newPath);
       if (refusal !== null) return { refusal };
     }
     const target = surface.mutableTarget(op.path);
     if (target === null) {
+      const read = surface.readFile(op.path);
       return {
         refusal: {
           status: "file_unreadable",
           path: op.path,
-          message: "No proposal was published. The target must be a unique, readable live file within the size limit.",
+          message: read.ok
+            ? "No proposal was published. The target must be a unique, readable live file within the size limit."
+            : `No proposal was published: could not read ${op.path} — ${read.error}.`,
         },
       };
     }
@@ -229,7 +249,16 @@ export function buildTextOp(
         status: "edit_failed",
         path: op.path,
         message: `No proposal was published: one or more blocks did not apply to ${op.path}. Fix the failing blocks and retry.`,
-        failures: describeEditFailures(result.failures),
+        failures: describeEditFailures(result.failures, blocks),
+      },
+    };
+  }
+  if (result.source === normalizeNewlines(read.text)) {
+    return {
+      refusal: {
+        status: "no_change",
+        path: op.path,
+        message: `No proposal was published: the edits leave ${op.path} exactly as it is. Change the replace text, or leave this file out.`,
       },
     };
   }

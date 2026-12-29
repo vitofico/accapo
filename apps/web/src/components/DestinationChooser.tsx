@@ -1,4 +1,5 @@
 import type { SyncDestinationKind } from "../sync-destination.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * Destination chooser — the FIRST screen of an unconfigured project's Git-sync
@@ -10,9 +11,11 @@ import type { SyncDestinationKind } from "../sync-destination.js";
 export interface DestinationChooserProps {
   /** Emit the picked destination kind; the shell routes to that sub-flow. */
   onChoose: (kind: SyncDestinationKind) => void;
+  /** Return to the destination the project already has, when it has one. */
+  onKeep?: () => void;
 }
 
-export function DestinationChooser({ onChoose }: DestinationChooserProps) {
+export function DestinationChooser({ onChoose, onKeep }: DestinationChooserProps) {
   return (
     <div className="git-dest-chooser" data-testid="git-dest-chooser">
       <p className="git-sync-lead" data-testid="git-dest-lead">
@@ -49,6 +52,18 @@ export function DestinationChooser({ onChoose }: DestinationChooserProps) {
           </span>
         </button>
       </div>
+      {onKeep && (
+        <div className="authoring-actions">
+          <button
+            type="button"
+            className="authoring-secondary"
+            data-testid="git-dest-keep"
+            onClick={onKeep}
+          >
+            {ui("Keep current destination")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

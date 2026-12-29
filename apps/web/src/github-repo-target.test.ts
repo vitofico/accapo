@@ -53,6 +53,18 @@ describe("save/load round-trip", () => {
     expect(store.map.size).toBe(0);
   });
 
+  it.each([
+    [{ owner: "https://github.com/me", name: "paper" }, /owner name/],
+    [{ owner: "me", name: "https://github.com/me/paper" }, /repository name/],
+    [{ owner: "me", name: "paper", branch: "my branch" }, /branch name/],
+  ])("refuses names GitHub cannot have and writes nothing: %o", (input, reason) => {
+    const store = fakeStore();
+    const result = saveRepoTarget("p", input, store);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(reason);
+    expect(store.map.size).toBe(0);
+  });
+
   it("reports a failed store write", () => {
     const throwing: RepoTargetStorage = {
       getItem: () => null,

@@ -1,18 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   loadGithubConnection,
   loadRedactedGithubConnection,
   type RedactedGithubConnection,
+  GITHUB_CONNECT_KEY,
 } from "../github-connect.js";
 import {
   loadRepoTarget,
   saveRepoTarget,
   type GithubRepoSelection,
 } from "../github-repo-target.js";
-import { createRepo } from "../github-api.js";
+import { assertBranch, createRepo } from "../github-api.js";
 import { saveSyncDestination } from "../sync-destination.js";
 import { clearRemoteConfig, type ConfigStorage } from "../git-remote-config.js";
 import { InlineGithubConnect } from "./InlineGithubConnect.js";
+import { ui } from "../ui-locale.js";
+import { isTemporaryConnection } from "../connection-storage.js";
+import { TECHNICAL_FIELD } from "./technical-field.js";
 
 /**
  * GitHub destination configuration — inline connect (if the device has no GitHub
@@ -50,6 +54,13 @@ export function GithubDestination({
   const [ghName, setGhName] = useState("");
   const [ghBranch, setGhBranch] = useState("main");
   const [busy, setBusy] = useState<null | "create">(null);
+  const ownerNoteId = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [justConnected, setJustConnected] = useState(false);
+  // The Connect button is gone: continue at the repository name.
+  useEffect(() => {
+    if (justConnected) nameRef.current?.focus();
+  }, [justConnected]);
 
   // Seed the connection + repo draft once on mount / project change. Owner
   // defaults to the connected login on a first, untargeted project.
@@ -76,7 +87,7 @@ export function GithubDestination({
   const saveGithubRepo = () => {
     const result = saveRepoTarget(projectId, { owner: ghOwner, name: ghName, branch: ghBranch });
     if (!result.ok) {
-      setStatus({ ok: false, text: result.error ?? "Could not save the repository." });
+      setStatus({ ok: false, text: ui(result.error ?? "Could not save the repository.") });
       return;
     }
     const target = loadRepoTarget(projectId);
@@ -98,26 +109,32 @@ export function GithubDestination({
     setBusy("create");
     setStatus(null);
     try {
+      if (ghBranch.trim()) assertBranch(ghBranch);
       const created = await createRepo(conn.token, { name: ghName.trim(), private: true });
       const result = saveRepoTarget(projectId, {
         owner: created.owner,
         name: created.name,
         branch: ghBranch,
       });
-      if (result.ok) {
-        const target = loadRepoTarget(projectId);
-        if (target) {
-          setGhOwner(target.owner);
-          setGhName(target.name);
-          setGhBranch(target.branch);
-          commit(target);
-        }
+      setGhOwner(created.owner);
+      setGhName(created.name);
+      const target = loadRepoTarget(projectId);
+      if (result.ok && target) {
+        setGhBranch(target.branch);
+        commit(target);
+      } else {
+        setStatus({
+          ok: false,
+          text: ui("Created {repo} on GitHub, but it could not be saved here. {reason} Try again with “Use this repository”.")
+            .replace("{repo}", `${created.owner}/${created.name}`)
+            .replace("{reason}", ui(result.error ?? "Could not save in this browser.")),
+        });
       }
     } catch (err) {
       // createRepo's typed error never carries the token; scrub the literal once
       // more, defense in depth, in case a seam bubbled it out.
       const raw = err instanceof Error ? err.message : String(err);
-      setStatus({ ok: false, text: raw.split(conn.token).join("[redacted]") });
+      setStatus({ ok: false, text: ui(raw.split(conn.token).join("[redacted]")) });
     } finally {
       setBusy(null);
     }
@@ -128,8 +145,10 @@ export function GithubDestination({
     return (
       <div className="git-dest-form" data-testid="git-dest-github-form">
         <InlineGithubConnect
-          onConnected={(v) => {
+          onConnected={(v, warning) => {
             setGithub(v);
+            setStatus(warning ? { ok: false, text: warning } : null);
+            setJustConnected(true);
             // Seed the owner from the just-resolved login (the mount-time effect
             // ran when there was no connection, so it left owner empty) — without
             // clobbering anything the user already typed.
@@ -151,15 +170,29 @@ export function GithubDestination({
     );
   }
 
+  // GitHub creates a repository under the account of the token, whatever owner is typed.
+  const foreignOwner =
+    ghOwner.trim() !== "" && ghOwner.trim().toLowerCase() !== github.login.toLowerCase();
+
   return (
-    <div className="git-dest-form" data-testid="git-dest-github-form">
+    <form
+      className="git-dest-form"
+      data-testid="git-dest-github-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        saveGithubRepo();
+      }}
+    >
       <p className="git-sync-label git-dest-identity" data-testid="git-sync-github-identity">
         Connected as <strong>{github.login}</strong>
+        {isTemporaryConnection(GITHUB_CONNECT_KEY) &&
+          `. ${ui("This connection ends when you reload the page.")}`}
       </p>
       <div className="git-sync-github-repo" data-testid="git-sync-github">
         <input
           className="authoring-input git-sync-input"
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-owner"
           aria-label="Repository owner"
           placeholder="owner"
@@ -169,7 +202,9 @@ export function GithubDestination({
         <span className="git-sync-github-sep">/</span>
         <input
           className="authoring-input git-sync-input"
+          ref={nameRef}
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-name"
           aria-label="Repository name"
           placeholder="repository"
@@ -180,6 +215,7 @@ export function GithubDestination({
         <input
           className="authoring-input git-sync-input"
           type="text"
+          {...TECHNICAL_FIELD}
           data-testid="github-repo-branch"
           aria-label="Branch"
           placeholder="main"
@@ -200,25 +236,31 @@ export function GithubDestination({
           type="button"
           className="authoring-secondary"
           data-testid="github-repo-create"
-          disabled={busy !== null}
+          disabled={busy !== null || foreignOwner}
+          aria-describedby={foreignOwner ? ownerNoteId : undefined}
           onClick={() => void createGithubRepo()}
         >
           {busy === "create" ? "Creating…" : "Create new private repo"}
         </button>
         <button
-          type="button"
+          type="submit"
           className="authoring-primary"
           data-testid="github-repo-save"
           disabled={busy !== null || !ghOwner.trim() || !ghName.trim()}
-          onClick={saveGithubRepo}
         >
           Use this repository
         </button>
       </div>
+      {foreignOwner && (
+        <p className="git-sync-disclosure" id={ownerNoteId} data-testid="github-owner-note">
+          {ui("New repositories are created under {login}. Create organisation repositories on GitHub, then enter them here.")
+            .replace("{login}", () => github.login)}
+        </p>
+      )}
       <p className="git-sync-disclosure" data-testid="git-sync-github-disclosure">
         Your GitHub token is stored in this browser only and is sent to{" "}
         <code>api.github.com</code> directly — never to any Accapo server.
       </p>
-    </div>
+    </form>
   );
 }

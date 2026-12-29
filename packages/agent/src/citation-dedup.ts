@@ -20,6 +20,8 @@ import {
   parseBibtex,
   normDoi,
   normTitle,
+  readEntryBody,
+  nextEntryStart,
 } from "./citation.js";
 
 // Identity normalization shares ONE definition with citation.ts (`normDoi` /
@@ -174,6 +176,56 @@ function bibtexValue(raw: string): string {
   return raw.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
 }
 
+/** What makes the text between two dollar signs a formula and not two prices. */
+const TEX_MATH_RE = /[\\^_]|^[A-Za-z]$/;
+
+/**
+ * Write a dollar sign as `\$` unless it delimits a formula such as `$\alpha$`. One
+ * bare `$` stops Typst from reading the whole file, and two print as math.
+ */
+function escapeDollars(text: string): string {
+  const at = [...text.matchAll(/\\.|\$/g)].filter((m) => m[0] === "$").map((m) => m.index);
+  let out = "";
+  let from = 0;
+  for (let i = 0; i < at.length; i++) {
+    const open = at[i]!;
+    const close = at[i + 1];
+    if (
+      close !== undefined &&
+      TEX_MATH_RE.test(text.slice(open + 1, close).replaceAll("\\$", ""))
+    ) {
+      i += 1;
+      continue;
+    }
+    out += `${text.slice(from, open)}\\$`;
+    from = open + 1;
+  }
+  return out + text.slice(from);
+}
+
+/** The types whose container is a book: Typst reads its title from `booktitle` only. */
+const BOOK_PART_TYPES = new Set(["inproceedings", "conference", "inbook", "incollection"]);
+
+/** One `name = {value},` line. `type` is the entry's, which names the container. */
+function bibtexLine(
+  type: string,
+  field: (typeof BIBTEX_SCALAR_FIELDS)[number] | "year",
+  raw: string,
+): string {
+  const name = field === "journal" && BOOK_PART_TYPES.has(type.toLowerCase()) ? "booktitle" : field;
+  const value = bibtexValue(raw);
+  return `  ${name} = {${field === "doi" || field === "url" ? value : escapeDollars(value)}},`;
+}
+
+/** The names joined with " and ". One that contains it keeps its own braces. */
+function bibtexNames(field: "author" | "editor", names: readonly string[]): string {
+  const joined = names
+    .map((name) => escapeDollars(bibtexValue(name)))
+    .map((name) => (/\sand\s/i.test(name) ? `{${name}}` : name))
+    .join(" and ");
+  return `  ${field} = {${joined}},`;
+}
+
 /** Emit a key safely: parseBibtex takes everything up to the first comma as the
  *  citekey and trims it, so a key must contain no comma/newline. Sanitize defensively. */
 function bibtexKey(key: string): string {
@@ -196,23 +248,21 @@ export function toBibtex(entry: CitationEntry): string {
   for (const field of BIBTEX_SCALAR_FIELDS) {
     const v = entry[field];
     if (v !== undefined && String(v).length > 0) {
-      lines.push(`  ${field} = {${bibtexValue(String(v))}},`);
+      lines.push(bibtexLine(type, field, String(v)));
     }
   }
   // year is its own field (parseBibtex keeps a 4-digit run); emit as-is.
   if (entry.year !== undefined && String(entry.year).length > 0) {
-    lines.push(`  year = {${bibtexValue(String(entry.year))}},`);
+    lines.push(bibtexLine(type, "year", String(entry.year)));
   }
   // author: BibTeX joins names with " and " (parseBibtex splits on /\s+and\s+/i).
   if (entry.author && entry.author.length > 0) {
-    const joined = entry.author.map((a) => bibtexValue(a)).join(" and ");
-    lines.push(`  author = {${joined}},`);
+    lines.push(bibtexNames("author", entry.author));
   }
   // editor: IDENTICAL " and "-joined shape as author (parseBibtex reads it back
   // through the same author code path) — G7.
   if (entry.editor && entry.editor.length > 0) {
-    const joined = entry.editor.map((ed) => bibtexValue(ed)).join(" and ");
-    lines.push(`  editor = {${joined}},`);
+    lines.push(bibtexNames("editor", entry.editor));
   }
   lines.push(`}`);
   return lines.join("\n");
@@ -231,25 +281,11 @@ interface EntrySpan {
   end: number;
 }
 
-/** Read the brace-balanced body starting at `openIdx` (the `{`); returns the
- *  index just past the matching `}`, or null if unbalanced. Mirrors citation.ts. */
-function entryBodyEnd(src: string, openIdx: number): number | null {
-  let depth = 0;
-  for (let i = openIdx; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return null;
-}
-
 /**
  * Scan `src` for BibTeX entries, returning each parsed entry alongside its exact
  * source span. Uses the SAME tokenizer shape as `parseBibtex` (same `@type{` regex,
- * same brace-balanced body read, same skip of comment/string/preamble) so the
+ * same brace-balanced body read, same skip of comment/string/preamble, same resync
+ * after an entry whose braces never balance, which gets no span) so the
  * entries here are identical to `parseBibtex(src)` AND carry byte-accurate spans.
  * The returned entries are produced BY `parseBibtex` over the entry's own slice so
  * field parsing matches exactly. Pure.
@@ -262,8 +298,12 @@ function scanBibtexEntries(src: string): EntrySpan[] {
     const type = m[1]!.toLowerCase();
     const openIdx = src.indexOf("{", m.index);
     if (openIdx === -1) break;
-    const end = entryBodyEnd(src, openIdx);
-    if (end === null) break;
+    const next = nextEntryStart(src, openIdx + 1);
+    const end = readEntryBody(src, openIdx, next)?.end;
+    if (end === undefined) {
+      at.lastIndex = next;
+      continue;
+    }
     if (type !== "comment" && type !== "string" && type !== "preamble") {
       // Parse the entry's own slice so the CitationEntry matches parseBibtex's
       // single-entry result for this span exactly.
@@ -297,7 +337,7 @@ const INJECTABLE_SCALAR_FIELDS = [
 /**
  * Build the BibTeX field lines to INJECT into `survivor` so it gains the fields
  * the dropped duplicates carry but it LACKS — formatted EXACTLY like `toBibtex`
- * (same `bibtexValue` escaping, same `  name = {value},` shape) so the spliced
+ * (same field lines) so the spliced
  * result round-trips through `parseBibtex`. Returns an empty array when the
  * survivor is missing nothing (caller then leaves the span byte-for-byte intact).
  *
@@ -317,18 +357,16 @@ function injectionLines(survivor: CitationEntry, merged: CitationEntry): string[
       filled !== undefined &&
       String(filled).length > 0
     ) {
-      lines.push(`  ${field} = {${bibtexValue(String(filled))}},`);
+      lines.push(bibtexLine(survivor.type ?? "", field, String(filled)));
     }
   }
   // author/editor: ADD only when the survivor has none; never rewrite an existing
   // list (first-occurrence wins, preserving its formatting/extra names).
   if ((!survivor.author || survivor.author.length === 0) && merged.author && merged.author.length > 0) {
-    const joined = merged.author.map((a) => bibtexValue(a)).join(" and ");
-    lines.push(`  author = {${joined}},`);
+    lines.push(bibtexNames("author", merged.author));
   }
   if ((!survivor.editor || survivor.editor.length === 0) && merged.editor && merged.editor.length > 0) {
-    const joined = merged.editor.map((ed) => bibtexValue(ed)).join(" and ");
-    lines.push(`  editor = {${joined}},`);
+    lines.push(bibtexNames("editor", merged.editor));
   }
   return lines;
 }

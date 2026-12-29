@@ -43,9 +43,11 @@
 // The default import is the module.exports object under every loader.
 import pako from "pako";
 import {
+  findPathClash,
   materializeProject,
   materializeProjectBinaries,
   writeUstar,
+  type PathClash,
   type ProjectSnapshot,
   type UstarEntry,
 } from "@galley/collab";
@@ -64,7 +66,13 @@ export interface GitRepoExport {
 }
 
 /** Export outcome — fail-closed, mirroring `bundleProject`'s style. */
-export type GitExportOutcome = GitRepoExport | { error: string };
+export type GitExportOutcome =
+  | GitRepoExport
+  | {
+      error: string;
+      /** Set when a file and a folder share a name, so the app can say which to rename. */
+      clash?: PathClash;
+    };
 
 export interface GitExportOptions {
   /**
@@ -146,6 +154,12 @@ export async function exportProjectAsGitRepo(
       ...outcome.result.files.map((f) => ({ path: f.path, bytes: enc.encode(f.text) })),
       ...binaries.files.map((f) => ({ path: f.path, bytes: f.bytes })),
     ];
+    const clash = findPathClash(treeFiles.map((f) => f.path));
+    if (clash)
+      return {
+        error: `cannot export: /${clash.file} is a file, but /${clash.inside} needs a folder with that name`,
+        clash,
+      };
     const treeOid = await writeTreeRecursive(objects, buildHierarchy(treeFiles));
 
     const ts = opts.timestampSec ?? 0;

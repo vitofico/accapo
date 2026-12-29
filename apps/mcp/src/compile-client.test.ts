@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CompileServiceError,
+  CompileSizeError,
   createHttpCompileService,
   type FetchLike,
   type ResponseLike,
@@ -84,6 +86,25 @@ describe("compile client — hardened loopback transport (finding 2)", () => {
     await expect(service.check("x")).rejects.toThrow(
       /compile service responded 503: compile unavailable/,
     );
+  });
+
+  it("words transport and parse failures itself, without the runtime's text or the body", async () => {
+    const message = async (fetchImpl: FetchLike) => {
+      const error = await createHttpCompileService("http://localhost:3001", fetchImpl)
+        .check("x").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CompileServiceError);
+      expect(error).not.toBeInstanceOf(CompileSizeError);
+      return (error as Error).message;
+    };
+    expect(await message(async () => { throw new TypeError("fetch failed"); }))
+      .toBe("compile service unreachable");
+    expect(await message(async () => ({ ok: true, status: 200, text: async () => "<html>private</html>" })))
+      .toBe("compile service returned invalid JSON");
+  });
+
+  it("treats the service's own size refusal as a size error", async () => {
+    const service = createHttpCompileService("http://x", async () => jsonResponse({ error: "request too large" }, 413));
+    await expect(service.check("x")).rejects.toBeInstanceOf(CompileSizeError);
   });
 
   it("rejects an unexpected response shape instead of fabricating diagnostics", async () => {

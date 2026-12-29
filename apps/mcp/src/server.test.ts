@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { unwrapClient } from "./test-contract.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { Author, CheckResult, CompileInput } from "@galley/shared";
+import type { Author, CheckResult, CompileInput, Diagnostic } from "@galley/shared";
 import {
   CollabProject,
   PROPOSAL_LIMITS,
@@ -466,6 +466,30 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(surface.readFile("/main.typ")).toEqual({ ok: true, path: "/main.typ", text: "= Title\nbody\n" });
   });
 
+  it("refuses to create or upload over a live file before any byte is sent", async () => {
+    const { project, surface } = projectFixture();
+    let uploads = 0;
+    const client = await connectedClient({
+      surface,
+      uploadBinary: async () => {
+        uploads++;
+        return { ok: false, reason: "push_failed", message: "unexpected" };
+      },
+    });
+    for (const op of [
+      { kind: "create-binary", path: "/main.typ", bytes: "AAEC" },
+      { kind: "create-binary-path", path: "/main.typ", srcPath: "/does/not/exist.png" },
+    ]) {
+      const result = await client.callTool({
+        name: "propose_changes", arguments: { project: "current", request: "x", ops: [op] },
+      });
+      expect(JSON.parse(firstText(result))).toMatchObject({ status: "path_exists", path: "/main.typ" });
+    }
+    expect(uploads).toBe(0);
+    expect(getPendingFileProposals(project)).toHaveLength(0);
+    await client.close();
+  });
+
   it("propose_changes refuses a missing file with the buildTextOp payload", async () => {
     const { project, surface } = projectFixture();
     const client = await connectedClient({ surface });
@@ -650,7 +674,7 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
       failures: { reason: string; search: string }[];
     };
     expect(payload.status).toBe("edit_failed");
-    expect(payload.failures).toEqual([{ reason: "no_match", search: "no such text" }]);
+    expect(payload.failures).toEqual([{ index: 0, reason: "no_match", search: "no such text" }]);
     expect(JSON.parse(firstText(result))).toMatchObject({
       path: "/main.typ",
       message: "No proposal was published: one or more blocks did not apply to /main.typ. Fix the failing blocks and retry.",
@@ -1207,6 +1231,38 @@ describe("galley mcp kernel — the three sacred tools over the wrapped surface"
     expect(payload.ok).toBe(false);
     expect(payload.pageCount).toBeNull();
     expect(payload.diagnostics).toEqual([{ severity: "error", message: "unknown variable: x" }]);
+  });
+
+  it.each(["loopback", "browser"])("compile through the %s keeps a late error and says what it cut", async (route) => {
+    const { surface } = projectFixture();
+    const diagnostics: Diagnostic[] = [
+      ...Array.from({ length: 500 }, () => ({
+        severity: "warning" as const,
+        message: "w".repeat(4000),
+        hints: Array.from({ length: 9 }, () => "h".repeat(4000)),
+      })),
+      { severity: "error", message: "unknown variable: x" },
+    ];
+    const built = { ok: false, pageCount: null, diagnostics };
+    const client = await connectedClient({
+      surface,
+      ...(route === "loopback"
+        ? { compileService: { check: async () => ({ ...built, durationMs: 1 }) } }
+        : { compileBrowser: async () => built }),
+    });
+    const result = await client.callTool({ name: "compile", arguments: { project: "current" } });
+    const payload = JSON.parse(firstText(result)) as {
+      diagnostics: Diagnostic[];
+      diagnosticsTotal: number;
+      truncated: boolean;
+    };
+    expect(payload.diagnostics).toHaveLength(100);
+    expect(payload.diagnostics[0]).toEqual({ severity: "error", message: "unknown variable: x" });
+    expect(payload.diagnostics[1]!.message).toHaveLength(1500);
+    expect(payload.diagnostics[1]!.hints!.map((hint) => hint.length)).toEqual([512, 512, 512, 512]);
+    expect(payload.diagnosticsTotal).toBe(501);
+    // The test client copies `meta.truncated` here.
+    expect(payload.truncated).toBe(true);
   });
 
   it("compile surfaces a browser seam {error} as an isError result prefixed compile:", async () => {
@@ -2009,6 +2065,12 @@ describe("literal search and reviewed imports", () => {
         ["/.galley/state", "invalid_path"],
       ]) {
         expect((await run([note, { path, text: "oops" }])).status).toBe(status);
+      }
+      for (const [text, cause] of [["a\u0000b", /NUL/], ["a\ud83d", /broken Unicode/]] as const) {
+        const refused = await run([{ ...note, text }]);
+        expect(refused.status).toBe("invalid_text");
+        expect(refused.message).toMatch(cause);
+        expect(refused.message).toMatch(/import again/);
       }
       expect((await run([{ ...note, format: "latex" }])).status).toBe(
         "invalid_destination",

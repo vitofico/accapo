@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ui } from "../ui-locale.js";
 
 /**
  * ADR-0024 §4 — the GLOBAL, always-visible pending-review surface.
@@ -48,8 +49,6 @@ export function PendingReviewBadge({
   // Default-safe: nothing pending ⇒ no badge, no layout shift.
   if (count <= 0) return null;
 
-  const label = `${count} pending review${count === 1 ? "" : "s"}`;
-
   // A viewer sees the count but cannot Accept — a static cue, no toggle, no pane.
   if (!canMutate) {
     return (
@@ -81,7 +80,7 @@ export function PendingReviewBadge({
         <span className="pending-review-count" data-testid="pending-review-count">
           {count}
         </span>{" "}
-        {label}
+        {ui(count === 1 ? "pending review" : "pending reviews")}
         <span className="pending-review-caret" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>

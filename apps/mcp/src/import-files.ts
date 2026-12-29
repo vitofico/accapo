@@ -5,7 +5,7 @@ import {
   fileProposalSizeViolation,
   type FileProposalOp,
 } from "@galley/collab";
-import { claimPath } from "./propose-build.js";
+import { claimPath, refuseLivePath } from "./propose-build.js";
 import { utf8ByteLength, type ToolSurface } from "./surface.js";
 
 const maxSourceBytes = 512 * 1024;
@@ -45,16 +45,8 @@ export function prepareImport(
   const seen = new Set<string>();
   let remaining = maxSourceBytes;
   for (const { path, format = "text", text } of files) {
-    const refusal = claimPath(seen, path);
+    const refusal = claimPath(seen, path) ?? refuseLivePath(surface, path);
     if (refusal) return { refusal };
-    if (surface.hasLivePath(path))
-      return {
-        refusal: {
-          status: "path_exists",
-          path,
-          message: "Choose an unused project path.",
-        },
-      };
     if (format !== "text" && !/\.typ$/i.test(path))
       return {
         refusal: {
@@ -63,8 +55,17 @@ export function prepareImport(
           message: "Converted files need a .typ destination.",
         },
       };
-    if (text.includes("\u0000") || text !== Buffer.from(text).toString())
-      return { refusal: { status: "invalid_text", path } };
+    const nul = text.includes("\u0000");
+    if (nul || text !== Buffer.from(text).toString())
+      return {
+        refusal: {
+          status: "invalid_text",
+          path,
+          message: nul
+            ? "The text contains a NUL character. Remove it, then import again."
+            : "The text contains broken Unicode (half of a surrogate pair). Read the source again as UTF-8, then import again.",
+        },
+      };
     if ((remaining -= utf8ByteLength(text)) < 0)
       return {
         refusal: {
@@ -94,7 +95,14 @@ export function prepareImport(
           warnings.push({ path, kind, line });
       }
     } catch {
-      return { refusal: { status: "conversion_failed", path } };
+      return {
+        refusal: {
+          status: "conversion_failed",
+          path,
+          message:
+            "The text could not be converted to Typst. Correct the source, or import it unconverted with format text.",
+        },
+      };
     }
     ops.push({ kind: "create", path, baseText: "", proposedText, blocks: [] });
   }

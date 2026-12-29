@@ -18,7 +18,8 @@
  * - `resolveStorage()` falls back to globalThis.localStorage.
  */
 
-import { loadThread } from "./agent-thread.js";
+import { ui } from "../ui-locale.js";
+import { loadThread, threadKey } from "./agent-thread.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -130,9 +131,22 @@ function newMessageId(): string {
 // Pure helpers
 // ---------------------------------------------------------------------------
 
+/** The first `max` characters, without splitting a surrogate pair. */
+function cut(text: string, max: number): string {
+  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 function capStr(s: string, max: number): string {
   const t = s.trim();
-  return t.length > max ? t.slice(0, max) : t;
+  return t.length > max ? cut(t, max) : t;
+}
+
+/** Trim a message text to `max` characters, saying so when something is left out. */
+export function shortenText(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  const note = ui("… (shortened to save space)");
+  return cut(t, Math.max(0, max - note.length)) + note;
 }
 
 /**
@@ -142,7 +156,7 @@ function capStr(s: string, max: number): string {
 export function deriveTitle(text: string): string {
   const firstLine = ((text ?? "").split("\n")[0] ?? "").trim();
   if (!firstLine) return "New chat";
-  return firstLine.length > MAX_TITLE_LEN ? firstLine.slice(0, MAX_TITLE_LEN) : firstLine;
+  return capStr(firstLine, MAX_TITLE_LEN);
 }
 
 /**
@@ -160,7 +174,7 @@ export function makeMessage(input: {
   return {
     id: newMessageId(),
     role: input.role,
-    text: capStr(input.text ?? "", MAX_TEXT_LEN),
+    text: shortenText(input.text ?? "", MAX_TEXT_LEN),
     at: input.at,
     ...(input.status !== undefined ? { status: input.status } : {}),
     ...(input.outcome !== undefined ? { outcome: input.outcome } : {}),
@@ -220,15 +234,46 @@ export function appendMessage(
   return { ...state, sessions: sorted };
 }
 
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The untouched chat a request for a new one can use instead: the active chat,
+ * else any that nobody named or made private. `inUse` holds the chats with a
+ * pending draft, an active run or unsent text.
+ */
+export function emptySession(
+  state: SessionsState,
+  inUse: ReadonlySet<string> = NONE,
+): AgentSession | undefined {
+  const empty = state.sessions.filter((s) => s.messages.length === 0 && !inUse.has(s.id));
+  return (
+    empty.find((s) => s.id === state.activeId) ??
+    empty.find((s) => s.title === "New chat" && !s.ephemeral)
+  );
+}
+
+/** The chat that leaves a full list for a new one: the oldest empty one, else the oldest. */
+export function sessionToReplace(
+  sessions: readonly AgentSession[],
+  inUse: ReadonlySet<string> = NONE,
+): AgentSession | undefined {
+  if (sessions.length < MAX_SESSIONS) return undefined;
+  const free = sessions.filter((s) => !inUse.has(s.id));
+  return free.filter((s) => s.messages.length === 0).at(-1) ?? free.at(-1);
+}
+
 /**
  * Prepend a fresh session, make it active, cap to MAX_SESSIONS.
  */
-export function createSession(state: SessionsState, at: number): SessionsState {
+export function createSession(
+  state: SessionsState,
+  at: number,
+  inUse: ReadonlySet<string> = NONE,
+): SessionsState {
   const fresh = makeSession(at);
-  const sessions = [fresh, ...state.sessions];
-  const capped =
-    sessions.length > MAX_SESSIONS ? sessions.slice(0, MAX_SESSIONS) : sessions;
-  return { sessions: capped, activeId: fresh.id };
+  const replaced = sessionToReplace(state.sessions, inUse);
+  const sessions = [fresh, ...state.sessions.filter((s) => s !== replaced)];
+  return { sessions: sessions.slice(0, MAX_SESSIONS), activeId: fresh.id };
 }
 
 /**
@@ -268,6 +313,19 @@ export function deleteSession(state: SessionsState, id: string, at: number): Ses
     : firstRemaining.id;
 
   return { sessions: remaining, activeId };
+}
+
+/**
+ * Put a deleted session back where its last activity sorts it, active if asked.
+ */
+export function restoreSession(
+  state: SessionsState,
+  session: AgentSession,
+  activate: boolean,
+): SessionsState {
+  if (state.sessions.some((s) => s.id === session.id)) return state;
+  const sessions = [...state.sessions, session].sort((a, b) => b.updatedAt - a.updatedAt);
+  return { sessions, activeId: activate ? session.id : state.activeId };
 }
 
 /**
@@ -321,7 +379,7 @@ function normalizeMessage(m: SessionMessage): SessionMessage {
   return {
     id: m.id,
     role: m.role,
-    text: capStr(m.text, MAX_TEXT_LEN),
+    text: shortenText(m.text, MAX_TEXT_LEN),
     at: m.at,
     ...(m.status !== undefined ? { status: m.status } : {}),
     ...(m.outcome !== undefined ? { outcome: capStr(m.outcome, MAX_TEXT_LEN) } : {}),
@@ -475,6 +533,10 @@ export function loadSessions(
 
 /**
  * Persist a project/room's sessions (best-effort). Failures are swallowed.
+ *
+ * The legacy thread was imported on load, so its text goes once the sessions are
+ * stored: otherwise it would outlive clearing and retention, and be imported
+ * again whenever no session is stored.
  */
 export function saveSessions(
   storage: SessionStorage | null | undefined,
@@ -493,20 +555,102 @@ export function saveSessions(
       ...state,
       sessions: state.sessions.filter(session => !session.ephemeral).slice(0, MAX_SESSIONS),
     };
-    if (bounded.sessions.length === 0) { s.removeItem(sessionsKey(id)); return true; }
-    if (!bounded.sessions.some(session => session.id === bounded.activeId)) bounded.activeId = bounded.sessions[0]!.id;
-    s.setItem(sessionsKey(id), JSON.stringify(bounded));
+    if (bounded.sessions.length === 0) s.removeItem(sessionsKey(id));
+    else {
+      if (!bounded.sessions.some(session => session.id === bounded.activeId)) bounded.activeId = bounded.sessions[0]!.id;
+      const text = JSON.stringify(bounded);
+      // A tab that only opened the project changed nothing: writing here could
+      // undo what another tab is saving at this moment.
+      if (s.getItem(sessionsKey(id)) !== text) s.setItem(sessionsKey(id), text);
+    }
+    s.removeItem(threadKey(id));
     return true;
   } catch {
     return false;
   }
 }
 
-/** Purge optional conversation text only; provenance/checkpoints use separate stores. */
-export function purgeConversationText(state: SessionsState, before = Infinity): SessionsState {
-  return { ...state, sessions: state.sessions.map(session => {
+/** The stored chats, [] when none are stored, or null when they cannot be read. */
+function storedSessions(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+): AgentSession[] | null {
+  try {
+    const s = resolveStorage(storage);
+    if (!s) return null;
+    const raw = s.getItem(sessionsKey(id));
+    return raw ? (normalize(JSON.parse(raw))?.sessions ?? null) : [];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The stored chats, which another tab may have changed, with what only this tab
+ * holds: its private chats and its own selection. A chat that another tab removed
+ * stays here only while it is active or `inUse`, and without the removed text.
+ */
+export function withStoredSessions(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+  mine: SessionsState,
+  inUse: ReadonlySet<string> = NONE,
+): SessionsState {
+  const stored = storedSessions(storage, id);
+  if (!stored) return mine;
+  const ids = new Set(stored.map((s) => s.id));
+  const own = mine.sessions.flatMap((s) => {
+    if (s.ephemeral) return [s];
+    if (ids.has(s.id) || (s.id !== mine.activeId && !inUse.has(s.id))) return [];
+    return [s.messages.length ? { ...s, messages: [], title: "New chat" } : s];
+  });
+  const ownIds = new Set(own.map((s) => s.id));
+  const sessions = [...own, ...stored.filter((s) => !ownIds.has(s.id))];
+  return { ...mine, sessions: sessions.sort((a, b) => b.updatedAt - a.updatedAt) };
+}
+
+/**
+ * Save the chats. While the browser has no room for them, remove the oldest chat
+ * that is neither active nor `inUse` and try again. When even that is not enough
+ * nothing is removed, and `saved` is false.
+ */
+export function saveSessionsWithinQuota(
+  storage: SessionStorage | null | undefined,
+  id: string | null | undefined,
+  state: SessionsState,
+  inUse: ReadonlySet<string> = NONE,
+): { state: SessionsState; saved: boolean } {
+  let kept = state;
+  while (!saveSessions(storage, id, kept)) {
+    const oldest = kept.sessions
+      .filter((s) => !s.ephemeral && s.messages.length > 0 && s.id !== state.activeId && !inUse.has(s.id))
+      .reduce<AgentSession | undefined>((a, b) => (a && a.updatedAt <= b.updatedAt ? a : b), undefined);
+    if (!oldest) return { state, saved: false };
+    kept = { ...kept, sessions: kept.sessions.filter((s) => s !== oldest) };
+  }
+  return { state: kept, saved: true };
+}
+
+/**
+ * Purge optional conversation text only; provenance/checkpoints use separate stores.
+ * A chat that loses all its messages goes with them, unless it is active or `inUse`.
+ */
+export function purgeConversationText(
+  state: SessionsState,
+  before = Infinity,
+  inUse: ReadonlySet<string> = NONE,
+): SessionsState {
+  return { ...state, sessions: state.sessions.flatMap(session => {
     const messages = session.messages.filter(message => message.at >= before);
-    return { ...session, messages, ...(messages.length ? {} : { title: "New chat" }) };
+    if (messages.length === session.messages.length) return [session];
+    if (messages.length === 0)
+      return session.id === state.activeId || inUse.has(session.id)
+        ? [{ ...session, messages, title: "New chat" }] : [];
+    // A title taken from a removed prompt would keep its text.
+    const removed = session.messages.find(message => message.role === "user" && message.at < before);
+    const derived = removed && session.title === deriveTitle(removed.text);
+    const title = derived ? deriveTitle(messages.find(message => message.role === "user")?.text ?? "") : session.title;
+    return [{ ...session, messages, title }];
   }) };
 }
 

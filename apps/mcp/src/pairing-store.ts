@@ -15,21 +15,33 @@
  *   HMAC-SHA-256(HKDF(localKey, "pairing-store"), canonical(pairing)). On load the
  *   MAC is recomputed and the pairing is REJECTED unless it matches — so copying
  *   ONLY pairing.json to another machine (whose local key differs) FAILS the MAC
- *   and the kernel falls back to args. This is v1: 0600 + MAC. AES-at-rest, an OS
+ *   and the kernel asks to pair again. This is v1: 0600 + MAC. AES-at-rest, an OS
  *   keychain, and per-secret encryption are deliberately CUT from v1 (ADR-0026):
  *   the file perms are the confidentiality boundary, the MAC is the tamper/copy
  *   boundary.
  *
- * FAIL CLOSED: every read path returns `null` on absent / unreadable / malformed /
- * wrong-shape / MAC-mismatch — never a throw, never a half-trusted pairing. The
- * caller (main.ts) treats `null` as "no durable pairing" and resolves the next
- * source (the `--pairing-code` handshake, or an honest error).
+ * FAIL CLOSED: every read path returns a null pairing on absent / unreadable /
+ * malformed / wrong-shape / MAC-mismatch — never a throw, never a half-trusted
+ * pairing. The reason only words the error the caller (main.ts) stops with.
+ *
+ * ATOMIC WRITES: both files are written beside their target and renamed over it, so
+ * an interrupted save leaves the last working pairing in place.
  *
  * Persist ONLY the control pairing — NEVER a project shareRoom / grantId as a
  * reusable kernel authority (those are per-session, consent-scoped).
  */
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { base64UrlToBytes } from "@galley/collab";
@@ -64,7 +76,32 @@ interface StoredPairing extends DurablePairing {
   mac: string;
 }
 
+/** A usable pairing, or why there is none. `invalid` covers malformed, tampered and copied files. */
+export type LoadedPairing =
+  | { pairing: DurablePairing }
+  | { pairing: null; reason: "absent" | "unreadable" | "invalid" };
+
 type Env = Record<string, string | undefined>;
+
+const isAbsent = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === "ENOENT";
+
+/** Replace a secret file (mode 0600) in one step, or leave the previous one untouched. */
+function writeSecretFile(path: string, text: string): void {
+  const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    const fd = openSync(temporary, "wx", 0o600);
+    try {
+      writeFileSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, path);
+  } catch (err) {
+    rmSync(temporary, { force: true });
+    throw err;
+  }
+}
 
 /**
  * Resolve the durable pairing file path. `GALLEY_MCP_PAIRING_FILE` wins (tests/CI);
@@ -96,15 +133,16 @@ function loadOrCreateLocalKey(pairingFile: string): Buffer {
     if (buf.length === 32) return buf;
     // A truncated/garbage key file → regenerate (a fresh key only invalidates an
     // already-untrusted-on-this-host blob; fail-closed either way).
-  } catch {
-    // not present yet — generate below
+  } catch (err) {
+    // Not present yet: generate below. A key that exists but cannot be read must
+    // not be replaced, or the pairing it protects would be lost for good.
+    if (!isAbsent(err)) throw err;
   }
   const dir = dirname(keyPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const key = randomBytes(32);
-  writeFileSync(keyPath, key.toString("base64url"), { mode: 0o600 });
-  chmodSync(keyPath, 0o600);
+  writeSecretFile(keyPath, key.toString("base64url"));
   return key;
 }
 
@@ -159,24 +197,24 @@ export async function savePairing(pairing: DurablePairing, env: Env = process.en
     mac: "",
   };
   stored.mac = computeMac(macKey, stored);
-  writeFileSync(file, JSON.stringify(stored), { mode: 0o600 });
-  chmodSync(file, 0o600);
+  writeSecretFile(file, JSON.stringify(stored));
 }
 
 /**
- * Load + AUTHENTICATE the durable pairing, or null. Returns the control pairing
+ * Load + AUTHENTICATE the durable pairing. Returns the control pairing
  * ONLY when the file parses, has the right shape, AND its MAC verifies (timing-safe)
  * under the local-key-derived MAC key. fail-closed: absent / unreadable / malformed
- * / wrong-shape / MAC-mismatch (incl. a file copied from another host) → null. Never
- * throws.
+ * / wrong-shape / MAC-mismatch (incl. a file copied from another host) → a null
+ * pairing with its reason. Never throws.
  */
-export async function loadPairing(env: Env = process.env): Promise<DurablePairing | null> {
+export async function loadPairing(env: Env = process.env): Promise<LoadedPairing> {
+  const invalid = { pairing: null, reason: "invalid" } as const;
   const file = resolvePairingFile(env);
   let raw: string;
   try {
     raw = readFileSync(file, "utf8");
-  } catch {
-    return null; // absent / unreadable
+  } catch (err) {
+    return { pairing: null, reason: isAbsent(err) ? "absent" : "unreadable" };
   }
   // Defense-in-depth (v1 confidentiality boundary is file perms): re-assert 0600
   // on the existing file + 0700 on its dir, so a pairing left world/group-readable
@@ -191,9 +229,9 @@ export async function loadPairing(env: Env = process.env): Promise<DurablePairin
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return null; // malformed
+    return invalid; // malformed
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return invalid;
   const v = parsed as Record<string, unknown>;
   if (
     typeof v["controlRoom"] !== "string" ||
@@ -202,7 +240,7 @@ export async function loadPairing(env: Env = process.env): Promise<DurablePairin
     typeof v["mac"] !== "string" ||
     v["mac"] === ""
   ) {
-    return null;
+    return invalid;
   }
   const stored: StoredPairing = {
     controlRoom: v["controlRoom"],
@@ -215,11 +253,11 @@ export async function loadPairing(env: Env = process.env): Promise<DurablePairin
     const localKey = loadOrCreateLocalKey(file);
     expected = computeMac(deriveMacKey(localKey), stored);
   } catch {
-    return null; // cannot authenticate → no pairing
+    return invalid; // cannot authenticate → no pairing
   }
   const offered = Buffer.from(stored.mac, "utf8");
   const wanted = Buffer.from(expected, "utf8");
-  if (offered.length !== wanted.length || !timingSafeEqual(offered, wanted)) return null;
+  if (offered.length !== wanted.length || !timingSafeEqual(offered, wanted)) return invalid;
   const pairing: DurablePairing = {
     controlRoom: stored.controlRoom,
     responseKey: stored.responseKey,
@@ -227,6 +265,6 @@ export async function loadPairing(env: Env = process.env): Promise<DurablePairin
   // #4: even a MAC-VERIFIED blob must pass the shape gate before it reaches the join
   // path (defense-in-depth: a future bug, or a same-host attacker who also has the
   // integrity key, cannot smuggle a non-capability room / bad key past the kernel).
-  if (!isValidPairingShape(pairing)) return null;
-  return pairing;
+  if (!isValidPairingShape(pairing)) return invalid;
+  return { pairing };
 }

@@ -7,7 +7,7 @@
  * redacted error rather than hanging — the exact path the e2e exercises.
  */
 import { describe, it, expect } from "vitest";
-import { HttpRemoteSync, type GitHttpClient } from "./git-remote-core.js";
+import { HttpRemoteSync, type GitHttpClient, type RemoteSyncError } from "./git-remote-core.js";
 import { createMemoryGitFs } from "./browser-git-fs.js";
 
 const SECRET = "ghp_TOPSECRET1234567890";
@@ -85,5 +85,33 @@ describe("browser RemoteSync (in-memory fs + scratch router)", () => {
       .pushTree({ url: "https://h/r.git" }, "refs/heads/main", tree(["a.typ", "x"]))
       .catch(() => undefined);
     expect(reached).toBe(true);
+  });
+
+  it.each([
+    ["the connection drops after the push was sent", null, true],
+    ["the server fails while it handles the push", 503, true],
+    ["the server refuses the push", 403, undefined],
+  ])("says whether the branch may have changed when %s", async (_, status, expected) => {
+    const http: GitHttpClient = {
+      request: async (args) => {
+        const { url, method } = args as { url: string; method: string };
+        const answer = (statusCode: number, text: string) => ({
+          url, method, statusCode, statusMessage: "", headers: {},
+          body: [new TextEncoder().encode(text)],
+        });
+        if (method === "POST") {
+          if (status === null) throw new TypeError("Failed to fetch");
+          return answer(status, "");
+        }
+        // An empty repository: the service line, then no refs.
+        const line = `# service=${new URL(url).searchParams.get("service")}\n`;
+        return answer(200, `${(line.length + 4).toString(16).padStart(4, "0")}${line}00000000`);
+      },
+    };
+    const error = await browserSyncWith(http)
+      .pushTree({ url: "https://h/r.git" }, "refs/heads/main", tree(["a.typ", "x"]))
+      .catch((e: RemoteSyncError) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as RemoteSyncError).unconfirmed).toBe(expected);
   });
 });

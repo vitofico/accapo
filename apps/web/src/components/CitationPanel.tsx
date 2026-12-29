@@ -13,7 +13,10 @@ import {
 } from "@galley/agent";
 import type { CitationEntry, CitationInputKind } from "@galley/agent";
 import { DiffReview } from "./DiffReview.js";
-import { appendSnippet } from "./authoring-insert.js";
+import { CitationTabs, citationTabPanel } from "./CitationTabs.js";
+import { isFreeEscape } from "./escape-key.js";
+import { useLookup } from "./use-lookup.js";
+import { ui } from "../ui-locale.js";
 import {
   importLibrary,
   searchCitationsDetailed,
@@ -41,13 +44,13 @@ import "./citation-panel.css";
  * rendering, the fail-closed network seam) lives in the pure `@galley/agent`
  * citation core; this component is a thin shell over it.
  *
- * PRESENTATIONAL + CONTROLLED, mirroring ImportPanel (#15) / FigurePanel (#8):
+ * PRESENTATIONAL + CONTROLLED:
  *  - it owns only the draft input + the resolved result;
- *  - insertion goes through the host's conflict-aware `onInsert` (Accept stays
- *    mandatory — the entry is never auto-inserted);
+ *  - every change goes through the host's `review`, which checks the live
+ *    documents first (Accept stays mandatory — nothing is ever auto-inserted);
  *  - the single network path is an INJECTED `fetch` (default: the global), so the
  *    component is offline-testable and the seam stays honest/fail-closed — a fetch
- *    failure surfaces a visible error and NEVER calls `onInsert`.
+ *    failure surfaces a visible error and never reaches `review.commit`.
  *
  * BibTeX resolves locally (no network). A DOI/DOI-URL resolves via the injected
  * fetch through the core's `fetchCitation` (Crossref envelope). A plain web URL has
@@ -56,11 +59,9 @@ import "./citation-panel.css";
  * What gets inserted, and where: Typst splits a citation into TWO places — the
  * bibliography library (a Hayagriva `.yml`, referenced by `#bibliography(...)`)
  * and the in-text cite sigil `@key` in the prose. The Hayagriva YAML is NOT valid
- * Typst in the document body, so `onInsert` (which appends to the .typ document)
- * receives the in-text cite `@<key>` ONLY — always valid Typst. The Hayagriva
- * entry is surfaced for review and handed to the OPTIONAL `onAddToBibliography`
- * callback (the host routes it to the project's bib file; that wiring is Lane S's
- * job). Both artifacts reference the SAME deterministic key.
+ * Typst in the document body, so it is only shown for review: `review.commit`
+ * writes the entry to the bibliography file and `@<key>` to the document. Both
+ * reference the SAME deterministic key.
  */
 
 /** How the author is sourcing a citation: a single paste, an imported library, a
@@ -160,46 +161,22 @@ export interface ResolvedCitation {
 }
 
 export interface CitationPanelProps {
-  review?: {
+  /** The chosen bibliography file and the checked edits the host makes to it. */
+  review: {
     library:SourceFile|undefined;
     files: SourceFile[];
-    preview: (key:string)=>string;
+    /** The document with the cite in place, for the diff. */
+    preview: (cite:string)=>string;
     commit:(row:ResolvedCitation,insert:boolean)=>boolean;
+    /** Add many works in one edit; returns the keys the library now covers. */
+    commitAll:(rows:ResolvedCitation[])=>string[];
     merge:(base:SourceFile,preview:DedupPreview)=>boolean;
     jump:(fileId:string,offset:number)=>void;
   };
   open: boolean;
   onClose: () => void;
-  /** The live document the in-text cite will be appended to (for the diff). */
+  /** The live document the in-text cite will be added to (for the diff). */
   currentSource: string;
-  /**
-   * Insert the in-text cite snippet (`@<key>`) into the document, conflict-aware.
-   * Returns true if applied (false on a concurrent-edit conflict). The Hayagriva
-   * entry is NOT inserted here — it is valid only in the bibliography file (see
-   * `onAddToBibliography`).
-   */
-  onInsert: (snippet: string) => boolean;
-  /**
-   * OPTIONAL: route the resolved Hayagriva entry to the project's bibliography
-   * library (the `.yml` referenced by `#bibliography(...)`). When omitted, the
-   * entry is still shown for review but only the in-text cite is inserted — the
-   * host is responsible for wiring the bib file (Lane S).
-   */
-  onAddToBibliography?: (resolved: ResolvedCitation) => void;
-  /**
-   * OPTIONAL (#6 dedup): the CURRENT bibliography library text (the BibTeX the bib
-   * feed parses). When provided alongside `onRewriteBibliography`, the panel offers
-   * a user-initiated "Deduplicate library" mode that previews duplicate clusters
-   * and merges them. Omitted (or with no rewrite callback) → the dedup tab is inert
-   * / hidden, and every existing mode is byte-for-byte unchanged.
-   */
-  bibliographySource?: string;
-  /**
-   * OPTIONAL (#6 dedup): replace the project's bibliography file text with `text`
-   * in ONE undoable edit (a single CRDT `transactFile`). This is a DIRECT user
-   * edit (no Accept gate). When omitted, the dedup apply is inert (read-only role).
-   */
-  onRewriteBibliography?: (text: string) => void;
   /**
    * Cite-keys already in use, so a newly minted key is collision-free against the
    * existing bibliography. Optional (defaults to empty). NOT mutated.
@@ -210,12 +187,6 @@ export interface CitationPanelProps {
    * Defaults to the global `fetch`; tests pass a fake so no real network is hit.
    */
   fetch?: typeof fetch;
-  /**
-   * Rail & Islands (#19.2): when true the panel renders as a DOCKED card (no
-   * fixed backdrop, no modal dialog semantics) inside the shell's dock host.
-   * Default false — the modal presentation is byte-for-byte unchanged.
-   */
-  docked?: boolean;
 }
 
 /**
@@ -259,21 +230,10 @@ export async function resolveCitation(opts: {
 }
 
 /**
- * The plain-text snippet inserted into the DOCUMENT on Accept: the in-text Typst
- * cite sigil `@<key>` (the same form the cite autocomplete emits). This is the
- * only citation artifact that is valid inside the .typ body — the Hayagriva entry
- * goes to the bibliography file via `onAddToBibliography`. Pure.
- */
-export function buildCitationSnippet(resolved: ResolvedCitation): string {
-  return `@${resolved.key}`;
-}
-
-/**
  * Whether a search hit's cite-key is ALREADY present in the bibliography — either
  * because the live bibliography already exposes it (`existingKeys`) or because
  * this search session has already added it (`added`). Drives the search rows'
- * "Add to bib" done-state and keeps "Insert" from appending a duplicate entry.
- * Pure.
+ * "Add to bib" done-state. Pure.
  */
 export function citationInBibliography(
   key: string,
@@ -285,21 +245,36 @@ export function citationInBibliography(
   return false;
 }
 
+function CancelLookup({ onCancel }: { onCancel: () => void }) {
+  return (
+    <button
+      type="button"
+      className="authoring-secondary"
+      data-testid="citation-cancel"
+      onClick={(event) => {
+        onCancel();
+        // This button goes with the lookup; a keyboard needs a next place.
+        if (event.detail === 0)
+          event.currentTarget
+            .closest(".citation-source-pane, .authoring-body")
+            ?.querySelector<HTMLElement>("input, textarea")
+            ?.focus();
+      }}
+    >
+      {ui("Cancel")}
+    </button>
+  );
+}
+
 export function CitationPanel({
   review,
   open,
   onClose,
   currentSource,
-  onInsert,
-  onAddToBibliography,
-  bibliographySource,
-  onRewriteBibliography,
   existingKeys,
   fetch: injectedFetch,
-  docked,
 }: CitationPanelProps) {
   const [mode, setMode] = useState<CitationMode>("paste");
-  const lookup = useRef(0);
   const [reviewSource, setReviewSource] = useState("");
   const pasteRef = useRef<HTMLTextAreaElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -311,7 +286,6 @@ export function CitationPanel({
   const [input, setInput] = useState("");
   const [resolved, setResolved] = useState<ResolvedCitation | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [resolving, setResolving] = useState(false);
 
   // #17.1 reference-library import: a pasted BibTeX/RIS export -> reviewable list.
   const [libraryText, setLibraryText] = useState("");
@@ -323,7 +297,6 @@ export function CitationPanel({
   // #17.4 literature search: a query -> a results list (fail-closed to empty).
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ResolvedCitation[] | null>(null);
-  const [searching, setSearching] = useState(false);
   // Which backend the Search tab queries (Crossref default). Switching sources
   // clears any prior results/error so a stale list never sits under a new header.
   const [searchSource, setSearchSource] = useState<CitationSearchSource>("crossref");
@@ -344,7 +317,6 @@ export function CitationPanel({
   const [zoteroId, setZoteroId] = useState("");
   const [zoteroKey, setZoteroKey] = useState("");
   const [zoteroResult, setZoteroResult] = useState<ZoteroImportResult | null>(null);
-  const [zoteroConnecting, setZoteroConnecting] = useState(false);
   const [zoteroAdded, setZoteroAdded] = useState<Set<string>>(new Set());
 
   // #17.1 Mendeley pull: read-only Web API → the SAME reviewable library list.
@@ -354,7 +326,6 @@ export function CitationPanel({
   // `mendeleyResult` holds the typed pull outcome.
   const [mendeleyToken, setMendeleyToken] = useState("");
   const [mendeleyResult, setMendeleyResult] = useState<MendeleyImportResult | null>(null);
-  const [mendeleyConnecting, setMendeleyConnecting] = useState(false);
   const [mendeleyAdded, setMendeleyAdded] = useState<Set<string>>(new Set());
 
   // Which source the "Import library" tab is pulling from: a pasted .bib/.ris
@@ -376,11 +347,19 @@ export function CitationPanel({
   // and the search/resolve fails closed as a phantom "network" error. Bind it to
   // the window once. Tests still inject their own fake fetch via `injectedFetch`.
   const defaultFetch: typeof fetch = injectedFetch ?? globalThis.fetch.bind(globalThis);
+  const resolution = useLookup(defaultFetch);
+  const search = useLookup(defaultFetch);
+  const zotero = useLookup(defaultFetch);
+  const mendeley = useLookup(defaultFetch);
+  // A closed panel waits for nothing.
+  useEffect(() => () => {
+    for (const lookup of [resolution, search, zotero, mendeley]) lookup.cancel();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isFreeEscape(e)) {
         e.preventDefault();
         onClose();
       }
@@ -389,7 +368,7 @@ export function CitationPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const entries=useMemo(()=>open?parseBibtex(bibliographySource??""):[],[open,bibliographySource]);
+  const entries=useMemo(()=>open?parseBibtex(review.library?.text??""):[],[open,review.library?.text]);
   // Matching walks the whole library, and each row asks up to three times per render.
   const works=useMemo(()=>new WeakMap<ResolvedCitation["entry"],ReturnType<typeof matchWork>>(),[entries]);
 
@@ -402,25 +381,21 @@ export function CitationPanel({
     .filter(row => !hideSearchAdded || !citationInBibliography(row.key, existingKeys, searchAdded));
 
   const resolve = async () => {
-    if (input.trim().length === 0 || resolving) return;
-    const request = ++lookup.current;
-    setResolving(true);
+    if (input.trim().length === 0 || resolution.busy) return;
     setError(null);
     setResolved(null);
     try {
-      const result = await resolveCitation({
+      const result = await resolution.run((fetch) => resolveCitation({
         input,
         // Omit when absent (exactOptionalPropertyTypes: the target is `existingKeys?`, not `| undefined`).
         ...(existingKeys !== undefined ? { existingKeys } : {}),
-        // Default to the global fetch; the DOI/URL path is the only consumer.
-        fetch: defaultFetch,
-      });
-      if (request === lookup.current) setResolved(result);
+        // The DOI/URL path is the only consumer.
+        fetch,
+      }));
+      if (result) setResolved(result);
     } catch (err) {
-      // Fail-closed: a visible message, and `onInsert` is never reached.
-      if (request === lookup.current) setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (request === lookup.current) setResolving(false);
+      // Fail-closed: a visible message, and nothing is written.
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -441,33 +416,17 @@ export function CitationPanel({
     return similar?"Check similar title and year":"";
   };
   const snippet = resolved ? "@"+(work(resolved).same?.key??resolved.key) : "";
-  const next = resolved ? (review?.preview(snippet)??appendSnippet(currentSource, snippet)) : currentSource;
+  const next = resolved ? review.preview(snippet) : currentSource;
 
-  // Accept = route the Hayagriva entry to the bibliography (if the host wired it)
-  // THEN insert the in-text cite into the document. The entry is added first so a
-  // successful insert never leaves a dangling `@key` with no bibliography entry.
-  // Generalised over any resolved citation so a pasted entry, a search hit, and a
-  // library row all flow through the IDENTICAL insert path.
+  // Accept = add the entry to the bibliography, unless the work is already there,
+  // and cite it in the document. A pasted entry, a search hit and a library row
+  // all take this path.
   const acceptResolved = (r: ResolvedCitation) => {
-    if(review){if(review.commit(r,true))onClose();return;}
-    onAddToBibliography?.(r);
-    if (onInsert(buildCitationSnippet(r))) onClose();
+    if (review.commit(r, true)) onClose();
   };
   const accept = () => {
     if (!resolved) return;
     acceptResolved(resolved);
-  };
-
-  // #6 search-insert: insert a search hit's in-text cite straight from the result
-  // row, adding it to the bibliography first UNLESS it is already there (so a
-  // hit that's already in the .yml — or one the user just "Added" — never gets a
-  // duplicate entry). One click: search → cite → bibliography, no paste detour.
-  const insertHit = (hit: ResolvedCitation) => {
-    if(review)return acceptResolved(hit);
-    if (!citationInBibliography(hit.key, existingKeys, searchAdded)) {
-      onAddToBibliography?.(hit);
-    }
-    if (onInsert(buildCitationSnippet(hit))) onClose();
   };
 
   // #6 search-insert: stock the bibliography from a search hit WITHOUT inserting a
@@ -475,8 +434,7 @@ export function CitationPanel({
   // import tab). No-ops when the key is already present.
   const addHitToBibliography = (hit: ResolvedCitation) => {
     if (citationInBibliography(hit.key, existingKeys, searchAdded)) return;
-    if(review){if(!review.commit(hit,false))return;}else onAddToBibliography?.(hit);
-    setSearchAdded((prev) => new Set(prev).add(hit.key));
+    if (review.commit(hit, false)) setSearchAdded((prev) => new Set(prev).add(hit.key));
   };
 
   // #17.1 — parse the pasted library (offline) against the existing keys, deduped.
@@ -492,67 +450,40 @@ export function CitationPanel({
     setHideAdded(false);
   };
 
-  // Add ONE reviewed library row to the bibliography (no in-text cite — a library
-  // import populates the .yml; the @cite is the author's later choice). Routed via
-  // the same `onAddToBibliography` seam, deduped against `existingKeys` upstream.
-  const addRowToBibliography = (key: string) => {
-    const row = library?.entries.find((e) => e.key === key);
-    if (!row) return;
-    if(review){if(!review.commit(row,false))return;}else onAddToBibliography?.(row);
-    setAdded((prev) => new Set(prev).add(key));
+  // Add ONE reviewed row to the bibliography (no in-text cite — a library import
+  // populates the bibliography; the @cite is the author's later choice).
+  const addRow = (rows: ImportLibraryResult | null, key: string, setDone: typeof setAdded) => {
+    const row = rows?.entries.find((e) => e.key === key);
+    if (row && review.commit(row, false)) setDone((prev) => new Set(prev).add(key));
   };
 
-  // #6 search-your-library: insert a library row's in-text cite straight from the
-  // list (adding it to the bibliography first unless already present), then close
-  // — the same one-click search→cite the literature-search rows offer.
-  const insertLibraryRow = (key: string) => {
-    const row = library?.entries.find((e) => e.key === key);
-    if (!row) return;
-    if(review)return acceptResolved(row);
-    if (!citationInBibliography(key, existingKeys, added)) {
-      onAddToBibliography?.(row);
-      setAdded((prev) => new Set(prev).add(key));
-    }
-    if (onInsert(buildCitationSnippet(row))) onClose();
-  };
-
-  // Add EVERY not-yet-added row in one reviewed batch (still one call per entry —
-  // no silent bulk write; the list was already shown for review).
-  const addAllToBibliography = () => {
-    if (!library) return;
-    const justAdded = new Set(added);
-    for (const row of library.entries) {
-      if (justAdded.has(row.key)) continue;
-      if(review){if(!review.commit(row,false))break;}else onAddToBibliography?.(row);
-      justAdded.add(row.key);
-    }
-    setAdded(justAdded);
+  // Add EVERY not-yet-added row of a list the author has seen, as one edit.
+  const addAll = (rows: ImportLibraryResult | null, done: ReadonlySet<string>, setDone: typeof setAdded) => {
+    if (!rows) return;
+    const covered = review.commitAll(rows.entries.filter((row) => !done.has(row.key)));
+    setDone((prev) => new Set([...prev, ...covered]));
   };
 
   // #17.4 — search via the injected fetch. The helper never throws; it returns a
   // discriminated outcome so a FAILED request surfaces a distinct, actionable
   // message instead of masquerading as an empty "no results".
   const runSearch = async () => {
-    if (query.trim().length === 0 || searching) return;
-    setSearching(true);
+    if (query.trim().length === 0 || search.busy) return;
     setSubmitted(query.trim());
     setResultFilter("");
     setHideSearchAdded(false);
     setResults(null);
     setSearchError(null);
     setSearchAdded(new Set());
-    try {
-      const outcome = await searchCitationsDetailed({
-        query,
-        fetch: defaultFetch,
-        source: searchSource,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      if (outcome.ok) setResults(outcome.results);
-      else setSearchError(outcome.reason);
-    } finally {
-      setSearching(false);
-    }
+    const outcome = await search.run((fetch) => searchCitationsDetailed({
+      query,
+      fetch,
+      source: searchSource,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (!outcome) return;
+    if (outcome.ok) setResults(outcome.results);
+    else setSearchError(outcome.reason);
   };
 
   // Switch the search backend, clearing any prior results/error/added-state so a
@@ -572,44 +503,18 @@ export function CitationPanel({
   // handed to the helper (header-only inside the core) and never persisted/echoed.
   const zoteroRows = zoteroResult?.ok ? zoteroResult.result : null;
   const runZoteroConnect = async () => {
-    if (zoteroId.trim().length === 0 || zoteroKey.trim().length === 0 || zoteroConnecting) {
+    if (zoteroId.trim().length === 0 || zoteroKey.trim().length === 0 || zotero.busy) {
       return;
     }
-    setZoteroConnecting(true);
     setZoteroResult(null);
     setZoteroAdded(new Set());
-    try {
-      const res = await connectZoteroLibrary({
-        library: { kind: zoteroKind, id: zoteroId.trim() },
-        apiKey: zoteroKey,
-        fetch: defaultFetch,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      setZoteroResult(res);
-    } finally {
-      setZoteroConnecting(false);
-    }
-  };
-
-  // Add ONE pulled Zotero row to the bibliography (same seam as the paste-library
-  // path: no in-text cite, deduped against `existingKeys` upstream).
-  const addZoteroRow = (key: string) => {
-    const row = zoteroRows?.entries.find((e) => e.key === key);
-    if (!row) return;
-    if(review){if(!review.commit(row,false))return;}else onAddToBibliography?.(row);
-    setZoteroAdded((prev) => new Set(prev).add(key));
-  };
-
-  // Add EVERY not-yet-added pulled row in one reviewed batch (one call per entry).
-  const addAllZotero = () => {
-    if (!zoteroRows) return;
-    const justAdded = new Set(zoteroAdded);
-    for (const row of zoteroRows.entries) {
-      if (justAdded.has(row.key)) continue;
-      if(review){if(!review.commit(row,false))break;}else onAddToBibliography?.(row);
-      justAdded.add(row.key);
-    }
-    setZoteroAdded(justAdded);
+    const res = await zotero.run((fetch) => connectZoteroLibrary({
+      library: { kind: zoteroKind, id: zoteroId.trim() },
+      apiKey: zoteroKey,
+      fetch,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (res) setZoteroResult(res);
   };
 
   // #17.1 — pull the Mendeley library via the injected fetch into the SAME
@@ -618,85 +523,49 @@ export function CitationPanel({
   // handed to the helper (header-only inside the core) and never persisted/echoed.
   const mendeleyRows = mendeleyResult?.ok ? mendeleyResult.result : null;
   const runMendeleyConnect = async () => {
-    if (mendeleyToken.trim().length === 0 || mendeleyConnecting) {
+    if (mendeleyToken.trim().length === 0 || mendeley.busy) {
       return;
     }
-    setMendeleyConnecting(true);
     setMendeleyResult(null);
     setMendeleyAdded(new Set());
-    try {
-      const res = await connectMendeleyLibrary({
-        apiToken: mendeleyToken,
-        fetch: defaultFetch,
-        ...(existingKeys !== undefined ? { existingKeys } : {}),
-      });
-      setMendeleyResult(res);
-    } finally {
-      setMendeleyConnecting(false);
-    }
-  };
-
-  // Add ONE pulled Mendeley row to the bibliography (same seam as the paste-library
-  // path: no in-text cite, deduped against `existingKeys` upstream).
-  const addMendeleyRow = (key: string) => {
-    const row = mendeleyRows?.entries.find((e) => e.key === key);
-    if (!row) return;
-    if(review){if(!review.commit(row,false))return;}else onAddToBibliography?.(row);
-    setMendeleyAdded((prev) => new Set(prev).add(key));
-  };
-
-  // Add EVERY not-yet-added pulled row in one reviewed batch (one call per entry).
-  const addAllMendeley = () => {
-    if (!mendeleyRows) return;
-    const justAdded = new Set(mendeleyAdded);
-    for (const row of mendeleyRows.entries) {
-      if (justAdded.has(row.key)) continue;
-      if(review){if(!review.commit(row,false))break;}else onAddToBibliography?.(row);
-      justAdded.add(row.key);
-    }
-    setMendeleyAdded(justAdded);
+    const res = await mendeley.run((fetch) => connectMendeleyLibrary({
+      apiToken: mendeleyToken,
+      fetch,
+      ...(existingKeys !== undefined ? { existingKeys } : {}),
+    }));
+    if (res) setMendeleyResult(res);
   };
 
   const switchMode = (m: CitationMode) => {
-    if (m !== mode) {
-      lookup.current++;
-      setResolving(false);
-    }
+    if (m !== mode) resolution.cancel();
     setMode(m);
     setError(null);
   };
 
-  // #6 dedup — the tab is offered ONLY when the host wired BOTH the current bib
-  // text AND the rewrite seam. A viewer (read-only) gets no rewrite callback, so
-  // the apply path is inert exactly like the other mutating affordances.
-  const dedupAvailable = !!review || (bibliographySource !== undefined && onRewriteBibliography !== undefined);
-  const stale=!!review && (!base || review.library?.fileId!==base.fileId || review.library?.text!==base.text || review.library?.path!==base.path);
-  const uses=review&&dedup&&!dedupApplied?removedUses(review.files,dedup):[];
+  const stale=!base || review.library?.fileId!==base.fileId || review.library?.text!==base.text || review.library?.path!==base.path;
+  const uses=dedup&&!dedupApplied?removedUses(review.files,dedup):[];
 
   // Scan the CURRENT bibliography for duplicate clusters (pure, offline). No write.
   const runDedupScan = () => {
-    setBase(review?.library);
+    setBase(review.library);
     setMergeFailed(false);
-    setDedup(previewDedup(bibliographySource ?? ""));
+    setDedup(previewDedup(review.library?.text ?? ""));
     setDedupApplied(false);
   };
 
   // Apply the merge as ONE undoable rewrite of the bib file (a single transaction
   // in the host). Direct user edit — no Accept gate, no network. The rewrite is
   // SURGICAL (duplicates removed, everything else verbatim, still BibTeX). Inert if
-  // the host gave us no rewrite callback (read-only role), there is nothing to
-  // merge, or the rewrite is not provably loss-free (`safe`).
+  // there is nothing to merge, or the rewrite is not provably loss-free (`safe`).
   const applyDedup = () => {
     if (!dedup || dedup.removed === 0 || !dedup.safe) return;
-    if(review){if(!base || !review.merge(base,dedup)){setMergeFailed(true);return;}setDedupApplied(true);return;}
-    if(!onRewriteBibliography)return;
-    onRewriteBibliography(dedup.text);
-    setDedupApplied(true);
+    if (base && review.merge(base, dedup)) setDedupApplied(true);
+    else setMergeFailed(true);
   };
 
-  const panel = (
+  return (
       <div
-        className={`authoring-panel${docked ? " authoring-panel--docked" : ""}`}
+        className="authoring-panel authoring-panel--docked"
         data-testid="citation-panel"
         onClick={(e) => e.stopPropagation()}
       >
@@ -707,64 +576,22 @@ export function CitationPanel({
           </button>
         </header>
 
-        <div
-          className="citation-tabs"
-          role="tablist"
-          aria-label="How to add a citation"
-          data-testid="citation-modes"
-        >
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-paste"
-            aria-selected={mode === "paste"}
-            onClick={() => switchMode("paste")}
-          >
-            Paste
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-search"
-            aria-selected={mode === "search"}
-            onClick={() => switchMode("search")}
-          >
-            Search
-          </button>
-          <button type="button" role="tab" className="citation-tab" data-testid="manage-sources"
-            aria-selected={mode === "library" || mode === "dedup"} onClick={()=>switchMode("library")}>
-            Manage sources
-          </button>
-        </div>
-        {(mode === "library" || mode === "dedup") && <div className="citation-tabs" role="tablist" aria-label="Manage sources">
-          <button
-            type="button"
-            role="tab"
-            className="citation-tab"
-            data-testid="citation-mode-library"
-            aria-selected={mode === "library"}
-            onClick={() => switchMode("library")}
-          >
-            Import library
-          </button>
-          {dedupAvailable && (
-            <button
-              type="button"
-              role="tab"
-              className="citation-tab"
-              data-testid="citation-mode-dedup"
-              aria-selected={mode === "dedup"}
-              onClick={() => switchMode("dedup")}
-            >
-              Deduplicate
-            </button>
-          )}
-        </div>}
+        <CitationTabs label="How to add a citation" testId="citation-modes"
+          onSelect={(tab) => switchMode(tab === "sources" ? "library" : tab)}
+          tabs={[
+            { id: "paste", label: "Paste", testId: "citation-mode-paste", selected: mode === "paste" },
+            { id: "search", label: "Search", testId: "citation-mode-search", selected: mode === "search" },
+            { id: "sources", label: "Manage sources", testId: "manage-sources", selected: mode === "library" || mode === "dedup" },
+          ]} />
+        {(mode === "library" || mode === "dedup") && <CitationTabs label="Manage sources"
+          onSelect={switchMode}
+          tabs={[
+            { id: "library", label: "Import library", testId: "citation-mode-library", selected: mode === "library" },
+            { id: "dedup", label: "Deduplicate", testId: "citation-mode-dedup", selected: mode === "dedup" },
+          ]} />}
 
         {mode === "paste" && (
-        <div className="authoring-body">
+        <div className="authoring-body" {...citationTabPanel("paste")}>
           {reviewSource ? (
             <div className="authoring-actions">
               <span>Reviewing a result from {reviewSource}</span>
@@ -791,7 +618,7 @@ export function CitationPanel({
             aria-label="Citation to add"
             rows={5}
             ref={pasteRef}
-            readOnly={resolving}
+            readOnly={resolution.busy}
             onChange={(e) => { setInput(e.target.value); reset(); }}
           />
 
@@ -804,17 +631,18 @@ export function CitationPanel({
               type="button"
               className="authoring-primary"
               data-testid="citation-resolve"
-              disabled={input.trim().length === 0 || kind === "unknown" || resolving}
+              disabled={input.trim().length === 0 || kind === "unknown" || resolution.busy}
               onClick={() => void resolve()}
             >
-              {resolving ? "Resolving…" : "Resolve"}
+              {resolution.busy ? "Resolving…" : "Resolve"}
             </button>
+            {resolution.busy && <CancelLookup onCancel={resolution.cancel} />}
             {(input || resolved || error) && (
               <button
                 type="button"
                 className="authoring-secondary"
                 data-testid="citation-reset"
-                disabled={resolving}
+                disabled={resolution.busy}
                 onClick={() => {
                   reset();
                   setInput("");
@@ -869,39 +697,36 @@ export function CitationPanel({
         )}
 
         {mode === "library" && (
-          <div className="authoring-body" data-testid="citation-library-body">
+          <div className="authoring-body" data-testid="citation-library-body" {...citationTabPanel("library")}>
             <div
               className="citation-library-source"
-              role="tablist"
+              role="group"
               aria-label="Library source"
               data-testid="citation-library-source"
             >
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-paste"
-                aria-selected={librarySource === "paste"}
+                aria-pressed={librarySource === "paste"}
                 onClick={() => setLibrarySource("paste")}
               >
                 Paste file
               </button>
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-zotero"
-                aria-selected={librarySource === "zotero"}
+                aria-pressed={librarySource === "zotero"}
                 onClick={() => setLibrarySource("zotero")}
               >
                 Zotero
               </button>
               <button
                 type="button"
-                role="tab"
                 className="citation-source-tab"
                 data-testid="citation-library-source-mendeley"
-                aria-selected={librarySource === "mendeley"}
+                aria-pressed={librarySource === "mendeley"}
                 onClick={() => setLibrarySource("mendeley")}
               >
                 Mendeley
@@ -991,7 +816,7 @@ export function CitationPanel({
                         className="authoring-primary"
                         data-testid="citation-library-add-all"
                         disabled={library.entries.every((e) => added.has(e.key))}
-                        onClick={addAllToBibliography}
+                        onClick={() => addAll(library, added, setAdded)}
                       >
                         Add all to bibliography
                       </button>
@@ -1051,7 +876,7 @@ export function CitationPanel({
                                 type="button"
                                 className="authoring-primary"
                                 data-testid={`citation-library-insert-${row.key}`}
-                                onClick={() => insertLibraryRow(row.key)}
+                                onClick={() => acceptResolved(row)}
                               >
                                 Insert
                               </button>
@@ -1060,7 +885,7 @@ export function CitationPanel({
                                 className="authoring-secondary"
                                 data-testid={`citation-library-add-${row.key}`}
                                 disabled={added.has(row.key)}
-                                onClick={() => addRowToBibliography(row.key)}
+                                onClick={() => addRow(library, row.key, setAdded)}
                               >
                                 {added.has(row.key) ? "Added" : "Add"}
                               </button>
@@ -1139,12 +964,13 @@ export function CitationPanel({
                     disabled={
                       !/^\d+$/.test(zoteroId.trim()) ||
                       zoteroKey.trim().length === 0 ||
-                      zoteroConnecting
+                      zotero.busy
                     }
                     onClick={() => void runZoteroConnect()}
                   >
-                    {zoteroConnecting ? "Connecting…" : "Connect"}
+                    {zotero.busy ? "Connecting…" : "Connect"}
                   </button>
+                  {zotero.busy && <CancelLookup onCancel={zotero.cancel} />}
                   {zoteroResult && (
                     <button
                       type="button"
@@ -1175,7 +1001,7 @@ export function CitationPanel({
                 )}
 
                 {zoteroRows && zoteroResult?.ok && !zoteroResult.notModified && (
-                  <LibraryImportReview source="zotero" match={matchLabel} rows={zoteroRows} truncated={zoteroResult.truncated} added={zoteroAdded} onAdd={addZoteroRow} onAddAll={addAllZotero} />
+                  <LibraryImportReview source="zotero" match={matchLabel} rows={zoteroRows} truncated={zoteroResult.truncated} added={zoteroAdded} onAdd={(key) => addRow(zoteroRows, key, setZoteroAdded)} onAddAll={() => addAll(zoteroRows, zoteroAdded, setZoteroAdded)} />
                 )}
               </div>
             )}
@@ -1210,11 +1036,12 @@ export function CitationPanel({
                     type="button"
                     className="authoring-primary"
                     data-testid="citation-mendeley-connect"
-                    disabled={mendeleyToken.trim().length === 0 || mendeleyConnecting}
+                    disabled={mendeleyToken.trim().length === 0 || mendeley.busy}
                     onClick={() => void runMendeleyConnect()}
                   >
-                    {mendeleyConnecting ? "Connecting…" : "Connect"}
+                    {mendeley.busy ? "Connecting…" : "Connect"}
                   </button>
+                  {mendeley.busy && <CancelLookup onCancel={mendeley.cancel} />}
                   {mendeleyResult && (
                     <button
                       type="button"
@@ -1239,7 +1066,7 @@ export function CitationPanel({
                 )}
 
                 {mendeleyRows && mendeleyResult?.ok && (
-                  <LibraryImportReview source="mendeley" match={matchLabel} rows={mendeleyRows} truncated={mendeleyResult.truncated} added={mendeleyAdded} onAdd={addMendeleyRow} onAddAll={addAllMendeley} />
+                  <LibraryImportReview source="mendeley" match={matchLabel} rows={mendeleyRows} truncated={mendeleyResult.truncated} added={mendeleyAdded} onAdd={(key) => addRow(mendeleyRows, key, setMendeleyAdded)} onAddAll={() => addAll(mendeleyRows, mendeleyAdded, setMendeleyAdded)} />
                 )}
               </div>
             )}
@@ -1247,7 +1074,7 @@ export function CitationPanel({
         )}
 
         {mode === "search" && (
-          <div className="authoring-body" data-testid="citation-search-body">
+          <div className="authoring-body" data-testid="citation-search-body" {...citationTabPanel("search")}>
             <p className="authoring-status">
               Search the literature by title, author, or keywords. Insert a result
               straight into your document (it's added to the bibliography too), add
@@ -1256,7 +1083,7 @@ export function CitationPanel({
 
             <div
               className="citation-library-source"
-              role="tablist"
+              role="group"
               aria-label="Search source"
               data-testid="citation-search-source"
             >
@@ -1264,11 +1091,10 @@ export function CitationPanel({
                 <button
                   key={s.id}
                   type="button"
-                  role="tab"
                   className="citation-source-tab"
                   data-testid={`citation-search-source-${s.id}`}
-                  disabled={searching}
-                  aria-selected={searchSource === s.id}
+                  disabled={search.busy}
+                  aria-pressed={searchSource === s.id}
                   onClick={() => switchSearchSource(s.id)}
                 >
                   {s.label}
@@ -1297,14 +1123,15 @@ export function CitationPanel({
                 type="button"
                 className="authoring-primary"
                 data-testid="citation-search-run"
-                disabled={query.trim().length === 0 || searching}
+                disabled={query.trim().length === 0 || search.busy}
                 onClick={() => void runSearch()}
               >
-                {searching ? "Searching…" : `${searchError && submitted === query.trim() ? "Retry" : "Search"} ${searchSourceLabel(searchSource)}`}
+                {search.busy ? "Searching…" : `${searchError && submitted === query.trim() ? "Retry" : "Search"} ${searchSourceLabel(searchSource)}`}
               </button>
+              {search.busy && <CancelLookup onCancel={search.cancel} />}
             </div>
 
-            {(query || results || searchError) && !searching && (
+            {(query || results || searchError) && !search.busy && (
               <button type="button" className="authoring-secondary" onClick={() => {
                 setQuery("");
                 setResults(null);
@@ -1368,7 +1195,7 @@ export function CitationPanel({
                         type="button"
                         className="authoring-primary"
                         data-testid={`citation-search-insert-${hit.key}`}
-                        onClick={() => insertHit(hit)}
+                        onClick={() => acceptResolved(hit)}
                       >
                         Insert
                       </button>
@@ -1403,8 +1230,8 @@ export function CitationPanel({
           </div>
         )}
 
-        {mode === "dedup" && dedupAvailable && (
-          <div className="authoring-body" data-testid="citation-dedup-body">
+        {mode === "dedup" && (
+          <div className="authoring-body" data-testid="citation-dedup-body" {...citationTabPanel("dedup")}>
             <p className="authoring-status">
               Find and remove duplicate entries already in your bibliography — the
               same work added twice (matched by DOI, else title + year). The first
@@ -1418,7 +1245,7 @@ export function CitationPanel({
                 type="button"
                 className="authoring-primary"
                 data-testid="citation-dedup-scan"
-                disabled={!!review&&!review.library} onClick={runDedupScan}
+                disabled={!review.library} onClick={runDedupScan}
               >
                 Find duplicates
               </button>
@@ -1439,7 +1266,7 @@ export function CitationPanel({
 
             {dedup && !dedupApplied && (stale || mergeFailed) && <p role="alert">Library changed. Choose the file and scan again.</p>}
             {uses.length>0&&<div role="alert">These keys may still be cited. Review each use before merging.
-            {uses.map((u,i)=><button type="button" key={i} onClick={()=>review?.jump(u.fileId,u.offset)}>@{u.key} · {u.path} · {u.offset}</button>)}</div>}
+            {uses.map((u,i)=><button type="button" key={i} onClick={()=>review.jump(u.fileId,u.offset)}>@{u.key} · {u.path} · {u.offset}</button>)}</div>}
             {dedup && !dedup.safe && <p role="alert">These entries cannot be merged without losing information.</p>}
             {dedup && dedup.groups.length === 0 && (
               <p className="authoring-status" data-testid="citation-dedup-empty">
@@ -1496,17 +1323,5 @@ export function CitationPanel({
           </div>
         )}
       </div>
-  );
-  if (docked) return panel;
-  return (
-    <div
-      className="authoring-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Add a citation"
-      onClick={onClose}
-    >
-      {panel}
-    </div>
   );
 }

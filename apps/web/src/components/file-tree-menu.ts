@@ -1,9 +1,9 @@
 /**
  * file-tree-menu — the PURE core of the file-tree right-click context menu.
  *
- * The menu offers EXACTLY the operations the tree rows already expose as
- * buttons (set-main / rename / delete for files; new-file-in-folder / rename
- * for folders) — it builds item DESCRIPTORS only; the React shell maps each
+ * The menu offers the operations the tree rows already expose as buttons
+ * (set-main / rename / delete for files; new-file-in-folder / rename for
+ * folders), plus deleting a folder, which only the menu has — it builds item DESCRIPTORS only; the React shell maps each
  * `id` onto the existing handler. No React, no DOM: unit-testable in the
  * node gate, mirroring `menu-nav.ts` / `file-tree-helper.ts` discipline.
  */
@@ -22,6 +22,7 @@ export type TreeMenuItemId =
   | "new-file-in-folder"
   | "new-subfolder"
   | "rename-folder"
+  | "delete-folder"
   | "preview-binary"
   | "rename-binary"
   | "download-binary"
@@ -37,7 +38,7 @@ export interface TreeMenuItemSpec {
 /**
  * The items for a target, in display order — a file gets the same ops as its
  * row (set-main only when it is NOT already the main file, matching the row's
- * conditional `main` button), a folder gets its row's `+` and `✎` ops.
+ * conditional `main` button), a folder gets its row's `+` and `✎` ops and delete.
  */
 export function treeMenuItems(target: TreeMenuTarget, readOnly = false): TreeMenuItemSpec[] {
   if (readOnly) return treeMenuItems(target).filter(({id}) =>
@@ -47,6 +48,7 @@ export function treeMenuItems(target: TreeMenuTarget, readOnly = false): TreeMen
       { id: "new-file-in-folder", label: "New file here" },
       { id: "new-subfolder", label: "New subfolder…" },
       { id: "rename-folder", label: "Rename folder" },
+      { id: "delete-folder", label: "Delete folder…" },
     ];
   }
   if (target.kind === "binary") {

@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   buildFileTree,
+  fallbackFileId,
   planFolderCreate,
+  filesUnderFolder,
   planFolderRename,
   FOLDER_STARTER_BASENAME,
   type TreeNode,
@@ -164,6 +166,19 @@ describe("buildFileTree", () => {
   });
 });
 
+describe("filesUnderFolder", () => {
+  it("takes live files at any depth and nothing beside the folder", () => {
+    const files = [
+      { fileId: "a", path: "/ch/intro.typ" },
+      { fileId: "b", path: "ch/sub/deep.typ" },
+      { fileId: "gone", path: "/ch/old.typ", deleted: true },
+      { fileId: "c", path: "/ch.typ" },
+      { fileId: "d", path: "/chapters/x.typ" },
+    ];
+    expect(filesUnderFolder(files, "/ch").map((f) => f.fileId)).toEqual(["a", "b"]);
+  });
+});
+
 describe("planFolderRename", () => {
   const files = [
     { fileId: "a", path: "/chapters/intro.typ" },
@@ -266,5 +281,19 @@ describe("planFolderCreate", () => {
   it("ignores deleted files when deduping (a deleted path is free)", () => {
     const files = [{ fileId: "a", path: "/chapters/untitled.typ", deleted: true }];
     expect(planFolderCreate(files, "chapters")?.starterPath).toBe("/chapters/untitled.typ");
+  });
+});
+
+describe("fallbackFileId", () => {
+  const settings = { fileId: "s", path: "/.galley/workbench.json" };
+
+  it("prefers a Typst file, then any other visible file", () => {
+    const bib = { fileId: "b", path: "/b.bib" };
+    expect(fallbackFileId([settings, bib, { fileId: "c", path: "/c.typ" }])).toBe("c");
+    expect(fallbackFileId([settings, bib, { fileId: "c", path: "/c.typ", deleted: true }])).toBe("b");
+  });
+
+  it("never picks a hidden settings file", () => {
+    expect(fallbackFileId([settings])).toBeNull();
   });
 });

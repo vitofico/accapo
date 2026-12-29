@@ -6,6 +6,7 @@ import { compileInputKey } from "../useCompiler.js";
 import { layoutCandidates, replaceScratchMain } from "../layout-auditions.js";
 import { Preview } from "./Preview.js";
 import { DiffReview } from "./DiffReview.js";
+import { NumberField } from "./NumberField.js";
 interface Candidate {
   label: string;
   source: string;
@@ -126,12 +127,11 @@ export function LayoutAuditions({
       </label>
       <label>
         Candidate page cap
-        <input
-          aria-label="Candidate page cap"
-          type="number"
-          min="1"
+        <NumberField
+          label="Candidate page cap"
+          min={1}
           value={cap}
-          onChange={(e) => setCap(Math.max(1, Number(e.target.value) || 1))}
+          onChange={setCap}
         />
       </label>
       <button disabled={busy || !canMutate} onClick={() => void generate()}>

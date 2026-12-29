@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GALLEY_UPSTREAM_HEADER } from "@galley/shared";
 import { createProxyHandler, loadUpstreams } from "./index.js";
@@ -306,4 +311,158 @@ describe("createProxyHandler — optional bearer gate", () => {
     });
     expect(res.status).toBe(200);
   });
+});
+
+describe("createProxyHandler — real upstream", () => {
+  const seen: { headers: IncomingHttpHeaders; body: string }[] = [];
+  let server: Server;
+  let url: string;
+  let answer: (res: ServerResponse) => void;
+  let closed: Promise<void>;
+  let started: Promise<void>;
+
+  beforeEach(async () => {
+    seen.length = 0;
+    let begin!: () => void;
+    let end!: () => void;
+    started = new Promise((resolve) => (begin = resolve));
+    closed = new Promise((resolve) => (end = resolve));
+    server = createServer((req, res) => {
+      res.once("close", end);
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        seen.push({ headers: req.headers, body });
+        begin();
+        answer(res);
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    server.close();
+    vi.restoreAllMocks();
+  });
+
+  const send = (init: RequestInit = {}) =>
+    createProxyHandler(
+      loadUpstreams({ UPSTREAM_LOCAL_URL: url, UPSTREAM_LOCAL_KEY: "Bearer sk-secret" }),
+      { allowedOrigins: ORIGINS },
+    ).request("/forward/messages", {
+      method: "POST",
+      body: "{}",
+      ...init,
+      headers: {
+        [GALLEY_UPSTREAM_HEADER]: "local",
+        "content-type": "application/json",
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+
+  it("forwards only what the model API needs and drops the provider's cookies", async () => {
+    answer = (res) => res.setHeader("set-cookie", "tracker=1").setHeader("x-request-id", "r1").end("ok");
+    const res = await send({
+      headers: {
+        cookie: "session=private",
+        "x-forwarded-for": "192.0.2.7",
+        forwarded: "for=192.0.2.7",
+        "x-real-ip": "192.0.2.7",
+        "proxy-authorization": "Basic private",
+        "x-api-key": "client-key",
+        "anthropic-version": "2023-06-01",
+        "openai-project": "p1",
+      },
+    });
+    expect(await res.text()).toBe("ok");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(res.headers.get("x-request-id")).toBe("r1");
+    expect(seen[0]!.body).toBe("{}");
+    expect(seen[0]!.headers).toMatchObject({
+      authorization: "Bearer sk-secret",
+      "content-type": "application/json",
+      "anthropic-version": "2023-06-01",
+      "openai-project": "p1",
+    });
+    for (const name of ["cookie", "x-forwarded-for", "forwarded", "x-real-ip", "proxy-authorization", "x-api-key", GALLEY_UPSTREAM_HEADER])
+      expect(seen[0]!.headers, name).not.toHaveProperty(name);
+  });
+
+  it("stops the upstream request when the client cancels, and does not call that a failure", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    answer = () => {}; // never answers
+    const client = new AbortController();
+    const res = send({ signal: client.signal });
+    await started;
+    client.abort();
+    await closed;
+    expect((await res).status).toBe(408);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("logs which upstream failed and why, without its address or key", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    answer = (res) => res.writeHead(307, { location: "http://internal.example/" }).end("moved");
+    expect((await send()).status).toBe(502);
+    server.closeAllConnections();
+    server.close();
+    await once(server, "close");
+    expect((await send()).status).toBe(502);
+    expect(log.mock.calls).toEqual([
+      ["[galley/proxy] upstream local redirected: HTTP 307"],
+      ["[galley/proxy] upstream local failed: ECONNREFUSED"],
+    ]);
+  });
+
+  it("lets a running answer finish after a stop signal", async () => {
+    let upstream!: ServerResponse;
+    answer = (res) => {
+      upstream = res;
+      res.writeHead(200, { "content-type": "text/event-stream" }).write("first ");
+    };
+    const free = createServer().listen(0, "127.0.0.1");
+    await once(free, "listening");
+    const { port } = free.address() as AddressInfo;
+    free.close();
+    await once(free, "close");
+    const path = (relative: string) => new URL(relative, import.meta.url);
+    const child = spawn(
+      process.execPath,
+      // The command the deployments use: one process, so the signal reaches the service.
+      ["--import", path("../node_modules/tsx/dist/loader.mjs").href, fileURLToPath(path("./server.ts"))],
+      {
+        env: { ...process.env, PORT: String(port), UPSTREAM_LOCAL_URL: url, UPSTREAM_LOCAL_KEY: "k" },
+        stdio: ["ignore", "ignore", "inherit"],
+      },
+    );
+    try {
+      const exit = once(child, "exit");
+      const base = `http://127.0.0.1:${port}`;
+      await vi.waitFor(async () => expect((await fetch(`${base}/readyz`)).status).toBe(200), 10_000);
+      const res = await fetch(`${base}/forward/messages`, {
+        method: "POST",
+        body: "{}",
+        headers: { [GALLEY_UPSTREAM_HEADER]: "local", connection: "close" },
+      });
+      const text = res.text();
+      child.kill("SIGTERM");
+      await vi.waitFor(() => expect(fetch(`${base}/readyz`)).rejects.toThrow());
+      upstream.end("last");
+      expect(await text).toBe("first last");
+      expect(await exit).toEqual([0, null]);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+});
+
+it("reports not ready while draining, and stays alive", async () => {
+  let draining = false;
+  const proxy = createProxyHandler(UPSTREAMS, { allowedOrigins: ORIGINS, isDraining: () => draining });
+  expect((await proxy.request("/readyz")).status).toBe(200);
+  draining = true;
+  expect((await proxy.request("/readyz")).status).toBe(503);
+  expect((await proxy.request("/healthz")).status).toBe(200);
 });

@@ -7,8 +7,11 @@ import { errorResult } from "./read-tools.js";
 import { registerSemanticSearch } from "./semantic-search.js";
 import { createToolSurface, type ReadLimitOverrides } from "./surface.js";
 
-async function setup(files: Record<string, string>, readLimits: ReadLimitOverrides = {}) {
+async function setup(files: Record<string, string>, readLimits: ReadLimitOverrides = {}, images = 0) {
   const project = new CollabProject();
+  for (let i = 0; i < images; i++)
+    project.createBinary(`/a${i}.png`,
+      { type: "binary", hash: "a".repeat(64), size: 1, mime: "image/png" }, { kind: "human", userId: "owner" });
   for (const [path, text] of Object.entries(files))
     project.create(path, text, { kind: "human", userId: "owner" });
   const surface = createToolSurface(project, "/main.typ", { kind: "agent", runId: "test" }, undefined, { readLimits });
@@ -100,6 +103,21 @@ describe("semantic_search", () => {
     const last = await search("ending", { cursor: next.nextCursor });
     expect(last).toMatchObject({ incomplete: false, matches: [{ path: "/b.md", start: 0 }] });
     expect(last.nextCursor).toBeUndefined();
+  });
+
+  it("does not spend the file window on images", async () => {
+    const { search } = await setup({ "/text.typ": "battery" }, {}, 80);
+    const result = await search("battery");
+    expect(result).toMatchObject({ incomplete: false, matches: [{ path: "/text.typ" }] });
+    expect(result.nextCursor).toBeUndefined();
+  });
+
+  it("still stops after 64 files that were read", async () => {
+    const files = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`/${String(i).padStart(2, "0")}.md`, i === 64 ? "battery" : " "]));
+    const { search } = await setup(files);
+    const first = await search("battery");
+    expect(first).toMatchObject({ matches: [], nextCursor: "64:0" });
+    expect((await search("battery", { cursor: first.nextCursor })).matches).toMatchObject([{ path: "/64.md" }]);
   });
 
   it("honors configured byte caps before ranking and keeps zero-document windows honest", async () => {

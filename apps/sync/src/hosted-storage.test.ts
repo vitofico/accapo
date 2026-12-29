@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { expect, it, vi } from "vitest";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
@@ -5,8 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 import {
+  BLOB_CHUNK_BYTES,
   BlobTransport,
   CollabProject,
+  decodeFrame,
+  encodeFrame,
+  planTransfer,
   sha256Hex,
   restoreDoc,
   type WebSocketLike,
@@ -16,9 +21,13 @@ import {
   FsHostedStorage,
   FsProjectStore,
 } from "@galley/persistence";
+import type { HostedStorage } from "@galley/shared";
 import * as Y from "yjs";
 import { AggregateStorageQuota } from "./aggregate-storage-quota.js";
-import { HOSTED_BLOB_SUBPROTOCOL } from "./hosted-blob-handler.js";
+import {
+  HOSTED_BLOB_SUBPROTOCOL,
+  HostedBlobHandler,
+} from "./hosted-blob-handler.js";
 import { startSyncServer, type SyncServerHandle } from "./sync-server.js";
 const origin = "https://editor.test";
 const human = { kind: "human", userId: "alice" } as const;
@@ -310,7 +319,6 @@ it("rejects corrupt uploads and owner-budget overflow without acknowledging dura
   }
 });
 it("holds completed transfer reservations through storage, rejects id reuse and drains in-flight writes at shutdown", async () => {
-  const { planTransfer, encodeFrame } = await import("@galley/collab");
   let unblock!: () => void, began!: () => void;
   const gate = new Promise<void>((r) => {
     unblock = r;
@@ -582,3 +590,49 @@ it("uploads and retrieves four assets through bounded busy periods without edits
     await rm(root, { recursive: true, force: true });
   }
 }, 15000);
+
+it("lets a slow upload go on and gives the reservation of a silent one back", async () => {
+  vi.useFakeTimers();
+  try {
+    const events = new EventEmitter();
+    const terminate = vi.fn();
+    const aborts: string[] = [];
+    const socket = Object.assign(events, {
+      readyState: 1,
+      bufferedAmount: 0,
+      send: (data: Uint8Array) => {
+        const frame = decodeFrame(data);
+        if (frame.kind === "abort") aborts.push(frame.reason);
+      },
+      close: () => undefined,
+      terminate,
+      addEventListener: (type: string, listener: (event: unknown) => void) =>
+        events.on(type, listener),
+      removeEventListener: (type: string, listener: (event: unknown) => void) =>
+        events.off(type, listener),
+    });
+    const handler = new HostedBlobHandler({} as HostedStorage);
+    handler.handleConnection(socket as unknown as WebSocket, "room");
+    const bytes = new Uint8Array(BLOB_CHUNK_BYTES * 20);
+    const upload = planTransfer("slow", bytes, "a".repeat(64), "image/png");
+    const send = (frame: Parameters<typeof encodeFrame>[0]) =>
+      events.emit("message", { data: encodeFrame(frame) });
+    let idle = false;
+    await vi.advanceTimersByTimeAsync(59_000);
+    send(upload.header);
+    void handler.whenIdle().then(() => (idle = true));
+    for (const chunk of upload.data.slice(0, 15)) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      send(chunk);
+    }
+    expect(terminate).not.toHaveBeenCalled();
+    expect(aborts).toEqual([]);
+    expect(idle).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(aborts).toEqual(["idle-timeout"]);
+    expect(idle).toBe(true);
+    events.emit("close");
+  } finally {
+    vi.useRealTimers();
+  }
+});

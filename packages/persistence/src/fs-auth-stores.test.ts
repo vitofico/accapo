@@ -5,9 +5,10 @@
  * token is rejected BEFORE any filesystem access (no path traversal).
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile, mkdir, readdir } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile, mkdir, readdir, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { FsSessionStore, FsOidcLoginStateStore } from "./index.js";
 import type { OidcLoginState, SessionRecord } from "@galley/shared";
 
@@ -57,6 +58,77 @@ describe("FsSessionStore", () => {
     expect((await readdir(root)).includes("secret.json")).toBe(true);
   });
 
+  const names = () => readdir(join(root, "sessions"));
+  const hashed = (id: string) => `${createHash("sha256").update(id).digest("hex")}.json`;
+  const plant = async (name: string, body: string) => {
+    await mkdir(join(root, "sessions"), { recursive: true });
+    await writeFile(join(root, "sessions", name), body);
+  };
+
+  it("files a session under a hash, so a listing of the folder is not a set of logins", async () => {
+    const s = new FsSessionStore(root);
+    const { id } = await s.create(rec());
+    expect(await names()).toEqual([hashed(id)]);
+    expect((await stat(join(root, "sessions"))).mode & 0o077).toBe(0);
+    // What a listing shows must not work as a cookie, in any letter case.
+    const shown = hashed(id).slice(0, -5);
+    expect(await s.getValid(shown, 1_000)).toBeNull();
+    expect(await s.getValid(shown.toUpperCase(), 1_000)).toBeNull();
+    expect(await s.getValid(id, 1_000)).toEqual(rec());
+    await s.delete(id);
+    expect(await names()).toEqual([]);
+  });
+
+  it("keeps a session of an earlier version signed in and moves it to its hash", async () => {
+    await plant("earlier-session.json", JSON.stringify(rec()));
+    // Two requests, as the web server and the relay may send them.
+    const both = await Promise.all(
+      [new FsSessionStore(root), new FsSessionStore(root)].map((s) => s.getValid("earlier-session", 1_000)),
+    );
+    expect(both).toEqual([rec(), rec()]);
+    expect(await names()).toEqual([hashed("earlier-session")]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("accepts a session of an earlier version from a read-only volume", async () => {
+    await plant("earlier.json", JSON.stringify(rec()));
+    await chmod(join(root, "sessions"), 0o500);
+    try {
+      expect(await new FsSessionStore(root).getValid("earlier", 1_000)).toEqual(rec());
+    } finally {
+      await chmod(join(root, "sessions"), 0o700);
+    }
+  });
+
+  it("deletes a session of an earlier version at sign-out, at account closure and when it expires", async () => {
+    const s = new FsSessionStore(root);
+    for (const end of [
+      () => s.delete("earlier"),
+      () => s.revokeUser("oidc:abc"),
+      () => s.deleteExpired(10_000),
+    ]) {
+      await plant("earlier.json", JSON.stringify(rec()));
+      await end();
+      expect(await names()).toEqual([]);
+    }
+  });
+
+  it("closes every session of a user although one file is damaged", async () => {
+    const s = new FsSessionStore(root, (() => {
+      let n = 0;
+      return () => `session-${n++}`;
+    })());
+    await s.create(rec());
+    await s.create(rec());
+    const other = await s.create(rec({ userId: "oidc:other" }));
+    await plant("0bad.json", "");
+    await s.revokeUser("oidc:abc");
+    expect(await names()).toEqual([hashed(other.id)]);
+    await plant("0bad.json", "");
+    expect(await s.getValid("0bad", 1_000)).toBeNull();
+    await s.deleteExpired(1_000);
+    expect(await names()).toEqual([hashed(other.id)]);
+  });
+
   it("deleteExpired reaps only lapsed sessions", async () => {
     const s = new FsSessionStore(root);
     const a = await s.create(rec({ expiresAtMs: 5_000 }));
@@ -88,6 +160,39 @@ describe("FsOidcLoginStateStore", () => {
     await s.put(state("old1"));
     expect(await s.consume("old1", 10_000)).toBeNull(); // expired
     expect(await s.consume("old1", 1_000)).toBeNull(); // and gone
+  });
+
+  it("gives a state to one of two simultaneous callbacks", async () => {
+    const [a, b] = [new FsOidcLoginStateStore(root), new FsOidcLoginStateStore(root)];
+    for (let i = 0; i < 50; i++) {
+      await a.put(state("twice"));
+      const answers = await Promise.all([a.consume("twice", 1_000), b.consume("twice", 1_000)]);
+      expect(answers.filter(Boolean)).toHaveLength(1);
+    }
+    expect(await readdir(join(root, "login-state"))).toEqual([]);
+  });
+
+  it("refuses a state that never expires", async () => {
+    await mkdir(join(root, "login-state"));
+    const body = JSON.stringify(state("forever")).replace("9999", "1e999");
+    await writeFile(join(root, "login-state", "forever.json"), body);
+    expect(await new FsOidcLoginStateStore(root).consume("forever", 1_000)).toBeNull();
+  });
+
+  it("deleteExpired keeps only attempts that can still finish, and recent temporary files", async () => {
+    const s = new FsOidcLoginStateStore(root);
+    const now = Date.now();
+    const dir = join(root, "login-state");
+    await s.deleteExpired(now); // no folder yet
+    await s.put({ ...state("live"), expiresAtMs: now + 1_000 });
+    await s.put({ ...state("lapsed"), expiresAtMs: now });
+    await writeFile(join(dir, "damaged.json"), "{");
+    await writeFile(join(dir, "new.json.tmp-1"), "");
+    await writeFile(join(dir, "old.json.tmp-2"), "");
+    const twoHoursAgo = new Date(now - 2 * 60 * 60 * 1000);
+    await utimes(join(dir, "old.json.tmp-2"), twoHoursAgo, twoHoursAgo);
+    await s.deleteExpired(now);
+    expect((await readdir(dir)).sort()).toEqual(["live.json", "new.json.tmp-1"]);
   });
 
   it("rejects an unsafe state key without touching the filesystem", async () => {

@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -1053,10 +1056,10 @@ describe("buildBrowserCompiler (F9/F5)", () => {
     let calls = 0;
     const rpc = async (): Promise<ControlRpcOutcome> => {
       calls++;
-      return { ok: false, error: COMPILE_PENDING_REFUSAL };
+      return { ok: false, error: COMPILE_PENDING_REFUSAL, code: "compile_pending" };
     };
     const out = await buildBrowserCompiler({ rpc, projectId: "proj-1", pendingRetryMs: 0 })();
-    expect(out).toEqual({ error: COMPILE_PENDING_REFUSAL });
+    expect(out).toEqual({ error: COMPILE_PENDING_REFUSAL, code: "compile_pending" });
     expect(calls).toBe(8);
   });
 
@@ -1442,7 +1445,8 @@ describe("export_document artifact (A1) — the kernel both-must-match handshake
   it("uses one SDK tool for verified artifact delivery and one-shot local saving", async () => {
     const server = new McpServer({ name: "test", version: "1" });
     const blob = fakeBlobSession();
-    const writes: string[] = [];
+    const folder = await mkdtemp(join(tmpdir(), "accapo-export-"));
+    const destPath = join(folder, "out.pdf");
     let requests = 0;
     registerExportDocumentTool(server, {
       blob: () => blob, mintTransferId: () => MINT,
@@ -1451,7 +1455,6 @@ describe("export_document artifact (A1) — the kernel both-must-match handshake
         blob.deliver({ bytes: new Uint8Array([1]), hash: HASH, size: 1, mime: "application/pdf", transferId: MINT });
         return { ok: true, result: { transferId: MINT, hash: HASH, size: 1, mime: "application/pdf" } };
       },
-      writeFile: async (path) => { writes.push(path); },
     });
     const client = new Client({ name: "test", version: "1" });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -1462,13 +1465,14 @@ describe("export_document artifact (A1) — the kernel both-must-match handshake
       expect((await call({ delivery: "embedded" })).isError).toBe(true);
       expect((await call({ delivery: "save" })).isError).toBe(true);
       expect((await call()).structuredContent).toMatchObject({ status: "exported", hash: HASH });
-      const save = { delivery: "save", hash: HASH, destPath: "out.pdf" };
+      const save = { delivery: "save", hash: HASH, destPath };
       expect((await call(save)).structuredContent).toMatchObject({ status: "saved" });
       expect((await call(save)).isError).toBe(true);
-      expect(writes).toEqual(["out.pdf"]);
+      expect([...(await readFile(destPath))]).toEqual([1]);
       expect(requests).toBe(1);
     } finally {
       await client.close();
+      await rm(folder, { recursive: true, force: true });
     }
   });
 
@@ -1568,7 +1572,13 @@ function fakeHashBlobSession(): KernelBlobSession & {
 
 describe("export_document save (F11) — write held artifact bytes to local disk", () => {
   const HASH = "c".repeat(64);
-  const DEST = "/tmp/galley-export.pdf";
+  let folder: string;
+  let DEST: string;
+  beforeAll(async () => {
+    folder = await mkdtemp(join(tmpdir(), "accapo-export-"));
+    DEST = join(folder, "galley-export.pdf");
+  });
+  afterAll(() => rm(folder, { recursive: true, force: true }));
   const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF"
 
   const heldBlob = (): ReceivedBlob => ({ bytes: BYTES, hash: HASH, size: BYTES.length, mime: "application/pdf" });
@@ -1576,18 +1586,12 @@ describe("export_document save (F11) — write held artifact bytes to local disk
   it("SAVES the held bytes to destPath and CONSUMES the hold", async () => {
     const blob = fakeHashBlobSession();
     blob.seed(heldBlob());
-    const captured: { path?: string; data?: Uint8Array } = {};
-    const writeFile = async (path: string, data: Uint8Array): Promise<void> => {
-      captured.path = path;
-      captured.data = data;
-    };
-    const { saveArtifact } = captureSaveArtifactTool({ blob: () => blob, writeFile });
+    const { saveArtifact } = captureSaveArtifactTool({ blob: () => blob });
 
     const res = await saveArtifact({ hash: HASH, destPath: DEST });
     expect(res.isError).toBeFalsy();
     expect(JSON.parse(res.content[0]!.text)).toEqual({ status: "saved", path: DEST, size: BYTES.length });
-    expect(captured.path).toBe(DEST);
-    expect(captured.data).toEqual(BYTES);
+    expect(new Uint8Array(await readFile(DEST))).toEqual(BYTES);
 
     // The hold is CONSUMED — a second save with the same hash fails closed.
     const second = await saveArtifact({ hash: HASH, destPath: DEST });
@@ -1621,34 +1625,43 @@ describe("export_document save (F11) — write held artifact bytes to local disk
     expect(wrote).toBe(false);
   });
 
-  it("FAILS CLOSED on an unwritable destPath and RE-PINS the bytes for a retry", async () => {
+  it("names why a save failed, leaves no partial file and keeps the PDF for a retry", async () => {
     const blob = fakeHashBlobSession();
     blob.seed(heldBlob());
-    let attempts = 0;
-    const captured: { data?: Uint8Array } = {};
-    const writeFile = async (_path: string, data: Uint8Array): Promise<void> => {
-      attempts += 1;
-      if (attempts === 1) throw new Error("EACCES: permission denied, open '/root/x.pdf'");
-      captured.data = data;
-    };
-    const { saveArtifact } = captureSaveArtifactTool({ blob: () => blob, writeFile });
+    let diskFull = true;
+    const { saveArtifact } = captureSaveArtifactTool({
+      blob: () => blob,
+      writeFile: async (file, data) => {
+        if (!diskFull) return file.writeFile(data);
+        await file.writeFile(data.subarray(0, 2));
+        throw Object.assign(new Error("ENOSPC: private detail"), { code: "ENOSPC" });
+      },
+    });
+    const destPath = join(folder, "retry.pdf");
+    const existing = join(folder, "taken.pdf");
+    await writeFile(existing, "keep");
+    for (const [path, reason] of [
+      ["reports/retry.pdf", /absolute path/],
+      ["~/retry.pdf", /absolute path/],
+      [join(folder, "missing", "retry.pdf"), /could not write .*folder of destPath does not exist/],
+      [existing, /could not write .*already exists/],
+      [destPath, /could not write .*disk is full/],
+    ] as const) {
+      const failed = await saveArtifact({ hash: HASH, destPath: path });
+      expect(failed.isError).toBe(true);
+      expect(failed.content[0]!.text).toMatch(reason);
+      expect(failed.content[0]!.text).not.toContain("private detail");
+      expect(blob.hasBlob(HASH)).toBe(true);
+    }
+    expect(await readdir(folder)).not.toContain("retry.pdf");
+    expect(await readFile(existing, "utf8")).toBe("keep");
 
-    const res = await saveArtifact({ hash: HASH, destPath: "/root/x.pdf" });
-    expect(res.isError).toBe(true);
-    expect(res.content[0]!.text).toMatch(/could not write/);
-    // The bytes are RE-PINNED so the agent can retry with a writable path.
-    expect(blob.hasBlob(HASH)).toBe(true);
-
-    const retry = await saveArtifact({ hash: HASH, destPath: DEST });
-    expect(retry.isError).toBeFalsy();
-    expect(JSON.parse(retry.content[0]!.text)).toEqual({ status: "saved", path: DEST, size: BYTES.length });
-    expect(captured.data).toEqual(BYTES);
+    diskFull = false;
+    expect((await saveArtifact({ hash: HASH, destPath })).isError).toBeFalsy();
+    expect(new Uint8Array(await readFile(destPath))).toEqual(BYTES);
   });
 
   it("requires a matching project, explicit save delivery and a new PDF destination", async () => {
-    const { mkdtemp, writeFile, readFile, rm } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const folder = await mkdtemp(join(tmpdir(), "accapo-export-"));
     try {
       const blob = fakeHashBlobSession();

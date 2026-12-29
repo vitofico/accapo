@@ -183,13 +183,11 @@ describe("real corpus — Overleaf .zip import end to end", () => {
     ]);
   });
 
-  it("surfaces the binary figure as the only dropped path, with honest copy", async () => {
+  it("keeps the binary figure: nothing is listed as dropped", async () => {
     const tree = await readProjectZip(buildOverleafZip());
     const result = importLatexProject(tree);
-    const groups = summarizeDroppedPaths(result.files, result.report);
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.reason).toBe("binary-asset");
-    expect(groups[0]!.paths).toEqual(["/figures/setup.png"]);
+    expect(result.binaryFiles.map((file) => file.path)).toEqual(["/figures/setup.png"]);
+    expect(summarizeDroppedPaths(result.files, result.report, result.binaryFiles)).toEqual([]);
     // …and the asset manifest still records who referenced it.
     expect(result.report.assets).toEqual([
       { path: "/figures/setup.png", referencedBy: ["/main.tex"] },

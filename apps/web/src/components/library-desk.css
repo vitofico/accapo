@@ -75,6 +75,20 @@
   letter-spacing: normal;
   vertical-align: middle;
 }
+/* Empty, it takes no room between its neighbours. */
+.library-announcements:empty {
+  margin-bottom: -1rem;
+}
+.desk-drag-count {
+  position: fixed;
+  left: -100vw;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.45rem;
+  color: var(--ink);
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  font: 600 0.82rem/1.4 var(--font-ui);
+}
 .desk-main .library-subtitle {
   font: 0.85rem/1.5 var(--font-ui);
   margin-top: -0.55rem;
@@ -922,4 +936,15 @@
   .desk-main .library-views summary::after { content: "⌄"; margin-inline-start: var(--space-2); }
   .desk-main .library-views[open] summary::after { transform: rotate(180deg); }
   .desk-main .desk-filter .desk-popup { left: auto; right: 0; }
+}
+/* iOS zooms in when a field under 16px takes focus, and does not zoom back. */
+@media (max-width: 699px), (pointer: coarse) {
+  .library
+    .desk-main
+    :is(
+      input:not([type="checkbox"], .library-card-name-input),
+      select
+    ) {
+    font-size: 1rem;
+  }
 }

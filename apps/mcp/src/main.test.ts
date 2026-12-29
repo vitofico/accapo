@@ -6,10 +6,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadPairing, savePairing } from "./pairing-store.js";
-import { CollabConnection, WebSocketTransport, deriveBootstrap, mintPairingCode, type WebSocketLike } from "@galley/collab";
+import {
+  CollabConnection,
+  CollabProject,
+  WebSocketTransport,
+  deriveBootstrap,
+  getPendingProposals,
+  mintPairingCode,
+  readRunOpen,
+  type WebSocketLike,
+} from "@galley/collab";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
 import { roomFingerprint } from "./config.js";
+import { startFakeControlResponder } from "./fake-control-responder.js";
 import { startFakePairingResponder } from "./pairing-test-responder.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -98,7 +108,7 @@ describe("galley-mcp bin", () => {
           await client.close();
         }
       }
-      expect(await loadPairing(env)).toMatchObject(saved);
+      expect(await loadPairing(env)).toEqual({ pairing: saved });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -144,7 +154,7 @@ describe("galley-mcp bin", () => {
       await savePairing(previous, env);
       browser.connect();
       await client.connect(transport, { timeout: 10_000 });
-      const stored = await loadPairing(env);
+      const stored = (await loadPairing(env)).pairing;
       expect(stored?.controlRoom).toBe(replacement.controlRoom);
       expect(stored?.responseKey === replacement.responseKey).toBe(true);
       expect((await client.listTools()).tools.some((tool) => tool.name === "list_projects")).toBe(true);
@@ -170,7 +180,34 @@ describe("galley-mcp bin", () => {
     try {
       const code = await new Promise((resolve) => child.once("exit", resolve));
       expect(code).toBe(1);
+      expect(stderr).toContain("no durable pairing");
       expect(stderr).toContain("Settings → Agent Access");
+    } finally {
+      child.kill();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("says that a saved pairing exists when it cannot be used, and keeps its content out of the log", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "galley-copied-pairing-"));
+    const file = join(dir, "pairing.json");
+    const saved = {
+      controlRoom: "share-0123456789abcdef0123456789abcdef",
+      responseKey: Buffer.alloc(32, 7).toString("base64url"),
+    };
+    await savePairing(saved, { GALLEY_MCP_PAIRING_FILE: file });
+    await rm(join(dir, "integrity.key")); // as if only pairing.json had been copied
+    const child = spawn(process.execPath, [BIN, "--sync", "ws://127.0.0.1:1"], {
+      env: { ...process.env, GALLEY_MCP_PAIRING_FILE: file },
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    try {
+      expect(await new Promise((resolve) => child.once("close", resolve))).toBe(1);
+      expect(stderr).toContain(`the saved pairing at ${file} cannot be used on this machine`);
+      expect(stderr).not.toContain("no durable pairing");
+      for (const secret of Object.values(saved)) expect(stderr).not.toContain(secret);
     } finally {
       child.kill();
       await rm(dir, { recursive: true, force: true });
@@ -205,6 +242,72 @@ describe("galley-mcp bin", () => {
       ]);
     } finally {
       await client.close();
+    }
+  }, 30_000);
+
+  it.each([
+    ["room", "stdin"],
+    ["room", "SIGTERM"],
+    ["paired", "stdin"],
+  ] as const)("ends its open run when a %s bridge is stopped by %s", async (mode, stop) => {
+    const dir = await mkdtemp(join(tmpdir(), "galley-run-end-"));
+    const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
+    const syncServer = "../../sync/src/sync-server.js";
+    const { startSyncServer } = (await import(syncServer)) as {
+      startSyncServer: (port: number) => Promise<{ port: number; close(): Promise<void> }>;
+    };
+    const relay = await startSyncServer(0);
+    const syncUrl = `ws://127.0.0.1:${relay.port}`;
+    const responseKey = new Uint8Array(32).fill(7);
+    const controlRoom = "share-0123456789abcdef0123456789abcdef";
+    await savePairing({ controlRoom, responseKey: Buffer.from(responseKey).toString("base64url") }, env);
+    // The reviewer's browser: the project's owner in both modes.
+    const responder = startFakeControlResponder({
+      syncUrl, controlRoom, responseKey,
+      projects: [{ projectId: "paper", name: "Paper", mainFile: "/main.typ", files: { "/main.typ": "body\n" } }],
+    });
+    const own = new CollabProject();
+    own.create("/main.typ", "body\n", { kind: "human", userId: "u" });
+    const connection = new CollabConnection(
+      own,
+      new WebSocketTransport(() => new WebSocket(`${syncUrl}/run-end`) as unknown as WebSocketLike),
+      { author: { kind: "human", userId: "u" } },
+    );
+    connection.connect();
+    const client = new Client({ name: "galley-run-end-test", version: "0.0.0" });
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [BIN, "--sync", syncUrl, ...(mode === "room" ? ["--room", "run-end", "--file", "/main.typ"] : [])],
+      env,
+      stderr: "ignore",
+    });
+    try {
+      await client.connect(transport);
+      if (mode === "paired")
+        await client.callTool({ name: "open_project", arguments: { project: "paper" } });
+      const reviewed = mode === "room" ? own : [...responder.openedRooms.values()][0]!;
+      // Paired calls wait for the verdict; the client quits before there is one.
+      void client.callTool({
+        name: "propose_changes",
+        arguments: {
+          project: mode === "room" ? "current" : "paper",
+          request: "x",
+          ops: [{ kind: "edit", path: "/main.typ", edits: [{ search: "body", replace: "text" }] }],
+        },
+      }).catch(() => {});
+      await expect.poll(() => getPendingProposals(reviewed).length, { timeout: 10_000 }).toBe(1);
+      const runId = getPendingProposals(reviewed)[0]!.runId!;
+      expect(readRunOpen(reviewed, runId)).toBe(true);
+      if (stop === "SIGTERM") process.kill(transport.pid!, "SIGTERM");
+      else void client.close();
+      await expect.poll(() => readRunOpen(reviewed, runId), { timeout: 5_000 }).toBe(false);
+    } finally {
+      await client.close();
+      responder.stop();
+      connection.destroy();
+      own.destroy();
+      await relay.close();
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 

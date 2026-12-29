@@ -46,6 +46,18 @@ describe("stripTypstComments", () => {
     expect(out).toContain("https://example.org"); // string content untouched
   });
 
+  it("does NOT treat the slashes of a bare web address as a comment", () => {
+    const out = stripTypstComments(
+      "[see https://x.org/@user/*/a(b)] then @missing <here> // note @a",
+    );
+    expect(out).toContain("] then @missing <here>");
+    expect(out).not.toContain("@user");
+    expect(out).not.toContain("@a");
+    expect(stripTypstComments("http:// x // note @a")).toBe(
+      "http:   x           ",
+    );
+  });
+
   it("blanks inline raw content (`…`)", () => {
     const out = stripTypstComments("see `@not-a-ref` here");
     expect(out).not.toContain("@not-a-ref");
@@ -57,6 +69,13 @@ describe("stripTypstComments", () => {
     const out = stripTypstComments("a\n```typst\n@x in fence\n```\nb @real");
     expect(out).not.toContain("@x");
     expect(out).toContain("@real");
+  });
+
+  it("an escaped backtick, quote or slash opens nothing", () => {
+    const src = 'a \\` b \\" c \\/\\/ d <x> @x\n@y `raw`';
+    expect(stripTypstComments(src)).toBe(
+      'a \\` b \\" c \\/\\/ d <x> @x\n@y `   `',
+    );
   });
 
   it("leaves plain markup (and real refs/labels) untouched", () => {

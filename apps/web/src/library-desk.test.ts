@@ -9,6 +9,7 @@ import {
   readCriteria,
   matchRemote,
   deskKey,
+  forgetProject,
 } from "./library-desk.js";
 
 const rows = ["a", "b", "c", "d"].map((id) => ({
@@ -33,6 +34,20 @@ describe("project library organization", () => {
     });
     expect(deskKey("account:a")).not.toBe(deskKey("local:a"));
     expect(readCriteria({ section: "unknown" })).toEqual(standard);
+  });
+  it("forgets a deleted project everywhere and keeps the others", () => {
+    const desk = {
+      ...defaultDesk,
+      pins: ["a", "b"],
+      opened: ["b", "a"],
+      collections: [{ name: "Letters", ids: ["a", "c"] }],
+    };
+    expect(forgetProject(desk, "a")).toEqual({
+      ...defaultDesk,
+      pins: ["b"],
+      opened: ["b"],
+      collections: [{ name: "Letters", ids: ["c"] }],
+    });
   });
   it("files a project in multiple collections without duplication", () => {
     let all = assignCollection([], "Letters", ["a", "b"]);

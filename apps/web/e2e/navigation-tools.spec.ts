@@ -40,6 +40,41 @@ test("search selections survive folding, and scope and selection reset independe
   await expect(input).toBeFocused();
 });
 
+test("search shows a late match in a long line and keeps files folded while the text changes", async ({
+  page,
+}) => {
+  await gotoEditor(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    `${"Plain words. ".repeat(40)}A rare needle ${"and more. ".repeat(40)}`,
+  );
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const panel = page.getByTestId("search-panel");
+  const input = panel.getByTestId("search-input");
+  await input.fill("needle");
+  const row = panel.getByTestId("search-result");
+  await expect(row).toContainText("rare needle and more");
+  const shown = await row.locator("mark").evaluate((mark) => {
+    const hit = mark.getBoundingClientRect();
+    const box = mark.parentElement!.getBoundingClientRect();
+    return hit.left >= box.left && hit.right <= box.right;
+  });
+  expect(shown).toBe(true);
+
+  const group = panel.locator(".search-file-path");
+  await group.click();
+  await expect(row).toHaveCount(0);
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("Another needle.");
+  await expect(group).toContainText("(2)");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  await input.fill("needl");
+  await expect(row).toHaveCount(2);
+});
+
 test("outline filters and diagnostic filters recover to the full list", async ({
   page,
 }) => {
@@ -75,4 +110,45 @@ test("outline filters and diagnostic filters recover to the full list", async ({
   await diagnostics.getByText("Reset filters").click();
   await expect(diagnostics).toContainText("unknownone");
   await expect(diagnostics).toContainText("unknowntwo");
+});
+
+test("the outline's Source button keeps Split view and opens the editor from Page view", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("= Root\n\nText\n\n== Branch\n");
+  await page.getByTestId("view-split").click();
+  await chooseWorkspaceAction(page, "outline");
+  const source = page.getByRole("button", { name: /Open source for Branch/ });
+  await source.click();
+  await expect(editor.locator(".cm-activeLine")).toHaveText("== Branch");
+  await expect(page.getByTestId("view-split")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("view-preview").click();
+  await source.click();
+  await expect(editor).toBeVisible();
+  await expect(page.getByTestId("view-write")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a passage link shows the editor in a project left in Page view", async ({ page }) => {
+  await gotoEditor(page, { id: "passage-view" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
+    timeout: 60_000,
+  });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("First line\nSecond line");
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+  await page.getByTestId("view-preview").click();
+  await expect(editor).toBeHidden();
+
+  await page.goto("about:blank");
+  await page.goto("/p/passage-view#passage?" + new URLSearchParams({ file: "main.typ", at: "14" }));
+  await expect(editor).toBeVisible();
+  await expect(editor.locator(".cm-activeLine")).toHaveText("Second line");
 });

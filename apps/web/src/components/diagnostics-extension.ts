@@ -3,10 +3,10 @@
  *
  * Paints compiler diagnostics into a CodeMirror 6 editor:
  *   - squiggly underline marks over each diagnostic's span (error vs warning),
- *   - a gutter marker on each diagnostic's start line (error vs warning).
+ *   - a gutter marker on each diagnostic's start line (error vs warning),
+ *   - the messages in a tooltip over the marked text and on the gutter marker.
  *
- * Diagnostics live in a `StateField`, updated out-of-band via a `StateEffect`
- * (`setDiagnosticsEffect`) which a host dispatches with `setDiagnostics(view, …)`.
+ * The marks live in one `StateField` per source, replaced with `setDiagnostics`.
  * All CSS ships via `EditorView.baseTheme(…)` so this never touches `styles.css`.
  *
  * DEFAULT-OFF: the field starts empty, so an editor that never dispatches an
@@ -25,15 +25,16 @@ import {
   EditorView,
   gutter,
   GutterMarker,
+  hoverTooltip,
 } from "@codemirror/view";
 import {
   type EditorState,
   type Extension,
-  RangeSetBuilder,
   StateEffect,
   StateField,
 } from "@codemirror/state";
 import type { Diagnostic } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 
 /** A resolved, paintable diagnostic range in absolute UTF-16 offsets. */
 export interface DiagnosticRange {
@@ -97,71 +98,82 @@ function posToOffset(line: number, column: number, lineStarts: number[], docLen:
 // CM6 extension
 // ---------------------------------------------------------------------------
 
-/** Effect carrying the latest diagnostics set into the editor state. */
-export const setDiagnosticsEffect = StateEffect.define<Diagnostic[]>();
+/**
+ * Compile results describe the text that was compiled, so between compiles their
+ * marks move with the edits. The live lint describes the current text and is
+ * replaced after each edit. Each source keeps its own marks, so that a new lint
+ * result never puts old compile positions back.
+ */
+export type DiagnosticSource = "compiler" | "lint";
 
-/** The diagnostics currently held in editor state. */
-const diagnosticsField = StateField.define<Diagnostic[]>({
-  create() {
-    return [];
-  },
-  update(value, tr) {
-    for (const e of tr.effects) {
-      if (e.is(setDiagnosticsEffect)) return e.value;
-    }
-    return value;
-  },
-});
+const setDiagnosticsEffect = StateEffect.define<{
+  source: DiagnosticSource;
+  diagnostics: readonly Diagnostic[];
+}>();
 
-const errorMark = Decoration.mark({ class: "cm-diagnostic-error" });
-const warningMark = Decoration.mark({ class: "cm-diagnostic-warning" });
+function underlineField(source: DiagnosticSource) {
+  return StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(value, tr) {
+      for (const e of tr.effects)
+        if (e.is(setDiagnosticsEffect) && e.value.source === source)
+          return buildUnderlines(tr.state, e.value.diagnostics);
+      return tr.docChanged ? value.map(tr.changes) : value;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+}
+const underlineFields = [underlineField("compiler"), underlineField("lint")];
 
-/** Build the underline decoration set from the field's diagnostics. */
-const underlineField = StateField.define<DecorationSet>({
-  create(state) {
-    return buildUnderlines(state);
-  },
-  update(value, tr) {
-    if (tr.docChanged || tr.effects.some((e) => e.is(setDiagnosticsEffect))) {
-      return buildUnderlines(tr.state);
-    }
-    return value;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
-
-function buildUnderlines(state: EditorState): DecorationSet {
-  const diagnostics = state.field(diagnosticsField);
-  // Most edits happen with nothing to paint: skip copying the document.
+function buildUnderlines(state: EditorState, diagnostics: readonly Diagnostic[]): DecorationSet {
+  // Most results are empty: skip copying the document.
   if (diagnostics.length === 0) return Decoration.none;
-  const ranges = diagnosticsToRanges(state.doc.toString(), diagnostics);
-  // RangeSetBuilder requires ascending `from`; sort defensively.
-  ranges.sort((a, b) => a.from - b.from || a.to - b.to);
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const r of ranges) {
-    builder.add(r.from, r.to, r.severity === "error" ? errorMark : warningMark);
-  }
-  return builder.finish();
+  const text = state.doc.toString();
+  const marks = diagnostics.flatMap((diagnostic) =>
+    diagnosticsToRanges(text, [diagnostic]).map(({ from, to, severity }) =>
+      Decoration.mark({
+        class: severity === "error" ? "cm-diagnostic-error" : "cm-diagnostic-warning",
+        diagnostic,
+      }).range(from, to),
+    ),
+  );
+  return Decoration.set(marks, true);
+}
+
+/** The marked diagnostics that touch `from..to`, at their current positions. */
+export function diagnosticsIn(
+  state: EditorState,
+  from: number,
+  to: number,
+): { from: number; to: number; diagnostic: Diagnostic }[] {
+  const found: { from: number; to: number; diagnostic: Diagnostic }[] = [];
+  for (const field of underlineFields)
+    state.field(field).between(from, to, (start, end, mark) => {
+      found.push({ from: start, to: end, diagnostic: mark.spec.diagnostic as Diagnostic });
+    });
+  return found;
 }
 
 class DiagnosticGutterMarker extends GutterMarker {
-  constructor(private readonly severity: string) {
+  constructor(
+    private readonly severity: "error" | "warning",
+    private readonly messages: string,
+  ) {
     super();
   }
   override eq(other: DiagnosticGutterMarker): boolean {
-    return other.severity === this.severity;
+    return other.severity === this.severity && other.messages === this.messages;
   }
   override toDOM(): Node {
     const span = document.createElement("span");
     span.className =
       this.severity === "error" ? "cm-diagnostic-gutter-error" : "cm-diagnostic-gutter-warning";
     span.textContent = this.severity === "error" ? "●" : "▲"; // ● / ▲
+    // CodeMirror hides its gutters from screen readers, so a title is enough.
+    span.title = this.messages;
     return span;
   }
 }
-
-const errorGutterMarker = new DiagnosticGutterMarker("error");
-const warningGutterMarker = new DiagnosticGutterMarker("warning");
 
 /**
  * Gutter showing one marker per diagnostic line. Error wins over warning when
@@ -171,12 +183,12 @@ const warningGutterMarker = new DiagnosticGutterMarker("warning");
 const diagnosticGutter = gutter({
   class: "cm-diagnostic-gutter",
   lineMarker(view, line) {
-    let marker: GutterMarker | null = null;
-    view.state.field(underlineField).between(line.from, line.to, (_from, _to, mark) => {
-      marker = mark === errorMark ? errorGutterMarker : warningGutterMarker;
-      return mark === errorMark ? false : undefined;
-    });
-    return marker;
+    const found = diagnosticsIn(view.state, line.from, line.to).map(({ diagnostic }) => diagnostic);
+    if (found.length === 0) return null;
+    return new DiagnosticGutterMarker(
+      found.some((d) => d.severity === "error") ? "error" : "warning",
+      found.map((d) => [`${d.severity}: ${d.message}`, ...(d.hints ?? [])].join("\n")).join("\n\n"),
+    );
   },
   // Only rebuild markers when diagnostics actually change.
   lineMarkerChange: (update) =>
@@ -184,6 +196,33 @@ const diagnosticGutter = gutter({
     update.docChanged,
   // No `initialSpacer`: with no diagnostics the gutter reserves no width, so the
   // default-off path stays visually identical to an editor without this gutter.
+});
+
+/** Shows what is wrong with the marked text under the pointer. */
+const diagnosticTooltip = hoverTooltip((view, pos, side) => {
+  const found = diagnosticsIn(view.state, pos, pos).filter(
+    ({ from, to }) => !(from === pos && side < 0) && !(to === pos && side > 0),
+  );
+  if (found.length === 0) return null;
+  return {
+    pos: Math.min(...found.map(({ from }) => from)),
+    end: Math.max(...found.map(({ to }) => to)),
+    above: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "cm-diagnostic-tooltip";
+      const line = (className: string, text: string) => {
+        const row = dom.appendChild(document.createElement("div"));
+        row.className = className;
+        row.textContent = text;
+      };
+      for (const { diagnostic } of found) {
+        line(`diag-${diagnostic.severity}`, `${diagnostic.severity}: ${diagnostic.message}`);
+        for (const hint of diagnostic.hints ?? []) line("diag-hint", `${ui("Hint")} · ${hint}`);
+      }
+      return { dom };
+    },
+  };
 });
 
 const diagnosticsTheme = EditorView.baseTheme({
@@ -210,6 +249,20 @@ const diagnosticsTheme = EditorView.baseTheme({
     fontSize: "0.7em",
     lineHeight: "1",
   },
+  ".cm-tooltip:has(.cm-diagnostic-tooltip)": {
+    border: "1px solid var(--line-strong)",
+    background: "var(--paper-raised)",
+    color: "var(--ink)",
+  },
+  ".cm-diagnostic-tooltip": {
+    maxWidth: "28rem",
+    padding: "0.3rem 0.5rem",
+    fontFamily: "var(--font-ui)",
+    fontSize: "0.8rem",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+  },
+  ".cm-diagnostic-tooltip .diag-hint": { color: "var(--ink-soft)" },
 });
 
 /**
@@ -218,15 +271,19 @@ const diagnosticsTheme = EditorView.baseTheme({
  * dispatched, so editors that never call it are unchanged.
  */
 export function diagnosticsExtension(): Extension {
-  return [diagnosticsField, underlineField, diagnosticGutter, diagnosticsTheme];
+  return [underlineFields, diagnosticGutter, diagnosticTooltip, diagnosticsTheme];
 }
 
 /**
- * Dispatch a new diagnostics set into a live view (no remount). Pass `undefined`
- * or `[]` to clear. Safe to call from a React effect keyed on the prop.
+ * Replace the marks of one source in a live view (no remount). Pass `[]` to clear.
+ * Safe to call from a React effect keyed on the prop.
  */
-export function setDiagnostics(view: EditorView, diagnostics?: Diagnostic[]): void {
-  view.dispatch({ effects: setDiagnosticsEffect.of(diagnostics ?? []) });
+export function setDiagnostics(
+  view: Pick<EditorView, "dispatch">,
+  source: DiagnosticSource,
+  diagnostics: readonly Diagnostic[],
+): void {
+  view.dispatch({ effects: setDiagnosticsEffect.of({ source, diagnostics }) });
 }
 
 /**

@@ -70,6 +70,15 @@ describe("FsGroupStore (fs-specific)", () => {
     await expect(store.listMembers(g.id)).rejects.toThrow();
   });
 
+  it("listGroupsForUser passes over stray entries and names a damaged group", async () => {
+    const store = new FsGroupStore(root);
+    const g = await store.createGroup("Lab", "alice");
+    await writeFile(join(root, "groups", ".DS_Store"), "");
+    expect(await store.listGroupsForUser("alice")).toEqual([g]);
+    await writeFile(join(root, "groups", g.id, "members.json"), "{");
+    await expect(store.listGroupsForUser("bob")).rejects.toThrow(`Group folder ${g.id} is damaged`);
+  });
+
   it("listGroupsForUser is [] before any group exists (no groups dir yet)", async () => {
     expect(await new FsGroupStore(root).listGroupsForUser("alice")).toEqual([]);
   });

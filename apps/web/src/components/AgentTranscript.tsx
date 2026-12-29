@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@galley/shared";
+import { plural, ui } from "../ui-locale.js";
 import {
   coalesce,
+  currentStep,
   describe,
   describeArgs,
   stepRole,
@@ -21,21 +23,14 @@ export interface AgentTranscriptProps {
 }
 
 // ---------------------------------------------------------------------------
-// Status glyph helpers
+// Status glyphs
 // ---------------------------------------------------------------------------
 
-function statusGlyph(status: SessionMessage["status"]): string {
-  switch (status) {
-    case "finished":
-      return "✓";
-    case "stopped":
-      return "■";
-    case "error":
-      return "⚠";
-    default:
-      return "";
-  }
-}
+const STATUS = {
+  finished: { glyph: "✓", label: "Finished" },
+  stopped: { glyph: "■", label: "Stopped" },
+  error: { glyph: "⚠", label: "Failed" },
+};
 
 // ---------------------------------------------------------------------------
 // Component
@@ -79,6 +74,9 @@ export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps):
       onScroll={onScroll}
       className="agent-transcript"
       data-testid="agent-transcript"
+      aria-label={ui("Conversation")}
+      // Without a stop of its own, a long chat cannot be scrolled by keyboard.
+      tabIndex={0}
     >
       {/* ------------------------------------------------------------------ */}
       {/* Conversation history (completed turns)                              */}
@@ -87,18 +85,20 @@ export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps):
         if (msg.role === "user") {
           return (
             <div key={msg.id} className="agent-turn agent-turn-user">
-              {msg.text}
+              <span className="sr-only">{ui("You:")} </span>
+              <span className="agent-turn-text">{msg.text}</span>
             </div>
           );
         }
         // assistant turn
-        const glyph = statusGlyph(msg.status);
+        const status = msg.status && STATUS[msg.status];
         return (
           <div key={msg.id} className="agent-turn agent-turn-assistant">
-            {glyph && <span className="agent-turn-status">{glyph}</span>}
-            {msg.text}
+            <span className="sr-only">{ui("Agent:")} {status && `${ui(status.label)}. `}</span>
+            {status && <span className="agent-turn-status" aria-hidden="true">{status.glyph}</span>}
+            <span className="agent-turn-text">{msg.text}</span>
             {!!msg.stepCount && (
-              <span className="agent-turn-steps">{msg.stepCount} steps</span>
+              <span className="agent-turn-steps">{plural(msg.stepCount, "1 step", "{n} steps")}</span>
             )}
           </div>
         );
@@ -107,7 +107,7 @@ export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps):
       {/* ------------------------------------------------------------------ */}
       {/* Live trace (active session only)                                    */}
       {/* ------------------------------------------------------------------ */}
-      {live !== null && rows.length > 0 && (
+      {live !== null && (live.running || rows.length > 0) && (
         <>
           {/* Steps disclosure toggle — only shown when ≥1 step row exists */}
           {stepCount > 0 && (
@@ -127,11 +127,12 @@ export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps):
             data-testid="agent-trace"
             data-steps={showSteps ? "shown" : "hidden"}
           >
-            {/* Live pulse — visible while the run is in-flight */}
+            {/* What the run is doing, also before its first event and while the
+                steps are collapsed. The panel's status region reads it aloud. */}
             {live.running && (
               <li className="agent-trace-live" data-testid="agent-live" aria-hidden="true">
                 <span className="agent-live-dot" />
-                Live
+                {currentStep(live.events)}
               </li>
             )}
 

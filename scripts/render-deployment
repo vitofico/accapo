@@ -2,10 +2,18 @@
 # Render a selected deployment with the operator's release digest applied last.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target="${1:?Usage: scripts/render-deployment deploy/k8s[/overlays/NAME] REGISTRY/IMAGE@sha256:DIGEST}"
+usage="Usage: scripts/render-deployment deploy/k8s[/overlays/NAME] REGISTRY/IMAGE@sha256:DIGEST"
+# stdout is normally redirected to a file, so every refusal must reach stderr.
+refuse() {
+  printf '%s\n%s\n' "$1" "$usage" >&2
+  exit 2
+}
+target="${1:?$usage}"
 image="${2:?An immutable image digest is required}"
-[[ "$target" =~ ^deploy/k8s(/base|/overlays/[a-z-]+)?$ && -f "$target/kustomization.yaml" ]] || exit 2
-[[ "$image" =~ ^[a-zA-Z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]] || exit 2
+[[ "$target" =~ ^deploy/k8s(/base|/overlays/[a-z-]+)?$ && -f "$target/kustomization.yaml" ]] ||
+  refuse "Not a deployment in this checkout: $target"
+[[ "$image" =~ ^[a-zA-Z0-9._:/-]+@sha256:[0-9a-f]{64}$ ]] ||
+  refuse "Not an image pinned by digest (NAME@sha256: and 64 hex digits): $image"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp -R deploy/k8s "$work/k8s"

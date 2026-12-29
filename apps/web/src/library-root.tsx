@@ -31,6 +31,7 @@ import {
   rememberSearchDeviceOnly,
   keepRecoveredProjectLocal,
   keepVerifiedLocalCopy,
+  isCopyConfirmed,
   isLocalOnly,
   listServerCopies,
   restoreServerCopy,
@@ -44,6 +45,7 @@ import { configuredSyncUrlOverride, resolveSyncUrl } from "./share.js";
 import { IdbProjectStore } from "./idb-project-store.js";
 import { loadLocalProfile } from "./local-profile.js";
 import { navigate, routeHref } from "./router.js";
+import { ui } from "./ui-locale.js";
 import {
   hostedConnectorEnabled,
   listConnectedProjects,
@@ -55,21 +57,12 @@ import {
   shouldSeedEinsteinDemo,
 } from "./durable-seed.js";
 import { SAMPLE_PROJECT_NAME } from "./project-sample.js";
+import { newId } from "./new-id.js";
 import { getActiveAuthUser } from "./auth-gate.js";
 import {
   managedSharingActive,
   revokeProjectHumanShares,
 } from "./capability-rooms-client.js";
-
-/** A `proj-…` id, minted like the project store's default generator. */
-function mintProjectId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
 
 /**
  * Create the one preexisting Einstein demo project — ONCE per device. Registers
@@ -84,7 +77,7 @@ async function seedEinsteinDemoOnce(
   ownerId: string,
 ): Promise<boolean> {
   if (!shouldSeedEinsteinDemo()) return false;
-  const id = mintProjectId();
+  const id = newId("proj");
   await store.createProject({ id, name: SAMPLE_PROJECT_NAME, ownerId });
   await store.updateProject(id, {
     createdAt: Date.now(),
@@ -98,8 +91,8 @@ async function seedEinsteinDemoOnce(
 /**
  * Server copies for the library (ADR-0035). On a deployment that keeps them:
  * lists the account's copies, and brings the copy of every project this
- * browser holds up to date in the background, one at a time, so a project
- * needs no opening to be on the server. Undefined where copies are off, and
+ * browser holds up to date in the background, so a project needs no opening to
+ * be on the server. A copy confirmed today is left alone until its project changes. Undefined where copies are off, and
  * then nothing here touches the network.
  */
 function useServerCopies(
@@ -117,6 +110,8 @@ function useServerCopies(
     new Map(),
   );
   const [accountLocalOnly, setAccountLocalOnly] = useState<string[]>([]);
+  const [listingFailed, setListingFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const setState = (id: string, state: ServerCopyState) =>
     setStates((prev) => new Map(prev).set(id, state));
   const uploadState = (
@@ -145,6 +140,7 @@ function useServerCopies(
         store.listProjectsForUser(userId),
       ]);
       if (cancelled) return;
+      setListingFailed(!listed.ok);
       const onServer = listed.ok ? listed.copies : [];
       const accountPrefs = listed.ok ? listed.localOnly : [];
       if (listed.ok) {
@@ -171,6 +167,12 @@ function useServerCopies(
               (!accountPrefs.includes(p.id) || copyOf(p.id) !== undefined),
           )
         : [];
+      const confirmed = new Set(
+        pending.filter((p) => {
+          const copy = copyOf(p.id);
+          return copy !== undefined && isCopyConfirmed(p, copy);
+        }),
+      );
       setCopies(
         onServer.filter(
           (copy) => !erasedProjectIds.current.has(copy.projectId),
@@ -180,20 +182,23 @@ function useServerCopies(
         new Map(
           held.map((p) => [
             p.id,
-            pending.includes(p)
-              ? "uploading"
-              : !listed.ok && !isLocalOnly(p.id)
-                ? "unconfirmed"
-                : "local",
+            confirmed.has(p)
+              ? "server"
+              : pending.includes(p)
+                ? "uploading"
+                : !listed.ok && !isLocalOnly(p.id)
+                  ? "unconfirmed"
+                  : "local",
           ]),
         ),
       );
       queue.current = startLibraryCopyQueue(
-        pending,
-        async (p, signal) => {
+        pending.filter((p) => !confirmed.has(p)),
+        async (p, signal, onProgress) => {
           if (erasedProjectIds.current.has(p.id)) return;
           const result = await uploadServerCopy(p, copyOf(p.id), syncUrl(), {
             signal,
+            onProgress,
           });
           if (cancelled || signal.aborted || erasedProjectIds.current.has(p.id))
             return;
@@ -218,7 +223,16 @@ function useServerCopies(
         controller.abort();
       manualUploads.current.clear();
     };
-  }, [enabled, store, userId]);
+  }, [enabled, store, userId, attempt]);
+
+  // What the last attempt could not confirm is tried again once the connection is back.
+  const unconfirmed = listingFailed || [...states.values()].includes("unconfirmed");
+  useEffect(() => {
+    if (!enabled || !unconfirmed) return;
+    const resume = () => setAttempt((current) => current + 1);
+    window.addEventListener("online", resume);
+    return () => window.removeEventListener("online", resume);
+  }, [enabled, unconfirmed]);
 
   if (!enabled) return undefined;
   return {
@@ -327,7 +341,7 @@ function useServerCopies(
       const erased = await eraseServerCopy(projectId);
       if (!erased.ok) {
         erasedProjectIds.current.delete(projectId);
-        return `The project was not deleted, because the server still holds it. ${erased.error}`;
+        return `${ui("The project was not deleted, because the server still holds it.")} ${ui(erased.error)}`;
       }
       setCopies(
         (previous) =>

@@ -20,6 +20,7 @@ import {
   isHostedConnectorEnabled,
   isServerCopyEnabled,
   resolveInternalMembershipConfig,
+  startAuthSweep,
 } from "./server-config.js";
 import { FsSessionStore, FsOidcLoginStateStore } from "@galley/persistence";
 
@@ -44,6 +45,26 @@ describe("web-server auth store resolution — fail closed", () => {
     expect(() => resolveAuthStores({ GALLEY_AUTH_MODE: "oidc", GALLEY_SESSION_DIR: "  " })).toThrow(
       /GALLEY_SESSION_DIR/,
     );
+  });
+
+  it("deletes expired sessions and sign-in attempts at start and every hour, whatever one store does", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const stores = resolveAuthStores({ GALLEY_SESSION_DIR: "/data/sessions" });
+      const sessions = vi.spyOn(stores.sessionStore, "deleteExpired")
+        .mockRejectedValue(Object.assign(new Error("open '/data/sessions'"), { code: "EIO" }));
+      const states = vi.spyOn(stores.loginStateStore, "deleteExpired").mockResolvedValue();
+      startAuthSweep(stores);
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(sessions.mock.calls).toEqual([[Date.now() - 60 * 60 * 1000], [Date.now()]]);
+      expect(states).toHaveBeenCalledTimes(2);
+      expect(log.mock.calls.flat().join()).toContain("deleting expired sessions failed: Error EIO");
+      expect(log.mock.calls.flat().join()).not.toContain("/data");
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   // Strict-enum hardening on GALLEY_AUTH_MODE: a typo must fail closed, never

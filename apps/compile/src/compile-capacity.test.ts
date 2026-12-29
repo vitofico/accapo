@@ -1,5 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createCompileApp } from "./index.js";
+import { CompileUnavailableError } from "./isolated-backend.js";
 
 it("exposes aggregate metrics only with an operator token and releases cancellation capacity", async () => {
   let started!: () => void;
@@ -104,4 +105,57 @@ it("reports bounded parent-cache saturation as retryable capacity", async () => 
   });
   expect(response.status).toBe(503);
   expect(response.headers.get("Retry-After")).toBe("1");
+});
+
+it("logs and counts each failed compile by cause, never its text", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const fail = (error: Error) => async () => {
+      throw error;
+    };
+    const app = createCompileApp({
+      metricsToken: "operator-only",
+      backend: {
+        check: fail(new CompileUnavailableError("killed", "timeout")),
+        render: fail(
+          new CompileUnavailableError(
+            "worker faulted: PRIVATE_SOURCE",
+            "fault",
+          ),
+        ),
+        export: fail(new Error("unexpected PRIVATE_SOURCE")),
+      },
+    });
+    const post = (op: string) =>
+      app.request("/compile", {
+        method: "POST",
+        body: JSON.stringify({ op, input: "PRIVATE_SOURCE é" }),
+      });
+    const stopped = await post("check");
+    expect(stopped.status).toBe(503);
+    expect(await stopped.json()).toEqual({
+      error: "compile unavailable",
+      code: "timeout",
+    });
+    const crashed = await post("render");
+    expect(crashed.status).toBe(503);
+    expect(await crashed.json()).toMatchObject({ code: "fault" });
+    expect((await post("export")).status).toBe(500);
+    expect(
+      log.mock.calls.map(([line]) => String(line).replace(/ms=\d+/, "ms=N")),
+    ).toEqual([
+      "[galley/compile] check failed: reason=timeout ms=N bytes=42",
+      "[galley/compile] render failed: reason=fault ms=N bytes=43",
+      "[galley/compile] export failed: reason=error ms=N bytes=43",
+    ]);
+    const metrics = await app.request("/metrics", {
+      headers: { authorization: "Bearer operator-only" },
+    });
+    expect(await metrics.json()).toMatchObject({
+      failed: 3,
+      failures: { timeout: 1, fault: 1, error: 1 },
+    });
+  } finally {
+    log.mockRestore();
+  }
 });

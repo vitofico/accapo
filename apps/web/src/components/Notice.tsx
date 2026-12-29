@@ -8,6 +8,7 @@
  * errors (warnings/info use a polite status region), no animation.
  */
 import type { ReactNode } from "react";
+import { ui } from "../ui-locale.js";
 import "./notice.css";
 
 export type NoticeSeverity = "info" | "warning" | "error";
@@ -71,5 +72,16 @@ export function Notice({
         </button>
       )}
     </div>
+  );
+}
+
+/** Shown beside generated code that the document did not take. */
+export function InsertFailed() {
+  return (
+    <Notice
+      severity="error"
+      testId="insert-failed"
+      message={ui("This could not be inserted here. Copy the code instead.")}
+    />
   );
 }

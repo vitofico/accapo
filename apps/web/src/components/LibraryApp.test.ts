@@ -8,6 +8,7 @@ import {
   formatProjectUpdatedLabel,
   filterProjects,
   normalizeProjectName,
+  shortList,
   sortProjects,
   tagColor,
 } from "./LibraryApp.js";
@@ -43,6 +44,15 @@ describe("normalizeProjectName", () => {
   it("trims surrounding whitespace from a real name", () => {
     expect(normalizeProjectName("  Thesis  ")).toBe("Thesis");
     expect(normalizeProjectName("Paper")).toBe("Paper");
+  });
+});
+
+describe("shortList", () => {
+  it("names five projects and counts the rest", () => {
+    expect(shortList(["A", "B", "C", "D", "E"])).toBe("A, B, C, D, E");
+    expect(shortList(["A", "B", "C", "D", "E", "F", "G"])).toBe(
+      "A, B, C, D, E and 2 more",
+    );
   });
 });
 

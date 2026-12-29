@@ -11,6 +11,7 @@ import type {
   ProviderConfig,
 } from "@galley/shared";
 import type { VerifyCompiler } from "./figure-verify.js";
+import { parsePageSelection } from "./preview-image-capture.js";
 import {
   runSketchToFigure,
   runSuggestAltText,
@@ -60,6 +61,17 @@ class ScriptedModel implements LanguageModelClient {
     this.calls += 1;
     this.seen.push(input);
     return { text: this.reply, toolCalls: [] };
+  }
+}
+
+/** A model that MUST NOT be called; any step() fails the test. */
+class NeverCalledModel implements LanguageModelClient {
+  readonly config = FAKE_CONFIG;
+  async probe(): Promise<ProviderCapabilities> {
+    return CAPS_VISION;
+  }
+  async step(): Promise<ModelStep> {
+    throw new Error("model.step must not be called");
   }
 }
 
@@ -123,13 +135,33 @@ describe("runSuggestAltText (alt-text)", () => {
       "Alt text: A bar chart of quarterly revenue.",
     );
     const text = await runSuggestAltText({
-      image: { data: "data:image/png;base64,AAAA", mimeType: "image/png" },
+      previewSvg: "proof",
+      pageNumber: 3,
       context: "= Results\nRevenue grew each quarter.",
       model,
+      capturePages: async (_svg, pages) =>
+        pages.map((pageNumber) => ({ pageNumber, png: new Uint8Array([pageNumber]) })),
     });
     // The core strips the "Alt text:" label and returns the bare line.
     expect(text).toBe("A bar chart of quarterly revenue.");
     expect(model.calls).toBe(1);
+    // Only the chosen page is sent.
+    expect(model.seen[0]!.messages[0]!.content).toEqual([
+      { type: "text", text: expect.stringContaining("page 3") },
+      { type: "image", image: new Uint8Array([3]), mimeType: "image/png" },
+    ]);
+  });
+
+  it("asks nothing of the model when the page cannot be captured", async () => {
+    const request = { pageNumber: 1, context: "= Results", model: new NeverCalledModel() };
+    expect(await runSuggestAltText({ ...request, previewSvg: undefined })).toBeNull();
+    expect(
+      await runSuggestAltText({
+        ...request,
+        previewSvg: "proof",
+        capturePages: () => Promise.reject(new Error("tainted canvas")),
+      }),
+    ).toBeNull();
   });
 });
 
@@ -152,7 +184,7 @@ describe("selected page layout review", () => {
         })),
     });
     expect(model.calls).toBe(2);
-    expect(result.summary).toContain("Page 40");
+    expect(result.feedback!.summary).toContain("Page 40");
     expect(JSON.stringify(model.seen)).toContain(
       "Manuscript source is not included",
     );
@@ -164,5 +196,68 @@ describe("selected page layout review", () => {
       ),
     );
     expect(images).toHaveLength(2);
+  });
+
+  const reviewPages = async (
+    onCall: (call: number) => void,
+    signal?: AbortSignal,
+  ) => {
+    const { runJudgeSelectedPages } = await import("./figure-vision-tools.js");
+    const model = new ScriptedModel("SUMMARY: Readable.");
+    const step = model.step.bind(model);
+    model.step = async (input) => {
+      const reply = await step(input);
+      onCall(model.calls);
+      return reply;
+    };
+    const progress: string[] = [];
+    const result = await runJudgeSelectedPages({
+      previewSvg: "unused",
+      pageNumbers: [4, 5, 6, 7],
+      model,
+      capturePages: async (_svg, pages) =>
+        pages.map((pageNumber) => ({ pageNumber, png: new Uint8Array() })),
+      onPage: (page, total) => progress.push(`${page}/${total}`),
+      ...(signal ? { signal } : {}),
+    });
+    return { model, progress, result };
+  };
+
+  it("keeps the finished pages when a later page fails", async () => {
+    const { model, result, progress } = await reviewPages((call) => {
+      if (call === 3) throw new Error("Rate limited");
+    });
+    expect(model.calls).toBe(3);
+    expect(progress).toEqual(["1/4", "2/4", "3/4"]);
+    expect(result.feedback!.summary.split("\n")).toEqual([
+      "Page 4: Readable.",
+      "Page 5: Readable.",
+    ]);
+    expect(result.error).toBe("Page 6: Rate limited");
+  });
+
+  it("makes no further paid call once it is cancelled", async () => {
+    const run = new AbortController();
+    const { model, result } = await reviewPages((call) => {
+      if (call === 2) run.abort();
+    }, run.signal);
+    expect(model.calls).toBe(2);
+    expect(model.seen.every((input) => input.signal === run.signal)).toBe(true);
+    expect(result.feedback!.summary).toContain("Page 5");
+    expect(result.error).toBeUndefined();
+  });
+});
+
+describe("parsePageSelection", () => {
+  it("reads single pages and ranges, each page once", () => {
+    expect(parsePageSelection("1-3,5", 12)).toEqual([1, 2, 3, 5]);
+    expect(parsePageSelection(" 5, 2 – 3, 3 ", 12)).toEqual([5, 2, 3]);
+  });
+  it.each(["", "0", "9-7", "x", "1,", "1.5", "13", "1-999999999999"])("refuses %j", (text) => {
+    expect(parsePageSelection(text, 12)).toBeNull();
+  });
+  it("refuses more than 20 pages", () => {
+    expect(parsePageSelection("1-20", 40)).toHaveLength(20);
+    expect(parsePageSelection("1-21", 40)).toBeNull();
   });
 });

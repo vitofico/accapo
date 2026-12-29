@@ -15,6 +15,7 @@ import { localProjectDbName } from "./project-db-name.js";
  * Pure of React (injectable fetch, socket and draft store).
  */
 import { syncCopyAssets } from "./server-copy-assets.js";
+import { startStallTimeout } from "./stall-timeout.js";
 import * as Y from "yjs";
 import {
   CollabProject,
@@ -33,6 +34,7 @@ import {
 } from "./collab-session.js";
 import {
   call,
+  ERROR_EXISTS,
   connectProject,
   disconnectProject,
   openConnectorReplica,
@@ -178,7 +180,13 @@ export async function keepServerCopy(
     },
     fetchImpl,
   );
-  if (!res.ok) return res;
+  if (!res.ok) {
+    if (res.error !== ERROR_EXISTS) return res;
+    // A page or tab that was closed or reloaded had just registered it: use that one.
+    const listed = await listServerCopies(fetchImpl);
+    const copy = listed.ok ? listed.copies.find((c) => c.projectId === projectId) : undefined;
+    return copy ? { ok: true, copy } : res;
+  }
   return {
     ok: true,
     copy: {
@@ -337,6 +345,71 @@ export async function ensureServerCopy(
   return kept.copy;
 }
 
+// Keys end in the project id, which is how deleting a project finds them.
+const COPY_CONFIRMED_PREFIX = "galley.copy.confirmed.";
+const COPY_CHANGED_PREFIX = "galley.copy.changed.";
+const COPY_CONFIRMED_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** Note that this browser's document changed, so its last confirmed copy is out of date. */
+export function recordCopyChange(projectId: string): void {
+  try {
+    localStorage.setItem(COPY_CHANGED_PREFIX + projectId, String(Date.now()));
+  } catch {
+    // Full storage still allows removal, and without a confirmation the copy is checked.
+    try {
+      localStorage.removeItem(COPY_CONFIRMED_PREFIX + projectId);
+    } catch {
+      /* Blocked storage holds no confirmation either. */
+    }
+  }
+}
+
+/**
+ * Record every change to the stored document until its store closes, whoever made
+ * it, and again once it is written: a copy taken in between lacks it. Loading the
+ * document is no change.
+ */
+export function recordCopyChanges(projectId: string, store: DraftStore): void {
+  if (!serverCopyEnabled()) return;
+  store.subscribe?.(() => {
+    if (store.getState?.().revision) recordCopyChange(projectId);
+  });
+}
+
+/**
+ * Whether the listed copy was confirmed within the last day and nothing in
+ * this browser changed since, so the library need not check it again. A
+ * project whose changes were never recorded is always checked.
+ */
+export function isCopyConfirmed(
+  held: { id: string; name: string },
+  copy: ServerCopy,
+  now = Date.now(),
+): boolean {
+  // A project renamed here still has to rename its copy.
+  if (projectName(held.name) !== (copy.name ?? "")) return false;
+  try {
+    const confirmed: unknown = JSON.parse(
+      localStorage.getItem(COPY_CONFIRMED_PREFIX + held.id) ?? "null",
+    );
+    const changedAt = Number(
+      localStorage.getItem(COPY_CHANGED_PREFIX + held.id),
+    );
+    if (typeof confirmed !== "object" || confirmed === null) return false;
+    const { roomId, confirmedAt } = confirmed as Record<string, unknown>;
+    return (
+      roomId === copy.roomId &&
+      typeof confirmedAt === "number" &&
+      confirmedAt <= now &&
+      now - confirmedAt < COPY_CONFIRMED_FOR_MS &&
+      changedAt > 0 &&
+      changedAt < confirmedAt
+    );
+  } catch {
+    return false;
+  }
+}
+
 export type ServerCopyTextState = "uploading" | "unconfirmed" | "server";
 
 /** Keep the saved indicator tied to the most recent document state and link. */
@@ -425,6 +498,8 @@ export interface ServerCopySyncDeps {
   timeoutMs?: number;
   fetchImpl?: CapabilityFetch;
   signal?: AbortSignal;
+  /** Called when the text is stored and after each asset, to restart an outer deadline. */
+  onProgress?: () => void;
 }
 
 const hasContent = (doc: Y.Doc): boolean =>
@@ -464,6 +539,8 @@ export async function uploadServerCopy(
   syncUrl: string,
   deps: ServerCopySyncDeps = {},
 ): Promise<"synced" | "assets" | "empty" | "failed"> {
+  // An edit made from here on may miss the document loaded below.
+  const confirmedAt = Date.now();
   const project = new CollabProject();
   const store = (deps.draftStore ?? createIndexeddbDraftStore)(
     localProjectDbName(held.id),
@@ -474,7 +551,11 @@ export async function uploadServerCopy(
   const stop = () => controller.abort();
   deps.signal?.addEventListener("abort", stop, { once: true });
   if (deps.signal?.aborted) controller.abort();
-  const timer = setTimeout(stop, deps.timeoutMs ?? 30_000);
+  const deadline = startStallTimeout(deps.timeoutMs ?? 30_000, stop);
+  const progress = () => {
+    deadline.progress();
+    deps.onProgress?.();
+  };
   const signal = controller.signal;
   const fetchImpl: CapabilityFetch = (url, init) =>
     (deps.fetchImpl ?? defaultFetch())(url, { ...init, signal });
@@ -517,9 +598,11 @@ export async function uploadServerCopy(
       return "failed";
     if (deps.verifyAssets && project.allBinaryFiles().length &&
         !(await import("./blob-session.js")).hostedStorageEnabled()) return "assets";
+    progress();
     try {
       await wait(
-        syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal),
+        syncCopyAssets(project, held.id, syncUrl, copy.roomId, false, signal,
+          undefined, undefined, undefined, progress),
       );
     } catch {
       return "assets";
@@ -527,11 +610,8 @@ export async function uploadServerCopy(
     signal.throwIfAborted();
     try {
       localStorage.setItem(
-        `galley.copy.confirmed.${held.id}`,
-        JSON.stringify({
-          confirmedAt: Date.now(),
-          revision: Array.from(Y.encodeStateVector(project.doc)),
-        }),
+        COPY_CONFIRMED_PREFIX + held.id,
+        JSON.stringify({ confirmedAt, roomId: copy.roomId }),
       );
     } catch {
       /* Confirmation remains valid when optional device storage is unavailable. */
@@ -540,7 +620,7 @@ export async function uploadServerCopy(
   } catch {
     return "failed";
   } finally {
-    clearTimeout(timer);
+    deadline.clear();
     deps.signal?.removeEventListener("abort", stop);
     controller.abort();
     connection?.destroy();
@@ -630,7 +710,12 @@ export async function keepVerifiedLocalCopy(
     await store.flush();
     if (!hasContent(local.doc)) throw new Error();
     const localRevision = local.revision();
-    await syncCopyAssets(local,copy.projectId,syncUrl,copy.roomId,true,timeoutSignal(10_000));
+    const stalled = new AbortController();
+    const deadline = startStallTimeout(30_000, () => stalled.abort());
+    try {
+      await syncCopyAssets(local,copy.projectId,syncUrl,copy.roomId,true,stalled.signal,
+        undefined,undefined,undefined,deadline.progress);
+    } finally { deadline.clear(); }
     if (hasContent(remote.doc) && !await connection.confirmPersisted(deps.timeoutMs ?? 10_000))
       throw new Error();
     if (remote.revision() !== revision || local.revision() !== localRevision ||

@@ -15,9 +15,9 @@ import {
   type WebSocketLike,
 } from "@galley/collab";
 import { type KernelTools } from "./server.js";
-import { roomFingerprint } from "./config.js";
 import { READ_LIMITS } from "./surface.js";
 import { joinRoom, type KernelSession } from "./session.js";
+import { joinControlRoom } from "./control.js";
 
 /**
  * Kernel integration (#16.1, ADR-0020): an MCP client over the SDK's in-memory
@@ -493,22 +493,23 @@ describe("mcp kernel ⇄ real sync relay", () => {
     }
   });
 
-  it("fails loud when the target file never appears (absent room/file)", async () => {
+  it("fails loud when the room stays empty", async () => {
     const session = joinRoom({
       syncUrl: `ws://127.0.0.1:${server.port}`,
       room: "kernel-empty-room",
       filePath: "/main.typ",
     });
     try {
-      await expect(session.whenFileReady(300)).rejects.toThrow(
-        /timed out waiting for \/main\.typ/,
-      );
+      await expect(session.whenFileReady(300)).rejects.toMatchObject({
+        code: "project_not_ready",
+        message: expect.stringMatching(/room is empty.*project is shared/),
+      });
     } finally {
       session.destroy();
     }
   });
 
-  it("per-project not-ready stderr never contains the room capability — only its fingerprint (Security round 3)", async () => {
+  it("per-project not-ready error never contains the room capability (Security round 3)", async () => {
     const room = `share-${"d".repeat(32)}`; // a realistic Share capability
     const lines: string[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
@@ -525,17 +526,12 @@ describe("mcp kernel ⇄ real sync relay", () => {
         await session.whenFileReady(300);
       } catch (err) {
         message = err instanceof Error ? err.message : String(err);
-        // EXACTLY main()'s not-ready stderr line (main.ts readiness log): the
-        // session's timeout message is what reaches stderr verbatim, so the
-        // capability must already be absent at the SOURCE.
-        console.error(
-          `galley mcp kernel: ${message} (still serving; tool calls answer once it replicates)`,
-        );
       }
-      expect(message).toMatch(/timed out waiting for \/main\.typ/);
-      expect(message).toContain(roomFingerprint(room)); // still distinguishable…
+      // main() prints this message on stderr and every tool returns it, so the
+      // capability must already be absent at the SOURCE.
+      expect(message).not.toBe("");
       for (const text of [message, ...lines]) {
-        expect(text).not.toContain(room); // …but never the capability,
+        expect(text).not.toContain(room); // never the capability,
         expect(text).not.toContain(encodeURIComponent(room)); // encoded either,
         expect(text).not.toMatch(/share-[A-Za-z0-9-]{16,}/); // nor any share id.
       }
@@ -544,4 +540,103 @@ describe("mcp kernel ⇄ real sync relay", () => {
       session.destroy();
     }
   });
+
+  it("tells a wrong file from an unreachable relay, and answers the wrong file at once", async () => {
+    const room = `share-${"e".repeat(32)}`;
+    const browser = browserPeer(room);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ask = async (syncUrl: string, waitMs: number) => {
+      const session = joinRoom({ syncUrl, room, filePath: "/wrong.typ" });
+      const mcp = createLocalServer({
+        mode: "room",
+        surface: session.surface,
+        whenReady: () => session.whenFileReady(waitMs),
+      });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "readiness", version: "0" });
+      await Promise.all([mcp.connect(b), client.connect(a)]);
+      try {
+        const result = await client.callTool({
+          name: "list_files", arguments: { project: "current" },
+        });
+        expect(firstText(result)).not.toContain(room);
+        return (JSON.parse(firstText(result)) as { error: { code: string; message: string } }).error;
+      } finally {
+        await client.close();
+        session.destroy();
+      }
+    };
+    try {
+      await vi.waitFor(() => expect(browser.connection.synced).toBe(true), settle);
+      const started = Date.now();
+      const wrong = await ask(`ws://127.0.0.1:${server.port}`, 15_000);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(wrong.code).toBe("file_not_found");
+      expect(wrong.message).toMatch(/"\/wrong\.typ".*--file/);
+      expect((await ask("ws://127.0.0.1:1", 200)).code).toBe("relay_unreachable");
+
+      // A granted room waits: its browser may still be updating the relay's copy.
+      const granted = joinRoom({
+        syncUrl: `ws://127.0.0.1:${server.port}`, room, filePath: "/late.typ",
+        grantId: "g0aBcDeF1234_-ZyXwVu",
+      });
+      try {
+        const readiness = granted.whenFileReady();
+        await vi.waitFor(() => expect(granted.surface.hasLivePath("/main.typ")).toBe(true), settle);
+        browser.project.create("/late.typ", "Late", { kind: "human", userId: "u-browser" });
+        await readiness;
+      } finally {
+        granted.destroy();
+      }
+    } finally {
+      quiet.mockRestore();
+      browser.connection.destroy();
+      browser.project.destroy();
+    }
+  });
+});
+
+it("reports the paired connection's health, and the open project's, without naming a room", async () => {
+  const controlRoom = `share-${"c".repeat(32)}`;
+  const room = `share-${"f".repeat(32)}`;
+  const syncUrl = `ws://127.0.0.1:${server.port}`;
+  const responseKey = new Uint8Array(32).fill(7);
+  const browser = browserPeer(room);
+  const control = joinControlRoom({ syncUrl, room: controlRoom, responseKey });
+  const mcp = createLocalServer({
+    mode: "paired",
+    rpc: async () => ({
+      ok: true,
+      result: { syncUrl, room, projectId: "p", mainFile: "/main.typ", grantId: "g0aBcDeF1234_-ZyXwVu" },
+    }),
+    relayConnected: control.relayConnected,
+    configuredSyncUrl: syncUrl,
+    controlRoom,
+    responseKey,
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = unwrapClient(new Client({ name: "health", version: "0" }));
+  const health = async () => {
+    const text = firstText(await client.callTool({ name: "get_capabilities", arguments: {} }));
+    for (const id of [controlRoom, room]) expect(text).not.toContain(id);
+    return JSON.parse(text) as Record<string, unknown>;
+  };
+  try {
+    // The server answers before the socket has opened.
+    expect(control.relayConnected()).toBe(false);
+    await Promise.all([mcp.connect(b), client.connect(a)]);
+    await vi.waitFor(async () =>
+      expect(await health()).toMatchObject({ relayConnected: true, openProject: null }), settle);
+    await client.callTool({ name: "open_project", arguments: { project: "p" } });
+    await vi.waitFor(async () =>
+      expect(await health()).toMatchObject({
+        openProject: { projectId: "p", relayConnected: true, browserAttached: true },
+      }), settle);
+    control.destroy();
+    expect(await health()).toMatchObject({ relayConnected: false });
+  } finally {
+    await client.close();
+    browser.connection.destroy();
+    browser.project.destroy();
+  }
 });

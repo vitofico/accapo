@@ -50,8 +50,8 @@ export function createLocalServer(preset: LocalPreset): McpServer {
   });
   if (preset.mode === "paired") {
     const capabilities = pairedCapabilities(preset);
-    registerControlTools(
-      createCatalog(sdk, capabilities),
+    const health: () => object = registerControlTools(
+      createCatalog(sdk, capabilities, () => health()),
       preset,
       capabilities,
     );

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { InsertFailed } from "./Notice.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import "./contribution-statement-modal.css";
 
@@ -23,8 +24,8 @@ export interface ContributionStatementModalProps {
   open: boolean;
   /** The rendered statement text (with heading) to review. */
   statement: string;
-  /** Insert the reviewed draft into the document (through the Accept gate). */
-  onInsert: () => void;
+  /** Insert the reviewed draft into the document (through the Accept gate). False: refused. */
+  onInsert: () => boolean;
   /** Close without inserting. */
   onClose: () => void;
 }
@@ -41,8 +42,12 @@ export function ContributionStatementModal({
   // A11y (#23.5): trap Tab + restore focus on close.
   useFocusTrap(dialogRef, open);
 
+  // Keep the statement on screen when the document did not take it.
+  const [failed, setFailed] = useState(false);
+
   // Focus the primary action when the modal opens.
   useEffect(() => {
+    setFailed(false);
     if (open) insertRef.current?.focus();
   }, [open]);
 
@@ -90,6 +95,8 @@ export function ContributionStatementModal({
           {statement}
         </pre>
 
+        {failed && <InsertFailed />}
+
         <div className="contrib-actions">
           <button
             type="button"
@@ -104,7 +111,7 @@ export function ContributionStatementModal({
             className="contrib-insert"
             data-testid="contribution-statement-insert"
             ref={insertRef}
-            onClick={() => onInsert()}
+            onClick={() => setFailed(!onInsert())}
           >
             Insert into document
           </button>

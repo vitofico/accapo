@@ -484,6 +484,104 @@ describe("BlobTransport — lifecycle (§B5/B7)", () => {
     expect(received).toHaveLength(1);
   });
 
+  it.each(["both peers", "the sender only"])(
+    "finishes a transfer after the link of %s drops midway",
+    async (who) => {
+      const { a, b, flush } = makePair();
+      const received: ReceivedBlob[] = [];
+      const reconnect = { scheduler: fastSweep, idleTransferMs: 1e9 };
+      const sender = new BlobTransport(() => a, reconnect);
+      const receiver = new BlobTransport(() => b, {
+        ...reconnect,
+        onBlob: (blob) => void received.push(blob),
+      });
+      sender.connect();
+      receiver.connect();
+      await flush();
+      const bytes = new Uint8Array(BLOB_CHUNK_BYTES * 12 + 7).map(
+        (_, i) => i & 0xff,
+      );
+      const hash = await sha256Hex(bytes);
+      receiver.expect(hash, bytes.length);
+      let dropped = false;
+      a.addEventListener("message", () => {
+        if (dropped) return;
+        dropped = true; // the first ACK
+        if (who === "both peers") b.close();
+        a.close();
+      });
+      const handle = sender.send(bytes, hash, "x");
+      await flush(handle.done);
+      expect(dropped).toBe(true);
+      await expect(handle.done).resolves.toBeUndefined();
+      expect(received).toHaveLength(1);
+      expect(received[0]!.hash).toBe(hash);
+      sender.disconnect();
+      receiver.disconnect();
+    },
+  );
+
+  it("spreads reconnects between half and the full delay", () => {
+    for (const [random, delay] of [
+      [0, 50],
+      [1, 100],
+    ] as const) {
+      const { a } = makePair();
+      const delays: number[] = [];
+      const transport = new BlobTransport(() => a, {
+        random: () => random,
+        baseDelayMs: 100,
+        idleTransferMs: 1e9,
+        scheduler: {
+          setTimeout: (_fn, ms) => delays.push(ms),
+          clearTimeout() {},
+        },
+      });
+      transport.connect();
+      (a as unknown as { _emit: (type: string, event: unknown) => void })._emit(
+        "close",
+        {},
+      );
+      expect(delays).toEqual([1e9, delay]);
+      transport.disconnect();
+    }
+  });
+
+  it("keeps backing off while the relay opens each socket only to refuse it", () => {
+    type Emitter = { _emit: (type: string, event: unknown) => void };
+    const sockets: Emitter[] = [];
+    const delays: number[] = [];
+    let reconnect = (): void => {};
+    const transport = new BlobTransport(
+      () => {
+        const { a } = makePair();
+        sockets.push(a as unknown as Emitter);
+        return a;
+      },
+      {
+        random: () => 1,
+        idleTransferMs: 1e9,
+        scheduler: {
+          setTimeout: (fn, ms) => {
+            if (ms === 1e9) return;
+            delays.push(ms);
+            reconnect = fn;
+          },
+          clearTimeout() {},
+        },
+      },
+    );
+    transport.connect();
+    for (let i = 0; i < 4; i++) {
+      sockets[i]!._emit("open", {});
+      if (i === 3) sockets[i]!._emit("message", { data: new Uint8Array([0]) });
+      sockets[i]!._emit("close", { code: 1013 });
+      reconnect();
+    }
+    expect(delays).toEqual([500, 1000, 2000, 500]);
+    transport.disconnect();
+  });
+
   it("frees all per-transfer state, timers, and expectations on disconnect", async () => {
     const { a, b, flush } = makePair();
     const receiver = new BlobTransport(() => b, { onBlob: () => {} });

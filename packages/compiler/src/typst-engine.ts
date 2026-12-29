@@ -19,7 +19,7 @@ import {
 } from "@myriaddreamin/typst.ts/compiler";
 import { createTypstRenderer } from "@myriaddreamin/typst.ts/renderer";
 import { initOptions } from "@myriaddreamin/typst.ts";
-import type { CompiledModule } from "./wasm-module.js";
+import { fetchAsset, type CompiledModule } from "./wasm-module.js";
 import type { BeforeBuildFn } from "@myriaddreamin/typst.ts";
 import type {
   CheckResult,
@@ -78,6 +78,8 @@ export interface TypstEngineOptions {
    * where glyph rendering isn't exercised.
    */
   fontAssetPrefix?: string;
+  /** Called while the fonts under `fontAssetPrefix` download. */
+  onProgress?: () => void;
   /**
    * Raw font files (bytes) to register at init — the Node counterpart to
    * `fontAssetPrefix` (which fetches over HTTP and so can't run in a server-less
@@ -162,8 +164,11 @@ export class TypstEngine {
       const [wasm, bundled] = await Promise.all([
         getModule(),
         Promise.all(urls.map(async (url) => {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error("Bundled compiler font unavailable");
+          const response = await fetchAsset(
+            url,
+            "Bundled compiler font unavailable",
+            options.onProgress,
+          );
           return new Uint8Array(await response.arrayBuffer());
         })),
       ]);

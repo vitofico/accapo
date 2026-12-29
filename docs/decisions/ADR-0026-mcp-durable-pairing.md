@@ -106,7 +106,7 @@ recording relay plus a later code leak.
   **only** `pairing.json` to another machine (whose local key differs) FAILS the
   MAC.
 - **Fail-closed + SHAPE-VALIDATED:** a missing / unreadable / malformed /
-  wrong-shape / MAC-mismatch file loads as `null`. BOTH save and load additionally
+  wrong-shape / MAC-mismatch file loads no pairing. BOTH save and load additionally
   enforce the pairing SHAPE — `controlRoom` is a capability room id AND
   `responseKey` decodes to exactly 32 non-zero bytes — so even a MAC-verified blob
   (e.g. a future bug, or a same-host attacker who also stole `integrity.key`) cannot

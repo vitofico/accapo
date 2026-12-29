@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { parseBibtex, type CitationEntry } from "@galley/agent";
+import { parseBibtex } from "@galley/agent";
 import type { CollabProject } from "@galley/collab";
 import {
   isReservedProjectPath,
@@ -7,15 +7,17 @@ import {
   type Author,
 } from "@galley/shared";
 import { applyMinimalDiff } from "@galley/agent-apply";
-import { bibEntryText } from "./citation-library.js";
 import { CitationPanel, type ResolvedCitation } from "./CitationPanel.js";
 import {
+  appendEntries,
   bibliographyTarget,
-  matchWork,
   mergeReviewed,
+  placeWork,
+  planImport,
 } from "../writing-citations.js";
 import type { SourceFile } from "../writing-paths.js";
 import type { EditorSessions } from "../editor-session.js";
+import { uiFill } from "../ui-locale.js";
 
 export function ProjectCitations({
   open,
@@ -50,7 +52,6 @@ export function ProjectCitations({
     [files, main, choice],
   );
   const { target, libraries, declare, path, paths, dynamic } = selection;
-  const library = target?.text ?? "";
   const keys = useMemo(
     () => libraries.flatMap((f) => parseBibtex(f.text).map((e) => e.key)),
     [libraries],
@@ -65,11 +66,12 @@ export function ProjectCitations({
         ? text + "\n\n" + declaration + "\n"
         : text;
   };
-  const fail = (m: string) => {
+  const fail = (m: string): false => {
     setMessage(m);
     return false;
   };
-  const commit = (row: ResolvedCitation, insert: boolean) => {
+  /** The chosen library as the document holds it now. */
+  const openLibrary = () => {
     if (
       !canEdit() ||
       !path ||
@@ -87,19 +89,14 @@ export function ProjectCitations({
       (target && target.fileId !== dest?.fileId)
     )
       return fail("Library moved or ambiguous. Select the destination again.");
-    const entries: CitationEntry[] = parseBibtex(dest?.text ?? "");
-    const same = matchWork(entries, row.entry).same;
-    const key = same?.key ?? row.key;
-    if (
-      !same &&
-      entries.some(
-        (e) =>
-          e.key === key &&
-          (e.title !== row.entry.title ||
-            e.year !== row.entry.year ||
-            e.doi !== row.entry.doi),
-      )
-    )
+    return { path, snap, live, dest, entries: parseBibtex(dest?.text ?? "") };
+  };
+  const commit = (row: ResolvedCitation, insert: boolean) => {
+    const opened = openLibrary();
+    if (!opened) return false;
+    const { path, snap, live, dest, entries } = opened;
+    const { key, state } = placeWork(entries, row);
+    if (state === "taken")
       return fail(
         "This key now refers to a different work. Refresh the results.",
       );
@@ -120,14 +117,8 @@ export function ProjectCitations({
     if (insert && !/^[\p{L}\d_:.~-]+$/u.test(key))
       return fail("Choose a Typst-compatible key before citing this work.");
     project.doc.transact(() => {
-      if (!entries.some((e) => e.key === key)) {
-        const entry = bibEntryText(row).trimEnd() + "\n";
-        if (dest) {
-          const t = project.fileText(dest.fileId)!;
-          sessions.get(t).undo.stopCapturing();
-          t.insert(t.length, (t.length ? "\n\n" : "") + entry);
-        } else project.create(path, entry, author);
-      }
+      if (state === "new")
+        appendEntries(project, sessions, dest, path, [row], author);
       if (insert && text !== null && active) {
         const t = project.fileText(active.fileId)!;
         sessions.get(t).undo.stopCapturing();
@@ -139,8 +130,35 @@ export function ProjectCitations({
         }
       }
     });
-    setMessage(same ? "Already present · @" + key : "Saved in " + path);
+    setMessage(
+      state === "present" ? "Already present · @" + key : "Saved in " + path,
+    );
     return true;
+  };
+  const commitAll = (rows: ResolvedCitation[]) => {
+    const opened = openLibrary();
+    if (!opened) return [];
+    const { path, dest, entries } = opened;
+    const plan = planImport(entries, rows);
+    if (plan.new.length)
+      appendEntries(project, sessions, dest, path, plan.new, author);
+    setMessage(
+      [
+        uiFill("Added to {path}: {n}.", { path, n: plan.new.length }),
+        ...(plan.present.length
+          ? [uiFill("Already present: {n}.", { n: plan.present.length })]
+          : []),
+        ...(plan.taken.length
+          ? [
+              uiFill(
+                "Not added, because the key now refers to a different work: {keys}. Refresh the results.",
+                { keys: plan.taken.map((row) => "@" + row.key).join(", ") },
+              ),
+            ]
+          : []),
+      ].join(" "),
+    );
+    return [...plan.new, ...plan.present].map((row) => row.key);
   };
   return (
     <>
@@ -194,18 +212,16 @@ export function ProjectCitations({
         {message && <small role="status">{message}</small>}
       </div>
       <CitationPanel
-        docked
         open={open}
         onClose={close}
         currentSource={active?.text ?? ""}
-        onInsert={() => false}
-        bibliographySource={library}
         existingKeys={keys}
         review={{
           library: target,
           files,
           preview: (s) => proposed(s) ?? active?.text ?? "",
           commit,
+          commitAll,
           merge: (base, proposal) =>
             canEdit() && mergeReviewed(project, sessions, base, proposal),
           jump,

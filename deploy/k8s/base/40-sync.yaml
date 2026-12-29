@@ -36,7 +36,7 @@ spec:
         - name: sync
           image: galley-runtime:latest
           imagePullPolicy: IfNotPresent
-          command: ["apps/sync/node_modules/.bin/tsx", "apps/sync/src/server.ts"]
+          command: ["node", "--import", "./apps/sync/node_modules/tsx/dist/loader.mjs", "apps/sync/src/server.ts"]
           env:
             - { name: PORT, value: "1234" }
             - { name: TMPDIR, value: "/tmp" }

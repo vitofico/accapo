@@ -42,7 +42,17 @@ test("connects to Svincolo, discovers models, and switches without networking ch
     if (++calls === 1) {
       await route.fulfill({
         status: 503,
-        json: { error: { message: "Try again" } },
+        json: { type: "error", error: { type: "overloaded_error", message: "Capacity reached" } },
+      });
+      return;
+    }
+    if (calls === 2) {
+      await route.fulfill({
+        json: {
+          id: "msg_text", type: "message", role: "assistant", model: "high",
+          content: [{ type: "text", text: "OK" }], stop_reason: "end_turn", stop_sequence: null,
+          usage: { input_tokens: 4, output_tokens: 1 },
+        },
       });
       return;
     }
@@ -92,7 +102,12 @@ test("connects to Svincolo, discovers models, and switches without networking ch
   await model.selectOption("high");
   await useModel.click();
   await expect(page.getByRole("alert")).toContainText(
-    "Could not use High · Claude Opus 5.5",
+    /Could not use High · Claude Opus 5\.5.*Capacity reached/,
+  );
+  await expect(current).toHaveText("Demo (offline)");
+  await useModel.click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "High · Claude Opus 5.5 answered but cannot use tools, which the agent needs. Choose another model.",
   );
   await expect(current).toHaveText("Demo (offline)");
   await useModel.click();
@@ -101,6 +116,19 @@ test("connects to Svincolo, discovers models, and switches without networking ch
   await expect(model).toHaveValue("high");
   await expect(imageModel).toHaveValue("illustration");
   await expect(current).toHaveText("High · Claude Opus 5.5");
+
+  // Changing only whether to remember it needs no second billed test.
+  const remember = page.getByRole("checkbox", { name: "Remember on this device" });
+  const saveChoice = page.getByRole("button", { name: "Save choice" });
+  await expect(page.getByRole("button", { name: "Text model connected" })).toBeDisabled();
+  await remember.uncheck();
+  await saveChoice.click();
+  await expect(page.getByTestId("settings-provider-saved")).toContainText("until reload");
+  await expect(page.getByRole("button", { name: "Text model connected" })).toBeDisabled();
+  await remember.check();
+  await saveChoice.click();
+  await expect(page.getByTestId("settings-provider-saved")).toContainText("Saved");
+  expect(calls).toBe(3);
 
   models = liveModels.filter(
     (entry) => entry.id !== "high" && entry.id !== "illustration",
@@ -239,7 +267,6 @@ test("the editor lists the catalog and switches from Terra to Anthropic Messages
   const request = page.waitForRequest(
     "**/auth/managed-models/forward/messages",
   );
-  await page.getByTestId("agent-overflow-button").click();
   await page.getByTestId("agent-send").click();
   expect((await request).postDataJSON()).toMatchObject({ model: "low" });
 });

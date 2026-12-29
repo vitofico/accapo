@@ -48,7 +48,7 @@ test("Stop ends the run cleanly: stopped toast, no error, partial trace kept", a
   // The Stop button is offered while running; the stream has begun.
   const stop = page.getByTestId("agent-stop");
   await expect(stop).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("agent-stream").first()).toBeVisible({ timeout: 30_000 });
 
   await stop.click();
 
@@ -65,13 +65,43 @@ test("Stop ends the run cleanly: stopped toast, no error, partial trace kept", a
   await expect(page.getByTestId("agent-send")).toBeEnabled();
 });
 
+test("the keyboard keeps its place, the prompt and the announcements around a run", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openAgentPanel(page);
+  const id = (key: string) => page.getByTestId(key);
+  const request = id("agent-request");
+  const example = await request.inputValue();
+  await expect(id("agent-status")).toBeAttached();
+  await expect(id("agent-status")).toBeEmpty();
+
+  // Passing through the box keeps the example; typing replaces it.
+  await request.focus();
+  await page.keyboard.press("Tab");
+  await expect(request).toHaveValue(example);
+  await expect(id("agent-send")).toBeEnabled();
+  await request.click();
+  await page.keyboard.type("Add a demo section, please.");
+  await expect(request).toHaveValue("Add a demo section, please.");
+
+  await id("agent-send").focus();
+  await page.keyboard.press("Enter");
+  await expect(request).toBeFocused();
+  await expect(request).toHaveValue("");
+  await id("agent-stop").focus();
+  await page.keyboard.press("Enter");
+  await expect(id("agent-status")).toContainText("Run stopped.");
+  await expect(request).toBeFocused();
+  await expect(request).toHaveValue("Add a demo section, please.");
+});
+
 /**
  * B13 — Agent pane UX review. The error toast is the SINGLE error channel (the
  * old persistent `.agent-error` block was a redundant second copy — now gone),
- * a "● Live" pulse marks an in-flight run in the trace header, and the disabled
+ * a pulse with the current step marks an in-flight run, and the disabled
  * Send button names WHY it's inert.
  */
-test("B13: a run streams with a 'Live' pulse, then finishes with no persistent error block", async ({
+test("B13: a run names its current step from the start, then finishes with no persistent error block", async ({
   page,
 }) => {
   await gotoEditor(page);
@@ -79,22 +109,27 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
 
   await openAgentPanel(page);
 
-  // Observe from inside the page before Send so a short-lived pulse can
+  // Observe from inside the page before Send so a short-lived step can
   // finish between Playwright commands without being lost to the assertion.
   await page.evaluate(() => {
+    const seen: string[][] = [[], []];
+    (window as unknown as { steps: string[][] }).steps = seen;
     const observer = new MutationObserver(() => {
-      const pulse = document.querySelector('[data-testid="agent-live"]');
-      if (pulse?.textContent?.trim() === "Live" && pulse.getClientRects().length) {
-        document.body.dataset.agentLiveObserved = "true";
-        observer.disconnect();
-      }
+      const shown = document.querySelector('[data-testid="agent-live"]');
+      const read = document.querySelector('[data-testid="agent-status"]');
+      if (shown?.getClientRects().length) seen[0]!.push(shown.textContent!.trim());
+      seen[1]!.push(read?.textContent ?? "");
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   });
   await page.getByTestId("agent-send").click();
 
-  // The Live indicator shows while the run is in flight…
-  await expect(page.locator("body")).toHaveAttribute("data-agent-live-observed", "true");
+  // The step shows while the run is in flight, with the steps collapsed…
+  await expect(page.getByTestId("proposal-review-open")).toBeVisible({ timeout: 60_000 });
+  const [shown, read] = await page.evaluate(() => (window as unknown as { steps: string[][] }).steps);
+  expect(shown![0]).toBe("Starting the compiler…");
+  expect(new Set(shown).size).toBeGreaterThan(1);
+  expect(read!.some((step) => step.includes("Starting the compiler…"))).toBe(true);
 
   // …and drops out once the run completes (diff offered, run idle).
   await openProposalReview(page);
@@ -103,7 +138,7 @@ test("B13: a run streams with a 'Live' pulse, then finishes with no persistent e
   await expect(page.getByTestId("agent-live")).toHaveCount(0);
 
   // The persistent error block is gone for good — even on a clean run it must
-  // never appear (errors live only in the auto-dismissing toast now).
+  // never appear (errors live only in the dismissible toast now).
   await expect(page.locator(".agent-error")).toHaveCount(0);
 });
 
@@ -167,6 +202,9 @@ test("#15: the tool-step trace collapses/expands and the choice persists", async
   await page.reload();
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
   await openAgentPanel(page);
+  // The example request is for a first run only; this project has a conversation.
+  await expect(page.getByTestId("agent-request")).toHaveValue("");
+  await page.getByTestId("agent-request").fill("Add a demo section.");
   await page.getByTestId("agent-send").click();
   await expect(page.getByTestId("agent-trace")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("agent-trace")).toHaveAttribute("data-steps", "shown");

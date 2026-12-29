@@ -1,12 +1,9 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { skipDemoSeed } from "./app-helpers.js";
-test("organizes only a selected subset of 200 projects and restores a saved combined filter", async ({
-  page,
-}) => {
-  await skipDemoSeed(page);
-  await page.goto("/library");
-  await expect(page.getByTestId("library-empty")).toBeVisible();
-  await page.evaluate(async () => {
+
+/** Add synthetic projects straight to the registry; reload to list them. */
+async function seedProjects(page: Page, count: number) {
+  await page.evaluate(async (count) => {
     const userId = JSON.parse(
       localStorage.getItem("galley.localProfile")!,
     ).userId;
@@ -17,7 +14,7 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
     });
     await new Promise<void>((ok, fail) => {
       const tx = db.transaction(["projects", "members"], "readwrite");
-      for (let i = 0; i < 200; i++) {
+      for (let i = 0; i < count; i++) {
         const id = `bulk-${i}`;
         tx.objectStore("projects").put({
           id,
@@ -37,7 +34,16 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
       tx.onabort = () => fail(tx.error);
     });
     db.close();
-  });
+  }, count);
+}
+
+test("organizes only a selected subset of 200 projects and restores a saved combined filter", async ({
+  page,
+}) => {
+  await skipDemoSeed(page);
+  await page.goto("/library");
+  await expect(page.getByTestId("library-empty")).toBeVisible();
+  await seedProjects(page, 200);
   await page.reload();
   await expect(page.getByTestId("project-card")).toHaveCount(200);
   await page.getByTestId("library-search").fill("Synthetic 00");
@@ -87,4 +93,24 @@ test("organizes only a selected subset of 200 projects and restores a saved comb
     "work",
     "reviewed",
   ]);
+});
+
+test("a long trash confirmation keeps its buttons in view on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  await skipDemoSeed(page);
+  await page.goto("/library");
+  await expect(page.getByTestId("library-empty")).toBeVisible();
+  await seedProjects(page, 60);
+  await page.reload();
+  await expect(page.getByTestId("project-card")).toHaveCount(60);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByRole("button", { name: "Select all 60 shown" }).click();
+  await page.getByRole("button", { name: "Move selected to trash" }).click();
+  const confirm = page.getByRole("group", { name: "Confirm selected trash" });
+  await expect(confirm).toContainText("and 55 more");
+  await expect(
+    confirm.getByRole("button", { name: "Confirm move to trash" }),
+  ).toBeInViewport({ ratio: 1 });
 });

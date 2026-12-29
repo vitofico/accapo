@@ -38,6 +38,7 @@
   --ok: #5bbd80;
   --warn: #d6a23c;
   --err: #e26a4f;
+  --on-err: #292621;
 
   /* The AI peer — brightened teal (already AA on dark; --agent-bright is the
      bright decorative teal used on the agent notice accent border). */

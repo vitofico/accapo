@@ -41,7 +41,7 @@ async function checkPage(page: Page, bytes: Uint8Array, color: "red" | "blue") {
 const red = '#set page(width: 180pt, height: 180pt, margin: 10pt)\n#rect(width: 120pt, height: 120pt, fill: rgb("#ff0000"))';
 const blue = '#rect(width: 120pt, height: 120pt, fill: rgb("#0000ff"))';
 
-test("Export PNG of a single-page doc downloads a real PNG", async ({ page }) => {
+test("PDF and PNG exports are named after the project, and the PNG is a real one", async ({ page }) => {
   // Surface any in-page failure (the rasterize path uses Image/canvas at runtime)
   // as a test-visible error instead of a silent download timeout.
   const pageErrors: string[] = [];
@@ -63,6 +63,17 @@ test("Export PNG of a single-page doc downloads a real PNG", async ({ page }) =>
   // Wait for a recompile that reports exactly one page.
   await expect(page.getByTestId("status")).toHaveText(/1 page\(s\)/, { timeout: 60_000 });
 
+  await page.getByTestId("project-name").click();
+  await page.getByTestId("project-name-input").fill("Thesis: draft");
+  await page.getByTestId("project-name-input").press("Enter");
+  await page.getByTestId("export-menu-button").click();
+  const [pdf] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("export-pdf").click(),
+  ]);
+  expect(pdf.suggestedFilename()).toBe("Thesis-draft.pdf");
+  expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe("%PDF-");
+
   await page.getByTestId("export-menu-button").click();
   await expect(page.getByTestId("export-png")).toBeVisible();
 
@@ -70,7 +81,7 @@ test("Export PNG of a single-page doc downloads a real PNG", async ({ page }) =>
     page.waitForEvent("download"),
     page.getByTestId("export-png").click(),
   ]);
-  expect(download.suggestedFilename()).toBe("document.png");
+  expect(download.suggestedFilename()).toBe("Thesis-draft.png");
 
   // The downloaded bytes are a real PNG (valid 8-byte signature).
   const path = await download.path();
@@ -107,7 +118,7 @@ test("Export PNG of a multi-page doc downloads a .tar of page-N.png", async ({ p
     page.waitForEvent("download"),
     page.getByTestId("export-png").click(),
   ]);
-  expect(download.suggestedFilename()).toBe("document-pages.tar");
+  expect(download.suggestedFilename()).toMatch(/^Annus-Mirabilis-1905-pages\.tar$/);
 
   // Read each ustar member independently, including its declared length and padding.
   const path = await download.path();

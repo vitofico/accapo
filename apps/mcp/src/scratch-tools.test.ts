@@ -14,9 +14,10 @@ import {
   ROOM_PROJECT_ID,
   type KernelTools,
 } from "./server.js";
-import { createToolSurface } from "./surface.js";
+import { createToolSurface, READ_LIMITS } from "./surface.js";
 import { registerHostedTools } from "./hosted/tools.js";
 import { buildBrowserCompiler } from "./control-tools.js";
+import { createHttpCompileService } from "./compile-client.js";
 
 const human = { kind: "human", userId: "test" } as const;
 const path = "/main.typ";
@@ -96,8 +97,109 @@ async function setup(
     expect(r.isError).toBeFalsy();
     return JSON.parse((r.content as { text: string }[])[0]!.text);
   };
-  return { call, project };
+  /** The wire envelope's error, with its code and retry advice. */
+  const error = async (name: string, args: Record<string, unknown> = {}) => {
+    const r = await Client.prototype.callTool.call(client, {
+      name, arguments: { project: ROOM_PROJECT_ID, ...args },
+    });
+    return JSON.parse((r.content as { text: string }[])[0]!.text).error;
+  };
+  return { call, project, error };
 }
+
+it.each([false, true, "auto"] as const)(
+  "refuses proposals nobody could accept, and says why (hosted %s)",
+  async (hosted) => {
+    const { call, project } = await setup({}, hosted);
+    project.create("/taken.typ", "Taken", human);
+    project.create("/twice.typ", "a", human);
+    project.create("/twice.typ", "b", human);
+    project.create("/large.typ", "x".repeat(READ_LIMITS.maxFileBytes + 1), human);
+    const before = project.snapshot();
+    const propose = (op: object) => call({ request: "change", ops: [op] }, "propose_changes");
+
+    for (const op of [
+      { kind: "create", path, text: "x" },
+      { kind: "rename", path: "/taken.typ", newPath: path },
+    ])
+      expect(await propose(op)).toMatchObject({
+        status: "path_exists", path, message: expect.stringContaining("choose another path"),
+      });
+
+    const causes = [
+      ["/typo.typ", /not present/], ["/twice.typ", /duplicate-path conflict/], ["/large.typ", /read cap/],
+    ] as const;
+    for (const [target, cause] of causes) {
+      const refused = await propose({ kind: "delete", path: target });
+      expect(refused.status).toBe("file_unreadable");
+      expect(refused.message).toMatch(cause);
+    }
+
+    expect(await propose(edit("Title"))).toMatchObject({ status: "no_change", path });
+    expect(
+      await propose({
+        kind: "edit", path,
+        edits: [{ search: "Ti", replace: "Tii" }, { search: "iit", replace: "it" }],
+      }),
+    ).toMatchObject({ status: "no_change" });
+
+    expect(getPendingProposals(project)).toHaveLength(0);
+    expect(getPendingFileProposals(project)).toHaveLength(0);
+    // In Auto the fixture's consent check adds a file, so the change never got as far as a checkpoint.
+    expect(project.snapshot()).toEqual(before);
+  },
+);
+
+it("names the edit block that failed when several start alike", async () => {
+  const { call, project } = await setup({});
+  const start = "p".repeat(250);
+  project.create("/long.typ", start + "one", human);
+  const refused = await call({
+    request: "change",
+    ops: [{
+      kind: "edit", path: "/long.typ",
+      edits: [
+        { search: "one", replace: "two" },
+        { search: start + "two", replace: start + "three" },
+        { search: start + "four", replace: "" },
+      ],
+    }],
+  }, "propose_changes");
+  expect(refused.status).toBe("edit_failed");
+  expect(refused.failures).toMatchObject([{ index: 2, reason: "no_match" }]);
+});
+
+it.each([false, true])(
+  "tells an unreachable compiler from a project that is too large (hosted %s)",
+  async (hosted) => {
+    const html = { ok: true, status: 200, text: async () => "<html>private</html>" };
+    const cases = [
+      [createHttpCompileService("http://127.0.0.1:1"), "unreachable"],
+      [createHttpCompileService("http://compile", async () => html), "invalid JSON"],
+      [
+        createHttpCompileService("http://compile", (_url, { signal }) => new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("aborted")));
+        }), { timeoutMs: 20 }),
+        "timed out",
+      ],
+    ] as const;
+    for (const [compileService, cause] of cases) {
+      const { error } = await setup({ compileService }, hosted);
+      for (const failure of [await error("compile"), await error("preview_changes", { ops: [edit("New")] })]) {
+        expect(failure).toMatchObject({
+          code: "compile_unavailable", retryable: true, message: expect.stringContaining(cause),
+        });
+        expect(failure.message).not.toContain("private");
+      }
+    }
+    const { error, project } = await setup({ compileService: cases[0][0] }, hosted);
+    project.create("/data.typ", "\u0001".repeat(1_500_000), human); // six bytes each once encoded
+    for (const failure of [await error("compile"), await error("preview_changes", { ops: [edit("New")] })])
+      expect(failure).toMatchObject({
+        code: "too_large", retryable: false, message: expect.stringContaining("exceeds 8 MiB"),
+      });
+  },
+);
 
 it.each([false, true])(
   "corrects a real Typst error without publishing intermediate drafts (hosted %s)",
@@ -137,7 +239,10 @@ it.each([false, true])(
     expect(getPendingProposals(project)).toHaveLength(1);
     expect(project.snapshot().files[0]?.text).toBe("Title");
     resolveProposal(project, proposalId, "rejected", human);
-    expect((await call({ proposalId })).status).toBe("not_pending");
+    const settled = await call({ proposalId });
+    expect(settled.status).toBe("not_pending");
+    expect(settled.message).toMatch(/already rejected.*preview new ops/);
+    expect((await call({ proposalId: "unknown" })).message).toMatch(/get_proposal/);
   },
   60000,
 );
@@ -250,9 +355,10 @@ it.each(["single", "files"])(
     const { previewId } = await call({ ops });
     expect(previewId).toBeTruthy();
     const args = name === "single" ? { ops } : { ops, mailbox: "files" };
-    expect(
-      (await call({ ...args, previewId, request: "change" }, "propose_changes")).status,
-    ).toBe("stale_preview");
+    expect(await call({ ...args, previewId, request: "change" }, "propose_changes")).toMatchObject({
+      status: "stale_preview",
+      message: expect.stringContaining("Preview these exact text operations"),
+    });
     expect(getPendingProposals(project)).toHaveLength(0);
     expect(getPendingFileProposals(project)).toHaveLength(0);
   },
@@ -301,6 +407,7 @@ it.each([false, true])(
     );
     expect(await call({ ops: [edit("New")] })).toMatchObject({
       status: "incomplete_inputs",
+      message: expect.stringContaining("Ask the user"),
       missing: [{ path: "/photo.png" }],
     });
     expect(check).not.toHaveBeenCalled();

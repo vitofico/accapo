@@ -30,8 +30,12 @@ claude mcp add accapo-local -- galley-mcp --sync ws://localhost:1234
 ```
 
 The client starts the bridge itself on future launches. Keep the one-time
-code out of client configuration. To replace an expired, unused code, revoke
-and re-enable pairing. Revoking clears the browser's file grants.
+code out of client configuration. To replace an expired, unused code, select
+**New code**. After a code was used, revoke and re-enable pairing. Revoking
+clears the browser's file grants.
+
+If the server cannot be reached when Accapo opens, the browser keeps the stored
+pairing and tries again until the server answers.
 
 ### Check either connection
 
@@ -168,19 +172,21 @@ row except `get_capabilities` and `list_projects`.
 | `read_file` | Read any project file by exact path. Read-only. |
 | `search_project` | Search for a case-insensitive literal string in project text. |
 | `import_files` | Propose new text files, optionally converting Markdown or LaTeX into Typst. Always requires human approval. |
-| `get_context` | Pull query-relevant excerpts across all files, with provenance. |
+| `get_context` | Pull query-relevant excerpts across all files, with provenance. `matched: false` means the excerpts are unrelated. |
 | `propose_changes` | Submit one edit or an atomic file set using an array of operations. |
 | `get_proposal` | Look up a single or multi-file `proposalId` in the same project. |
 | `preview_changes` | Compile proposed text operations or one pending proposal without publishing or accepting. |
 | `check_document` | Check live writing goals, editorial markers and references, or inspect a pending edit for changed tokens. |
 | `list_bibliography` | List compact BibTeX entries. Verify display keys against source before citing. |
 | `semantic_search` | Rank related passages in one project without an external embedding service. |
-| `compile` | Check live inputs through loopback, the paired browser preview or the hosted compiler. Pending proposals are excluded. |
+| `compile` | Check live inputs through loopback, the paired browser preview or the hosted compiler. Pending proposals are excluded. Returns at most 100 diagnostics, errors first; when there were more, `data.diagnosticsTotal` counts them and `meta.truncated` is true. |
 
 ### Discovery and continuation
 
 Read `get_capabilities` or `list_projects` → `data.capabilities` for the connection mode, compile route, upload
-support and effective read limits. A browser route still needs an available
+support and effective read limits. When paired, `get_capabilities` also returns
+`relayConnected` and `openProject`, which is null until `open_project` succeeds and
+then shows whether a browser is attached. A browser route still needs an available
 preview. Hosted `list_files` → `data.mainFile` gives the live entrypoint or null.
 
 Pass a returned `meta.nextCursor` unchanged as `cursor` on the next call with the
@@ -242,14 +248,16 @@ for `historySourcesConfigured` and `pdfExport`. A configured source can be offli
 
 - `list_versions` returns browser named versions when paired. Hosted connections
   list retained relay snapshots and pre-Auto checkpoints from the connector
-  activity history. A project connection gives access to retained text, which
+  activity history, newest first. A project connection gives access to retained text, which
   can include content deleted from the live project before you connected it.
   Check `incomplete` and `unavailable` before assuming there is no history.
 - Pass the returned opaque ID as `versionId` to `get_version`. Supply `path` for text. Listings are paged at up to 200 entries. Hosted reads
-  cover non-reserved text files up to 24,000 UTF-16 code units each. No
+  cover non-reserved text files in pages of 24,000 UTF-16 code units. For a longer
+  file, repeat the call with the same `path` and `meta.nextCursor` as `cursor`, then
+  join the pages. Paired reads stop at that size and refuse `path` with `cursor`. No
   checkpoint is restored by these calls. Reviewed restore is paired only.
 - `export_document` uses the live project. Paired mode returns a local artifact
-  handle. Call `export_document` again with `delivery: "save"`, `project`, `hash` and a new `.pdf` destination in `destPath`. Hosted mode returns a metadata text block and an
+  handle. Call `export_document` again with `delivery: "save"`, `project`, `hash` and an absolute path to a new `.pdf` file in `destPath`. The bridge holds the most recent exports, so save one before you make many more. Hosted mode returns a metadata text block and an
   embedded MCP resource containing the PDF, with a SHA-256 URI. Use a client
   that can save embedded resources. The connector creates no public download
   link or persistent PDF. A client or its model provider may retain the file.
@@ -297,7 +305,7 @@ The preview supports edits, text creation, moves and deletion. It needs a live m
 
 ### Search and inspect source
 
-`semantic_search` ranks visible Typst, Markdown and plain text passages within a single project using TF-IDF and latent semantic analysis. The connector learns associations from each window, which must contain at least one query term. It stores no index and calls no embedding provider. Accapo's opt-in cross-project embedding search remains separate. Follow `nextCursor` for more windows of up to 64 listed files, 48 passages and 57,600 UTF-16 units. Each window returns its top five matches by default, up to eight. Scores are local to the window. `start` is a UTF-16 offset.
+`semantic_search` ranks visible Typst, Markdown and plain text passages within a single project using TF-IDF and latent semantic analysis. The connector learns associations from each window, which must contain at least one query term. It stores no index and calls no embedding provider. Accapo's opt-in cross-project embedding search remains separate. Follow `nextCursor` for more windows of up to 64 text files, 48 passages and 57,600 UTF-16 units. Each window returns its top five matches by default, up to eight. Scores are local to the window. `start` is a UTF-16 offset.
 
 Use `check_document` with optional `goals` containing `minWords`, `maxWords`, `requiredSections` or `forbiddenWords` for the main file. The scan covers one listing, up to 100 text reads and 1 MiB of source. Check `data.incomplete` and `meta.truncated`. A null reference result means insufficient coverage. With `proposalId` instead of goals, the tool highlights token changes in stored edits, including signed quantities, citation keys and English obligation words. It cannot verify facts or detect reordered quantities.
 
@@ -459,7 +467,7 @@ galley-mcp --sync ws://localhost:1234 --pairing-code <code>
 
 After a successful handshake the kernel stores the pairing under
 `${XDG_STATE_HOME:-$HOME/.local/state}/galley/kernel/pairing.json`, so later runs
-need no re-paste. Omit the code when you resume. After Revoke and re-enable, pass
+need no re-paste. Omit the code when you resume. A save that fails keeps the previous pairing. After Revoke and re-enable, pass
 the new code to replace the saved pairing.
 
 Three things stay under your control:
@@ -515,7 +523,11 @@ The full trust boundaries are in [`security-model.md`](security-model.md).
 
 | What you see | What it means |
 | --- | --- |
-| `timed out waiting for /<file> in room …` on stderr, or `/<file> has not replicated …` from a tool | The room id is wrong, the file path does not exist, or the Accapo tab is closed. The kernel keeps running, so the next call works once the file syncs. |
+| `file_not_found` naming the path | The shared project has no file at the `--file` path. Restart the bridge with the right one. |
+| `relay_unreachable` | The sync relay is not running, or `--sync` names another one. |
+| `project_not_ready` | The room is still syncing, or it is empty: check that the project is shared and `--room` is current. The kernel keeps running, so the next call works once the file syncs. |
+| `the saved pairing at … cannot be used on this machine` | The pairing file is damaged, unreadable or was copied without its key. Pair again with a new code. |
+| HTTP 503 `unavailable` from the hosted connector | The server cannot read its token records right now. The token is still good: retry shortly. |
 | `no responder answered '<op>' within …ms` | Agent Access is not enabled in the tab, or you revoked and the room id changed. |
 | `the responder refused this request` | The browser declined. You rejected the confirmation, or named a project that is not in the library. |
 | `… has not granted file access for project …` | Grant it in Settings → Agent Access, per project. |

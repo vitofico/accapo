@@ -49,6 +49,19 @@ describe("binary upload compatibility and reservation cleanup", () => {
     expect(t.calls).toEqual(["expect_blob"]);
   });
 
+  it("does not call a missing browser a full buffer", async () => {
+    const putBlob = vi.fn();
+    const upload = buildBinaryUploader({
+      projectId: "proj-test",
+      blob: { connect() {}, putBlob } as unknown as KernelBlobSession,
+      rpc: async () => ({ ok: false, error: "no responder answered", code: "browser_unavailable" }),
+    });
+    expect(await upload(bytes, "font/otf")).toEqual({
+      ok: false, reason: "browser_unavailable", message: "no responder answered",
+    });
+    expect(putBlob).not.toHaveBeenCalled();
+  });
+
   it("does not push or release a reservation the browser refused", async () => {
     const t = setup({ reserved: false, protocol: "galley-blob-v1" });
     expect(await t.upload(bytes, "font/otf")).toMatchObject({ ok: false, reason: "blob_quota_exceeded" });

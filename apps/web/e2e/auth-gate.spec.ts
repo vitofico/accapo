@@ -118,6 +118,66 @@ test("auth on: the /settings page carries the same account chip + popover (no se
   await expect(page.getByTestId("account-settings")).toHaveCount(0);
 });
 
+test("auth on: the device data link opens Identity without a reload and Back returns", async ({
+  page,
+}) => {
+  await enableAuth(page);
+  await page.route("**/auth/me", (route) =>
+    route.fulfill({ status: 200, json: ME }),
+  );
+  await gotoEditor(page, { id: "device-data-link" });
+  await expect(page.getByTestId("editor")).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(() => Object.assign(window, { samePage: true }));
+
+  const openLink = async () => {
+    await page.getByTestId("account-chip").click();
+    return page.getByTestId("account-popover").getByRole("link");
+  };
+  // A modified click stays the browser's: it opens a new tab, this page stays.
+  const opened = page.context().waitForEvent("page");
+  await (await openLink()).click({ modifiers: ["ControlOrMeta"] });
+  await (await opened).close();
+  await expect(page.getByTestId("editor")).toBeVisible();
+  await page.getByTestId("account-popover").getByRole("link").click();
+
+  const identity = page.locator("#identity");
+  await expect(identity).toBeFocused();
+  await expect(page).toHaveURL(/\/settings\?from=%2Fp%2Fdevice-data-link#identity$/);
+
+  // On the settings page itself the link still moves to the section.
+  await page.locator("#compile").evaluate((el) => {
+    el.tabIndex = -1;
+    el.focus();
+  });
+  await (await openLink()).click();
+  await expect(identity).toBeFocused();
+  await page.getByTestId("settings-back").click();
+  await expect(page).toHaveURL(/\/p\/device-data-link$/);
+  expect(await page.evaluate(() => "samePage" in window)).toBe(true);
+});
+
+test("auth on: a failed session check is repeated when the connection returns", async ({
+  page,
+}) => {
+  await enableAuth(page);
+  let checks = 0;
+  await page.route("**/auth/me", (route) =>
+    ++checks === 1
+      ? route.abort("internetdisconnected")
+      : route.fulfill({ status: 200, json: ME }),
+  );
+  await gotoEditor(page);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByTestId("editor")).toBeVisible({ timeout: 60_000 });
+
+  // The listener goes with the screen: a later reconnection checks nothing.
+  const settled = checks;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByTestId("editor")).toBeVisible();
+  expect(checks).toBe(settled);
+});
+
 test("no flag: a default run never shows the gate", async ({ page }) => {
   await gotoEditor(page);
   await expect(page.getByTestId("editor")).toBeVisible({ timeout: 60_000 });
@@ -160,4 +220,24 @@ test("offline sign-out reports failure, preserves device data and can be retried
   expect(
     await page.evaluate(() => localStorage.getItem("e2e-kept-draft")),
   ).toBe("unsynced");
+});
+
+test("a refused share says why, gives no link and can be started again", async ({ page }) => {
+  await enableAuth(page);
+  await page.route("**/auth/me", (route) => route.fulfill({ json: ME }));
+  let registrations = 0;
+  await page.route("**/auth/capability-rooms", (route) => {
+    registrations += 1;
+    return route.fulfill({ status: 401, json: { ok: false, code: "unauthenticated" } });
+  });
+  await gotoEditor(page, { id: "refused-share" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.getByTestId("share-button").click();
+  for (const attempt of [1, 2]) {
+    await page.getByTestId("start-share").click();
+    await expect.poll(() => registrations).toBe(attempt);
+    await expect(page.getByTestId("share-error")).toContainText("You're not signed in");
+    await expect(page.getByTestId("start-share")).toBeEnabled();
+  }
+  await expect(page.getByTestId("share-link")).toHaveCount(0);
 });

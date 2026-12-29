@@ -11,10 +11,14 @@
  *     per-file `{fileId, newPath}` re-paths the host then drives through the
  *     existing `project.rename(fileId, newPath, HUMAN)` primitive.
  *
+ *   - `fallbackFileId` — the file to open or compile when the wanted one is gone.
+ *
  * No React, no DOM, no CRDT. Paths follow the core's `canonicalizePath`: a
  * leading slash, `/` as separator. A folder's `path` is its canonical prefix
  * WITHOUT a trailing slash (e.g. `/chapters`).
  */
+
+import { isReservedProjectPath } from "@galley/shared";
 
 /** A flat project file as the tree sees it (a thin view of the CRDT snapshot). */
 export interface FileTreeInput {
@@ -130,6 +134,16 @@ export function buildFileTree(files: FileTreeInput[]): TreeNode[] {
   return sortTree(roots);
 }
 
+/**
+ * The file to show or compile when the wanted one is gone: the first Typst file,
+ * else the first other file the tree shows. The hidden `.galley` settings files
+ * sort before every document, so they must never be picked.
+ */
+export function fallbackFileId(files: readonly FileTreeInput[]): string | null {
+  const visible = files.filter((f) => !f.deleted && !isReservedProjectPath(f.path));
+  return (visible.find((f) => /\.typ$/i.test(f.path)) ?? visible[0])?.fileId ?? null;
+}
+
 /** The default basename of the starter file a new folder is materialized with. */
 export const FOLDER_STARTER_BASENAME = "untitled.typ";
 
@@ -188,6 +202,15 @@ export function planFolderCreate(
   return { prefix, starterPath };
 }
 
+/**
+ * The LIVE files under a folder at any depth. The boundary is exact: `/ch` never
+ * matches `/chapters/x` nor the file `/ch.typ`; only paths under `/ch/` do.
+ */
+export function filesUnderFolder<T extends FileTreeInput>(files: readonly T[], folder: string): T[] {
+  const boundary = `${canonicalize(folder)}/`;
+  return files.filter((file) => !file.deleted && canonicalize(file.path).startsWith(boundary));
+}
+
 /** The per-file re-path a folder rename expands to. */
 export interface FolderRenameStep {
   fileId: string;
@@ -195,11 +218,9 @@ export interface FolderRenameStep {
 }
 
 /**
- * Plan a folder rename: every LIVE file whose path sits strictly under
- * `oldPrefix` (i.e. starts with `oldPrefix + "/"`) is re-pathed by swapping that
- * prefix for `newPrefix`. The boundary is exact — `/ch` never matches
- * `/chapters/x` nor the file `/ch.typ`; only paths under `/ch/` do. Returns []
- * for an unchanged prefix (no-op). Both prefixes are canonicalized first.
+ * Plan a folder rename: every file from {@link filesUnderFolder} is re-pathed by
+ * swapping `oldPrefix` for `newPrefix`. Returns [] for an unchanged prefix
+ * (no-op). Both prefixes are canonicalized first.
  *
  * Duplicate/collision awareness is intentionally NOT reimplemented here: the
  * host already surfaces colliding paths via the core's `duplicatePaths()` after
@@ -215,13 +236,8 @@ export function planFolderRename(
   const to = canonicalize(newPrefix);
   if (from === to) return [];
 
-  const boundary = `${from}/`;
-  const steps: FolderRenameStep[] = [];
-  for (const file of files) {
-    if (file.deleted) continue;
-    const path = canonicalize(file.path);
-    if (!path.startsWith(boundary)) continue;
-    steps.push({ fileId: file.fileId, newPath: to + path.slice(from.length) });
-  }
-  return steps;
+  return filesUnderFolder(files, from).map((file) => ({
+    fileId: file.fileId,
+    newPath: to + canonicalize(file.path).slice(from.length),
+  }));
 }

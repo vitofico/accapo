@@ -6,32 +6,36 @@
 # M0 (never fetched from a CDN at runtime).
 #
 # Stages:
-#   base   — Node + pnpm, pinned.
+#   os     — Node, pinned, with current Debian packages.
+#   base   — os + pnpm, pinned.
 #   deps   — workspace dependencies, installed from the frozen lockfile (cached
 #            on the manifests so source edits don't reinstall).
 #   source — deps + full source tree.
 #   test   — the canonical green-gate: typecheck -> unit (-> e2e once web lands).
+#   runtime-build / runtime — the published image: os + the built production tree.
 #
 # Pinned base: Node 20 LTS. Bump deliberately, with a recorded reason.
 # 2026-06-20: 20.18.1 -> 20.20.2 to clear runtime-image security debt — the older
 # tag's node binary + Debian-12 base had aged enough that fixable HIGH/CRITICAL CVEs
 # accrued faster than the `apt-get upgrade` below could close them. The fresher tag
 # resets the node binary and base layers to the latest 20-LTS point release.
-FROM node:20.20.2-bookworm-slim AS base
-ENV CI=1
+FROM node:20.20.2-bookworm-slim AS os
 # fonts-dejavu-core: a small default font baked into the image so typst can lay
 # out and render text offline (never a runtime CDN fetch). The web build bundles
 # its own font assets for the browser; this serves Node compiler tests + dev.
-# Update corepack first: the version bundled in node:20.18.1 ships an expired
-# signing key and fails to verify pnpm's signature (a known corepack bug).
 # `apt-get upgrade` pulls the latest bookworm security point-releases so the
 # runtime image clears trivy's fixable HIGH/CRITICAL OS-package CVEs (the node
 # base tag stays pinned; only Debian packages are patched).
 RUN apt-get update \
   && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends fonts-dejavu-core \
-  && rm -rf /var/lib/apt/lists/* \
-  && npm install -g corepack@latest \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM os AS base
+ENV CI=1
+# Update corepack first: the version bundled in node:20.18.1 ships an expired
+# signing key and fails to verify pnpm's signature (a known corepack bug).
+RUN npm install -g corepack@latest \
   && corepack enable && corepack prepare pnpm@9.15.9 --activate \
   && pnpm config set store-dir /pnpm-store --global
 WORKDIR /app
@@ -121,7 +125,7 @@ CMD ["pnpm", "ci:full"]
 #
 #   docker build --target runtime -t galley-runtime .
 #   docker run -p 8080:8080 galley-runtime            # serves the SPA
-FROM source AS runtime
+FROM source AS runtime-build
 ENV NODE_ENV=production
 ARG ACCAPO_SOURCE_URL
 ARG ACCAPO_REVISION
@@ -138,14 +142,17 @@ RUN pnpm --filter @galley/web build
 # production dependency). apps/web/dist (built above) is outside node_modules.
 RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules
 RUN --mount=type=cache,target=/pnpm-store pnpm install --prod --frozen-lockfile
-# Strip the package-manager machinery so the published image ships NO build tools:
-# the corepack pnpm cache + global npm/pnpm/corepack. This clears trivy's node-pkg
-# toolchain CVEs (npm-/pnpm-bundled cross-spawn/glob/minimatch/tar) at the source.
-# The runtime execs the package-local tsx binary directly, never npm/pnpm.
-RUN rm -rf /root/.cache/node/corepack /root/.npm \
-      /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
-      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-      /usr/local/bin/pnpm /usr/local/bin/pnpx
+
+# The published image starts again from the OS stage and copies the finished tree,
+# so no layer carries the development dependencies or the package manager.
+FROM os AS runtime
+ENV CI=1 NODE_ENV=production
+WORKDIR /app
+# The slim Node image ships npm and corepack. Nothing here runs them: removing them
+# clears trivy's node-pkg toolchain CVEs (npm-bundled cross-spawn/glob/minimatch/tar).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+COPY --from=runtime-build /app /app
 # Document the service ports: web-server 8080, proxy 8787, sync 1234, compile 3001.
 EXPOSE 8080 8787 1234 3001
 # Drop privileges — the slim node image ships a non-root `node` user (uid 1000).
@@ -154,8 +161,9 @@ EXPOSE 8080 8787 1234 3001
 RUN install -d -o node -g node -m 0700 /var/lib/galley/sessions /var/lib/galley/projects
 USER node
 # Default service: serve the built web bundle. Compose overrides this per service
-# (proxy/sync/compile each invoke their own package's tsx the same way). We exec
-# the package-local `tsx` binary DIRECTLY rather than `pnpm start`, so container
-# startup pulls nothing from the network — corepack would otherwise try to fetch
-# pnpm for the `node` user, breaking the offline-first / air-gapped guarantee.
-CMD ["apps/web-server/node_modules/.bin/tsx", "apps/web-server/src/server.ts"]
+# (proxy/sync/compile/connector load their own package's tsx the same way). We run
+# `node` DIRECTLY with the package-local tsx loader. The `tsx` command would put a
+# second process in front that kills the service when it is slow to acknowledge a
+# stop signal, before it can drain. `pnpm start` would also make container startup
+# fetch pnpm, breaking the offline-first / air-gapped guarantee.
+CMD ["node", "--import", "./apps/web-server/node_modules/tsx/dist/loader.mjs", "apps/web-server/src/server.ts"]

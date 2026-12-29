@@ -160,12 +160,12 @@ Two deployment gotchas worth knowing:
 ```
 
 Renders the base + every overlay and schema-validates the output with **no cluster
-connection** — `kubeconform` if installed (schema-aware, preferred), else
-`kubectl apply --dry-run=client`. Exits non-zero on any failure with a per-target
-PASS/FAIL summary; skips gracefully if neither tool is present. This runs in CI
-(`.github/workflows/ci.yml`, job `k8s-manifests`) so the manifests can't silently
-rot. (Note: the `kubectl --dry-run=client` fallback is lenient on some schema
-errors that `kubeconform` catches — CI uses `kubeconform`.)
+connection**. Exits non-zero on any failure with a per-target PASS/FAIL summary.
+Rendering needs `kustomize` or `kubectl`; the schema check needs `kubeconform`.
+Without `kubeconform` the script still renders every target and checks the image
+pins, and says that schemas were skipped. This runs in CI
+(`.github/workflows/ci.yml`, job `k8s-manifests`) with `kubeconform`, so the
+manifests can't silently rot.
 
 ## Hardening baked in
 

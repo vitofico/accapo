@@ -4,7 +4,7 @@ import { DiffReview } from "./DiffReview.js";
 import { appendSnippet } from "./authoring-insert.js";
 import type { ImportRepairDepsProp, RepairCompiler } from "./import-repair.js";
 import { repairStatusLabel, runImportRepair } from "./import-repair.js";
-import { Notice } from "./Notice.js";
+import { InsertFailed, Notice } from "./Notice.js";
 import "./authoring-panels.css";
 
 /**
@@ -86,10 +86,12 @@ export function ImportPanel({
   const [repairStatus, setRepairStatus] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
   const [repairError, setRepairError] = useState<string | null>(null);
+  const [insertFailed, setInsertFailed] = useState(false);
   // The repair compiler, created lazily on first repair (its own worker, like
   // the agent's / Figure flow's) and disposed on unmount / close.
   const compilerRef = useRef<RepairCompiler | null>(null);
-  const generation=useRef(0);
+  /** The repair in progress. Stopping it also stops its paid model calls. */
+  const repairRun = useRef<AbortController | null>(null);
 
   const disposeCompiler = () => {
     compilerRef.current?.dispose?.();
@@ -97,13 +99,13 @@ export function ImportPanel({
   };
 
   useEffect(() => {
-    return () => disposeCompiler();
+    return () => {repairRun.current?.abort();disposeCompiler();};
   }, []);
 
   // Dispose the compiler whenever the panel closes, mirroring the lazy-create on
   // open — a closed panel holds no worker.
   useEffect(() => {
-    if (!open) {generation.current++;setRepairing(false);disposeCompiler();}
+    if (!open) {repairRun.current?.abort();setRepairing(false);disposeCompiler();}
   }, [open]);
 
   useEffect(() => {
@@ -121,12 +123,13 @@ export function ImportPanel({
   if (!open) return null;
 
   const clearRepair = () => {
-    generation.current++;
+    repairRun.current?.abort();
     setRepairing(false);
     setRepaired(null);
     setRepairOk(false);
     setRepairStatus(null);
     setRepairError(null);
+    setInsertFailed(false);
   };
   const runConvert = () => {
     clearRepair();
@@ -140,13 +143,14 @@ export function ImportPanel({
 
   const runRepair = async () => {
     if (!repair || !conversion || repairing) return;
-    const token=++generation.current;
+    const { signal } = (repairRun.current = new AbortController());
     setRepairing(true);
     setRepairError(null);
+    setInsertFailed(false);
     try {
       if (!compilerRef.current){
         const created=await repair.compilerFactory();
-        if(generation.current!==token){created.dispose?.();return;}
+        if(signal.aborted){created.dispose?.();return;}
         compilerRef.current=created;
       }
       const compiler = compilerRef.current;
@@ -159,19 +163,19 @@ export function ImportPanel({
         {
           model: repair.model,
           compiler,
+          signal,
           ...(repair.maxAttempts !== undefined
             ? { maxAttempts: repair.maxAttempts }
             : {}),
         },
       );
-      if(generation.current!==token)return;
       setRepaired(result.typst);
       setRepairOk(result.ok);
       setRepairStatus(repairStatusLabel(result));
     } catch (err) {
-      if(generation.current===token)setRepairError(err instanceof Error ? err.message : String(err));
+      if(!signal.aborted)setRepairError(err instanceof Error ? err.message : String(err));
     } finally {
-      if(generation.current===token)setRepairing(false);
+      if(!signal.aborted)setRepairing(false);
     }
   };
 
@@ -315,12 +319,17 @@ export function ImportPanel({
                 {repairStatus}
               </div>
             )}
+            {insertFailed && <InsertFailed />}
             <DiffReview
               base={currentSource}
               next={next}
               outcome="import"
               onAccept={() => {
-                if (onInsert(reviewTypst,repaired!==null)) onClose();
+                const inserted = onInsert(reviewTypst,repaired!==null);
+                setInsertFailed(!inserted);
+                if (!inserted) return;
+                reset();
+                onClose();
               }}
               onReject={reset}
             />

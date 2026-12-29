@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseSvgTextRuns, type Compiler } from "@galley/compiler";
-import type { ProjectInput, RenderResult } from "@galley/shared";
+import type { Diagnostic, ProjectInput, RenderResult } from "@galley/shared";
 import { initCompiler } from "../compiler-assets.js";
 import {
   firstChangePassages,
@@ -8,13 +8,16 @@ import {
   locateProofPassage,
   type ReviewSide,
 } from "../proposal-change-location.js";
+import { DiffBody } from "./DiffBody.js";
 import { DiffReview } from "./DiffReview.js";
+import { outcomeLabel } from "./agent-trace.js";
 import { Preview } from "./Preview.js";
 import "./proposal-review.css";
 import { reviewChangeGroups, stageReviewChanges } from "../review-change-groups.js";
 import type { ProposalRun } from "../proposal-review.js";
 import type { PageAnchor } from "./preview-orientation.js";
 import { compareLayoutAnchors } from "../layout-migration.js";
+import { plural, statusCount, ui } from "../ui-locale.js";
 
 type RenderState =
   | { status: "pending" }
@@ -35,7 +38,14 @@ function renderSummary(state: RenderState): string {
   const warnings = result.diagnostics.filter(
     (d) => d.severity === "warning",
   ).length;
-  return `${pages} ${pages === 1 ? "page" : "pages"} · ${warnings ? `${warnings} warnings` : "No errors"}`;
+  return `${statusCount(pages, "page")} · ${warnings ? plural(warnings, "1 warning", "{n} warnings") : ui("No errors")}`;
+}
+
+function diagnosticPlace({ path, span }: Diagnostic): string {
+  const line =
+    span && ui("line {n}").replace("{n}", String(span.start.line));
+  const place = [path, line].filter(Boolean).join(", ");
+  return place && `${place}: `;
 }
 
 function hasPreview(state: RenderState): boolean {
@@ -45,6 +55,12 @@ function hasPreview(state: RenderState): boolean {
     !state.result.diagnostics.some((d) => d.severity === "error") &&
     state.result.pages.length > 0
   );
+}
+
+/** A hand-written candidate, and the document text it was written against. */
+export interface ConflictResolution {
+  text: string;
+  source: string;
 }
 
 /**
@@ -70,6 +86,8 @@ export function ProposalReview({
   onCandidateReview,
   requireCleanPreview = false,
   originalBase,
+  resolution,
+  onResolution,
 }: {
   currentInput: ProjectInput | null;
   proposedInput: ProjectInput | null;
@@ -88,6 +106,9 @@ export function ProposalReview({
   onCandidateReview?: (run: ProposalRun) => void;
   requireCleanPreview?: boolean;
   originalBase?: string;
+  /** Text written for a conflict, kept by the owner across refresh and close. */
+  resolution: ConflictResolution | null;
+  onResolution: (resolution: ConflictResolution) => void;
 }) {
   const workspaceRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -101,7 +122,6 @@ export function ProposalReview({
   const [proposed, setProposed] = useState<RenderState>({ status: "pending" });
   const [changeIndex, setChangeIndex] = useState(0);
   const [selectedChanges, setSelectedChanges] = useState<number[] | null>(null);
-  const [resolution, setResolution] = useState(next);
   const [compareLayout, setCompareLayout] = useState(false);
   const [linkedPages, setLinkedPages] = useState(true);
   const [linkedPosition, setLinkedPosition] = useState<PageAnchor | undefined>();
@@ -121,6 +141,8 @@ export function ProposalReview({
   const changes = useMemo(() => reviewChangeGroups(base, next), [base, next]);
   const selectedIds = new Set(selectedChanges ?? changes.map(change => change.id));
   const currentSource = currentInput?.files.find(file => file.path === filePath)?.text ?? base;
+  const original = originalBase ?? base;
+  const resolved = resolution?.text ?? next;
   const reviewCandidate = (candidate: string) => {
     if (stale || !onCandidateReview || candidate === currentSource) return;
     onCandidateReview({ baseSource: currentSource, finalSource: candidate,
@@ -286,11 +308,14 @@ export function ProposalReview({
       data-ready={!pending}
       aria-label="Proposal review"
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.stopPropagation();
+        const field = (event.target as HTMLElement).tagName;
+        // Escape also ends an input method's composition and closes an open list.
+        if (event.nativeEvent.isComposing || field === "SELECT") return;
+        event.preventDefault();
+        if (field === "TEXTAREA") headingRef.current?.focus();
+        else onClose();
       }}
     >
       <header className="proposal-review-heading">
@@ -327,13 +352,21 @@ export function ProposalReview({
       )}
       {conflict && <details className="proposal-conflict-resolution" open>
         <summary>Resolve this conflict with a new reviewed candidate</summary>
-        <div className="proposal-conflict-versions">
-          <section><h3>Original</h3><pre>{originalBase ?? base}</pre></section>
-          <section><h3>Current</h3><pre>{currentSource}</pre></section>
-          <section><h3>Proposed</h3><pre>{next}</pre></section>
+        <div className="proposal-conflict-changes">
+          <section><h3>{ui("Changed meanwhile")}</h3><DiffBody base={original} next={currentSource} context={3} /></section>
+          <section><h3>{ui("Agent change")}</h3><DiffBody base={original} next={next} context={3} /></section>
         </div>
-        {onCandidateReview && <><label>Resolved candidate<textarea value={resolution} rows={5} onChange={event => setResolution(event.target.value)} /></label>
-          <button type="button" disabled={stale || resolution === currentSource} onClick={() => reviewCandidate(resolution)}>Compile resolution for review</button>
+        <details>
+          <summary>{ui("Full texts")}</summary>
+          <div className="proposal-conflict-versions">
+            <section><h3>Original</h3><pre>{original}</pre></section>
+            <section><h3>Current</h3><pre>{currentSource}</pre></section>
+            <section><h3>Proposed</h3><pre>{next}</pre></section>
+          </div>
+        </details>
+        {onCandidateReview && <><label>Resolved candidate<textarea value={resolved} rows={5} onChange={event => onResolution({ text: event.target.value, source: currentSource })} /></label>
+          {resolution && resolution.source !== currentSource && <p>{ui("You wrote this text for an earlier version of the document. Check it against the current changes.")}</p>}
+          <button type="button" disabled={stale || resolved === currentSource} onClick={() => reviewCandidate(resolved)}>Compile resolution for review</button>
           <p>Both versions stay intact until you inspect the new proof and explicitly accept it. Refresh first if the live project changed.</p></>}
       </details>}
       <DiffReview
@@ -504,8 +537,13 @@ export function ProposalReview({
                       {state.result.diagnostics.map((diagnostic, index) => (
                         <li key={index}>
                           {diagnostic.severity}:{" "}
-                          {diagnostic.path ? `${diagnostic.path}: ` : ""}
+                          {diagnosticPlace(diagnostic)}
                           {diagnostic.message}
+                          {diagnostic.hints?.[0] && (
+                            <div className="diag-hint">
+                              {ui("Hint")} · {diagnostic.hints[0]}
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -515,7 +553,7 @@ export function ProposalReview({
               {source}
               <details className="proposal-review-run-details">
                 <summary>Run details</summary>
-                <p>Outcome: {outcome}</p>
+                <p>Outcome: {outcomeLabel(outcome)}</p>
                 <p>Current: {renderSummary(current)}</p>
                 <p>Proposed: {renderSummary(proposed)}</p>
                 <p>Compiled on this device</p>

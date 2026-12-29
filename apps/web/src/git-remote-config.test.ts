@@ -69,6 +69,26 @@ describe("git-remote-config store", () => {
     expect(loadRemoteConfig("p", s)?.auth).toBeUndefined();
   });
 
+  it.each([
+    ["git@host.example:me/paper.git", /SSH/],
+    ["ssh://git@host.example/me/paper.git", /SSH/],
+    ["host.example/me/paper.git", /https:/],
+    ["paper", /https:/],
+    ["file:///home/me/paper.git", /https:/],
+  ])("refuses %s, which a browser cannot reach", (url, reason) => {
+    const s = memStorage();
+    const result = saveRemoteConfig("p", { url }, s);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(reason);
+    expect(s.map.size).toBe(0);
+  });
+
+  it("accepts plain http for a self-hosted server and still loads an older address", () => {
+    const s = memStorage({ [gitRemoteKey("old")]: JSON.stringify({ url: "git@host.example:me/paper.git" }) });
+    expect(saveRemoteConfig("p", { url: "http://localhost:3000/me/paper.git" }, s)).toEqual({ ok: true });
+    expect(loadRemoteConfig("old", s)?.url).toBeTruthy();
+  });
+
   it("drops a blank ref", () => {
     const s = memStorage();
     saveRemoteConfig("p", { url: "https://git.example/r.git", ref: "  " }, s);

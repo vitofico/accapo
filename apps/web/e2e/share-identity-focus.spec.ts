@@ -34,5 +34,15 @@ test("Share does NOT steal focus once the host has named themselves (M7)", async
   // auto-focused (so the autofocus only ever nudges the un-named).
   await page.getByTestId("share-button").click();
   await expect(page.getByTestId("share-display-name")).toHaveValue("Vito");
+  await expect(page.getByTestId("share-display-name")).toHaveAttribute("maxlength", "64");
   await expect(page.getByTestId("share-display-name")).not.toBeFocused();
+
+  // A name the browser did not store is not reported as saved.
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new Error("denied"); };
+  });
+  await page.getByTestId("share-display-name").fill("Ada");
+  await page.getByTestId("share-display-name-save").click();
+  await expect(page.getByTestId("share-display-name-unsaved")).toContainText("until you reload");
+  await expect(page.getByTestId("share-display-name-save")).toHaveText("Save");
 });

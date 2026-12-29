@@ -12,6 +12,12 @@ describe("previewPlaceholder", () => {
     );
   });
 
+  it("says that the compiler did not start instead of loading forever", () => {
+    expect(
+      previewPlaceholder({ ready: false, initFailed: true, errorCount: 0, busy: false, pageCount: null }),
+    ).toContain("could not start");
+  });
+
   it("shows 'Compiling…' while the first compile hasn't resolved yet (pageCount null)", () => {
     // Ready, no errors, no page resolved yet → honestly still working (no flicker
     // on the fast first compile — pageCount stays null until it resolves).

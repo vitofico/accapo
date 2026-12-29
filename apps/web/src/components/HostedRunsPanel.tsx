@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   createHostedRunsClient,
+  HostedRequestError,
   hostedPrompt,
   type HostedRunsConfig,
   type HostedRunsStatus,
@@ -10,6 +11,7 @@ import {
 } from "../hosted-runs-client.js";
 import { useFocusTrap } from "./use-focus-trap.js";
 import { hostedPolling } from "../hosted-poll.js";
+import { ui, uiLocale } from "../ui-locale.js";
 import "./hosted-runs.css";
 
 export function HostedRunsPanel({
@@ -18,6 +20,8 @@ export function HostedRunsPanel({
   projectName,
   snapshot,
   share,
+  shared,
+  onStopSharing,
   onReview,
   proposalStatus,
 }: {
@@ -26,6 +30,10 @@ export function HostedRunsPanel({
   projectName: string;
   snapshot: (scope?: "file" | "selection") => HostedSnapshot | null;
   share: () => Promise<{ syncUrl: string; room: string } | { refused: string }>;
+  /** Whether the project is connected to a live share right now. */
+  shared: boolean;
+  /** Resolves to false when sharing could not be stopped. */
+  onStopSharing: () => Promise<boolean>;
   onReview: () => void;
   proposalStatus: (draftRef: string) => string | undefined;
 }) {
@@ -34,6 +42,7 @@ export function HostedRunsPanel({
     [config.apiPath],
   );
   const [status, setStatus] = useState<HostedRunsStatus | null>(null);
+  const [updatedAt, setUpdatedAt] = useState(0);
   const [keyName, setKeyName] = useState("default");
   const [secret, setSecret] = useState("");
   const [request, setRequest] = useState("");
@@ -44,6 +53,11 @@ export function HostedRunsPanel({
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A run that was never created left the project in the room opened for it.
+  const [sharedForRun, setSharedForRun] = useState(false);
+  useEffect(() => {
+    if (!shared) setSharedForRun(false);
+  }, [shared]);
   const [consent, setConsent] = useState<{
     snapshot: HostedSnapshot;
     request: string;
@@ -65,12 +79,16 @@ export function HostedRunsPanel({
       const value = await client.status(keyName);
       if (mounted.current && stamp === generation.current) {
         setStatus(value);
+        setUpdatedAt(Date.now());
         setConnectionError(null);
         polling.current?.schedule(value.runs.some(run => run.state === "running" || run.state === "queued") ? "active" : "idle");
       }
     } catch (e) {
       if (mounted.current && stamp === generation.current) {
-        setStatus(null);
+        // Runs continue and cost money while a check fails, so keep them and
+        // their Cancel buttons unless the account itself was refused.
+        if (e instanceof HostedRequestError && [401, 403].includes(e.status))
+          setStatus(null);
         setConnectionError((e as Error).message);
         polling.current?.schedule("failed");
       }
@@ -172,20 +190,48 @@ export function HostedRunsPanel({
     const approved = consent;
     if (!approved) return;
     setConsent(null);
+    const openedHere = sharedForRun || !shared;
     await act(async () => {
       const target = await share();
       if ("refused" in target) throw new Error(target.refused);
-      await client.create({
-        prompt: approved.prompt,
-        keyName,
-        clientRef: projectId,
-        draftTarget: target,
-      });
+      try {
+        await client.create({
+          prompt: approved.prompt,
+          keyName,
+          clientRef: projectId,
+          draftTarget: target,
+        });
+      } catch (e) {
+        if (mounted.current) setSharedForRun(openedHere);
+        throw e;
+      }
       if (!mounted.current) return;
+      setSharedForRun(false);
       setRequest("");
       setNotice(
         "Hosted run started. You can keep editing. Any draft needs your explicit Accept.",
       );
+      await refresh();
+    });
+  };
+  const stopSharing = () =>
+    act(async () => {
+      if (!(await onStopSharing()))
+        throw new Error(ui("Sharing could not be stopped. Try again from Share."));
+      if (mounted.current) setNotice(ui("Sharing stopped."));
+    });
+  const removeKey = () => {
+    const question =
+      ui(
+        "Remove the stored key “{name}”? It cannot be shown again, so you may need a new key from your provider.",
+      ).replace("{name}", () => keyName) +
+      (active
+        ? " " + ui("A hosted run is queued or running and may fail without it.")
+        : "");
+    if (!window.confirm(question)) return;
+    void act(async () => {
+      await client.removeKey(keyName);
+      setNotice("Stored key removed.");
       await refresh();
     });
   };
@@ -286,13 +332,7 @@ export function HostedRunsPanel({
         <button
           type="button"
           disabled={busy || !validName || !status?.keyConfigured}
-          onClick={() =>
-            void act(async () => {
-              await client.removeKey(keyName);
-              setNotice("Stored key removed.");
-              await refresh();
-            })
-          }
+          onClick={removeKey}
         >
           Remove stored key
         </button>
@@ -336,9 +376,31 @@ export function HostedRunsPanel({
           {error}
         </p>
       )}
+      {sharedForRun && (
+        <p data-testid="hosted-still-shared">
+          {ui("The project is still shared.")}{" "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void stopSharing()}
+          >
+            {ui("Stop sharing")}
+          </button>
+        </p>
+      )}
       {connectionError && (
         <p role="alert" className="hosted-runs-error">
           {connectionError}
+        </p>
+      )}
+      {connectionError && status && (
+        <p data-testid="hosted-stale">
+          {ui("Last updated {time}, retrying.").replace(
+            "{time}",
+            new Date(updatedAt).toLocaleTimeString(uiLocale, {
+              timeStyle: "short",
+            }),
+          )}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}

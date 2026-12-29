@@ -43,7 +43,8 @@ test("#23.5 landmarks: the shell exposes main + nav regions", async ({ page }) =
   await ready(page);
   // The view bar is a labelled nav; the editor/preview area is the main landmark.
   await expect(page.locator('nav[aria-label="Workspace"]')).toBeVisible();
-  await expect(page.locator('[role="main"]')).toBeVisible();
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(page.getByRole("main")).toBeVisible();
 });
 
 test("#23.5 ⌘K palette: focus moves in, arrows navigate, Escape restores focus to the trigger", async ({
@@ -142,4 +143,60 @@ test("#23.5 template picker: focus is trapped inside the dialog (Tab cycles, nev
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("template-picker")).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test("the skip link keeps Split view, and shows the editor from Page view", async ({ page }) => {
+  await ready(page);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  const skip = page.getByTestId("skip-link");
+  await page.getByTestId("view-split").click();
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(page.getByTestId("view-split")).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("view-preview").click();
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await expect(editor).toBeFocused();
+  await expect(page.getByTestId("view-write")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("routine saves and compiles are silent; a failing compile and its recovery are spoken once", async ({ page }) => {
+  await ready(page);
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+  // Record every text any live region takes, except the diagnostics list's own count.
+  await page.evaluate(() => {
+    const spoken: string[] = [];
+    (window as unknown as { spoken: string[] }).spoken = spoken;
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        const node = change.target instanceof Element ? change.target : change.target.parentElement;
+        const live = node?.closest('[role="status"], [role="alert"], [aria-live]');
+        if (live && !live.closest('[data-testid="diagnostics"]')) spoken.push(live.textContent ?? "");
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  const spoken = () => page.evaluate(() => (window as unknown as { spoken: string[] }).spoken);
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  const status = page.getByTestId("status");
+  const settled = async (text: RegExp) => {
+    await expect(status).toHaveText(text, { timeout: 30_000 });
+    await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved");
+    await page.waitForTimeout(1_300);
+  };
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  for (const text of [" one", " two", " three"]) {
+    await page.keyboard.type(text);
+    await settled(/page\(s\)/);
+  }
+  expect(await spoken()).toEqual([]);
+
+  await page.keyboard.insertText("\n#nosuchname");
+  await settled(/error\(s\)/);
+  expect(await spoken()).toEqual(["The document has compile errors."]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await settled(/page\(s\)/);
+  expect(await spoken()).toEqual(["The document has compile errors.", "The document compiles again."]);
 });

@@ -113,13 +113,40 @@ describe("RemoteCompilerClient", () => {
     expect(res.pdf).toBeNull();
   });
 
-  it("rejects on a non-2xx response", async () => {
-    const client = new RemoteCompilerClient({
-      url: URL,
-      fetch: (async () =>
-        jsonResponse({ error: "boom" }, 500)) as unknown as typeof fetch,
-    });
-    await expect(client.check("x")).rejects.toThrow(/500/);
+  it("explains each kind of failure in its own words", async () => {
+    const answers: [() => Promise<Response>, RegExp][] = [
+      [async () => jsonResponse({ error: "request too large" }, 413), /too large/],
+      [
+        async () =>
+          new Response("{}", { status: 503, headers: { "Retry-After": "1" } }),
+        /is busy/,
+      ],
+      [
+        async () =>
+          jsonResponse({ error: "compile unavailable", code: "timeout" }, 503),
+        /took too long/,
+      ],
+      [
+        async () =>
+          jsonResponse({ error: "compile unavailable", code: "fault" }, 503),
+        /had a fault/,
+      ],
+      // An older server, or a gateway in front of it, sends no code.
+      [async () => new Response("<html>", { status: 503 }), /had a fault/],
+      [async () => jsonResponse({ error: "boom" }, 500), /could not process/],
+      [() => Promise.reject(new TypeError("Failed to fetch")), /could not be reached/],
+    ];
+    for (const [answer, expected] of answers) {
+      const client = new RemoteCompilerClient({
+        url: URL,
+        fetch: answer as unknown as typeof fetch,
+        maxBusyRetries: 0,
+      });
+      const error = await client.check("x").catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toMatch(expected);
+      expect((error as Error).message).not.toMatch(/\d{3}|fetch/);
+    }
   });
 
   it("cancel() aborts the in-flight request with CompileCancelledError", async () => {

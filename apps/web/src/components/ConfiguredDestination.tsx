@@ -1,7 +1,8 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect, type MutableRefObject } from "react";
 import type { SyncDestinationKind } from "../sync-destination.js";
 import type { PushReview } from "../git-review.js";
 import type { GitSyncFetchOutcome } from "../git-sync-types.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * Configured destination card — the steady state once a project has a
@@ -28,9 +29,23 @@ export interface ConfiguredDestinationProps {
   onFetch: (signal: AbortSignal) => Promise<GitSyncFetchOutcome>;
   isCurrent?: () => boolean;
   refreshChanged?: () => void;
-  /** Return to the destination chooser (clears the kind marker; keeps credentials). */
+  /** Return to the destination chooser. The saved destination stays until another is saved. */
   onChange: () => void;
   setStatus: (status: { ok: boolean; text: string } | null) => void;
+  /** Holds the running push or fetch, which leaving this step aborts. */
+  active: MutableRefObject<AbortController | null>;
+}
+
+type FileStatus = keyof PlannedPush["comparison"]["summary"];
+type PlannedPush = Extract<PushReview,{ok:true}>;
+
+/** What a push would change, with the files it would delete first. */
+function changedFiles({comparison}: PlannedPush) {
+  const changed = comparison.files.filter(file => file.status !== "unchanged");
+  return [
+    ...changed.filter(file => file.status === "removed"),
+    ...changed.filter(file => file.status !== "removed"),
+  ];
 }
 
 export function ConfiguredDestination({
@@ -41,11 +56,11 @@ export function ConfiguredDestination({
   onFetch,
   onChange,
   setStatus,
+  active,
 }: ConfiguredDestinationProps) {
   const [busy, setBusy] = useState<null | "push" | "fetch">(null);
 
-  const [review, setReview] = useState<Extract<PushReview,{ok:true}> | null>(null);
-  const active = useRef<AbortController | null>(null);
+  const [review, setReview] = useState<PlannedPush | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const start = () => {
     const controller = new AbortController();
@@ -64,8 +79,10 @@ export function ConfiguredDestination({
         const plan = await onPush(op.signal);
         if (op.signal.aborted) throw new Error("Review cancelled or timed out.");
         if (!isCurrent()) { refreshChanged(); return; }
-        if (plan.ok) setReview(plan);
-        else setStatus({ok:false,text:plan.error});
+        if (!plan.ok) setStatus({ok:false,text:plan.error});
+        else if (changedFiles(plan).length === 0)
+          setStatus({ok:true,text:ui("The branch already matches this project. Nothing to push.")});
+        else setReview(plan);
         return;
       }
       setReview(null);
@@ -73,7 +90,7 @@ export function ConfiguredDestination({
       setStatus(
         r.ok
           ? { ok: true, text: `Pushed. Commit ${r.oid?.slice(0, 10) ?? ""}.` }
-          : { ok: false, text: (r.error ?? "Push failed.") + " Publication unconfirmed. Fetch to verify the branch before retrying." },
+          : { ok: false, text: (r.error ?? "Push failed.") + (r.unconfirmed ? " Publication unconfirmed. Fetch to verify the branch before retrying." : "") },
       );
     } catch (err) {
       setStatus({ ok: false, text: err instanceof Error ? err.message : String(err) });
@@ -140,6 +157,7 @@ export function ConfiguredDestination({
           type="button"
           className="authoring-tertiary"
           data-testid="git-dest-change"
+          disabled={busy !== null}
           onClick={onChange}
         >
           Change
@@ -149,8 +167,10 @@ export function ConfiguredDestination({
       {review && <section aria-label="Review push" data-testid="git-push-review">
         <p>Publish to <strong>{summary.primary} · {summary.branch}</strong> {summary.identity && `as ${summary.identity}`}</p>
         <p>This snapshot replaces the entire branch. Files marked removed will disappear from its latest version. To keep unrelated files, change the destination to a dedicated branch.</p>
+        <p data-testid="git-push-counts">{ui("{modified} modified, {added} added, {removed} removed, {unchanged} unchanged")
+          .replace(/\{(\w+)\}/g, (_, status: FileStatus) => String(review.comparison.summary[status]))}</p>
         <ul style={{maxHeight:"30vh",overflow:"auto"}}>
-          {review.comparison.files.map(file=><li key={file.path}><strong>{file.status}</strong> <code>{file.path}</code></li>)}
+          {changedFiles(review).map(file=><li key={file.path}><strong>{file.status}</strong> <code>{file.path}</code></li>)}
         </ul>
         <button type="button" onClick={()=>setReview(null)}>Cancel push</button>
       </section>}

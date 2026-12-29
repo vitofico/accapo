@@ -400,3 +400,43 @@ test("the project threshold catches a growing section after an editing pause", a
   await expect(dialog.getByText("Set up ongoing checks")).toBeVisible();
   await expect(dialog.getByText("/chapters", { exact: true })).toHaveCount(0);
 });
+
+test("Stop ends a running check and keeps the edited plan on screen", async ({
+  page,
+}) => {
+  const { dialog } = await setup(page, "= Findings\nDraft results");
+  const apply = dialog.getByRole("button", { name: "Apply organization" });
+  await expect(apply).toBeEnabled({ timeout: 60_000 });
+  const destination = dialog.getByLabel(/Destination for/);
+  await destination.fill("/results/mine.typ");
+  const check = dialog.getByRole("button", { name: "Check changes" });
+  const stop = dialog.getByRole("button", { name: "Stop", exact: true });
+  // Pressed as soon as it shows, by pointer and by keyboard: the check is fast.
+  for (const how of ["click", "Escape"] as const) {
+    await dialog.evaluate((node, how) => {
+      const observer = new MutationObserver(() => {
+        const button = [...node.querySelectorAll("footer button")].find(
+          (item) => item.textContent === "Stop",
+        ) as HTMLButtonElement | undefined;
+        if (!button) return;
+        observer.disconnect();
+        if (how === "click") button.click();
+        else
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+          );
+        node.setAttribute("data-stopped", how);
+      });
+      observer.observe(node, { subtree: true, childList: true, characterData: true });
+    }, how);
+    await check.click();
+    await expect(dialog).toHaveAttribute("data-stopped", how);
+    await expect(stop).toHaveCount(0);
+    await expect(destination).toHaveValue("/results/mine.typ");
+    await expect(apply).toHaveCount(0);
+  }
+  await check.click();
+  await expect(apply).toBeEnabled({ timeout: 60_000 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

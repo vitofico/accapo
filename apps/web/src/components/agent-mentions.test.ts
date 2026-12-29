@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   activeMentionQuery,
+  mentionToken,
   resolveFileMentions,
   suggestMentions,
   composeAgentRequest,
@@ -38,6 +39,19 @@ describe("agent-mentions.resolveFileMentions", () => {
   it("dedupes and preserves first-mention order", () => {
     const got = resolveFileMentions("@refs.bib then @main.typ then @refs.bib", FILES);
     expect(got.map((f) => f.path)).toEqual(["/refs.bib", "/main.typ"]);
+  });
+  it("ignores sentence punctuation after a path, unless the path itself has it", () => {
+    for (const text of ["see @/main.typ, please", "@main.typ.", "(@main.typ)", "@main.typ?!"])
+      expect(resolveFileMentions(text, FILES).map((f) => f.path)).toEqual(["/main.typ"]);
+    const odd = { path: "/notes (old)", text: "" };
+    const dotted = { path: "/draft.", text: "" };
+    expect(resolveFileMentions("@draft. @draft..", [dotted, odd])).toEqual([dotted]);
+  });
+  it("resolves every mention the file list inserts", () => {
+    for (const path of ["/main.typ", "/my notes.typ", "/people@work.typ"]) {
+      const file = { path, text: "" };
+      expect(resolveFileMentions(`see ${mentionToken(path)} then`, [file])).toEqual([file]);
+    }
   });
   it("returns nothing for no mentions or no files", () => {
     expect(resolveFileMentions("nothing here", FILES)).toEqual([]);

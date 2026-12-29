@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CollabProject } from "@galley/collab";
 import * as Y from "yjs";
-import { persistReviewedProject } from "./import-create.js";
+import { createProjectWithBinaries, persistReviewedProject } from "./import-create.js";
 import { InMemoryBlobBackend, PersistentBlobStore } from "./idb-blob-store.js";
 import type { CreateProjectSeed } from "./project-create.js";
 
@@ -79,5 +79,30 @@ describe("reviewed project handoff", () => {
       })),
     ).rejects.toThrow();
     expect(flush).not.toHaveBeenCalled();
+  });
+});
+
+describe("a project that could not be created", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("leaves no database behind and reports the original error", async () => {
+    const request = (settle: string, error?: Error) => {
+      const result: Record<string, unknown> = { error };
+      queueMicrotask(() => (result[settle] as () => void)());
+      return result;
+    };
+    const deleted: string[] = [];
+    vi.stubGlobal("indexedDB", {
+      open: () => request("onerror", new Error("quota")),
+      deleteDatabase: (name: string) => {
+        deleted.push(name);
+        return request("onsuccess");
+      },
+    });
+    let id = "";
+    await expect(
+      createProjectWithBinaries(seed, [image], (minted) => { id = minted; }),
+    ).rejects.toThrow("quota");
+    expect(deleted.sort()).toEqual([`galley-local-project-v1-${id}`, `galley.blobs.${id}`]);
   });
 });

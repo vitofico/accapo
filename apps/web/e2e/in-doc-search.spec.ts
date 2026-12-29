@@ -1,3 +1,5 @@
+import { gotoEditor } from "./app-helpers.js";
+import { chooseWorkspaceAction } from "./workspace-actions.js";
 import { test, expect } from "@playwright/test";
 
 /**
@@ -86,4 +88,53 @@ test("find in files: reachable from the ⌘K palette; empty result is surfaced",
   await input.fill("Annus");
   await expect(page.getByTestId("search-result").first()).toBeVisible();
   await expect(page.getByTestId("search-count")).toContainText(/match/i);
+});
+
+test("find in files: the selected word becomes the query, and typing replaces an old one", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("a marmot");
+  await page.keyboard.press("Shift+ArrowLeft");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  const input = page.getByTestId("search-input");
+  await expect(input).toHaveValue("marmot");
+  await expect(page.getByTestId("search-result")).toHaveCount(1);
+
+  // Asking again from the panel keeps what is typed there, selected.
+  await input.fill("other");
+  await page.keyboard.press("ControlOrMeta+Shift+f");
+  await expect.poll(() => input.evaluate((el: HTMLInputElement) =>
+    el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe("other");
+  await page.keyboard.type("mar");
+  await expect(input).toHaveValue("mar");
+});
+
+test("replace in files: the palette command opens the replace row and focuses it", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await chooseWorkspaceAction(page, "replace-in-files");
+  await expect(page.getByTestId("search-replace-input")).toBeVisible();
+  await expect(page.getByTestId("search-replace-input")).toBeFocused();
+});
+
+test("find in files: the search survives opening a result on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/?seed=einstein");
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await chooseWorkspaceAction(page, "find-in-files");
+  const panel = page.getByTestId("search-panel");
+  await page.getByTestId("search-input").fill("Electrodynamics");
+  await panel.getByText("Search scope").click();
+  await panel.getByLabel("Path contains").fill("relativity");
+  await page.getByTestId("search-result").first().click();
+  await expect(panel).toHaveCount(0);
+
+  await chooseWorkspaceAction(page, "find-in-files");
+  await expect(page.getByTestId("search-input")).toHaveValue("Electrodynamics");
+  await expect(panel).toContainText("1 active");
+  await expect(page.getByTestId("search-result").first()).toHaveAttribute("data-path", "/relativity.typ");
 });

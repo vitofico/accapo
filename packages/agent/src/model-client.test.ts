@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { createServer, type Server, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ProviderConfig } from "@galley/shared";
@@ -352,6 +352,13 @@ describe("classifyProbeError", () => {
     expect(classifyProbeError(new Error("404 Not Found")).error).toMatch(/base url|model/i);
   });
 
+  it("explains an unreachable endpoint in the words of every browser", () => {
+    const hint = classifyProbeError(new TypeError("Failed to fetch")).error;
+    expect(hint).toContain("could not reach the model endpoint");
+    for (const message of ["Load failed", "NetworkError when attempting to fetch resource."])
+      expect(classifyProbeError(new TypeError(message)).error).toBe(hint);
+  });
+
   it("claims no capabilities on failure, including image input", () => {
     const caps = classifyProbeError(new Error("boom"));
     expect(caps).toMatchObject({
@@ -360,5 +367,138 @@ describe("classifyProbeError", () => {
       supportsToolCalls: false,
       supportsImageInput: false,
     });
+  });
+});
+
+describe("AiSdkClient — a reply that fails or is cut", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Answer every request with `parts` as server-sent events, `gap` ms apart. */
+  function stubStream(parts: unknown[], gap = 0) {
+    vi.stubGlobal("fetch", async () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream({
+        async start(controller) {
+          for (const part of parts) {
+            if (gap) await new Promise((resolve) => setTimeout(resolve, gap));
+            const { type } = part as { type?: string };
+            controller.enqueue(encoder.encode(`${type ? `event: ${type}\n` : ""}data: ${JSON.stringify(part)}\n\n`));
+          }
+          controller.close();
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+  }
+  const input = { system: "s", messages: [{ role: "user" as const, content: "SECRET" }], tools: AGENT_TOOLS };
+  const anthropic = (model: string): ProviderConfig => ({
+    ...directConfig("https://api.example.test/v1"),
+    kind: "anthropic",
+    model,
+  });
+  async function stream(config: ProviderConfig) {
+    const run = createModelClient(config).stepStream!(input);
+    let next = await run.next();
+    while (!next.done) next = await run.next();
+    return next.value;
+  }
+  const messageStart = {
+    type: "message_start",
+    message: { id: "m", type: "message", role: "assistant", model: "x", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } },
+  };
+  const partialText = [
+    messageStart,
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Half an ans" } },
+  ];
+
+  it("rejects with the provider's message and prints nothing", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, { status: 401 }),
+    );
+    const config = anthropic("claude-haiku-5-5");
+    await expect(stream(config)).rejects.toThrow("invalid x-api-key (HTTP 401)");
+    const probed = await createModelClient(config).probe({ capability: "streaming" });
+    expect(probed.error).toMatch(/Unauthorized/);
+    expect(printed).not.toHaveBeenCalled();
+  });
+
+  it("rejects when the provider fails after some text", async () => {
+    stubStream([...partialText, { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }]);
+    await expect(stream(anthropic("claude-haiku-5-5"))).rejects.toThrow("Overloaded");
+  });
+
+  it("keeps a failed streaming test open instead of calling streaming unsupported", async () => {
+    const client = createModelClient(anthropic("claude-probe-test"));
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ id: "m", type: "message", role: "assistant", model: "x", content: [{ type: "text", text: "OK" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }),
+    );
+    expect((await client.probe()).reachable).toBe(true);
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ type: "error", error: { type: "rate_limit_error", message: "Slow down" } }, { status: 429 }),
+    );
+    expect(await client.probe({ capability: "streaming" })).toMatchObject({
+      verified: { streaming: "unknown" },
+      error: "Slow down (HTTP 429)",
+    });
+  });
+
+  it("marks a reply cut at the output limit, and sends its broken call back as an object", async () => {
+    stubStream([
+      ...partialText,
+      { type: "content_block_stop", index: 0 },
+      { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "t", name: "propose_edit", input: {} } },
+      { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"edits":[{"sea' } },
+      { type: "content_block_stop", index: 1 },
+      { type: "message_delta", delta: { stop_reason: "max_tokens", stop_sequence: null }, usage: { output_tokens: 9 } },
+      { type: "message_stop" },
+    ]);
+    const step = await stream(anthropic("claude-haiku-5-5"));
+    expect(step).toMatchObject({ text: "Half an ans", truncated: true });
+    expect(step.toolCalls[0]!.args).toBe('{"edits":[{"sea');
+
+    let body: { messages: { content: { type: string; input?: unknown }[] }[] } | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return Response.json({ id: "m", type: "message", role: "assistant", model: "x", content: [{ type: "text", text: "ok" }], stop_reason: "max_tokens", usage: { input_tokens: 1, output_tokens: 1 } });
+    });
+    const next = await createModelClient(anthropic("claude-haiku-5-5")).step({
+      ...input,
+      messages: [
+        ...input.messages,
+        { role: "assistant", content: step.text, toolCalls: step.toolCalls },
+        { role: "tool", content: "again", toolCallId: "t", toolName: "propose_edit" },
+      ],
+    });
+    expect(body!.messages[1]!.content.find((part) => part.type === "tool_use")!.input).toEqual({});
+    expect(next.truncated).toBe(true);
+  });
+
+  it("asks an unknown Claude model for more than the SDK's 4096 tokens", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)).max_tokens);
+      return Response.json({ error: { message: "stop" } }, { status: 400 });
+    });
+    for (const model of ["claude-haiku-5-5", "claude-3-haiku-20240307", "claude-3-5-sonnet-latest"]) {
+      await expect(createModelClient(anthropic(model)).step(input)).rejects.toThrow();
+      await expect(stream(anthropic(model))).rejects.toThrow();
+    }
+    expect(sent).toEqual([32_000, 32_000, 4096, 4096, 4096, 4096]);
+  });
+
+  it("does not call a long tool call idle", async () => {
+    const call = (args: string) =>
+      streamChunk({ tool_calls: [{ index: 0, id: "t", type: "function", function: { name: "propose_edit", arguments: args } }] });
+    stubStream(
+      [streamChunk({ role: "assistant", content: "Working" }), call('{"edits":['), ...Array.from({ length: 10 }, () => call(" ")), call("]}"), streamChunk({}, "tool_calls")],
+      40,
+    );
+    const step = await stream({ ...directConfig("https://api.example.test/v1"), modelIdleTimeoutMs: 300 });
+    expect(step.toolCalls[0]).toMatchObject({ name: "propose_edit", args: { edits: [] } });
   });
 });

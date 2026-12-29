@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 import type { ProjectInput, RenderResult } from "@galley/shared";
@@ -76,6 +77,8 @@ function props(overrides: Partial<Props> = {}): Props {
     onReject: vi.fn(),
     onRefine: vi.fn(),
     onClose: vi.fn(),
+    resolution: null,
+    onResolution: vi.fn(),
     ...overrides,
   };
 }
@@ -126,14 +129,26 @@ beforeEach(() => {
 describe("ProposalReview frozen preview lifetime", () => {
   it("requires a clean compiled preview for a staged candidate", async () => {
     hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValueOnce(rendered).mockResolvedValueOnce({
-      ...rendered, ok: false, diagnostics: [{ severity: "error", message: "Missing dependency" }], pages: [],
+      ...rendered, ok: false, diagnostics: [{ severity: "error", message: "Missing dependency",
+        path: "main.typ", span: { start: { line: 4, column: 2 }, end: { line: 4, column: 9 } },
+        hints: ["Add the package", "Or remove it"] }], pages: [],
     }), dispose: vi.fn() });
     const input = props({ requireCleanPreview: true });
     render(input); await settle(); await settle();
     const ready = render(input);
     expect(ready.diff.acceptDisabled).toBe(true);
     expect(ready.diff.actionNote).toContain("must compile cleanly");
+    const problem = findElement(ready.diff.renderBody!(null), element => element.type === "li")!;
+    expect(renderToStaticMarkup(problem)).toBe('<li>error: main.typ, line 4: Missing dependency' +
+      '<div class="diag-hint">Hint · Add the package</div></li>');
     expect(input.onAccept).not.toHaveBeenCalled();
+  });
+  it.each([[1, "1 page · 1 warning"], [2, "2 pages · 2 warnings"]])("counts %i page(s) and warning(s) in words", async (n, summary) => {
+    const counted = { ...rendered, pageCount: n, diagnostics: Array.from({ length: n }, () => ({ severity: "warning", message: "w" })) };
+    hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValue(counted), dispose: vi.fn() });
+    const input = props();
+    render(input); await settle(); await settle();
+    expect(renderToStaticMarkup(render(input).diff.renderBody!(null) as ReactElement)).toContain(summary);
   });
   it("stages one independent edit into a new candidate without applying it", async () => {
     const before = "First old\nunchanged\nSecond old";
@@ -161,7 +176,9 @@ describe("ProposalReview frozen preview lifetime", () => {
     const first = render(input);
     const textarea = findElement(first.root, element => element.type === "textarea")!;
     (textarea.props.onChange as (event: unknown) => void)({ target: { value: "Resolved sentence" } });
-    const button = findElement(render(input).root, element => element.type === "button" && element.props.children === "Compile resolution for review")!;
+    const resolution = { text: "Resolved sentence", source: "Collaborator sentence" };
+    expect(input.onResolution).toHaveBeenCalledExactlyOnceWith(resolution);
+    const button = findElement(render({ ...input, resolution }).root, element => element.type === "button" && element.props.children === "Compile resolution for review")!;
     (button.props.onClick as () => void)();
     expect(input.onCandidateReview).toHaveBeenCalledExactlyOnceWith({ baseSource: "Collaborator sentence",
       finalSource: "Resolved sentence", blocks: [{ search: "Collaborator sentence", replace: "Resolved sentence" }] });

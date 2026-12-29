@@ -12,6 +12,8 @@ export type StatusTone = "busy" | "error" | "warn" | "info" | "ok";
 export interface StatusGlyphInputs {
   /** Compiler initialised (status is no longer "Loading compiler…"). */
   ready: boolean;
+  /** Initialization failed, so nothing is loading. Absent ⇒ still booting. */
+  initFailed?: boolean;
   /**
    * H1: a recompile is in flight AND has outlasted the busy threshold (~150ms),
    * so the preview on screen is stale. Shows the same `◌` cue as booting. Optional
@@ -32,12 +34,13 @@ export interface StatusGlyphInputs {
 }
 
 /**
- * Severity ladder (most salient wins): still booting OR recompiling (H1) → errors
+ * Severity ladder (most salient wins): a compiler that did not start → still booting OR recompiling (H1) → errors
  * → blocked packages / no compilable input → server involvement (info) → all good.
  * A live recompile shows the `◌` cue (the visible output is stale) and supersedes
  * the resolved glyphs so the chip never sits on a stale "✓ N pages" mid-compile.
  */
 export function statusGlyph(s: StatusGlyphInputs): { tone: StatusTone; glyph: string } {
+  if (s.initFailed) return { tone: "error", glyph: "✕" };
   if (!s.ready || s.busy) return { tone: "busy", glyph: "◌" };
   if (s.errorCount > 0) return { tone: "error", glyph: "✕" };
   if (s.packagesUnavailable || !s.hasInput) return { tone: "warn", glyph: "⚠" };

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   IdbProjectStore,
   IndexeddbKeyValueBackend,
@@ -85,6 +85,19 @@ describe("IndexeddbKeyValueBackend open() recovery", () => {
     await expect(backend.get("projects", "x")).rejects.toThrow();
     // Second call MUST retry the open (the rejected promise was not cached) and succeed.
     expect(await backend.get("projects", "x")).toBeNull();
+  });
+
+  it("opens the db again after the browser closed the connection", async () => {
+    const factory = flakyFactory(0);
+    const open = vi.spyOn(factory, "open");
+    const backend = new IndexeddbKeyValueBackend("galley-test-db", factory);
+    await backend.get("projects", "x");
+    await backend.get("projects", "x");
+    expect(open).toHaveBeenCalledOnce();
+    const db = open.mock.results[0]!.value.result as IDBDatabase;
+    db.onclose!(new Event("close"));
+    expect(await backend.get("projects", "x")).toBeNull();
+    expect(open).toHaveBeenCalledTimes(2);
   });
 });
 

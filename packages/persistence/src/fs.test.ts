@@ -7,8 +7,8 @@
  * back the persisted state). Only the genuinely fs-specific behavior (path
  * traversal gating, on-disk project layout) stays as local tests.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FsProjectStore, FsCrdtStore } from "./index.js";
@@ -49,6 +49,21 @@ describe("FsProjectStore", () => {
 
     await expect(s.createProject({ id: "a", name: "dup", ownerId: "alice" })).rejects.toThrow();
     await expect(s.addMember("nope", "x", "editor")).rejects.toThrow();
+  });
+
+  it("still lists a user's projects next to a stray entry and a damaged project", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const s = new FsProjectStore(root);
+      await s.createProject({ id: "damaged", name: "D", ownerId: "bob" });
+      const mine = await s.createProject({ id: "mine", name: "M", ownerId: "alice" });
+      await writeFile(join(root, "projects", ".DS_Store"), "");
+      await writeFile(join(root, "projects", "damaged", "members.json"), '{"bob":');
+      expect(await s.listProjectsForUser("alice")).toEqual([mine]);
+      expect(warn.mock.calls).toEqual([[expect.stringContaining("damaged")]]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("deleteProject removes it (and it no longer lists)", async () => {

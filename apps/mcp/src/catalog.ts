@@ -90,6 +90,11 @@ const retryable = new Set([
   "export_unavailable",
   "stale_export",
   "project_not_ready",
+  "compile_pending",
+  "approval_timeout",
+  "approval_busy",
+  "browser_unavailable",
+  "relay_unreachable",
 ]);
 
 function recoveryHint(code: string, proposalId: unknown) {
@@ -110,6 +115,20 @@ function recoveryHint(code: string, proposalId: unknown) {
       return "Read the latest source and preview the changes again.";
     case "too_large":
       return "Reduce the request or output size before retrying.";
+    case "compile_unavailable":
+      return "Retry once. If it fails again, ask the user to check that the compiler is running.";
+    case "compile_pending":
+      return "Wait a few seconds for the preview to finish, then retry.";
+    case "approval_timeout":
+      return "Tell the user a dialog in Accapo needs their approval, then retry.";
+    case "approval_busy":
+      return "Ask the user to answer the dialog already open in Accapo, then retry.";
+    case "approval_denied":
+      return "The user declined. Ask them before you request access again.";
+    case "browser_unavailable":
+      return "Ask the user to open Accapo with Agent Access enabled, then retry.";
+    case "relay_unreachable":
+      return "Ask the user to check that the sync relay is running and matches --sync, then retry.";
     default:
       return retryable.has(code)
         ? "Retry after the project settles."
@@ -178,6 +197,11 @@ export function envelope(result: CallToolResult): CallToolResult {
   };
 }
 
+/** All a log line may say about an error: its message can hold room ids, paths or text. */
+export function errorClass(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error;
+}
+
 export function createCatalog(
   server: McpServer,
   capabilities: Capabilities,
@@ -191,7 +215,8 @@ export function createCatalog(
       const wrapped = async (...args: Parameters<typeof handler>) => {
         try {
           return envelope(await Reflect.apply(handler, undefined, args));
-        } catch {
+        } catch (error) {
+          console.error(`galley mcp: ${name} failed unexpectedly (${errorClass(error)})`);
           return envelope({
             isError: true,
             content: [

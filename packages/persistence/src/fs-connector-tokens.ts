@@ -9,21 +9,14 @@
  * validates the hash before a path is built; a malformed or mis-filed file
  * parses to null and can never authorize anything.
  */
-import { randomBytes } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  writeFile,
-  rm,
-  readdir,
-  rename,
-} from "node:fs/promises";
+import { mkdir, readFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isConnectorTokenHash,
   type ConnectorTokenRecord,
   type ConnectorTokenStore,
 } from "@galley/shared";
+import { writeAtomic } from "./atomic-write.js";
 
 const SUBDIR = "connector-tokens";
 
@@ -44,8 +37,10 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
     let raw: string;
     try {
       raw = await readFile(this.file(hash), "utf8");
-    } catch {
-      return null; // absent or unreadable: no record
+    } catch (err) {
+      // Only absence means "no such token". A read fault is the caller's to report.
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
     }
     try {
       const parsed = JSON.parse(raw) as ConnectorTokenRecord | null;
@@ -64,10 +59,7 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
     if (!isConnectorTokenHash(record.hash))
       throw new Error("connector-token store: invalid hash");
     await mkdir(this.dir(), { recursive: true, mode: 0o700 });
-    const path = this.file(record.hash);
-    const tmp = `${path}.tmp-${randomBytes(6).toString("hex")}`;
-    await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
-    await rename(tmp, path);
+    await writeAtomic(this.file(record.hash), JSON.stringify(record));
   }
 
   async list(): Promise<ConnectorTokenRecord[]> {
@@ -81,7 +73,7 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
     const out: ConnectorTokenRecord[] = [];
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
-      const record = await this.get(name.slice(0, -5));
+      const record = await this.get(name.slice(0, -5)).catch(() => null);
       if (record !== null) out.push(record);
     }
     return out;

@@ -58,6 +58,8 @@ import {
   createManagedProviderRouter,
   type ManagedProviderConfig,
 } from "./managed-provider.js";
+import { logFailure } from "./log-failure.js";
+import { signInProblemPage, type SignInProblem } from "./sign-in-problem.js";
 
 export interface AuthRouterDeps {
   config: OidcProviderConfig;
@@ -133,6 +135,8 @@ export const MAX_CAPABILITY_BODY_BYTES = 4096;
 
 const DEFAULT_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const DEFAULT_STATE_TTL_MS = 10 * 60 * 1000;
+/** The person waits on a blank page while the identity provider answers. */
+const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
 
 /**
  * A safe post-login redirect target: a same-origin absolute PATH only. Rejects
@@ -267,18 +271,28 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   // IdP redirect-back: validate state, exchange code, verify the ID token, open a session.
   app.get("/callback", async (c) => {
     c.header("cache-control", "no-store");
+    const problem = (kind: SignInProblem, status: 400 | 401 | 502) =>
+      c.html(signInProblemPage(kind, c.req.header("accept-language")), status);
     const parsed = parseCallback(c.req.query());
-    if (!parsed.ok) return c.text("invalid callback", 400);
+    if (!parsed.ok)
+      return problem(parsed.error === "access_denied" ? "cancelled" : "invalid", 400);
+    // A second tab, or Back after signing in: this browser already has its session.
+    const signedIn = async () =>
+      (await sessionFromCookie(c.req.header("cookie"))) !== null;
     // PKCE/nonce authenticate the transaction, but do not identify its browser.
     // Check the browser binding BEFORE consuming state or redeeming the code, so
     // a forwarded callback cannot sign another browser into the sender's account.
-    if (
-      readCookie(c.req.header("cookie"), loginCookieCfg.name) !== parsed.state
-    )
-      return c.text("login browser mismatch", 400);
+    const pending = readCookie(c.req.header("cookie"), loginCookieCfg.name);
+    if (pending !== parsed.state)
+      return (await signedIn())
+        ? c.redirect("/")
+        : problem(pending ? "otherTab" : "expired", 400);
     c.header("set-cookie", clearSessionCookie(loginCookieCfg));
     const ls = await loginStateStore.consume(parsed.state, now()); // one-time, expiry-checked
-    if (!ls) return c.text("unknown or expired login state", 400);
+    if (!ls)
+      return (await signedIn())
+        ? c.redirect("/")
+        : problem("expired", 400);
 
     let tokenJson: unknown;
     try {
@@ -290,18 +304,25 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         method: tr.method,
         headers: tr.headers,
         body: tr.body,
+        signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
       });
-      if (!resp.ok) return c.text("token exchange failed", 502);
+      if (!resp.ok) {
+        await resp.body?.cancel();
+        logFailure("sign-in token exchange", resp.status);
+        return problem("unavailable", 502);
+      }
       tokenJson = await resp.json();
-    } catch {
-      return c.text("token exchange error", 502);
+    } catch (error) {
+      logFailure("sign-in token exchange", error);
+      return problem("unavailable", 502);
     }
 
     let idToken: string;
     try {
       idToken = parseTokenResponse(tokenJson).id_token;
-    } catch {
-      return c.text("malformed token response", 502);
+    } catch (error) {
+      logFailure("sign-in token response", error);
+      return problem("unavailable", 502);
     }
 
     const verified = await verifyIdToken(idToken, {
@@ -311,7 +332,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
       nonce: ls.nonce,
       nowMs: now(),
     });
-    if (!verified.ok) return c.text("id token rejected", 401);
+    if (!verified.ok) {
+      // The reason names the failed check or the error class, never a claim.
+      logFailure("sign-in token check", verified.reason);
+      return problem("rejected", 401);
+    }
 
     const createdAtMs = now();
     const userId = await userIdFromOidc(

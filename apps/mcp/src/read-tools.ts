@@ -9,8 +9,8 @@
  * path echoes); nothing here touches the replica directly.
  */
 import { z } from "zod";
-import type { CompileInput } from "@galley/shared";
-import type { CompileService } from "./compile-client.js";
+import type { CompileInput, Diagnostic } from "@galley/shared";
+import { compileFailureCode, type CompileService } from "./compile-client.js";
 import type { ToolSurface } from "./surface.js";
 import {
   summarizeContextTruncation,
@@ -153,6 +153,14 @@ export function projectContextResult(
     skippedReasons: ctx.skipped.map((s) => s.reason),
   });
   return withLiveness(att, {
+    matched: ctx.matched,
+    ...(ctx.matched
+      ? {}
+      : {
+          message:
+            "Nothing matched the query. Any excerpts are the project's opening passages, not an answer. " +
+            "Try other words, or search_project for exact text.",
+        }),
     excerpts: ctx.excerpts,
     nextCursor: ctx.nextCursor,
     skipped: ctx.skipped,
@@ -163,6 +171,38 @@ export function projectContextResult(
     selectionTruncated: ctx.selectionTruncated,
     ...(truncationSummary !== null ? { truncationSummary } : {}),
   });
+}
+
+/** Most diagnostics one `compile` result carries. */
+const MAX_COMPILE_DIAGNOSTICS = 100;
+
+const clip = (text: string, max: number) =>
+  text.length > max ? text.slice(0, max - 1) + "…" : text;
+
+/** One diagnostic without the long texts that would crowd out an agent's context. */
+export function briefDiagnostic(d: Diagnostic) {
+  return {
+    severity: d.severity,
+    message: clip(d.message, 1500),
+    path: d.path === undefined ? undefined : clip(d.path, 512),
+    span: d.span,
+    hints: d.hints?.slice(0, 4).map((hint) => clip(hint, 512)),
+  };
+}
+
+/** The diagnostics of a `compile` result: errors first, and how many there were when cut. */
+export function compileDiagnostics(all: readonly Diagnostic[]) {
+  return {
+    diagnostics: [
+      ...all.filter((d) => d.severity === "error"),
+      ...all.filter((d) => d.severity !== "error"),
+    ]
+      .slice(0, MAX_COMPILE_DIAGNOSTICS)
+      .map(briefDiagnostic),
+    ...(all.length > MAX_COMPILE_DIAGNOSTICS
+      ? { diagnosticsTotal: all.length, truncated: true }
+      : {}),
+  };
 }
 
 /**
@@ -190,7 +230,7 @@ export async function compileServiceResult(
       source,
       ok: check.ok,
       pageCount: check.pageCount,
-      diagnostics: check.diagnostics,
+      ...compileDiagnostics(check.diagnostics),
       durationMs: check.durationMs,
       // ADDITIVE (D3): when the compile produced output bytes, surface a
       // descriptor (size + sha256 + mime) so the agent knows the build
@@ -202,6 +242,7 @@ export async function compileServiceResult(
     // Honest message, no stack: the client sees what failed, not our internals.
     return errorResult(
       `compile: ${err instanceof Error ? err.message : String(err)}`,
+      compileFailureCode(err),
     );
   }
 }

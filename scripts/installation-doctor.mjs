@@ -52,7 +52,20 @@ export function assessInstallation(services, required = {}) {
 }
 export async function inspectInstallation(config, token, fetcher = fetch) {
   if (!token?.trim()) throw Error("GALLEY_METRICS_TOKEN is required");
-  const services = {};
+  const required = config.require ?? {};
+  if (
+    typeof required !== "object" ||
+    Object.entries(required).some(
+      ([name, value]) =>
+        !["serverCopy", "hostedConnector", "auto"].includes(name) ||
+        typeof value !== "boolean",
+    )
+  )
+    throw Error(
+      "Unknown requirement: use serverCopy, hostedConnector or auto, each true or false",
+    );
+  const services = {},
+    probes = [];
   for (const [service, raw] of Object.entries(config.services ?? {})) {
     if (!["web", "sync", "connector"].includes(service))
       throw Error("Unknown service role");
@@ -69,18 +82,31 @@ export async function inspectInstallation(config, token, fetcher = fetch) {
       );
     // Preserve operator-supplied ingress prefixes, e.g. /sync/internal/installation.
     url.pathname = url.pathname.replace(/\/$/, "") + "/internal/installation";
+    let reachable = false;
+    services[service] = null;
     try {
       const response = await fetcher(url, {
         headers: { authorization: `Bearer ${token}` },
         redirect: "error",
         signal: AbortSignal.timeout(3_000),
       });
-      services[service] = response.ok ? await response.json() : null;
+      reachable = true;
+      if (response.ok) services[service] = await response.json();
     } catch {
-      services[service] = null;
+      // The checks below say which step failed, never the error: it can hold the URL.
     }
+    probes.push({ code: `${service}.reachable`, ok: reachable });
+    if (reachable)
+      probes.push({
+        code: `${service}.endpoint`,
+        ok: services[service] !== null,
+      });
   }
-  return assessInstallation(services, config.require ?? {});
+  const { ok, checks } = assessInstallation(services, required);
+  return {
+    ok: ok && probes.every((probe) => probe.ok),
+    checks: [...probes, ...checks],
+  };
 }
 export async function initializeIdentity(directory) {
   await writeFile(

@@ -10,6 +10,7 @@ import type {
 import type { Compiler } from "@galley/compiler";
 import { initCompiler } from "../compiler-assets.js";
 import { DiffReview } from "./DiffReview.js";
+import { isFreeEscape } from "./escape-key.js";
 import { appendSnippet } from "./authoring-insert.js";
 import type {
   FigureVerifyState,
@@ -19,7 +20,8 @@ import type {
 import { runFigureVerify, verifyStatusLabel } from "./figure-verify.js";
 import { FigureVisionTools } from "./figure-vision-tools.js";
 import type { ProviderCapabilities } from "@galley/shared";
-import { Notice } from "./Notice.js";
+import { InsertFailed, Notice } from "./Notice.js";
+import { ui } from "../ui-locale.js";
 import "./authoring-panels.css";
 
 /**
@@ -79,12 +81,6 @@ export interface FigurePanelProps {
    * a PNG (#10). Passed by the shell from the running preview; absent today.
    */
   previewSvg?: string;
-  /**
-   * Rail & Islands (#19.2): when true the panel renders as a DOCKED card (no
-   * fixed backdrop, no modal dialog semantics) inside the shell's dock host.
-   * Default false — the modal presentation is byte-for-byte unchanged.
-   */
-  docked?: boolean;
 }
 
 export function FigurePanel({
@@ -97,7 +93,6 @@ export function FigurePanel({
   verifyCompilerFactory,
   capabilities,
   previewSvg,
-  docked,
 }: FigurePanelProps) {
   const [suggestion,setSuggestion]=useState("");
   const [description, setDescription] = useState("");
@@ -107,8 +102,10 @@ export function FigurePanel({
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<FigureResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [insertFailed, setInsertFailed] = useState(false);
   const compilerRef = useRef<Compiler | null>(null);
   const lifetimeRef = useRef(0);
+  const generation = useRef<AbortController | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
   // The server-capable verify compiler (separate from the browser generate-loop
@@ -136,6 +133,7 @@ export function FigurePanel({
     setVerifying(false);
     return () => {
       lifetimeRef.current++;
+      generation.current?.abort();
       disposeCompilers();
     };
   }, [open]);
@@ -143,7 +141,7 @@ export function FigurePanel({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
+      if (isFreeEscape(e) && !document.querySelector("dialog[open]")) {
         e.preventDefault();
         onClose();
       }
@@ -162,11 +160,12 @@ export function FigurePanel({
   const generate = async () => {
     if (!openRef.current || description.trim().length === 0 || generating)
       return;
-    const lifetime = lifetimeRef.current;
-    const current = () => openRef.current && lifetimeRef.current === lifetime;
+    const { signal } = (generation.current = new AbortController());
+    const current = () => openRef.current && !signal.aborted;
     setGenerating(true);
     setResult(null);
     setError(null);
+    setInsertFailed(false);
     // A fresh generate invalidates any prior verify verdict.
     clearVerify();
     try {
@@ -187,6 +186,7 @@ export function FigurePanel({
           model,
           compiler: { check: (s: string) => compiler.check(s) },
           maxAttempts: 1,
+          signal,
         },
       );
       if (current()) setResult(res);
@@ -197,9 +197,15 @@ export function FigurePanel({
     }
   };
 
+  const cancelGenerate = () => {
+    generation.current?.abort();
+    setGenerating(false);
+  };
+
   const reset = () => {
     setResult(null);
     setError(null);
+    setInsertFailed(false);
     setPreviewing(false);
     clearVerify();
   };
@@ -245,9 +251,9 @@ export function FigurePanel({
     }
   };
 
-  const panel = (
+  return (
     <div
-      className={`authoring-panel${docked ? " authoring-panel--docked" : ""}`}
+      className="authoring-panel authoring-panel--docked"
       data-testid="figure-panel"
       onClick={(e) => e.stopPropagation()}
     >
@@ -319,6 +325,16 @@ export function FigurePanel({
           >
             {generating ? "Generating…" : result ? "Regenerate" : "Generate " + (kind === "generic" ? "figure" : kind)}
           </button>
+          {generating && (
+            <button
+              type="button"
+              className="authoring-secondary"
+              data-testid="figure-cancel"
+              onClick={cancelGenerate}
+            >
+              {ui("Cancel")}
+            </button>
+          )}
           {result && (
             <button
               type="button"
@@ -400,12 +416,19 @@ export function FigurePanel({
               onClick={() => setPreviewing(true)}>Preview with server compiler</button>}
             {previewing && <AuthoringPreview source={snippet} createCompiler={renderCompiler}
               close={() => setPreviewing(false)} />}
+            {insertFailed && <InsertFailed />}
             <DiffReview
               base={currentSource}
               next={next}
               outcome="figure"
               onAccept={() => {
-                if (onInsert(snippet)) onClose();
+                const inserted = onInsert(snippet);
+                setInsertFailed(!inserted);
+                if (!inserted) return;
+                // The panel stays mounted: do not offer the same figure again.
+                reset();
+                setDescription("");
+                onClose();
               }}
               onReject={reset}
             />
@@ -428,18 +451,6 @@ export function FigurePanel({
           </details>
         )}
       </div>
-    </div>
-  );
-  if (docked) return panel;
-  return (
-    <div
-      className="authoring-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Generate a figure"
-      onClick={onClose}
-    >
-      {panel}
     </div>
   );
 }

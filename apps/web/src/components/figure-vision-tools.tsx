@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   figureFromSketch,
   suggestAltText,
@@ -12,13 +12,14 @@ import type {
 } from "@galley/agent";
 import type { ProviderCapabilities } from "@galley/shared";
 import type { VerifyCompiler, VerifyCompilerFactory } from "./figure-verify.js";
-import type { SvgToPngCapture } from "./preview-image-capture.js";
 import {
-  svgToPngDataUrl,
   captureSelectedPages,
+  parsePageSelection,
 } from "./preview-image-capture.js";
+import { initCompiler } from "../compiler-assets.js";
 import { splitSvgPages } from "../export-raster.js";
-import { Notice } from "./Notice.js";
+import { InsertFailed, Notice } from "./Notice.js";
+import { statusCount, ui } from "../ui-locale.js";
 import "./figure-vision.css";
 
 /**
@@ -30,18 +31,21 @@ import "./figure-vision.css";
  * HUMAN-ACCEPT GATE, per affordance:
  *  - From sketch (#8): `figureFromSketch` → a CeTZ draft that flows through the
  *    SAME reviewable `onInsert` path as describe→generate (caller still Accepts).
- *  - Suggest alt-text: `suggestAltText` → a suggestion shown for copy / insert;
+ *  - Suggest alt-text: the chosen page → `suggestAltText` → a suggestion shown for copy / insert;
  *    insertion (when chosen) goes through `onInsert`. Never auto-written.
  *  - Judge layout (#10): capture the live preview → `judgeLayout` → render the
  *    `LayoutFeedback` as ADVISORY text only. NEVER applied, never inserted.
  *
  * The three orchestrations are exported as PURE async helpers (no React) so the
  * Node unit gate drives the exact injected interaction with fakes; the component
- * is a thin shell over them. The capture function is an INJECTABLE prop so tests
- * stub it (Canvas is unavailable in the unit env).
+ * is a thin shell over them. The capture function is INJECTABLE so tests stub it
+ * (Canvas is unavailable in the unit env).
  */
 
 // ── Pure orchestrations (Node-testable; the component is a shell over these) ──
+
+/** A larger sketch is refused before it is read. */
+export const MAX_SKETCH_BYTES = 10 * 1024 * 1024;
 
 /** Read a `File` as raw bytes for the multimodal image part. */
 export async function fileToImageBytes(
@@ -55,9 +59,8 @@ export async function fileToImageBytes(
 }
 
 /**
- * Sketch → CeTZ draft. Builds the verify/generate compiler from the injected
- * factory, runs `figureFromSketch`, and normalizes the snippet exactly like
- * FigurePanel's describe→generate path (fall back to a scaffold when the model
+ * Sketch → CeTZ draft. Runs `figureFromSketch` with the given compiler and
+ * normalizes the snippet exactly like FigurePanel's describe→generate path (fall back to a scaffold when the model
  * didn't return CeTZ). Returns the draft + the raw result for status display.
  * The caller routes the snippet through `onInsert` — this NEVER inserts.
  */
@@ -66,6 +69,7 @@ export async function runSketchToFigure(args: {
   description?: string;
   model: LanguageModelClient;
   compiler: VerifyCompiler;
+  signal?: AbortSignal;
 }): Promise<{ result: FigureResult; snippet: string }> {
   const description = args.description?.trim()
     ? args.description.trim()
@@ -78,6 +82,7 @@ export async function runSketchToFigure(args: {
     // CeTZ can't resolve in the fail-closed browser compiler; if the host
     // injected a server-capable one it can self-correct, else one honest round.
     maxAttempts: 1,
+    ...(args.signal ? { signal: args.signal } : {}),
   });
   const snippet = result.typst.includes("cetz")
     ? result.typst
@@ -85,40 +90,82 @@ export async function runSketchToFigure(args: {
   return { result, snippet };
 }
 
-/** Alt-text suggestion for the current figure/source. Returns a string only. */
+/**
+ * Alt-text suggestion for the figure on one page. Returns a string only, or null
+ * without calling the model when that page could not be captured: a description
+ * written from the source alone would be made up.
+ */
 export async function runSuggestAltText(args: {
-  image: { data: string | Uint8Array; mimeType?: string };
-  context?: string;
+  previewSvg: string | undefined;
+  pageNumber: number;
+  context: string;
   model: LanguageModelClient;
-}): Promise<string> {
-  const context = args.context?.trim() ? args.context.trim() : undefined;
+  capturePages?: typeof captureSelectedPages;
+  signal?: AbortSignal;
+}): Promise<string | null> {
+  const [page] = args.previewSvg
+    ? await (args.capturePages ?? captureSelectedPages)(args.previewSvg, [
+        args.pageNumber,
+      ]).catch(() => [])
+    : [];
+  args.signal?.throwIfAborted();
+  if (!page) return null;
   return suggestAltText({
-    image: args.image,
-    ...(context ? { context } : {}),
+    image: { data: page.png, mimeType: "image/png" },
+    context: `The image shows page ${page.pageNumber} of the document. Describe only the figure on it.\n${args.context.trim()}`,
     model: args.model,
+    ...(args.signal ? { signal: args.signal } : {}),
   });
 }
 
-/** Review only selected page images; never attach the whole manuscript source. */
+/**
+ * Review only selected page images; never attach the whole manuscript source.
+ * Every page is a paid model call, so a failure or an abort keeps the notes of
+ * the pages before it: `feedback` is null only when no page was reviewed.
+ */
 export async function runJudgeSelectedPages(args: {
   previewSvg: string;
   pageNumbers: number[];
   model: LanguageModelClient;
   capturePages?: typeof captureSelectedPages;
-}): Promise<LayoutFeedback> {
+  signal?: AbortSignal;
+  onPage?: (page: number, total: number) => void;
+}): Promise<{ feedback: LayoutFeedback | null; error?: string }> {
   const captures = await (args.capturePages ?? captureSelectedPages)(
     args.previewSvg,
     args.pageNumbers,
   );
   const feedback: LayoutFeedback[] = [];
-  for (const page of captures)
-    feedback.push(
-      await judgeLayout({
-        source: `Review selected page ${page.pageNumber} only. Manuscript source is not included.`,
-        image: { data: page.png, mimeType: "image/png" },
-        model: args.model,
-      }),
-    );
+  let error: string | undefined;
+  for (const page of captures) {
+    if (args.signal?.aborted) break;
+    args.onPage?.(feedback.length + 1, captures.length);
+    try {
+      feedback.push(
+        await judgeLayout({
+          source: `Review selected page ${page.pageNumber} only. Manuscript source is not included.`,
+          image: { data: page.png, mimeType: "image/png" },
+          model: args.model,
+          ...(args.signal ? { signal: args.signal } : {}),
+        }),
+      );
+    } catch (err) {
+      if (!args.signal?.aborted)
+        error = `Page ${page.pageNumber}: ${err instanceof Error ? err.message : String(err)}`;
+      break;
+    }
+  }
+  return {
+    feedback: feedback.length ? combinePageFeedback(feedback, captures) : null,
+    ...(error !== undefined ? { error } : {}),
+  };
+}
+
+/** One set of notes, each naming its page. */
+function combinePageFeedback(
+  feedback: LayoutFeedback[],
+  captures: { pageNumber: number }[],
+): LayoutFeedback {
   return {
     summary: feedback
       .map((f, i) => `Page ${captures[i]!.pageNumber}: ${f.summary}`)
@@ -151,12 +198,10 @@ export interface FigureVisionToolsProps {
   onDescription?: (description:string)=>void;
   /** Gate: multimodal tools only render enabled when the transport carries images. */
   capabilities?: ProviderCapabilities;
-  /** The live preview markup to rasterize for the #10 layout judge. */
+  /** The live preview markup whose chosen pages the image tools send. */
   previewSvg?: string;
   /** Server-capable compiler factory for the sketch self-correction loop (#8). */
   verifyCompilerFactory?: VerifyCompilerFactory;
-  /** INJECTABLE capture seam (Canvas-free in tests). Defaults to the real one. */
-  capture?: SvgToPngCapture;
 }
 
 export function FigureVisionTools({
@@ -166,31 +211,50 @@ export function FigureVisionTools({
   capabilities,
   previewSvg,
   verifyCompilerFactory,
-  capture = svgToPngDataUrl,
 }: FigureVisionToolsProps) {
   const enabled = capabilities?.supportsImageInput === true;
 
-  // Lazily-built compiler for the sketch loop, disposed on unmount/close by the
-  // parent's lifecycle (the panel disposes via its own ref); we build on demand.
+  // Lazily-built compiler for the sketch loop, disposed on unmount.
   const compilerRef = useRef<VerifyCompiler | null>(null);
 
   const [busy, setBusy] = useState<null | "sketch" | "alt" | "judge">(null);
+  const [pageProgress, setPageProgress] = useState("");
+  // The run whose results are still wanted. Closing the panel unmounts this
+  // component, which also stops the paid calls and the compiler.
+  const runRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      runRef.current?.abort();
+      runRef.current = null;
+      compilerRef.current?.dispose?.();
+      compilerRef.current = null;
+    },
+    [],
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Sketch draft (reviewable via DiffReview-less inline insert through onInsert).
   const [sketchSnippet, setSketchSnippet] = useState<string | null>(null);
   const [sketchOk, setSketchOk] = useState(false);
+  const [insertFailed, setInsertFailed] = useState(false);
 
   const [altText, setAltText] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
 
   const [feedback, setFeedback] = useState<LayoutFeedback | null>(null);
-  const [captureFailed, setCaptureFailed] = useState(false);
+  const [captureFailed, setCaptureFailed] = useState<null | "alt" | "judge">(null);
   const [selectedPages, setSelectedPages] = useState("1");
+  const [figurePage, setFigurePage] = useState("1");
   const availablePages = useMemo(
     () => (previewSvg ? splitSvgPages(previewSvg).length : 0),
     [previewSvg],
   );
+
+  const pageSelection = parsePageSelection(selectedPages, availablePages);
+  // Without a rendered page there is nothing to check against: the run says so.
+  const invalidPages = availablePages > 0 && !pageSelection;
+  const figurePages = parsePageSelection(figurePage, availablePages);
+  const invalidFigurePage = availablePages > 0 && figurePages?.length !== 1;
 
   if (!enabled) {
     return (
@@ -206,95 +270,138 @@ export function FigureVisionTools({
     );
   }
 
-  const acquireCompiler = async (): Promise<VerifyCompiler> => {
+  const startRun = (tool: "sketch" | "alt" | "judge") => {
+    const run = new AbortController();
+    runRef.current = run;
+    setBusy(tool);
+    setError(null);
+    setCaptureFailed(null);
+    return run;
+  };
+  const endRun = (run: AbortController) => {
+    if (runRef.current === run) setBusy(null);
+  };
+  const cancelRun = () => {
+    runRef.current?.abort();
+    setBusy(null);
+  };
+  const failRun = (run: AbortController, err: unknown) => {
+    if (!run.signal.aborted)
+      setError(err instanceof Error ? err.message : String(err));
+  };
+  const cancelButton = (
+    <button
+      type="button"
+      className="authoring-secondary"
+      data-testid="figure-vision-cancel"
+      onClick={cancelRun}
+    >
+      {ui("Cancel")}
+    </button>
+  );
+
+  const captureNotice = (
+    <div
+      role="status"
+      className="authoring-status"
+      data-testid="figure-vision-no-capture"
+    >
+      {ui("Couldn’t capture the page. Open the preview and try again.")}
+    </div>
+  );
+
+  const acquireCompiler = async (signal: AbortSignal): Promise<VerifyCompiler> => {
     if (compilerRef.current) return compilerRef.current;
-    if (!verifyCompilerFactory) {
-      throw new Error(
-        "No compiler available to verify the figure (server compile required).",
-      );
+    // Without a server the browser compiler checks the draft. It cannot load
+    // CeTZ, so the draft then says that it needs a review.
+    const compiler = await (verifyCompilerFactory ?? initCompiler)();
+    if (signal.aborted) {
+      compiler.dispose?.();
+      signal.throwIfAborted();
     }
-    compilerRef.current = await verifyCompilerFactory();
-    return compilerRef.current;
+    return (compilerRef.current = compiler);
   };
 
   const onSketchFile = async (file: File | undefined) => {
     if (!file || busy) return;
-    setBusy("sketch");
-    setError(null);
     setSketchSnippet(null);
+    setInsertFailed(false);
+    if (file.size > MAX_SKETCH_BYTES) {
+      setError(ui("The image is larger than 10 MB. Choose a smaller one."));
+      return;
+    }
+    const run = startRun("sketch");
     try {
       const image = await fileToImageBytes(file);
-      const compiler = await acquireCompiler();
+      const compiler = await acquireCompiler(run.signal);
       const { result, snippet } = await runSketchToFigure({
         image,
         model,
         compiler,
+        signal: run.signal,
       });
       setSketchSnippet(snippet);
       setSketchOk(result.ok && result.typst.includes("cetz"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
   const onSuggestAlt = async () => {
     if (busy) return;
-    setBusy("alt");
-    setError(null);
+    const run = startRun("alt");
     setAltText(null);
-    setCopied(false);
+    setCopied("no");
     try {
-      // The current source IS the document context; alt-text uses it (no preview
-      // bitmap is required for a source-grounded suggestion). When a preview is
-      // present we capture it as the figure image; else we pass the source as
-      // context only with a 1×1 placeholder so the core's image part is honest.
-      const png = previewSvg ? await capture(previewSvg) : null;
-      const image = png
-        ? { data: png, mimeType: "image/png" }
-        : { data: TRANSPARENT_PNG, mimeType: "image/png" };
       const text = await runSuggestAltText({
-        image,
+        previewSvg,
+        pageNumber: figurePages?.[0] ?? 1,
         context: currentSource,
         model,
+        signal: run.signal,
       });
-      setAltText(text);
+      run.signal.throwIfAborted();
+      if (text === null) setCaptureFailed("alt");
+      else setAltText(text);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
   const onJudge = async () => {
     if (busy) return;
-    setBusy("judge");
-    setError(null);
+    const run = startRun("judge");
+    setPageProgress("");
     setFeedback(null);
-    setCaptureFailed(false);
     try {
       if (!previewSvg) {
-        setCaptureFailed(true);
+        setCaptureFailed("judge");
         return;
       }
-      const pageNumbers = selectedPages
-        .split(",")
-        .map((part) => Number(part.trim()));
-      const fb = await runJudgeSelectedPages({
+      const reviewed = await runJudgeSelectedPages({
         previewSvg,
-        pageNumbers,
+        pageNumbers: pageSelection ?? [],
         model,
+        signal: run.signal,
+        onPage: (page, total) =>
+          setPageProgress(
+            ui("Page {n} of {total}")
+              .replace("{n}", String(page))
+              .replace("{total}", String(total)),
+          ),
       });
-      if (!fb) {
-        setCaptureFailed(true);
-        return;
-      }
-      setFeedback(fb);
+      // After Cancel the finished pages still show, unless a newer run started.
+      if (runRef.current !== run) return;
+      setFeedback(reviewed.feedback);
+      if (reviewed.error) setError(reviewed.error);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      failRun(run, err);
     } finally {
-      setBusy(null);
+      endRun(run);
     }
   };
 
@@ -303,13 +410,14 @@ export function FigureVisionTools({
     if (onDescription) {onDescription(altText);setAltText(null);}
   };
 
-  const copyAlt = () => {
+  const copyAlt = async () => {
     if (!altText) return;
-    const clip = (
-      navigator as { clipboard?: { writeText(t: string): Promise<void> } }
-    ).clipboard;
-    if (clip?.writeText) void clip.writeText(altText);
-    setCopied(true);
+    try {
+      await navigator.clipboard.writeText(altText);
+      setCopied("yes");
+    } catch {
+      setCopied("failed");
+    }
   };
 
   return (
@@ -328,9 +436,20 @@ export function FigureVisionTools({
             accept="image/*"
             data-testid="figure-vision-sketch-input"
             disabled={busy !== null}
-            onChange={(e) => void onSketchFile(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Choosing the same image again must count as a change.
+              e.target.value = "";
+              void onSketchFile(file);
+            }}
           />
         </label>
+        {busy === "sketch" && (
+          <div className="authoring-actions">
+            <span role="status">{ui("Drafting the figure…")}</span>
+            {cancelButton}
+          </div>
+        )}
         {sketchSnippet && (
           <div className="figure-vision-sketch-result">
             <div
@@ -353,26 +472,55 @@ export function FigureVisionTools({
               className="authoring-primary"
               data-testid="figure-vision-sketch-insert"
               onClick={() => {
-                if (onInsert(sketchSnippet)) setSketchSnippet(null);
+                const inserted = onInsert(sketchSnippet);
+                setInsertFailed(!inserted);
+                if (inserted) setSketchSnippet(null);
               }}
             >
               Insert figure
             </button>
+            {insertFailed && <InsertFailed />}
           </div>
         )}
       </section>
 
       {/* 2) Suggest alt-text — copy or insert-via-onInsert. Never auto-written. */}
       <section className="figure-vision-tool" data-testid="figure-vision-alt">
+        <label>
+          {ui("Page with the figure")} (1–{availablePages || "…"})
+          <input
+            inputMode="numeric"
+            aria-label={ui("Page with the figure")}
+            value={figurePage}
+            disabled={busy !== null}
+            onChange={(event) => setFigurePage(event.target.value)}
+            aria-invalid={invalidFigurePage}
+          />
+        </label>
+        <p>
+          {ui(
+            "The image of this page and the text of the current file will be sent to the model.",
+          )}
+        </p>
+        {invalidFigurePage && (
+          <p role="status" data-testid="figure-vision-alt-page-invalid">
+            {ui("Choose one existing page. This document has {pages}.").replace(
+              "{pages}",
+              statusCount(availablePages, "page"),
+            )}
+          </p>
+        )}
         <button
           type="button"
           className="authoring-secondary"
           data-testid="figure-vision-alt-run"
-          disabled={busy !== null}
+          disabled={busy !== null || invalidFigurePage}
           onClick={() => void onSuggestAlt()}
         >
           {busy === "alt" ? "Suggesting…" : "Suggest alt-text"}
         </button>
+        {busy === "alt" && cancelButton}
+        {captureFailed === "alt" && captureNotice}
         {altText !== null && (
           <div className="figure-vision-alt-result">
             <output
@@ -387,9 +535,9 @@ export function FigureVisionTools({
                   type="button"
                   className="authoring-secondary"
                   data-testid="figure-vision-alt-copy"
-                  onClick={copyAlt}
+                  onClick={() => void copyAlt()}
                 >
-                  {copied ? "Copied" : "Copy"}
+                  {copied === "yes" ? "Copied" : "Copy"}
                 </button>
                 <button
                   type="button"
@@ -401,6 +549,9 @@ export function FigureVisionTools({
                   Review image description
                 </button>
               </div>
+            )}
+            {copied === "failed" && (
+              <p role="status">{ui("Copy failed. Select the text to copy it.")}</p>
             )}
           </div>
         )}
@@ -415,31 +566,38 @@ export function FigureVisionTools({
             value={selectedPages}
             disabled={busy !== null}
             onChange={(event) => setSelectedPages(event.target.value)}
-            placeholder="2, 40"
+            aria-invalid={invalidPages}
+            placeholder="1-3, 5"
           />
         </label>
         <p>
-          Only these page images will be sent to the model. Separate page
-          numbers with commas; up to 20 pages.
+          {ui(
+            "Only these page images will be sent to the model. Write pages as 1-3, 5; up to 20 pages.",
+          )}
         </p>
+        {invalidPages && (
+          <p role="status" data-testid="figure-vision-pages-invalid">
+            {ui(
+              "Choose up to 20 existing pages, such as 1-3, 5. This document has {pages}.",
+            ).replace("{pages}", statusCount(availablePages, "page"))}
+          </p>
+        )}
         <button
           type="button"
           className="authoring-secondary"
           data-testid="figure-vision-judge-run"
-          disabled={busy !== null}
+          disabled={busy !== null || invalidPages}
           onClick={() => void onJudge()}
         >
           {busy === "judge" ? "Reviewing…" : `Review pages ${selectedPages}`}
         </button>
-        {captureFailed && (
-          <div
-            className="authoring-status"
-            data-testid="figure-vision-judge-no-capture"
-          >
-            Couldn’t capture the preview to review (open the preview and try
-            again).
+        {busy === "judge" && (
+          <div className="authoring-actions">
+            <span role="status">{pageProgress}</span>
+            {cancelButton}
           </div>
         )}
+        {captureFailed === "judge" && captureNotice}
         {feedback && (
           <div
             className="figure-vision-feedback"
@@ -483,8 +641,3 @@ export function FigureVisionTools({
     </div>
   );
 }
-
-/** A 1×1 transparent PNG data URL — an honest placeholder image part for the
- *  source-grounded alt-text path when no preview bitmap is available. */
-const TRANSPARENT_PNG =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

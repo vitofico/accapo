@@ -55,6 +55,7 @@ import { IdbVersionStore } from "./idb-version-store.js";
 import { writeProjectInstructions } from "./instructions-write.js";
 import { seedDemoHistory } from "./seed-demo-history.js";
 import type { ShareRole } from "./share.js";
+import { recordCopyChanges } from "./server-copy.js";
 
 /** Project-session deps: the collab seams plus the version store (#20.2). */
 export interface ProjectSessionDeps extends CollabDeps {
@@ -184,6 +185,7 @@ export function createProjectSession(
       dbName,
       project.doc,
     );
+    if (config.room) recordCopyChanges(config.room, store);
     const seed = async (persisted: boolean) => {
         // Seed FIRST (registering an author writes history, which would suppress a
         // pristine-gated seed), THEN record this peer's clientID → author.
@@ -348,6 +350,10 @@ export function createProjectSession(
       subscribeAwareness: (cb) =>
         subscribePeerAwareness(connection.awareness, project.doc.clientID, cb),
       subscribeSynced: (cb) => connection.onSynced(cb),
+      subscribeConnected: (cb) =>
+        connection.onStatus((status) => {
+          if (status === "connected") cb();
+        }),
     });
   }
   // GC (wave-13, Security round #4): destructive orphan GC runs ONLY for a
@@ -411,7 +417,11 @@ export function connectProjectSession(
   session: ProjectSession,
   syncUrl: string,
   room: string,
-  deps: CollabDeps & { projectId?: string } = {},
+  deps: CollabDeps & {
+    projectId?: string;
+    /** The server refused the room or could not be asked; this connection never opens. */
+    onRegistrationFailed?: (error: string) => void;
+  } = {},
   /**
    * The access level THIS peer is sharing/joining at (B19-sharing-roles). Carried
    * on presence so the room roster can show viewer vs editor. Optional + additive
@@ -461,8 +471,7 @@ export function connectProjectSession(
     // so the freshly minted room must be registered (a cookie-authenticated
     // POST by this signed-in host) before the socket ever opens. On failure
     // the connection is simply never connected — no doc bytes leave this tab,
-    // and the Share popover (watching the same tracker) holds the link back
-    // and surfaces the error instead. With auth OFF this branch is never
+    // and the caller learns why. With auth OFF this branch is never
     // taken: connect() runs synchronously exactly as before.
     void ensureShareRoomRegistered(
       room,
@@ -470,7 +479,9 @@ export function connectProjectSession(
     ).then((result) => {
       // The user may have hit "Stop sharing" while registration was in
       // flight — never connect a detached connection.
-      if (result.ok && session.connection === connection) connection.connect();
+      if (session.connection !== connection) return;
+      if (result.ok) connection.connect();
+      else deps.onRegistrationFailed?.(result.error);
     });
   } else {
     connection.connect();
@@ -527,6 +538,10 @@ export function connectProjectSession(
           cb,
         ),
       subscribeSynced: (cb) => connection.onSynced(cb),
+      subscribeConnected: (cb) =>
+        connection.onStatus((status) => {
+          if (status === "connected") cb();
+        }),
     });
     const innerDestroy = channel.destroy;
     channel.destroy = (): void => {
@@ -685,6 +700,8 @@ export interface BlobSyncDeps {
   subscribeAwareness: (cb: () => void) => () => void;
   /** Subscribe to the connection's first-sync signal; returns an unsubscribe. */
   subscribeSynced: (cb: () => void) => () => void;
+  /** Subscribe to every (re)open of the link; returns an unsubscribe. */
+  subscribeConnected: (cb: () => void) => () => void;
   /** Mint a rotating requestId (tests inject deterministic ids). Defaults to random. */
   mintRequestId?: () => string;
 }
@@ -718,7 +735,7 @@ export interface BlobSyncHandle {
  *   - (HOLDER) serves bytes for a peer's want ONLY when
  *     `isServable(hash) && has(hash)` — a durable local grant AND the bytes present.
  *     The peer-writable snapshot is NEVER consulted for serve authority. Work is
- *     bounded per `(clientId, hash)` to 2 attempts (initial + one retry); `requestId`
+ *     bounded per `(clientId, hash)` to 2 attempts (initial + one retry) per connected period; `requestId`
  *     carries NO authorization or dedup meaning. Multiple requesters for one hash
  *     collapse into ONE broadcast, recording every `(clientId, hash)` as attempted.
  *
@@ -736,14 +753,14 @@ export function wireBlobSync(deps: BlobSyncDeps): BlobSyncHandle {
   // Currently-registered transport expectations: hash → asserted size. The exact
   // set we have `expect()`ed on the channel (and advertise). Reconciled every pass.
   const activeExpects = new Map<string, number>();
-  // Per-connected-session serve ledger, keyed `${clientId} ${hash}` → attempt count
-  // (cap 2). Its lifetime IS this session — a reconnect / new Yjs clientID mints a
-  // fresh wireBlobSync and thus a fresh ledger. `requestId` never keys it.
+  // Serve ledger, keyed `${clientId} ${hash}` → attempt count (cap 2). It covers one
+  // connected period: every (re)connect clears it. `requestId` never keys it.
   const attempts = new Map<string, number>();
   // Hashes with a broadcast in flight — a transient guard so overlapping passes don't
   // double-broadcast the SAME bytes (distinct from the durable attempt ledger).
   const inFlight = new Set<string>();
   const hostedUploaded = new Set<string>();
+  // Upload attempts per hash (cap 2), also counted per connected period.
   const hostedAttempts = new Map<string, number>();
   const hosting = new Set<string>();
   let currentRequestId = mintRequestId();
@@ -981,10 +998,19 @@ export function wireBlobSync(deps: BlobSyncDeps): BlobSyncHandle {
     demandGen += 1;
     schedule();
   };
+  // A failure retries at once, so a short outage can spend both tries. A link that is
+  // back makes every transfer worth trying again.
+  const onConnected = (): void => {
+    attempts.clear();
+    hostedAttempts.clear();
+    demandGen += 1;
+    schedule();
+  };
   const unsubs = [
     deps.subscribeDoc(onDoc),
     deps.subscribeAwareness(schedule),
     deps.subscribeSynced(onSynced),
+    deps.subscribeConnected(onConnected),
   ];
 
   return {

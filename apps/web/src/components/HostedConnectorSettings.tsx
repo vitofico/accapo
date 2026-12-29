@@ -1,5 +1,5 @@
 import { McpCheck, McpSnippet } from "./McpSetup.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConnectorReviewMode } from "@galley/shared";
 import {
   connectedElsewhere,
@@ -17,11 +17,13 @@ import {
 import {
   connectKeepingCopy,
   disconnectKeepingCopy,
+  isLocalOnly,
   serverCopyEnabled,
 } from "../server-copy.js";
 import { IdbProjectStore } from "../idb-project-store.js";
 import { loadLocalProfile } from "../local-profile.js";
 import { navigate, routeHref } from "../router.js";
+import { exposedFirst, ui } from "../ui-locale.js";
 
 /**
  * "Hosted connector" settings (ADR-0033 §1, §3) — where a person connects a
@@ -33,8 +35,12 @@ import { navigate, routeHref } from "../router.js";
  * (invariant 7), and Disconnect says what happens to that copy.
  */
 export function HostedConnectorSettings() {
-  const [local, setLocal] = useState<{ id: string; name: string }[]>([]);
+  const [local, setLocal] = useState<{ id: string; name: string }[] | null>(null);
   const [connected, setConnected] = useState<ConnectedProject[] | null>(null);
+  // Connected when the list first loaded: those rows come first, and a row does
+  // not move when its own button is pressed.
+  const [listedFirst, setListedFirst] = useState<ReadonlySet<string> | null>(null);
+  const [tokens, setTokens] = useState<ConnectorToken[] | null>(null);
   // Whether this server applies an Auto project's changes itself.
   const [canCreate, setCanCreate] = useState(false);
   const [applies, setApplies] = useState(false);
@@ -46,6 +52,7 @@ export function HostedConnectorSettings() {
     const listed = await listConnectedProjects();
     if (listed.ok) {
       setConnected(listed.projects);
+      setListedFirst((first) => first ?? new Set(listed.projects.map((p) => p.projectId)));
       setApplies(listed.appliesChanges);
       setCanCreate(listed.projectCreation === true);
     } else setError(listed.error);
@@ -62,6 +69,7 @@ export function HostedConnectorSettings() {
       } catch {
         // No local list: connected projects still show, by id, so they can
         // always be disconnected.
+        if (!cancelled) setLocal([]);
       }
     })();
     void refresh();
@@ -82,14 +90,17 @@ export function HostedConnectorSettings() {
   const byProject = new Map((connected ?? []).map((c) => [c.projectId, c]));
   // A project connected from another browser, or deleted here since: it still
   // has a server copy, so it must stay visible and disconnectable.
-  const rows = [
-    ...local.map((p) => ({ ...p, elsewhere: false })),
-    ...connectedElsewhere(connected ?? [], local).map((c) => ({
-      id: c.projectId,
-      name: `${c.name ?? c.projectId} (not on this device)`,
-      elsewhere: true,
-    })),
-  ];
+  const rows = exposedFirst(
+    [
+      ...(local ?? []).map((p) => ({ ...p, elsewhere: false })),
+      ...connectedElsewhere(connected ?? [], local ?? []).map((c) => ({
+        id: c.projectId,
+        name: `${c.name ?? c.projectId} (not on this device)`,
+        elsewhere: true,
+      })),
+    ],
+    (id) => listedFirst?.has(id) === true,
+  );
 
   return (
     <>
@@ -148,9 +159,35 @@ export function HostedConnectorSettings() {
           data-testid="hosted-connector-error"
         >
           {error}
+          {connected === null && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="settings-secondary"
+                data-testid="hosted-connector-retry"
+                onClick={() => {
+                  setError(null);
+                  void refresh();
+                }}
+              >
+                {ui("Try again")}
+              </button>
+            </>
+          )}
         </p>
       )}
       <div data-testid="hosted-connector-projects">
+        {connected === null && error === null && (
+          <p className="settings-note" role="status">
+            {ui("Loading projects…")}
+          </p>
+        )}
+        {connected !== null && local !== null && rows.length === 0 && (
+          <p className="settings-note">
+            {ui("No projects yet. Create one, then connect it here.")}
+          </p>
+        )}
         {connected !== null &&
           rows.map((p) => {
             const grant = byProject.get(p.id);
@@ -163,7 +200,7 @@ export function HostedConnectorSettings() {
                 <input
                   type="text"
                   readOnly
-                  aria-label="Project name"
+                  aria-label={`Project name: ${p.name}`}
                   value={p.name}
                 />
                 {grant === undefined ? (
@@ -172,6 +209,7 @@ export function HostedConnectorSettings() {
                     className="settings-primary"
                     data-testid="hosted-connector-connect"
                     data-project-id={p.id}
+                    aria-label={`Connect ${p.name}`}
                     disabled={busy !== null}
                     onClick={() =>
                       void run(p.id, () => connectKeepingCopy(p.id, p.name))
@@ -204,6 +242,7 @@ export function HostedConnectorSettings() {
                         type="button"
                         className="settings-back"
                         data-testid="hosted-connector-open"
+                        aria-label={`Open ${p.name}`}
                         data-project-id={p.id}
                         onClick={() =>
                           navigate(routeHref({ kind: "connected", id: p.id }))
@@ -216,20 +255,26 @@ export function HostedConnectorSettings() {
                       type="button"
                       className="settings-back"
                       data-testid="hosted-connector-disconnect"
+                      aria-label={`Disconnect ${p.name}`}
                       data-project-id={p.id}
                       disabled={busy !== null}
-                      onClick={() =>
+                      onClick={() => {
+                        const erasesCopy = !serverCopyEnabled() || isLocalOnly(p.id);
+                        if (erasesCopy && !window.confirm(
+                          ui("Disconnect “{name}”? Its copy on this server, with any checkpoints and the record of changes, will be erased. The project on this device stays.")
+                            .replace("{name}", p.name),
+                        )) return;
                         void run(p.id, () =>
                           disconnectKeepingCopy(grant.roomId, p.id),
-                        )
-                      }
+                        );
+                      }}
                     >
                       Disconnect
                     </button>
                   </>
                 )}
                 {grant !== undefined && applies && (
-                  <ConnectorActivity roomId={grant.roomId} name={p.name} />
+                  <ConnectorActivity roomId={grant.roomId} name={p.name} tokens={tokens} />
                 )}
               </div>
             );
@@ -254,7 +299,7 @@ export function HostedConnectorSettings() {
         )}{" "}
         The project on this device is not touched.
       </p>
-      <ConnectorTokens canCreate={canCreate} />
+      <ConnectorTokens canCreate={canCreate} tokens={tokens} setTokens={setTokens} />
     </>
   );
 }
@@ -268,26 +313,33 @@ const CHANGE_STATES: Record<ConnectorChange["state"], string> = {
 };
 
 /** What the connector applied to one project on its own, loaded when opened. */
-function ConnectorActivity({ roomId, name }: { roomId: string; name: string }) {
+function ConnectorActivity({
+  roomId,
+  name,
+  tokens,
+}: {
+  roomId: string;
+  name: string;
+  tokens: ConnectorToken[] | null;
+}) {
   const [changes, setChanges] = useState<ConnectorChange[] | null>(null);
-  const [tokenNames, setTokenNames] = useState(new Map<string, string>());
   const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
-    const [activity, tokens] = await Promise.all([
-      listConnectorActivity(roomId),
-      listConnectorTokens(),
-    ]);
-    if (!activity.ok) return setError(activity.error);
     setError(null);
-    setChanges(activity.changes);
-    if (tokens.ok)
-      setTokenNames(new Map(tokens.tokens.map((t) => [t.tokenId, t.name])));
+    const activity = await listConnectorActivity(roomId);
+    if (activity.ok) setChanges(activity.changes);
+    else setError(activity.error);
   };
+  const askedBy = (tokenId: string) =>
+    tokens === null
+      ? ui("one of your tokens")
+      : (tokens.find((t) => t.tokenId === tokenId)?.name ??
+        "a token that no longer exists");
 
   return (
     <details
-      className="settings-note"
+      className="settings-row-detail"
       data-testid="hosted-connector-activity"
       onToggle={(e) => {
         if (e.currentTarget.open) void load();
@@ -295,6 +347,9 @@ function ConnectorActivity({ roomId, name }: { roomId: string; name: string }) {
     >
       <summary>Changes the connector applied to {name}</summary>
       {error !== null && <p role="alert">{error}</p>}
+      {changes === null && error === null && (
+        <p role="status">{ui("Loading changes…")}</p>
+      )}
       {changes !== null && changes.length === 0 && (
         <p>Nothing yet. A change applied in Auto mode is listed here.</p>
       )}
@@ -305,7 +360,7 @@ function ConnectorActivity({ roomId, name }: { roomId: string; name: string }) {
               {new Date(c.atMs).toLocaleString()}: “{c.request}” (
               {c.files.length === 1 ? c.files[0] : `${c.files.length} files`},{" "}
               {CHANGE_STATES[c.state]}), asked by{" "}
-              {tokenNames.get(c.tokenId) ?? "a token that no longer exists"}.{" "}
+              {askedBy(c.tokenId)}.{" "}
               {c.state === "conflict"
                 ? ""
                 : c.restorable
@@ -331,16 +386,24 @@ const LIFETIMES = [
  * connected above, so the wording treats it as what it is, a password. It is
  * shown once, here, and never again: the server keeps only its fingerprint.
  */
-function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
+function ConnectorTokens({
+  canCreate,
+  tokens,
+  setTokens,
+}: {
+  canCreate: boolean;
+  tokens: ConnectorToken[] | null;
+  setTokens: (tokens: ConnectorToken[]) => void;
+}) {
   const [createProjects, setCreateProjects] = useState(false);
-  const [tokens, setTokens] = useState<ConnectorToken[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [days, setDays] = useState(LIFETIMES[0]!.days);
-  // The secret of the token just created. Lives only in this component.
-  const [secret, setSecret] = useState<string | null>(null);
-  const [copied, setCopied] = useState<"token" | "address" | null>(null);
+  // The secret of the token just created. Lives only in this component, until
+  // it is hidden or the token is revoked.
+  const [shown, setShown] = useState<{ tokenId: string; secret: string } | null>(null);
+  const nameField = useRef<HTMLInputElement>(null);
   // The connector answers on this site, at /mcp.
   const endpoint = `${window.location.origin}/mcp`;
 
@@ -363,13 +426,12 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
   };
 
   const create = async () => {
-    setSecret(null);
-    setCopied(null);
+    setShown(null);
     setBusy(true);
     setError(null);
     const result = await createConnectorToken(name.trim(), days, undefined, canCreate && createProjects);
     if (result.ok) {
-      setSecret(result.secret);
+      setShown({ tokenId: result.token.tokenId, secret: result.secret });
       setCreateProjects(false);
       setName("");
     } else setError(result.error);
@@ -377,16 +439,11 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
     setBusy(false);
   };
 
-  const copy = async (what: "token" | "address") => {
-    if (secret === null) return;
-    try {
-      await navigator.clipboard.writeText(
-        what === "token" ? secret : `${endpoint}/${secret}`,
-      );
-      setCopied(what);
-    } catch {
-      // Clipboard can be blocked; the token stays selectable in the field.
-    }
+  const revoke = async (tokenId: string) => {
+    const result = await revokeConnectorToken(tokenId);
+    if (result.ok)
+      setShown((current) => (current?.tokenId === tokenId ? null : current));
+    return result;
   };
 
   return (
@@ -424,6 +481,22 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
           data-testid="connector-token-error"
         >
           {error}
+          {tokens === null && (
+            <>
+              {" "}
+              <button
+                type="button"
+                className="settings-secondary"
+                data-testid="connector-token-retry"
+                onClick={() => {
+                  setError(null);
+                  void refresh();
+                }}
+              >
+                {ui("Try again")}
+              </button>
+            </>
+          )}
         </p>
       )}
       {canCreate && (
@@ -436,6 +509,14 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
         </label>
       )}
       <div data-testid="connector-tokens">
+        {tokens === null && error === null && (
+          <p className="settings-note" role="status">
+            {ui("Loading tokens…")}
+          </p>
+        )}
+        {tokens?.length === 0 && (
+          <p className="settings-note">{ui("No access tokens yet.")}</p>
+        )}
         {(tokens ?? []).map((t) => (
           <div
             className="settings-identity-row"
@@ -445,23 +526,41 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
             <input
               type="text"
               readOnly
-              aria-label="Token name"
-              value={`${t.name}${t.createProjects ? " · Can create Auto projects" : ""} (expires ${new Date(t.expiresAtMs).toLocaleDateString()})`}
+              aria-label={`Token name: ${t.name}`}
+              aria-describedby={`connector-token-${t.tokenId}`}
+              value={t.name}
             />
             <button
               type="button"
               className="settings-back"
               data-testid="connector-token-revoke"
+              aria-label={`Revoke ${t.name}`}
               disabled={busy}
-              onClick={() => void run(() => revokeConnectorToken(t.tokenId))}
+              onClick={() => {
+                if (window.confirm(
+                  ui("Revoke the token “{name}”? The client that uses it loses access at once. This cannot be undone.")
+                    .replace("{name}", t.name),
+                )) void run(() => revoke(t.tokenId));
+              }}
             >
               Revoke
             </button>
+            <p className="settings-row-detail" id={`connector-token-${t.tokenId}`}>
+              {t.createProjects && `${ui("Can create Auto projects")} · `}
+              {ui("Expires {date}").replace("{date}", new Date(t.expiresAtMs).toLocaleDateString())}
+            </p>
           </div>
         ))}
       </div>
-      <div className="settings-identity-row">
+      <form
+        className="settings-identity-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void create();
+        }}
+      >
         <input
+          ref={nameField}
           type="text"
           aria-label="New token name"
           data-testid="connector-token-name"
@@ -483,16 +582,15 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
           ))}
         </select>
         <button
-          type="button"
+          type="submit"
           className="settings-primary"
           data-testid="connector-token-create"
           disabled={busy || name.trim().length === 0}
-          onClick={() => void create()}
         >
           Create token
         </button>
-      </div>
-      {secret !== null && (
+      </form>
+      {shown !== null && (
         <>
           <div
             className="settings-saved-note"
@@ -502,48 +600,33 @@ function ConnectorTokens({ canCreate }: { canCreate: boolean }) {
             Copy this token now. It is shown only this once: Accapo keeps a
             fingerprint of it, not the token, and cannot show it again.
           </div>
-          <div className="settings-identity-row">
-            <input
-              type="text"
-              readOnly
-              autoComplete="off"
-              aria-label="New access token"
-              data-testid="connector-token-secret"
-              value={secret}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <button
-              type="button"
-              className="settings-primary"
-              data-testid="connector-token-copy"
-              onClick={() => void copy("token")}
-            >
-              {copied === "token" ? "Copied" : "Copy"}
-            </button>
-          </div>
+          <McpSnippet
+            label="New access token"
+            value={shown.secret}
+            testId="connector-token-secret"
+          />
           <p className="settings-note">
             For a chat app that only takes an address, paste this one instead.
             It contains the token, so treat the whole address as the password.
           </p>
-          <div className="settings-identity-row">
-            <input
-              type="text"
-              readOnly
-              autoComplete="off"
-              aria-label="Connector address with the token"
-              data-testid="connector-token-address"
-              value={`${endpoint}/${secret}`}
-              onFocus={(e) => e.currentTarget.select()}
-            />
+          <McpSnippet
+            label="Connector address with the token"
+            value={`${endpoint}/${shown.secret}`}
+            testId="connector-token-address"
+          />
+          <p>
             <button
               type="button"
-              className="settings-primary"
-              data-testid="connector-token-address-copy"
-              onClick={() => void copy("address")}
+              className="settings-secondary"
+              data-testid="connector-token-hide"
+              onClick={() => {
+                setShown(null);
+                nameField.current?.focus();
+              }}
             >
-              {copied === "address" ? "Copied" : "Copy"}
+              {ui("Done, hide token")}
             </button>
-          </div>
+          </p>
         </>
       )}
     </>

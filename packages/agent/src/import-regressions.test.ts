@@ -44,7 +44,7 @@ it("tracks an inserted suffix after the prefix is replaced", () => {
 it("keeps Markdown literal text, balanced destinations and closing-line prose", () => {
   const md = (s: string) => markdownToTypst(s).typst;
   expect(md("C:\\Users\\John")).toContain("\\\\Users");
-  expect(md('[a [b] c](A_(B) "title")')).toBe('#link("A_(B)")[a [b] c]');
+  expect(md('[a [b] c](A_(B) "title")')).toBe('#link("A_(B)")[a \\[b\\] c]');
   expect(md("see ``a*b*c``")).toContain("a*b*c");
   expect(md("7. seven\n8. eight")).toMatch(/^7\./);
   expect(md("# Heading ##")).toBe("= Heading");
@@ -102,7 +102,7 @@ it("preserves project files, literals and reference boundaries and reports missi
           "GALLEYIMPORTDIRECTIVE0X",
           "\\includegraphics{thing}",
           "\\addbibresource{missing.bib}",
-          "\\cite{k}s",
+          "\\cite{k}s \\cite{k}...and",
           "\\bibliography{refs}",
           "\\end{document}",
         ].join("\n"),
@@ -122,7 +122,7 @@ it("preserves project files, literals and reference boundaries and reports missi
   expect(main).toContain("\n After");
   expect(main).toContain("GALLEYIMPORTDIRECTIVE0X");
   expect(main.match(/#include/g)).toHaveLength(1);
-  expect(main).toContain("#ref(<k>)s");
+  expect(main).toContain("#ref(<k>)s #ref(<k>)...and");
   expect(result.report.unresolvedIncludes.map((i) => i.target)).toContain(
     "missing.bib",
   );

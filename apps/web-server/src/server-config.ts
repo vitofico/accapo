@@ -14,6 +14,7 @@
  */
 import { FsSessionStore, FsOidcLoginStateStore } from "@galley/persistence";
 import type { OidcLoginStateStore, SessionStore } from "@galley/shared";
+import { logFailure } from "./log-failure.js";
 
 export type WebEnv = Record<string, string | undefined>;
 
@@ -165,6 +166,26 @@ export function resolveAuthStores(env: WebEnv = process.env): AuthStores {
     ),
     loginStateStore: new FsOidcLoginStateStore(sessionDir),
   };
+}
+
+const AUTH_SWEEP_MS = 60 * 60 * 1000;
+
+/**
+ * Delete expired sessions and sign-in attempts whose callback never came, now and
+ * then every hour. Anyone can start a sign-in, so without this the volume that
+ * holds them only grows. A failed pass is logged and tried again on the next one.
+ */
+export function startAuthSweep(stores: AuthStores): void {
+  const sweep = (): void => {
+    const now = Date.now();
+    for (const [what, store] of [
+      ["deleting expired sessions", stores.sessionStore],
+      ["deleting expired sign-in attempts", stores.loginStateStore],
+    ] as const)
+      store.deleteExpired(now).catch((error: unknown) => logFailure(what, error));
+  };
+  sweep();
+  setInterval(sweep, AUTH_SWEEP_MS).unref();
 }
 
 /**

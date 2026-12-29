@@ -55,3 +55,14 @@ test("#6 citation: paste BibTeX → resolve → insert the @cite", async ({ page
   await page.keyboard.press("ControlOrMeta+End");
   await expect(editor).toContainText(`@${key}`);
 });
+
+test("shortcuts keep working in the editor beside the open citation window", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await chooseWorkspaceAction(page, "insert-tools");
+  await page.getByTestId("add-citation").click();
+  await expect(page.getByTestId("citation-panel")).toBeVisible();
+  await page.locator('[data-testid="editor"] .cm-content').focus();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByTestId("command-palette")).toBeVisible();
+});

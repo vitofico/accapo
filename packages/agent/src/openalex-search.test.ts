@@ -272,3 +272,18 @@ describe("searchOpenAlex (fail-closed wrapper)", () => {
     expect(await searchOpenAlex("   ", { fetch: explodingFetch })).toEqual([]);
   });
 });
+
+it("removes markup from the title and the source", async () => {
+  const [entry] = await searchOpenAlex("coli", {
+    fetch: okFetch([
+      {
+        title: "The <i>E. coli</i> &amp; friends",
+        primary_location: { source: { display_name: "Soil &amp; Water" } },
+      },
+    ]),
+  });
+  expect(entry).toMatchObject({
+    title: "The E. coli & friends",
+    journal: "Soil & Water",
+  });
+});

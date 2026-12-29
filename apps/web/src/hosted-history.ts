@@ -15,6 +15,7 @@ import {
   type VersionStore,
   type VersionedFile,
 } from "@galley/shared";
+import type { IdbVersionStore, VersionMetadata } from "./idb-version-store.js";
 import { restoreProjectFromTree } from "./project-session.js";
 import { hostedStorageEnabled } from "./blob-session.js";
 import { documentVersionTree } from "./complete-version.js";
@@ -101,12 +102,73 @@ function tree(project: CollabProject): VersionedFile[] {
   if (!result.ok) throw new Error("Unsafe hosted checkpoint");
   return result.result.files;
 }
+type DatedStore = VersionStore &
+  Partial<Pick<IdbVersionStore, "listVersionMetadata">>;
 export function createHostedHistoryVersionStore(
-  local: VersionStore,
+  local: DatedStore,
   getTarget: () => HostedHistoryTarget | undefined,
   request: typeof fetch = fetch,
   onUnavailable?: () => void,
-): VersionStore {
+): DatedStore {
+  const dated = async (projectId: string): Promise<VersionMetadata[]> => {
+    const versions: VersionMetadata[] = local.listVersionMetadata
+      ? await local.listVersionMetadata(projectId)
+      : await local.listVersions(projectId);
+    const target = hostedStorageEnabled() ? getTarget() : undefined;
+    if (!target) return versions;
+    try {
+      const response = await request(url(target), {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Hosted history unavailable");
+      const value: unknown = JSON.parse(
+        new TextDecoder().decode(await boundedBytes(response, 256 * 1024)),
+      );
+      if (!Array.isArray(value) || value.length > 1000)
+        throw new Error("Invalid hosted history");
+      const checkpoints = value as Checkpoint[];
+      for (const item of checkpoints)
+        if (
+          !item ||
+          typeof item.id !== "string" ||
+          !ID.test(item.id) ||
+          item.createdAt !== Number(item.id.slice(0, 13)) ||
+          !Number.isSafeInteger(item.createdAt) ||
+          !Number.isSafeInteger(item.size) ||
+          item.size < 0 ||
+          item.size > BLOB_MAX_TRANSFER_BYTES
+        )
+          throw new Error("Invalid hosted checkpoint");
+      // The panel and comparison contract use oldest-first order. Undated
+      // legacy rows keep their insertion order before dated checkpoints.
+      const rows = versions.map((version, index) => ({
+        version,
+        time: version.createdAt ?? 0,
+        index,
+      }));
+      for (const item of checkpoints)
+        rows.push({
+          version: {
+            id: hostedId(target.room, item.id),
+            projectId,
+            name: `Hosted checkpoint ${new Date(item.createdAt).toLocaleString()}`,
+            createdAt: item.createdAt,
+          },
+          time: item.createdAt,
+          index: rows.length,
+        });
+      rows.sort((a, b) => a.time - b.time || a.index - b.index);
+      return rows.map((row) => row.version);
+    } catch {
+      try {
+        onUnavailable?.();
+      } catch {
+        /* best effort notice */
+      }
+      return versions;
+    }
+  };
   return {
     async createVersion(projectId, input, files) {
       const version = await local.createVersion(projectId, input, files);
@@ -129,80 +191,9 @@ export function createHostedHistoryVersionStore(
       }
       return version;
     },
-    async listVersions(projectId) {
-      const versions = await local.listVersions(projectId);
-      const target = hostedStorageEnabled() ? getTarget() : undefined;
-      if (!target) return versions;
-      try {
-        const response = await request(url(target), {
-          credentials: "include",
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("Hosted history unavailable");
-        const value: unknown = JSON.parse(
-          new TextDecoder().decode(await boundedBytes(response, 256 * 1024)),
-        );
-        if (!Array.isArray(value) || value.length > 1000)
-          throw new Error("Invalid hosted history");
-        const checkpoints = value as Checkpoint[];
-        for (const item of checkpoints)
-          if (
-            !item ||
-            typeof item.id !== "string" ||
-            !ID.test(item.id) ||
-            item.createdAt !== Number(item.id.slice(0, 13)) ||
-            !Number.isSafeInteger(item.createdAt) ||
-            !Number.isSafeInteger(item.size) ||
-            item.size < 0 ||
-            item.size > BLOB_MAX_TRANSFER_BYTES
-          )
-            throw new Error("Invalid hosted checkpoint");
-        // The panel and comparison contract use oldest-first order. Merge real
-        // timestamps when the local adapter exposes them; legacy rows retain
-        // their insertion order before dated checkpoints.
-        const metadataStore = local as VersionStore & {
-          listVersionMetadata?: (
-            projectId: string,
-          ) => Promise<(Version & { createdAt?: number })[]>;
-        };
-        const metadata = metadataStore.listVersionMetadata
-          ? await metadataStore.listVersionMetadata(projectId)
-          : [];
-        const times = new Map(
-          metadata
-            .filter(
-              (item) =>
-                typeof item.createdAt === "number" &&
-                Number.isFinite(item.createdAt),
-            )
-            .map((item) => [item.id, item.createdAt!]),
-        );
-        const rows = versions.map((version, index) => ({
-          version,
-          time: times.get(version.id) ?? 0,
-          index,
-        }));
-        for (const item of checkpoints)
-          rows.push({
-            version: {
-              id: hostedId(target.room, item.id),
-              projectId,
-              name: `Hosted checkpoint ${new Date(item.createdAt).toLocaleString()}`,
-            },
-            time: item.createdAt,
-            index: rows.length,
-          });
-        rows.sort((a, b) => a.time - b.time || a.index - b.index);
-        return rows.map((row) => row.version);
-      } catch {
-        try {
-          onUnavailable?.();
-        } catch {
-          /* best effort notice */
-        }
-        return versions;
-      }
-    },
+    listVersionMetadata: dated,
+    listVersions: async (projectId) =>
+      (await dated(projectId)).map(({ createdAt: _, ...version }) => version),
     async getVersionTree(versionId) {
       const target = hostedStorageEnabled() ? getTarget() : undefined;
       const id = target ? parseId(versionId, target) : undefined;

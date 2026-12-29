@@ -1,5 +1,8 @@
-import { useRef, useState } from "react";
-import type { AgentSession } from "./agent-sessions.js";
+import { useCallback, useId, useRef, useState } from "react";
+import { chatSummary } from "./agent-panel-state.js";
+import { MAX_TITLE_LEN, type AgentSession } from "./agent-sessions.js";
+import { useDismissable, type DismissReason } from "./use-dismissable.js";
+import { ui } from "../ui-locale.js";
 import type { ListModelsResult } from "@galley/agent";
 
 export interface AgentModelPicker {
@@ -16,7 +19,8 @@ export function SessionBar(props: {
   onSelect(id: string): void;
   onNew(): void;
   onRename(id: string, title: string): void;
-  onDelete(id: string): void;
+  /** Returns false when the chat stays. */
+  onDelete(id: string): boolean;
   modelPicker?: AgentModelPicker;
   onEditInstructions?: () => void;
   instructionsActive?: boolean;
@@ -51,15 +55,45 @@ export function SessionBar(props: {
   // ── Switcher ────────────────────────────────────────────────────────────────
 
   const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const titleId = useId();
   const closeSwitcher = () => {
     setSwitcherOpen(false);
     setRenamingId(null);
     trigger.current?.focus();
   };
+
+  // One popup is open at a time, except the model list inside the ⋯ menu. The
+  // toggles sit in the bar and close each other, so the bar is the shared root.
+  const bar = useRef<HTMLDivElement>(null);
+  const overflowButton = useRef<HTMLButtonElement>(null);
+  const modelButton = useRef<HTMLButtonElement>(null);
+  const closePopups = () => {
+    setSwitcherOpen(false);
+    setRenamingId(null);
+    setOverflowOpen(false);
+    setModelMenuOpen(false);
+  };
+  const dismiss = useCallback((reason: DismissReason) => {
+    if (reason === "escape" && modelMenuOpen) {
+      setModelMenuOpen(false);
+      modelButton.current?.focus();
+      return;
+    }
+    if (reason === "escape") (switcherOpen ? trigger : overflowButton).current?.focus();
+    // The field goes away before it can blur, so its name is saved here.
+    else if (renamingId && renameValue.trim()) onRename(renamingId, renameValue.trim());
+    closePopups();
+  }, [modelMenuOpen, switcherOpen, renamingId, renameValue, onRename]);
+  useDismissable(switcherOpen || overflowOpen, bar, dismiss);
+
   const toggleSwitcher = () => {
     setSwitcherOpen((open) => !open);
     // Close overflow when opening switcher
-    if (!switcherOpen) setOverflowOpen(false);
+    if (!switcherOpen) {
+      setOverflowOpen(false);
+      setModelMenuOpen(false);
+    }
   };
 
   const handleSelect = (id: string) => {
@@ -96,10 +130,12 @@ export function SessionBar(props: {
 
   const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    onDelete(id);
-    // If we deleted the active session the parent will update `active` prop;
-    // close switcher defensively only when the list will be empty
-    if (sessions.length <= 1) setSwitcherOpen(false);
+    if (!onDelete(id)) return;
+    // The pressed button goes with its row: move on to the row that takes its place.
+    if (sessions.length <= 1) return closeSwitcher();
+    const next = Math.min(sessions.findIndex((s) => s.id === id), sessions.length - 2);
+    requestAnimationFrame(() =>
+      list.current?.querySelectorAll<HTMLElement>(".agent-session-item")[next]?.focus());
   };
 
   // ── Overflow / model picker ──────────────────────────────────────────────────
@@ -132,6 +168,7 @@ export function SessionBar(props: {
   const chooseModel = (id: string) => {
     modelPicker?.onSelect(id);
     setModelMenuOpen(false);
+    modelButton.current?.focus();
   };
 
   const hasOverflow = !!(modelPicker || onEditInstructions);
@@ -139,13 +176,12 @@ export function SessionBar(props: {
   // ── Render ──────────────────────────────────────────────────────────────────
 
   return (
-    <div className="agent-session-bar" data-testid="agent-session-bar">
+    <div ref={bar} className="agent-session-bar" data-testid="agent-session-bar">
       {/* LEFT: session title / switcher trigger */}
       <button
         type="button"
         className="agent-session-title"
         data-testid="agent-session-title"
-        onKeyDown={(e) => { if (switcherOpen && e.key === "Escape") closeSwitcher(); }}
         ref={trigger}
         aria-expanded={switcherOpen}
         onClick={toggleSwitcher}
@@ -155,14 +191,9 @@ export function SessionBar(props: {
 
       {switcherOpen && (
         <ul
+          ref={list}
           className="agent-session-switcher"
           data-testid="agent-session-switcher"
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-              e.stopPropagation();
-              closeSwitcher();
-            }
-          }}
           aria-label="Sessions"
         >
           {sessions.map((s) => (
@@ -173,6 +204,7 @@ export function SessionBar(props: {
                   aria-label={`Session name for ${s.title}`}
                   className="agent-session-rename-input"
                   data-testid="agent-session-rename-input"
+                  maxLength={MAX_TITLE_LEN}
                   value={renameValue}
                   onChange={(e) => setRenameValue(e.target.value)}
                   onBlur={() => commitRename(s.id)}
@@ -187,9 +219,12 @@ export function SessionBar(props: {
                     data-testid="agent-session-item"
                     data-active={s.id === active.id}
                     aria-current={s.id === active.id ? "true" : undefined}
+                    aria-labelledby={`${titleId}-${s.id}`}
+                    aria-describedby={`${titleId}-${s.id}-summary`}
                     onClick={() => handleSelect(s.id)}
                   >
-                    {s.title}
+                    <span id={`${titleId}-${s.id}`}>{s.title}</span>
+                    <small id={`${titleId}-${s.id}-summary`}>{chatSummary(s, Date.now())}</small>
                   </button>
                   <button
                     type="button"
@@ -225,7 +260,7 @@ export function SessionBar(props: {
           className="agent-session-new"
           data-testid="agent-session-new"
           title="New chat"
-          onClick={onNew}
+          onClick={() => { closePopups(); onNew(); }}
         >
           +
         </button>
@@ -233,6 +268,7 @@ export function SessionBar(props: {
         {hasOverflow && (
           <>
             <button
+              ref={overflowButton}
               type="button"
               className={`agent-overflow-button${instructionsActive ? " is-active" : ""}`}
               data-testid="agent-overflow-button"
@@ -264,7 +300,13 @@ export function SessionBar(props: {
                     className={`agent-instructions-btn${instructionsActive ? " is-active" : ""}`}
                     data-testid="agent-edit-instructions"
                     data-active={instructionsActive ? "true" : "false"}
-                    onClick={() => onEditInstructions()}
+                    onClick={() => {
+                      // The editor covers the page: leave the menu for it, and
+                      // the keyboard on a button that is still there afterwards.
+                      closePopups();
+                      overflowButton.current?.focus();
+                      onEditInstructions();
+                    }}
                     title="Edit the project instructions that steer the agent"
                     data-tip="Steers the agent and writing goals"
                   >
@@ -281,6 +323,7 @@ export function SessionBar(props: {
                 {modelPicker && (
                   <div className="agent-model-picker">
                     <button
+                      ref={modelButton}
                       type="button"
                       className="agent-model-btn"
                       data-testid="agent-model-button"
@@ -310,7 +353,9 @@ export function SessionBar(props: {
                           >
                             {modelList.reason === "unsupported"
                               ? "This connection doesn’t supply a model list. Set the model in Settings."
-                              : "Couldn't list models — check your provider connection."}
+                              : modelList.reason === "unauthorized"
+                                ? ui("The provider rejected the API key.")
+                                : "Couldn't list models — check your provider connection."}
                           </li>
                         )}
                         {!modelLoading && modelList?.ok && "partial" in modelList && !!modelList.partial &&

@@ -120,6 +120,14 @@ describe("signInUrl (returnTo = the current same-origin path)", () => {
     );
   });
 
+  it("keeps a settings section and drops every other fragment", () => {
+    expect(signInUrl("/settings", "?from=%2Fp%2Fa", "#ai")).toBe(
+      `/auth/login?returnTo=${encodeURIComponent("/settings?from=%2Fp%2Fa#ai")}`,
+    );
+    expect(signInUrl("/p/a", "", "#a-quoted-passage")).toBe(signInUrl("/p/a", ""));
+    expect(signInUrl("//evil.example", "", "#ai")).toBe(signInUrl("/", ""));
+  });
+
   it("defensively collapses non-path inputs to / (the server re-validates anyway)", () => {
     expect(signInUrl("", "")).toBe(
       `/auth/login?returnTo=${encodeURIComponent("/")}`,

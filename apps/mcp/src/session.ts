@@ -23,7 +23,6 @@ import {
   type ProposalSigner,
 } from "@galley/collab";
 import type { Author } from "@galley/shared";
-import { roomFingerprint } from "./config.js";
 import { createToolSurface, type ReadLimitOverrides, type ToolSurface } from "./surface.js";
 import { createKernelBlobSession, type KernelBlobSession } from "./blob-session.js";
 import { buildBlobTerminalAuth } from "@galley/collab";
@@ -48,6 +47,19 @@ export interface Liveness {
   humanPeers: number;
   /** Monotonic ms of the most recent awareness change that saw a human peer. */
   lastBrowserSeenMs: number | null;
+}
+
+/**
+ * Why a joined project cannot answer yet. The message reaches the MCP client and
+ * stderr, so it never names the room: its id is a capability.
+ */
+export class ProjectNotReadyError extends Error {
+  constructor(
+    readonly code: "relay_unreachable" | "file_not_found" | "project_not_ready",
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /** The scope coordinates (minus the per-mailbox name) a signer binds to (ADR-0023 §1). */
@@ -98,9 +110,9 @@ export interface KernelSession {
   /**
    * Resolves once the target file is live in the replicated doc — i.e. the
    * initial sync delivered the shared project and the scoped file exists.
-   * Rejects (structured message, no stack secrets) on timeout: an absent room
-   * or file is a config error the user must see, not something to serve
-   * half-synced tools over.
+   * Rejects with a {@link ProjectNotReadyError} on timeout, and in room mode at
+   * once when the replica is complete but has no such file: an absent room or file is a config
+   * error the user must see, not something to serve half-synced tools over.
    */
   whenFileReady(timeoutMs?: number): Promise<void>;
   /**
@@ -297,6 +309,28 @@ export function joinRoom(
   const fileIsLive = (): boolean =>
     ready ||= project.snapshot().files.some((f) => !f.deleted && f.path === config.filePath);
 
+  // The replica is current and holds other files, so waiting cannot help.
+  const fileIsAbsent = (): boolean =>
+    relayConnected && connection.synced && !project.projectMetadata().empty;
+  const notReady = (): ProjectNotReadyError => {
+    if (!relayConnected)
+      return new ProjectNotReadyError(
+        "relay_unreachable",
+        "The sync relay could not be reached. Check that it is running and that --sync names it.",
+      );
+    if (fileIsAbsent())
+      return new ProjectNotReadyError(
+        "file_not_found",
+        `The project has no file at ${JSON.stringify(config.filePath)}. Restart the bridge with --file set to a file in the project.`,
+      );
+    return new ProjectNotReadyError(
+      "project_not_ready",
+      connection.synced
+        ? "The room is empty. Check that the project is shared from Accapo and that --room is the current one."
+        : "The project has not replicated yet. Retry after sync.",
+    );
+  };
+
   // Bind a per-grant signer when the control handoff supplied the full scope +
   // the pairing secret (ADR-0023 §1). Any missing piece → no signer → unsigned
   // publishes (the local/un-paired path), which the browser still renders for
@@ -320,14 +354,13 @@ export function joinRoom(
         )
       : undefined;
 
-  // The surface owns one agent run's idle-close timer (ADR-0025 §5, Task 3); it
-  // hands us a disposer so destroy() clears any in-flight timer (the surface also
-  // unrefs it, so this is belt-and-braces — a finished kernel exits cleanly).
-  let disposeRunTimer: (() => void) | undefined;
+  // The surface owns the open agent run (ADR-0025 §5, Task 3); it hands us a
+  // disposer so destroy() ends that run before the connection goes.
+  let endRun: (() => void) | undefined;
   return {
     surface: createToolSurface(project, config.filePath, MCP_AUTHOR, signer, {
       registerDisposer: (dispose) => {
-        disposeRunTimer = dispose;
+        endRun = dispose;
       },
       // D2: forward the kernel's lowered read caps; absent ⇒ READ_LIMITS defaults.
       ...(config.readLimits !== undefined ? { readLimits: config.readLimits } : {}),
@@ -341,29 +374,23 @@ export function joinRoom(
     whenFileReady(timeoutMs = 15_000): Promise<void> {
       if (fileIsLive()) return Promise.resolve();
       return new Promise((resolve, reject) => {
-        const onUpdate = (): void => {
-          if (!fileIsLive()) return;
-          cleanup();
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          cleanup();
-          // The room id is a CAPABILITY (Security round 2, finding 2): this
-          // message reaches stderr verbatim via main()'s readiness log, so it
-          // carries only the non-reversible fingerprint, never the id.
-          reject(
-            new Error(
-              `timed out waiting for ${config.filePath} in room ${roomFingerprint(config.room)} — ` +
-                "check that the project is shared (the browser's Share button), the room id is " +
-                "correct, and the file exists",
-            ),
-          );
-        }, timeoutMs);
-        const cleanup = (): void => {
+        let stopSynced = (): void => {};
+        const settle = (error?: ProjectNotReadyError): void => {
           clearTimeout(timer);
-          project.doc.off("update", onUpdate);
+          project.doc.off("update", check);
+          stopSynced();
+          if (error) reject(error);
+          else resolve();
         };
-        project.doc.on("update", onUpdate);
+        const check = (): void => {
+          if (fileIsLive()) settle();
+          // A browser that just granted this room may still be bringing an older
+          // relay copy up to date, so only a room given by hand fails early.
+          else if (config.grantId === undefined && fileIsAbsent()) settle(notReady());
+        };
+        const timer = setTimeout(() => settle(notReady()), timeoutMs);
+        project.doc.on("update", check);
+        stopSynced = connection.onSynced(check);
       });
     },
 
@@ -378,7 +405,7 @@ export function joinRoom(
     },
 
     destroy(): void {
-      disposeRunTimer?.();
+      endRun?.();
       blob?.destroy();
       connection.awareness.off("update", onAwareness);
       connection.destroy();

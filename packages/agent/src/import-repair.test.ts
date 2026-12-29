@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import type { ModelStep } from "./model.js";
 import { messageText } from "./model.js";
-import { FAKE_CONFIG, FakeCompiler, FakeModel, errorAt } from "./testing/fakes.js";
+import {
+  FAKE_CONFIG,
+  FakeCompiler,
+  FakeModel,
+  errorAt,
+} from "./testing/fakes.js";
+import { unwrapTypst } from "./snippet-correction.js";
 import { repairImportedTypst } from "./import-repair.js";
 
 /**
@@ -156,5 +162,34 @@ describe("repairImportedTypst — seeds the conversation as a lossy-import repai
     expect(userMsg?.content).toContain("BROKEN");
     // The unconverted catalog is surfaced as context for the model.
     expect(userMsg?.content).toContain("\\foo was not converted");
+  });
+});
+
+describe("unwrapTypst", () => {
+  const paper = "= Paper\n\n```\nprint(1)\n```\n\n= End";
+
+  it.each([
+    ["a raw document with a code block", paper],
+    ["a fence around it", "```typst\n" + paper + "\n```"],
+    [
+      "a longer fence, with remarks",
+      "Here it is:\n\n````typst\n" + paper + "\n````\nIt compiles now.",
+    ],
+    [
+      "a fence that is announced and followed by notes",
+      "Here it is:\n\n```typst\n" + paper + "\n```\n\nNotes:\n- one\n- two",
+    ],
+    ["a fence without a language", "````\n" + paper + "\n````"],
+  ])("returns the whole document from %s", (_name, reply) => {
+    expect(unwrapTypst(reply)).toBe(paper);
+  });
+
+  it("keeps a document that shows Typst code or starts with a code block", () => {
+    for (const reply of [
+      "= Guide\n\n```typst\n#x\n```\n\nMore text.",
+      "```\ncode\n```\n\n= Title",
+      "```python\ncode\n```\n\n= Title",
+    ])
+      expect(unwrapTypst(reply)).toBe(reply);
   });
 });

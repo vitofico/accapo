@@ -2,7 +2,7 @@
  * Roadmap #13 — cross-reference labels: the PURE, offline, framework-free core.
  *
  * Typst cross-references: a label DEF is written `<name>` and a REF is written
- * `@name`. Label names are letters/digits/`-`/`_`/`.`/`:`. This module performs a
+ * `@name`. Label names are letters (of any script)/digits/`-`/`_`/`.`/`:`. This module performs a
  * straightforward lexical scan of the raw source, recording every def and ref in
  * document order with exact absolute UTF-16 offsets (`end` exclusive — i.e.
  * `source.slice(start, end)` yields the literal token including its `<>`/`@`).
@@ -58,11 +58,14 @@ export interface LabelIndex {
   refs: LabelRef[];
 }
 
-/** Valid label-name characters: letters, digits, `-`, `_`, `.`, `:`. */
-const NAME_CHARS = /[\w\-.:]/;
+/** Valid label-name characters: letters of any script, digits, `-`, `_`, `.`, `:`. */
+const NAME_RE = /[\p{L}\p{M}\p{N}_\-.:]*/uy;
 
-function isNameChar(ch: string): boolean {
-  return NAME_CHARS.test(ch);
+/** Offset just past the run of name characters that starts at `from`. */
+function nameEnd(source: string, from: number): number {
+  NAME_RE.lastIndex = from;
+  NAME_RE.test(source);
+  return NAME_RE.lastIndex;
 }
 
 /**
@@ -95,16 +98,14 @@ export function buildLabelIndex(source: string): LabelIndex {
 
     if (ch === "<") {
       // Scan a contiguous run of name chars, require a closing `>`.
-      let j = i + 1;
-      while (j < n && isNameChar(source[j]!)) j++;
+      const j = nameEnd(source, i + 1);
       if (j > i + 1 && source[j] === ">") {
         defs.push({ name: source.slice(i + 1, j), start: i, end: j + 1 });
         i = j + 1;
         continue;
       }
     } else if (ch === "@") {
-      let j = i + 1;
-      while (j < n && isNameChar(source[j]!)) j++;
+      let j = nameEnd(source, i + 1);
       // Typst's lexer: a ref name may CONTAIN `.`/`:` but never END with them —
       // `@lightcone.` at the end of a sentence is the ref `@lightcone` plus a
       // full stop, not a ref named "lightcone." (#20.2 first-boot false positive).

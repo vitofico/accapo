@@ -20,6 +20,8 @@ type Picker = (options: {
 
 export function usePngExport(
   svg: string | null,
+  /** Start of the exported file's name. */
+  stem: string,
   fail: (message: string) => void,
 ) {
   const owner = useRef<AbortController | null>(null);
@@ -56,8 +58,7 @@ export function usePngExport(
     try {
       if (disk && pick) {
         const handle = await pick.call(window, {
-          suggestedName: planRasterExport(last - first + 1, "document")
-            .filename,
+          suggestedName: planRasterExport(last - first + 1, stem).filename,
         });
         controller.signal.throwIfAborted();
         stream = await handle.createWritable();
@@ -66,6 +67,7 @@ export function usePngExport(
         svg,
         { rasterize: browserRasterize },
         {
+          base: stem,
           first,
           last,
           signal: controller.signal,
@@ -161,9 +163,8 @@ export function usePngExport(
               required
             />
           </label>
-          <p role="status">{problem || (total === 1
-            ? "1 page · document.png"
-            : `${total} pages · document-pages.tar`)}</p>
+          <p role="status">{problem ||
+            `${total === 1 ? "1 page" : `${total} pages`} · ${planRasterExport(total, stem).filename}`}</p>
           {pick && (
             <label>
               <input type="checkbox" name="stream" defaultChecked /> Write

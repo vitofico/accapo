@@ -6,7 +6,12 @@ import {
   writeUstar,
 } from "@galley/collab";
 import type { ProjectTextFile } from "@galley/agent";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { buildDeviceDataExport } from "../account-device-data.js";
+import { ProjectImportBody } from "./project-import-review.js";
 import {
+  readBackupProjects,
   readNativeProjectTar,
   readProjectArchive,
   prepareProjectImport,
@@ -253,6 +258,41 @@ describe("native source bundle workbench roundtrip", () => {
   });
 });
 
+it("exports and imports long and non-Latin paths under their exact names", () => {
+  const letters = "è".repeat(60); // 120 bytes; two chapters share the first 100
+  const paths = [
+    "main.typ",
+    `${"a".repeat(97)}.typ`, // 101 bytes in one name: no slash to split at
+    `${"part/".repeat(20)}${"b".repeat(90)}.typ`, // fits the ustar name and prefix
+    `${letters}-one.typ`,
+    `${letters}-two.typ`,
+    `${"d".repeat(155)}/${"e".repeat(100)}`, // the longest split
+    `${"chapter/".repeat(40)}${letters}.typ`, // over 255 bytes
+  ];
+  const bytes = writeUstar(
+    paths.map((path) => ({ type: "file" as const, path, bytes: new TextEncoder().encode(path) })),
+  );
+  const files = readNativeProjectTar(bytes).files;
+  expect(files.map((file) => file.path)).toEqual(paths);
+  expect(files.map((file) => new TextDecoder().decode(file.bytes))).toEqual(paths);
+});
+
+it("lists a planted .git folder as skipped", () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const manifest = { schema: "galley.project/v1", main: "/main.typ", files: [{ path: "/main.typ" }] };
+  const bytes = writeUstar([
+    { type: "file", path: ".galley/project.json", bytes: encode(JSON.stringify(manifest)) },
+    { type: "file", path: ".git/config", bytes: encode("[core]") },
+    { type: "file", path: "main.typ", bytes: encode("Text") },
+  ]);
+  const result = prepareProjectImport(readNativeProjectTar(bytes), true);
+  expect(result.files.map((file) => file.path)).toEqual(["/main.typ"]);
+  expect(result.binaryFiles).toEqual([]);
+  expect(result.report.outcomes).toContainEqual(
+    expect.objectContaining({ sourcePath: "/.git/config", action: "skipped" }),
+  );
+});
+
 it("native read() and evidence assets retain .tex/.cls/.sty names, exact text and binary bytes", async () => {
   const project = new CollabProject();
   const appendix =
@@ -357,4 +397,87 @@ it("retains exact native agent instructions through review and a new durable pro
   }));
   expect(reopened.snapshot().files.find((file) => !file.deleted && file.path === "/.galley/instructions")?.text).toBe(instructions);
   original.destroy(); reopened.destroy();
+});
+
+describe("backup of several projects", () => {
+  const backup = async () => {
+    const { bytes } = await buildDeviceDataExport(
+      ["Optics", "Heat"].map((name) => ({ id: name, name })) as never,
+      {
+        exportProject: async ({ name }) => {
+          const project = new CollabProject();
+          project.seedIfPristine([{ path: "/main.typ", text: name }], "/main.typ", author);
+          const bundle = bundleProject(project.snapshot());
+          if ("error" in bundle) throw new Error(bundle.error);
+          return bundle.bytes;
+        },
+      },
+    );
+    return new Blob([bytes as BlobPart]);
+  };
+
+  it("lists its projects by name, and each one opens like a single backup", async () => {
+    const projects = (await readBackupProjects(await backup()))!;
+    expect(projects.map((project) => project.name)).toEqual(["Optics", "Heat"]);
+    const review = await readProjectArchive(projects[1]!.bytes, "Heat.tar");
+    expect(review.files).toEqual([{ path: "/main.typ", text: "Heat" }]);
+  });
+
+  it("leaves a single project alone, also one with a projects folder", async () => {
+    const texts = {
+      "projects/1.tar": "text",
+      "receipt.json": '{"completed":[{"name":"x","archive":"projects/1.tar"}]}',
+      ".galley/project.json": JSON.stringify({
+        schema: "galley.project/v1",
+        main: "/receipt.json",
+        files: [{ path: "/projects/1.tar" }, { path: "/receipt.json" }],
+      }),
+    };
+    const tar = writeUstar(
+      Object.entries(texts).map(([path, text]) => ({
+        type: "file" as const,
+        path,
+        bytes: new TextEncoder().encode(text),
+      })),
+    );
+    expect(await readBackupProjects(new Blob([tar as BlobPart]))).toBeNull();
+    expect((await readProjectArchive(tar, "one.tar")).files).toHaveLength(2);
+  });
+});
+
+it("the import review counts images as included and says a new project is created", async () => {
+  const png = new Uint8Array([1]);
+  const review = (assets: { path: string; bytes?: Uint8Array }[]) => {
+    const result = prepareProjectImport({
+      files: [
+        {
+          path: "main.tex",
+          text: "\\documentclass{article}\\begin{document}\\includegraphics{logo.png}\\end{document}",
+        },
+        ...assets.map((asset) => ({ ...asset, binary: true })),
+      ],
+    });
+    return renderToStaticMarkup(
+      createElement(ProjectImportBody, {
+        projectImport: { ...result, filename: "a.zip" },
+        backup: null,
+        zipError: null,
+        unpacking: false,
+        fileInputRef: { current: null },
+        onPickZip: () => {},
+        onPickBackupProject: () => {},
+        onClear: () => {},
+        onAccept: () => {},
+      }),
+    );
+  };
+  const full = review([{ path: "logo.png", bytes: png }, { path: "b.png", bytes: png }]);
+  expect(full).toContain("Create project with 3 files");
+  expect(full).toContain("2 images and other files included");
+  expect(full).toContain("referenced by /main.tex");
+  expect(full).not.toContain("won&#x27;t be imported");
+
+  const without = review([]);
+  expect(without).toContain("Create project with 1 file<");
+  expect(without).toContain("1 referenced image missing from the archive");
 });

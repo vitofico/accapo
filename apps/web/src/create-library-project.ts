@@ -11,26 +11,13 @@
  * the headless responder must not trigger (it would yank the user's tab). A
  * registry-only project has no CRDT db yet; seeding happens normally via the
  * editor's `seedIfPristine`/`BLANK_STARTER_FILES` the first time a human opens it.
- *
- * The `proj-<uuid>` id minter lives HERE (and project-create.ts imports it) so the
- * id format stays shared without the headless helper depending on project-create.ts
- * (which pulls in router.navigate — an editor concern this module must avoid).
  */
 import { IdbProjectStore } from "./idb-project-store.js";
+import { newId } from "./new-id.js";
 import { randomProjectName } from "./random-project-name.js";
 
 /** Cap a derived project name so a pathological name can't bloat the registry. */
 export const MAX_PROJECT_NAME_LENGTH = 80;
-
-/** Mint a `proj-…` id, like the registry's default generator. */
-export function mintProjectId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
 
 /** Injectable seams for {@link createLibraryProject} (no navigate — by design). */
 export interface CreateLibraryProjectDeps {
@@ -38,7 +25,7 @@ export interface CreateLibraryProjectDeps {
   store: IdbProjectStore;
   /** The owner of the new project (the responder uses the local profile user). */
   ownerId: string;
-  /** Injectable id minter for tests; defaults to {@link mintProjectId}. */
+  /** Injectable id minter for tests; defaults to {@link newId}. */
   newId?: () => string;
   /** Injectable fallback RNG for an empty name; defaults to Math.random. */
   rng?: () => number;
@@ -62,7 +49,7 @@ export async function createLibraryProject(
     .slice(0, MAX_PROJECT_NAME_LENGTH)
     .trim();
   const clean = sanitized.length === 0 ? randomProjectName(deps.rng ?? Math.random) : sanitized;
-  const id = (deps.newId ?? mintProjectId)();
+  const id = deps.newId?.() ?? newId("proj");
   await deps.store.createProject({ id, name: clean, ownerId: deps.ownerId });
   return { projectId: id, name: clean };
 }

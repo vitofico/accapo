@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "./use-focus-trap.js";
+import { isFreeEscape } from "./escape-key.js";
 import { DEFAULT_PREFS, type EditorPrefs as EditorPrefsValue } from "../editor-prefs.js";
 import "./editor-prefs-panel.css";
 
@@ -36,6 +37,42 @@ export function clampFontSize(n: number): number {
   return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, n));
 }
 
+/**
+ * The typed text stays as it is until it names a size in range, so "14" can be
+ * typed one digit at a time. Leaving the field or Enter clamps what is there; an
+ * empty field keeps the current size.
+ */
+function FontSizeInput({ size, onSize }: { size: number; onSize: (size: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const typed = Number.parseFloat(draft ?? "");
+    if (!Number.isNaN(typed)) onSize(clampFontSize(typed));
+    setDraft(null);
+  };
+  return (
+    <input
+      id="editor-prefs-font-size"
+      data-testid="editor-prefs-font-size"
+      className="editor-prefs-font-size"
+      type="number"
+      aria-describedby="editor-font-limits"
+      min={FONT_SIZE_MIN}
+      max={FONT_SIZE_MAX}
+      step={FONT_SIZE_STEP}
+      value={draft ?? size}
+      onChange={(event) => {
+        setDraft(event.currentTarget.value);
+        const typed = event.currentTarget.valueAsNumber;
+        if (typed === clampFontSize(typed)) onSize(typed);
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit();
+      }}
+    />
+  );
+}
+
 export interface EditorPrefsProps {
   prefs: EditorPrefsValue;
   onChange: (patch: Partial<EditorPrefsValue>) => void;
@@ -66,7 +103,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
   useEffect(() => {
     if (!open || embedded) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (isFreeEscape(e)) {
         e.preventDefault();
         onClose();
       }
@@ -115,18 +152,7 @@ export function EditorPrefs({ prefs, onChange, open, onClose, docked, embedded }
               >
                 −
               </button>
-              <input
-                id="editor-prefs-font-size"
-                data-testid="editor-prefs-font-size"
-                className="editor-prefs-font-size"
-                type="number"
-                aria-describedby="editor-font-limits"
-                min={FONT_SIZE_MIN}
-                max={FONT_SIZE_MAX}
-                step={FONT_SIZE_STEP}
-                value={prefs.fontSize}
-                onChange={(e) => setFontSize(e.currentTarget.valueAsNumber)}
-              />
+              <FontSizeInput size={prefs.fontSize} onSize={setFontSize} />
               <button
                 type="button"
                 className="editor-prefs-step"

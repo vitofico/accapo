@@ -25,6 +25,7 @@ import type {
   VersionedFile,
   VersionStore,
 } from "@galley/shared";
+import { newId } from "./new-id.js";
 import {
   type KeyValueBackend,
   type ObjectStoreSpec,
@@ -88,19 +89,6 @@ interface TreeRow {
   tree: VersionedFile[];
 }
 
-/** Default id generator: a `ver-${uuid}` minted like the project store's ids. */
-function defaultNewId(): string {
-  const c: { randomUUID?: () => string } | undefined =
-    typeof globalThis !== "undefined"
-      ? (globalThis.crypto as { randomUUID?: () => string } | undefined)
-      : undefined;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `ver-${token}`;
-}
-
 export interface IdbVersionStoreOptions {
   /** Storage backend (default: IndexedDB over the versions db). */
   backend?: KeyValueBackend;
@@ -127,7 +115,7 @@ export class IdbVersionStore implements VersionStore {
     this.backend =
       options.backend ??
       new IndexeddbKeyValueBackend(VERSION_DB_NAME, undefined, VERSION_STORES);
-    this.newId = options.newId ?? defaultNewId;
+    this.newId = options.newId ?? (() => newId("ver"));
     this.now = options.now ?? (() => Date.now());
   }
 

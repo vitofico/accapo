@@ -90,7 +90,7 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
       names = await readdir(dir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw new Error("Project sharing registry unavailable");
+      throw unavailable("Project sharing registry", error);
     }
     let newest = 0;
     for (const name of names) {
@@ -241,6 +241,15 @@ function validProjectShareState(state: unknown): state is ProjectShareState {
     isCapabilityRoomId(value.roomId) && isShareViewerRoomId(value.viewerRoomId);
 }
 
+/**
+ * A storage fault, told by its code alone (ENOSPC, EACCES). The original message
+ * holds a path with the room id, which is a way in, so it is never attached.
+ */
+function unavailable(what: string, error: unknown): Error {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return new Error(`${what} unavailable${code ? ` (${code})` : ""}`);
+}
+
 /** A missing authority file is expected. An unreadable or invalid one fails closed. */
 async function readShareAuthority(file: string): Promise<Record<string, unknown> | null> {
   try {
@@ -250,7 +259,7 @@ async function readShareAuthority(file: string): Promise<Record<string, unknown>
     return value as Record<string, unknown>;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("Project sharing registry unavailable");
+    throw unavailable("Project sharing registry", error);
   }
 }
 
@@ -300,8 +309,8 @@ async function publishRegistryFile(file: string, value: unknown, root: string, i
     }
     await syncShareDirectories(dir, root);
     return true;
-  } catch {
-    throw new Error("Project sharing registry unavailable");
+  } catch (error) {
+    throw unavailable("Project sharing registry", error);
   } finally {
     await rm(tmp, { force: true }).catch(() => undefined);
   }
@@ -314,7 +323,7 @@ async function readRecord(path: string): Promise<CapabilityRoomRecord | null> {
     raw = await readFile(path, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new Error("Capability registry unavailable");
+    throw unavailable("Capability registry", error);
   }
   try {
     const parsed = JSON.parse(raw) as unknown;

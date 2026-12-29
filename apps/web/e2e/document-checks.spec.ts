@@ -16,7 +16,16 @@ test("before-send distinguishes fresh SVG checks from failed current source", as
   await openDocumentTools(page);
   const panel = page.getByTestId("before-send");
   await panel.locator(":scope > summary").click();
-  await panel.getByLabel("Maximum pages").fill("1");
+  // The field can be emptied and retyped; leaving it applies the limits.
+  const pages = panel.getByLabel("Maximum pages");
+  await pages.fill("");
+  await expect(pages).toHaveValue("");
+  await pages.pressSequentially("30");
+  await pages.blur();
+  await expect(pages).toHaveValue("30");
+  await pages.fill("0");
+  await pages.blur();
+  await expect(pages).toHaveValue("1");
   await replaceSource(page, "TODO: verify 12 kg.");
   await expect(panel).toContainText("failed: Editorial markers", {
     timeout: 60_000,

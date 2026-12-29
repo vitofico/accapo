@@ -23,7 +23,12 @@
  *   - `createServerCompiler()` is the seam the one-shot auto-fallback uses to spin
  *     up the remote client after a local-worker failure.
  */
-import { connectCompilerWorker, RemoteCompilerClient } from "@galley/compiler";
+import {
+  COMPILE_TIMEOUT_MESSAGE,
+  CompileTimeoutError,
+  connectCompilerWorker,
+  RemoteCompilerClient,
+} from "@galley/compiler";
 import type { Compiler, CompilerWorkerHandle } from "@galley/compiler";
 import {
   type CompileMode,
@@ -33,6 +38,7 @@ import {
   serverConfigured,
 } from "./components/compiler-mode.js";
 import { deployBase, joinBase } from "./base.js";
+import { ui, uiLocale } from "./ui-locale.js";
 
 /**
  * The minimal window surface {@link gatherServerUrlInputs} reads. Matches the
@@ -133,6 +139,13 @@ export function compilerAssetUrls(base: string): {
     // /fonts/ (staged by scripts/copy-wasm.mjs, never a CDN) so text renders.
     fontAssetPrefix: joinBase(base, "/fonts/"),
   };
+}
+
+/** A failed compile in the reader's language; `null` when `error` has no message. */
+export function compileErrorText(error: unknown, locale = uiLocale): string | null {
+  if (error instanceof CompileTimeoutError)
+    return ui(COMPILE_TIMEOUT_MESSAGE, locale).replace("{n}", String(error.seconds));
+  return error instanceof Error ? ui(error.message, locale) : null;
 }
 
 /** Build the local Web Worker compiler (the historical default). */

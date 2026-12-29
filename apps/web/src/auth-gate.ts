@@ -13,6 +13,8 @@
  * byte-for-byte the no-auth behavior.
  */
 
+import { sectionFromHash } from "./settings-sections.js";
+
 /** The signed-in identity the gate exposes to the shells. */
 export interface AuthUser {
   /** The opaque stable user id (`oidc:…`) — the authorization identity. */
@@ -122,8 +124,10 @@ async function readSession(fetchImpl: AuthFetch, signal: AbortSignal): Promise<A
  * Defensive client-side mirror of the server's `safeReturnTo` (same-origin
  * absolute path only); the server re-validates regardless.
  */
-export function signInUrl(path: string, search: string): string {
-  const candidate = `${path}${search}`;
+export function signInUrl(path: string, search: string, hash = ""): string {
+  // A settings section is safe to send. Any other fragment can quote the document.
+  const section = sectionFromHash(hash);
+  const candidate = `${path}${search}${section ? `#${section}` : ""}`;
   const returnTo =
     candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/";
   return `/auth/login?returnTo=${encodeURIComponent(returnTo)}`;

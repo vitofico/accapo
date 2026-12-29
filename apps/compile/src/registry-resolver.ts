@@ -155,7 +155,8 @@ export async function fetchRegistryArtifact(
       signal: controller.signal,
     });
     // redirect:"manual" surfaces a 3xx as the response; only an exact 200 is allowed.
-    if (res.status !== 200) throw new RegistryError("package fetch failed");
+    if (res.status !== 200)
+      throw new RegistryError(`package fetch failed: HTTP ${res.status}`);
     // Reject an over-cap body up front when the server declares its length…
     const declared = Number(res.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > maxCompressed) {
@@ -168,7 +169,11 @@ export async function fetchRegistryArtifact(
     return bytes;
   } catch (err) {
     if (err instanceof RegistryError) throw err; // preserve specific reasons (e.g. "too large")
-    throw new RegistryError("package fetch failed"); // network/abort/transport → generic
+    throw new RegistryError(
+      controller.signal.aborted
+        ? "package fetch failed: timeout"
+        : "package fetch failed",
+    ); // network/transport → generic
   } finally {
     clearTimeout(timer);
   }
@@ -211,12 +216,15 @@ export interface PrewarmOptions extends RegistryFetchOptions {
 }
 
 const DEFAULT_MAX_PACKAGES = 64;
+const FAILED_LOAD_TTL_MS = 30_000;
 
 /** Verified bounded artifact LRU. Inline engines use it directly; production
  * per-job workers request files from the same cache owned by their parent. */
 export class ValidatedPackageCache {
   private entries = new Map<string, { files: PackageFile[]; bytes: number }>();
   private pending = new Map<string, Promise<PackageFile[]>>();
+  /** Recent failures, answered at once: a slow registry must not hold up every compile. */
+  private failed = new Map<string, { error: unknown; until: number }>();
   private bytes = 0;
   constructor(
     private readonly maxBytes = 32 * 1024 * 1024,
@@ -232,6 +240,11 @@ export class ValidatedPackageCache {
       this.entries.delete(key);
       this.entries.set(key, cached);
       return clonePackageFiles(cached.files);
+    }
+    const failed = this.failed.get(key);
+    if (failed) {
+      if (Date.now() < failed.until) throw failed.error;
+      this.failed.delete(key);
     }
     let pending = this.pending.get(key);
     if (!pending) {
@@ -262,6 +275,17 @@ export class ValidatedPackageCache {
             this.bytes += bytes;
           }
           return files;
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof RegistryBusyError)) {
+            if (this.failed.size >= this.maxEntries)
+              this.failed.delete(this.failed.keys().next().value!);
+            this.failed.set(key, {
+              error,
+              until: Date.now() + FAILED_LOAD_TTL_MS,
+            });
+          }
+          throw error;
         })
         .finally(() => this.pending.delete(key));
       this.pending.set(key, pending);
@@ -301,9 +325,18 @@ export function loadValidatedPackageFiles(
   options: PrewarmOptions,
 ): Promise<PackageFile[]> {
   return packageCache.load(packageCacheKey(spec, options), async () => {
-    const fetched = await fetchPackageFiles(spec, options);
-    resolvePackagePaths(spec, fetched);
-    return fetched;
+    try {
+      const fetched = await fetchPackageFiles(spec, options);
+      resolvePackagePaths(spec, fetched);
+      return fetched;
+    } catch (error) {
+      // The document only shows "package not found". These messages name the check
+      // that failed and at most a file of the package, never an address.
+      console.error(
+        `[galley/compile] package ${packageSpecString(spec)} skipped: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+      throw error;
+    }
   });
 }
 

@@ -62,6 +62,7 @@ test("the panel's Auto control auto-applies a run; the kill-switch restores the 
   await expect(panel.getByTestId("agent-mode-ask")).toHaveAttribute("aria-checked", "true");
 
   // The NEXT run now shows the mandatory Accept gate again (Ask mode).
+  await page.getByTestId("agent-request").fill("Add another demo section.");
   await page.getByTestId("agent-send").click();
   const diff = page.getByTestId("diff-review");
   await openProposalReview(page);

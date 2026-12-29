@@ -1,7 +1,8 @@
 import type { Criteria } from "../library-desk.js";
-import { ui } from "../ui-locale.js";
+import { ui, uiFill } from "../ui-locale.js";
 import { hostedStorageEnabled } from "../blob-session.js";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { ModalDialog } from "./ModalDialog.js";
 
 const paths = {
   recent: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2",
@@ -68,27 +69,16 @@ export function DeskDialog({
   close: () => void;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const node = ref.current!;
-    node.showModal();
-    return () => node.close();
-  }, []);
   return (
-    <dialog
-      className="desk-dialog"
-      ref={ref}
-      aria-label={title}
-      onCancel={close}
-    >
+    <ModalDialog className="desk-dialog" label={title} close={close}>
       <header>
         <h2>{title}</h2>
-        <button type="button" aria-label="Close" onClick={close}>
+        <button type="button" aria-label={ui("Close")} onClick={close}>
           ×
         </button>
       </header>
       {children}
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -96,11 +86,13 @@ export function RemoteCard({
   c,
   restoringId,
   serverCopy,
+  heading: Heading,
   open,
 }: {
   c: { projectId: string; name?: string };
   restoringId: string | null;
   serverCopy: boolean;
+  heading: "h2" | "h3";
   open: () => void;
 }) {
   return (
@@ -114,15 +106,19 @@ export function RemoteCard({
           <DeskIcon icon="cloud" />
         </span>
         <div className="library-card-copy">
-          <h2 className="library-card-name">{c.name ?? c.projectId}</h2>
+          <Heading className="library-card-name">
+            {c.name ?? c.projectId}
+          </Heading>
           <p className="library-card-meta">
-            {restoringId === c.projectId
-              ? "Restoring…"
-              : !serverCopy
-                ? "Not on this device · Open for review"
-                : hostedStorageEnabled()
-                  ? "Not on this device · Open to restore"
-                  : "Not on this device · Restore text only"}
+            {ui(
+              restoringId === c.projectId
+                ? "Restoring…"
+                : !serverCopy
+                  ? "Not on this device · Open for review"
+                  : hostedStorageEnabled()
+                    ? "Not on this device · Open to restore"
+                    : "Not on this device · Restore text only",
+            )}
           </p>
         </div>
       </div>
@@ -130,12 +126,53 @@ export function RemoteCard({
         className="library-card-open"
         data-testid="open-connected-project"
         type="button"
-        aria-label={`Open ${c.name ?? c.projectId}`}
+        aria-label={uiFill("Open {name}", { name: c.name ?? c.projectId })}
         disabled={restoringId !== null}
         onClick={open}
       />
     </article>
   );
+}
+
+export const OWNERSHIP_LABELS: Record<Criteria["ownership"], string> = {
+  any: "Everyone",
+  mine: "My projects",
+  shared: "Shared with me",
+};
+export const STORAGE_LABELS: Record<Criteria["storage"], string> = {
+  any: "Anywhere",
+  device: "Browser only",
+  server: "Saved on server",
+  remote: "Not on this device",
+  attention: "Needs attention",
+};
+export const pastDays = (days: number) =>
+  ui("Past {n} days").replace("{n}", String(days));
+
+export function FilterChip({
+  label,
+  onRemove,
+}: {
+  label: string;
+  onRemove: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={ui("Remove filter: {label}").replace("{label}", () => label)}
+      onClick={onRemove}
+    >
+      <bdi>{label}</bdi> ×
+    </button>
+  );
+}
+
+function labelOptions(labels: Record<string, string>) {
+  return Object.entries(labels).map(([value, label]) => (
+    <option key={value} value={value}>
+      {ui(label)}
+    </option>
+  ));
 }
 
 export function LibraryFilters({
@@ -164,7 +201,7 @@ export function LibraryFilters({
       </summary>
       <div className="desk-popup">
         <label>
-          Ownership
+          {ui("Ownership")}
           <select
             value={criteria.ownership}
             onChange={(e) =>
@@ -174,13 +211,11 @@ export function LibraryFilters({
               })
             }
           >
-            <option value="any">Everyone</option>
-            <option value="mine">My projects</option>
-            <option value="shared">Shared with me</option>
+            {labelOptions(OWNERSHIP_LABELS)}
           </select>
         </label>
         <label>
-          Last edit
+          {ui("Last edit")}
           <select
             value={criteria.days}
             onChange={(e) =>
@@ -190,17 +225,17 @@ export function LibraryFilters({
               })
             }
           >
-            <option value={0}>Any time</option>
+            <option value={0}>{ui("Any time")}</option>
             {[7, 30, 90].map((days) => (
               <option key={days} value={days}>
-                Past {days} days
+                {pastDays(days)}
               </option>
             ))}
           </select>
         </label>
         {hasServer && (
           <label>
-            Storage
+            {ui("Storage")}
             <select
               value={criteria.storage}
               onChange={(e) =>
@@ -210,21 +245,17 @@ export function LibraryFilters({
                 })
               }
             >
-              <option value="any">Anywhere</option>
-              <option value="device">Browser only</option>
-              <option value="server">Saved on server</option>
-              <option value="remote">Not on this device</option>
-              <option value="attention">Needs attention</option>
+              {labelOptions(STORAGE_LABELS)}
             </select>
           </label>
         )}
         <label>
-          Tag
+          {ui("Tag")}
           <select
             value={activeTag ?? ""}
             onChange={(event) => setActiveTag(event.target.value || null)}
           >
-            <option value="">All tags</option>
+            <option value="">{ui("All tags")}</option>
             {allTags.map((tag) => (
               <option key={tag}>{tag}</option>
             ))}
@@ -237,7 +268,7 @@ export function LibraryFilters({
             showViews();
           }}
         >
-          Save this view…
+          {ui("Save this view…")}
         </button>
       </div>
     </details>

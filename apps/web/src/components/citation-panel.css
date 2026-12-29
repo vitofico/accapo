@@ -115,7 +115,7 @@
   background: color-mix(in srgb, var(--ink, #1c140d) 8%, transparent);
 }
 
-.citation-source-tab[aria-selected="true"] {
+.citation-source-tab[aria-pressed="true"] {
   color: var(--accent-deep);
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);

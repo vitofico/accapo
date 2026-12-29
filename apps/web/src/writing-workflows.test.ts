@@ -17,12 +17,16 @@ import {
   withAlt,
 } from "./writing-insert.js";
 import {
+  appendEntries,
   bibliographyTarget,
   matchWork,
   mergeReviewed,
+  planImport,
   removedUses,
 } from "./writing-citations.js";
 import { previewDedup } from "./components/CitationPanel.js";
+import { importLibrary } from "./components/citation-library.js";
+import { parseBibtex } from "@galley/agent";
 import { EditorSessions } from "./editor-session.js";
 import { decodeData, tableSource } from "./components/DataInsert.js";
 import {
@@ -69,6 +73,47 @@ describe("reviewed bibliographies", () => {
     expect(mergeReviewed(p, sessions, base, preview)).toBe(false);
     p.delete(bib, author);
     expect(mergeReviewed(p, sessions, base, preview)).toBe(false);
+    sessions.destroy();
+    p.destroy();
+  });
+  it("imports a library in one update and one undo step, and names a taken key", () => {
+    const { p, bib } = fixture();
+    const sessions = new EditorSessions();
+    const before = p.getFile(bib)!;
+    const rows = importLibrary({
+      text: Array.from(
+        { length: 50 },
+        (_, i) =>
+          `@article{k${i}, title={Work ${i}}, author={Author${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}, A}, year={2020}, doi={10.5/${i}}}`,
+      ).join("\n"),
+    }).entries;
+    const taken = rows[3]!;
+    const library = [
+      ...parseBibtex(before.text),
+      { key: taken.key, type: "article", title: "Another work" },
+      { ...rows[4]!.entry, key: "own-key" },
+    ];
+    // The same work twice in one import is written once.
+    const plan = planImport(library, [...rows, rows[0]!]);
+    expect(plan.taken).toEqual([taken]);
+    expect(plan.present).toEqual([rows[4], rows[0]]);
+    expect(plan.new).toHaveLength(48);
+
+    const text = p.fileText(bib)!;
+    p.transactFile(bib, (t) => t.insert(0, "% mine\n"), author);
+    sessions.get(text);
+    text.insert(0, "% typed\n");
+    const typed = p.getFile(bib)!.text;
+    let updates = 0;
+    p.doc.on("update", () => updates++);
+    appendEntries(p, sessions, before, before.path, plan.new, author);
+    expect(updates).toBe(1);
+    expect(parseBibtex(p.getFile(bib)!.text)).toHaveLength(50);
+    text.insert(0, "% later\n");
+    sessions.get(text).undo.undo();
+    expect(parseBibtex(p.getFile(bib)!.text)).toHaveLength(50);
+    sessions.get(text).undo.undo();
+    expect(p.getFile(bib)!.text).toBe(typed);
     sessions.destroy();
     p.destroy();
   });

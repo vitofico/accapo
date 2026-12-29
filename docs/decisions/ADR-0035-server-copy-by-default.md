@@ -35,6 +35,9 @@ room on the relay, with no action from the person:
 - when the library is open, for every held project in turn, from the document
   in browser storage. A project does not need opening to be on the server, so
   the first visit after an upgrade uploads the backlog.
+  A copy the relay confirmed within the last day is left alone while nothing in
+  this browser changed the project since. Edits made on another device then
+  arrive when the project is opened, or at the next daily check.
 
 The copy and the browser's document are two replicas of one Yjs document and
 merge like two collaborators. There is still no server-authoritative document.

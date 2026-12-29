@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { IdbVersionStore, InMemoryKeyValueBackend } from "../idb-version-store.js";
-import { orderVersions, canCompare, historyView } from "./HistoryPanel.js";
+import { orderVersions, canCompare, historyView, withLatestPage } from "./HistoryPanel.js";
 import type { Version } from "@galley/shared";
 
 /**
@@ -58,6 +58,26 @@ describe("historyView", () => {
   });
   it("shows the list once versions are loaded", () => {
     expect(historyView(false, false, 3)).toBe("list");
+  });
+});
+
+describe("withLatestPage", () => {
+  const cursor = (id: string) => ({ id }) as never;
+
+  it("puts a new version on top and keeps the older pages and their cursor", () => {
+    const loaded = { items: [v("d"), v("c"), v("b"), v("a")], nextCursor: cursor("a") };
+    const page = { items: [v("e"), v("d")], nextCursor: cursor("d") };
+    expect(withLatestPage(loaded, page)).toEqual({
+      items: [v("e"), v("d"), v("c"), v("b"), v("a")],
+      nextCursor: cursor("a"),
+    });
+  });
+
+  it("takes the page as it is when nothing older is loaded or a gap would stay hidden", () => {
+    const page = { items: [v("e"), v("d")], nextCursor: cursor("d") };
+    expect(withLatestPage(null, page)).toBe(page);
+    expect(withLatestPage({ items: [v("d")], nextCursor: null }, page)).toBe(page);
+    expect(withLatestPage({ items: [v("b"), v("a")], nextCursor: null }, page)).toBe(page);
   });
 });
 

@@ -212,6 +212,34 @@ const CAPS_RESOLVE_TIMEOUT_MS = 10_000;
 // steady editing never triggers a recompute/compact on the hot path.
 const DEFAULT_COMPACTION_FLOOR_BYTES = 16 * 1024 * 1024;
 
+// Backpressure: past this much unsent data a peer is too slow to follow the room,
+// and holding every later frame for it would exhaust the relay's memory. Two of its
+// own sync replies come on top: a joining client asks for the document when it opens
+// and again when the relay asks for its state, and a slow line holds both replies.
+const MAX_PEER_BUFFERED_BYTES = 16 * 1024 * 1024;
+
+// How often each socket is pinged. A peer from which nothing arrived and to which
+// nothing could be delivered since the previous ping is gone (a sleeping laptop, a
+// phone without signal) and is cut, which releases its room and connection slot.
+const HEARTBEAT_MS = 30_000;
+
+// How long after a failed store write the whole document is stored again.
+const PERSIST_REPAIR_MS = 5_000;
+
+// On shutdown, how long a peer may take to answer the close frame.
+const CLOSE_GRACE_MS = 2_000;
+
+/** Why the relay refused or cut a connection. Counted in /metrics, never logged. */
+type ClosedReason =
+  | "Rate"
+  | "Awareness"
+  | "SlowPeer"
+  | "Unresponsive"
+  | "Auth"
+  | "Origin"
+  | "Rooms"
+  | "Retired";
+
 // B1.3: room names double as `CrdtStore` project ids, but they arrive off the
 // attacker-controlled ws URL path. Persist ONLY names that are safe storage
 // keys — the same charset the fs adapters gate filesystem paths on
@@ -306,7 +334,15 @@ interface Room {
   capsInFlight: boolean;
   /** Small request token prevents a reaped room's resolution mutating its replacement. */
   capsRequest?: object;
+  /**
+   * The store may miss an update of this room, so durable delivery is refused.
+   * Cleared once the whole document has been stored again.
+   */
   persistenceFailed: boolean;
+  /** Failed store writes so far; tells a repair whether another one failed meanwhile. */
+  persistenceFaults: number;
+  /** The pending repair of a failed store write. */
+  repairTimer?: ReturnType<typeof setTimeout>;
   durabilityToken: object;
   durabilityFlushed: boolean;
   /** Without a quota: updates appended since the last scheduled compaction. */
@@ -384,6 +420,11 @@ export interface StorageQuota {
   getCaps(roomId: string): Promise<{ maxContentBytes?: number }>;
   /** Optional shared-account budget. Called synchronously before applying growth. */
   allowGrowth?(roomId: string, bytes: number): boolean;
+  /**
+   * Whether an `allowGrowth` refusal comes from a budget that cannot be checked
+   * right now rather than from one that is used up. Absent ⇒ always used up.
+   */
+  isUncertain?(roomId: string): boolean;
   attachLiveReconciler?(reconcile: () => void): void;
   recordContent?(roomId: string, upperBoundBytes: number): void;
   retire?(roomId: string): void;
@@ -525,6 +566,10 @@ export interface SyncServerOptions {
   roomsToRetire?: () => Promise<string[]>;
   /** Poll interval for {@link roomsToRetire}. Default 30s. */
   retireSweepMs?: number;
+  /** Interval of the dead-peer check. Default 30s. */
+  heartbeatMs?: number;
+  /** Delay before a failed store write is repaired. Default 5s. */
+  persistRepairMs?: number;
 
   /**
    * Optional per-room storage caps (B2 — cloud enabler). ABSENT (the default) ⇒
@@ -539,10 +584,6 @@ export interface SyncServerOptions {
    * locked out of shrinking their own doc).
    */
   storageQuota?: StorageQuota;
-}
-
-function sendRaw(ws: WebSocket, data: Uint8Array): void {
-  if (ws.readyState === 1 /* OPEN */) ws.send(data);
 }
 
 /**
@@ -586,6 +627,13 @@ export function inspectAwarenessUpdate(
   return { declared, newIds, stateBytes };
 }
 
+/** What went wrong, without a path or message that could name a room. */
+function failureCode(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code !== undefined) return String(code);
+  return error instanceof Error ? error.name : "unknown";
+}
+
 function asBytes(data: unknown): Uint8Array | undefined {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) {
@@ -608,7 +656,9 @@ export function startSyncServer(
   if (options.durableDelivery && !options.crdtStore?.flush)
     throw new Error("Durable delivery requires persistent flush support");
   const rooms = new Map<string, Room>();
-  const operationalCounters = { persistenceFailures: 0, loadFailures: 0, compactionFailures: 0, pendingWrites: 0, writeDurationMs: 0 };
+  const operationalCounters = { persistenceFailures: 0, loadFailures: 0, compactionFailures: 0, pendingWrites: 0, writeDurationMs: 0,
+    closedRate: 0, closedAwareness: 0, closedSlowPeer: 0, closedUnresponsive: 0, closedAuth: 0, closedOrigin: 0, closedRooms: 0, closedRetired: 0 };
+  let closing = false;
   let durableProbes = 0;
   const retired = new Set<string>();
   const retireRoom = async (name: string): Promise<void> => {
@@ -621,7 +671,7 @@ export function startSyncServer(
     const room = rooms.get(name);
     if (room) {
       rooms.delete(name);
-      for (const connection of room.conns.keys()) drop(connection);
+      for (const connection of room.conns.keys()) drop(connection, "Retired");
       room.awareness.destroy();
       room.doc.destroy();
       await room.whenWritten;
@@ -635,15 +685,30 @@ export function startSyncServer(
   const sweepRetired = async (): Promise<void> => {
     if (sweeping || options.roomsToRetire === undefined) return;
     sweeping = true;
+    let failed = 0;
+    let cause: unknown;
     try {
       for (const name of await options.roomsToRetire()) {
         if (swept.has(name)) continue;
-        await retireRoom(name);
-        swept.add(name); // only once it is really gone — a failure retries
+        try {
+          await retireRoom(name);
+          swept.add(name); // only once it is really gone — a failure retries
+        } catch (error) {
+          // One damaged room must not keep the copies of all the others.
+          failed++;
+          cause = error;
+        }
       }
-    } catch {
+      if (failed > 0)
+        // eslint-disable-next-line no-console
+        console.error(
+          `[galley/sync] failed to retire ${failed} disconnected room(s): ${failureCode(cause)}`,
+        );
+    } catch (error) {
       // eslint-disable-next-line no-console
-      console.error("[galley/sync] failed to retire a disconnected room");
+      console.error(
+        `[galley/sync] failed to list disconnected rooms: ${failureCode(error)}`,
+      );
     } finally {
       sweeping = false;
     }
@@ -666,12 +731,28 @@ export function startSyncServer(
   // and bail at the top of the message handler so no further queued frame from an
   // abusive peer is processed (SEC: bounds the burst, not just the steady rate).
   const dropped = new WeakSet<WebSocket>();
-  const drop = (ws: WebSocket): void => {
+  const drop = (ws: WebSocket, reason: ClosedReason): void => {
+    // A peer may trip several limits before its socket is really closed.
+    if (!dropped.has(ws)) operationalCounters[`closed${reason}`]++;
     dropped.add(ws);
     ws.terminate();
   };
+  /** Size of the last sync reply sent to each peer (see MAX_PEER_BUFFERED_BYTES). */
+  const syncReplyBytes = new WeakMap<WebSocket, number>();
+  const sendRaw = (ws: WebSocket, data: Uint8Array): void => {
+    if (ws.readyState !== 1 /* OPEN */) return;
+    if (
+      ws.bufferedAmount >
+      MAX_PEER_BUFFERED_BYTES + 2 * (syncReplyBytes.get(ws) ?? 0)
+    ) {
+      drop(ws, "SlowPeer");
+      return;
+    }
+    ws.send(data);
+  };
   const closeAccess = (ws: WebSocket, code: 1008 | 1013, reason: string): void => {
     if (ws.readyState !== 1 /* OPEN */) return;
+    if (code === 1008 && !dropped.has(ws)) operationalCounters.closedAuth++;
     dropped.add(ws);
     ws.close(code, reason);
     // Do not retain a passive peer which never completes the close handshake.
@@ -875,6 +956,8 @@ export function startSyncServer(
     server: httpServer,
     maxPayload: MAX_WS_PAYLOAD_BYTES,
     handleProtocols,
+    // A client closed by the shutdown reconnects at once; it must not open a room again.
+    verifyClient: (_info, admit) => admit(!closing, 503),
   });
   // The blob relay shares the sync server's room namespace + auth. A connection
   // only reaches it AFTER the SAME upgrade authorization the sync path uses.
@@ -1094,6 +1177,13 @@ export function startSyncServer(
     }
     const maxContent = caps.maxContentBytes; // undefined ⇒ unlimited content
     if (quota!.allowGrowth && !quota!.allowGrowth(name, declaredLen)) {
+      // A budget that cannot be checked must not read as a full one either.
+      if (quota!.isUncertain?.(name))
+        return {
+          admit: false,
+          reason: StorageFullReason.QuotaUnavailable,
+          cap: 0,
+        };
       // Reclaim delete-inflated bounds across live rooms before refusing a shared budget.
       for (const other of rooms.values())
         if (other.bytesAppendedSinceExact > 0) reconcileExact(other);
@@ -1232,6 +1322,55 @@ export function startSyncServer(
     }
   };
 
+  /** The store may now miss an update: refuse durable delivery and plan a repair. */
+  const persistenceFault = (room: Room): void => {
+    room.persistenceFailed = true;
+    room.persistenceFaults++;
+    if (room.repairTimer !== undefined || rooms.get(room.name) !== room) return;
+    room.repairTimer = setTimeout(() => {
+      delete room.repairTimer;
+      if (rooms.get(room.name) !== room) return; // reaped: the reap repairs it
+      room.whenWritten = room.whenWritten.then(() => repairPersistence(room));
+    }, options.persistRepairMs ?? PERSIST_REPAIR_MS);
+    room.repairTimer.unref();
+  };
+
+  /**
+   * Close the hole a failed append left in the log. Every later update depends on
+   * the missing one, so Yjs would keep them all pending after a reload: store the
+   * whole document as one more update. Runs behind `whenWritten`, so the updates
+   * the document holds have either been stored or counted as a fault by now.
+   */
+  const repairPersistence = async (room: Room): Promise<void> => {
+    const store = room.store;
+    if (store === undefined || !room.persistenceFailed) return;
+    const faults = room.persistenceFaults;
+    const state = Y.encodeStateAsUpdate(room.doc);
+    const epoch = room.logEpoch;
+    if (quota !== undefined) room.logBytes += state.byteLength;
+    try {
+      await store.appendUpdate(room.name, state);
+      room.dirty = true;
+      if (room.persistenceFaults === faults) room.persistenceFailed = false;
+    } catch {
+      operationalCounters.persistenceFailures++;
+      if (quota !== undefined && room.logEpoch === epoch)
+        room.logBytes = Math.max(0, room.logBytes - state.byteLength);
+      persistenceFault(room);
+    }
+  };
+
+  /** Fold a finished room's log into one snapshot, once everything issued is stored. */
+  const foldLog = (room: Room, store: CrdtStore): Promise<void> =>
+    room.whenWritten
+      .then(() => repairPersistence(room))
+      .then(() => store.compact(room.name))
+      .catch(() => {
+        operationalCounters.compactionFailures++;
+        // eslint-disable-next-line no-console
+        console.error("[galley/sync] failed to compact persisted room state");
+      });
+
   const getRoom = (name: string): Room => {
     const existing = rooms.get(name);
     if (existing !== undefined) return existing;
@@ -1263,6 +1402,7 @@ export function startSyncServer(
       logEpoch: 0,
       capsInFlight: false,
       persistenceFailed: false,
+      persistenceFaults: 0,
       durabilityToken: {},
       durabilityFlushed: false,
       appendsSinceCompaction: 0,
@@ -1301,7 +1441,7 @@ export function startSyncServer(
         const writeStarted = Date.now();
         const written = persist.appendUpdate(name, update).catch(() => {
           operationalCounters.persistenceFailures++;
-          room.persistenceFailed = true;
+          persistenceFault(room);
           // eslint-disable-next-line no-console
           console.error("[galley/sync] failed to persist a CRDT update");
           // SEC: the LOG write never landed, so roll its bytes back out of the log
@@ -1352,7 +1492,7 @@ export function startSyncServer(
           // (the close handler frees the ids it owns). The PER-FRAME cap in the
           // message handler bounds a single-frame burst; this bounds the running sum.
           if (owned.size > MAX_AWARENESS_CLIENTS_PER_CONN) {
-            drop(ws);
+            drop(ws, "Awareness");
           }
         }
         const changed = [...added, ...updated, ...removed];
@@ -1431,15 +1571,8 @@ export function startSyncServer(
     // trustworthy to fold) or nothing was appended this lifetime (an idle
     // reload must not rewrite its snapshot on every reap).
     const store = room.store;
-    if (store !== undefined && !room.loadFailed && room.dirty) {
-      void room.whenWritten.then(() =>
-        store.compact(name).catch(() => {
-          // eslint-disable-next-line no-console
-          operationalCounters.compactionFailures++;
-          console.error("[galley/sync] failed to compact persisted room state");
-        }),
-      );
-    }
+    if (store !== undefined && !room.loadFailed && room.dirty)
+      void foldLog(room, store);
     room.awareness.destroy();
     room.doc.destroy();
   };
@@ -1449,11 +1582,38 @@ export function startSyncServer(
     if (room.conns.size === 0 && room.pendingJoins === 0) reapRoom(name, room);
   };
 
+  /** Each connection's socket, and what had moved on it at the last dead-peer check. */
+  const progress = new WeakMap<
+    WebSocket,
+    { socket: IncomingMessage["socket"]; received: number; unsent: number }
+  >();
+  const checkPeers = (): void => {
+    for (const ws of wss.clients) {
+      const last = progress.get(ws);
+      if (last === undefined) continue;
+      const received = last.socket.bytesRead;
+      // The pong is only one sign of life: on a slow line it waits behind a large
+      // frame, so any byte received or delivered counts as well.
+      if (received === last.received && ws.bufferedAmount >= last.unsent) {
+        drop(ws, "Unresponsive");
+        continue;
+      }
+      if (ws.readyState === 1 /* OPEN */) ws.ping();
+      last.received = received;
+      last.unsent = ws.bufferedAmount;
+    }
+  };
+
   wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
+    progress.set(ws, { socket: req.socket, received: -1, unsent: 0 });
     ws.pause();
     const closePending = (code: number, reason: string): void => {
       ws.close(code, reason);
       ws.resume();
+    };
+    const refuse = (code: number, reason: string, counted: ClosedReason): void => {
+      operationalCounters[`closed${counted}`]++;
+      closePending(code, reason);
     };
     ws.binaryType = "arraybuffer";
     const requestedRoom = (req.url ?? "/").slice(1).split("?")[0] || "default";
@@ -1475,7 +1635,7 @@ export function startSyncServer(
       cap !== undefined && cap.isCapabilityRoom(requestedRoom);
     const viewerInvite = isShareViewerRoomId(requestedRoom);
     if (viewerInvite && !isCapabilityRoom) {
-      closePending(1008, "unauthorized");
+      refuse(1008, "unauthorized", "Auth");
       return;
     }
 
@@ -1494,11 +1654,11 @@ export function startSyncServer(
     if (allowedOrigins.length > 0) {
       if (origin !== undefined) {
         if (!allowedOrigins.includes(origin)) {
-          closePending(1008, "forbidden origin");
+          refuse(1008, "forbidden origin", "Origin");
           return;
         }
       } else if (!isCapabilityRoom) {
-        closePending(1008, "forbidden origin");
+        refuse(1008, "forbidden origin", "Origin");
         return;
       }
     }
@@ -1517,8 +1677,12 @@ export function startSyncServer(
       return result === true ? directAccess : result || null;
     };
     const proceed = ({ room: roomName, writable, revalidate }: CapabilityAccess): void => {
+      if (closing) {
+        closePending(1013, "shutting down");
+        return;
+      }
       if (retired.has(roomName)) {
-        closePending(1008, "room retired");
+        refuse(1008, "room retired", "Retired");
         return;
       }
       // The client may have disconnected while an async gate was pending — don't
@@ -1533,7 +1697,7 @@ export function startSyncServer(
         let checkDeadline: ReturnType<typeof setTimeout> | undefined;
         const unavailable = (): void => {
           if (revalidate) closeAccess(ws, 1013, "authorization unavailable");
-          else drop(ws);
+          else drop(ws, "Auth");
         };
         const timer = setInterval(() => {
           if (checking || ws.readyState !== 1 /* OPEN */) return;
@@ -1545,7 +1709,7 @@ export function startSyncServer(
               (allowed) => {
                 if (allowed) return;
                 if (revalidate) closeAccess(ws, 1008, "unauthorized");
-                else drop(ws);
+                else drop(ws, "Auth");
               },
               unavailable,
             )
@@ -1578,7 +1742,7 @@ export function startSyncServer(
       // 1013 = "try again later". This only bites a flood of distinct rooms; a
       // normal single-room collab session is unaffected.
       if (!rooms.has(roomName) && rooms.size >= MAX_ROOMS) {
-        closePending(1013, "too many rooms");
+        refuse(1013, "too many rooms", "Rooms");
         return;
       }
       const room = getRoom(roomName);
@@ -1635,10 +1799,10 @@ export function startSyncServer(
       proceed(directAccess);
     } else {
       void authorize().then(
-        (access) => access ? proceed(access) : closePending(1008, "unauthorized"),
+        (access) => access ? proceed(access) : refuse(1008, "unauthorized", "Auth"),
         () => isCapabilityRoom
           ? closePending(1013, "authorization unavailable")
-          : closePending(1008, "unauthorized"),
+          : refuse(1008, "unauthorized", "Auth"),
       );
     }
   });
@@ -1749,7 +1913,7 @@ export function startSyncServer(
         .then(finish, () => {
           const current = rooms.get(roomName);
           if (current?.durabilityToken === generation)
-            current.persistenceFailed = true;
+            persistenceFault(current);
           finish(false);
         })
         .finally(() => {
@@ -1769,7 +1933,7 @@ export function startSyncServer(
         windowCount = 0;
       }
       if (++windowCount > MAX_MESSAGES_PER_WINDOW) {
-        drop(ws);
+        drop(ws, "Rate");
         return; // flooding peer dropped; do not parse this frame
       }
       const data = asBytes((event as { data?: unknown }).data);
@@ -1810,8 +1974,11 @@ export function startSyncServer(
             encoding.writeVarUint(encoder, messageSync);
             // origin = ws: the doc 'update' handler then skips echoing to ws.
             syncProtocol.readSyncMessage(decoder, encoder, room.doc, ws);
-            if (encoding.length(encoder) > 1)
-              sendRaw(ws, encoding.toUint8Array(encoder));
+            if (encoding.length(encoder) > 1) {
+              const reply = encoding.toUint8Array(encoder);
+              sendRaw(ws, reply);
+              syncReplyBytes.set(ws, reply.byteLength);
+            }
           } else if (type === DURABLE_DELIVERY_MESSAGE) {
             const frame = readDurableDeliveryBody(decoder);
             if (frame.kind !== "request" && frame.kind !== "snapshot")
@@ -1857,7 +2024,7 @@ export function startSyncServer(
               info.stateBytes > MAX_AWARENESS_STATE_BYTES_PER_FRAME ||
               room.awareness.meta.size + info.newIds > maxAwarenessMetaPerRoom
             ) {
-              drop(ws);
+              drop(ws, "Awareness");
               return; // never apply an over-budget frame
             }
             // applyAwarenessUpdate parses each state and deep-compares duplicates,
@@ -1871,7 +2038,7 @@ export function startSyncServer(
             try {
               applyAwarenessUpdate(room.awareness, awarenessUpdate, ws);
             } catch {
-              drop(ws);
+              drop(ws, "Awareness");
               return;
             }
           } else {
@@ -1917,6 +2084,11 @@ export function startSyncServer(
         options.retireSweepMs ?? 30_000,
       );
       sweepTimer.unref();
+      const heartbeat = setInterval(
+        checkPeers,
+        options.heartbeatMs ?? HEARTBEAT_MS,
+      );
+      heartbeat.unref();
       const address = httpServer.address();
       const boundPort =
         typeof address === "object" && address !== null ? address.port : port;
@@ -1951,7 +2123,9 @@ export function startSyncServer(
         retireRoom,
         close: () =>
           new Promise<void>((res, rej) => {
+            closing = true;
             clearInterval(sweepTimer);
+            clearInterval(heartbeat);
             blobRelay.closeAll();
             hostedBlobs?.closeAll();
             // Flush-on-shutdown (B1.3): compact every persisted room's log to
@@ -1962,25 +2136,16 @@ export function startSyncServer(
             const flushes: Promise<void>[] = hostedBlobs
               ? [hostedBlobs.whenIdle()]
               : [];
-            for (const [name, room] of rooms) {
+            for (const room of rooms.values()) {
               for (const conn of room.conns.keys()) conn.close();
               const store = room.store;
               if (store !== undefined && !room.loadFailed && room.dirty) {
-                flushes.push(
-                  room.whenWritten.then(() =>
-                    store.compact(name).catch(() => {
-                      // eslint-disable-next-line no-console
-                      operationalCounters.compactionFailures++;
-                      console.error(
-                        "[galley/sync] failed to compact persisted room state",
-                      );
-                    }),
-                  ),
-                );
+                flushes.push(foldLog(room, store));
               }
               // Destroying the doc BEFORE the flush settles is safe: compaction
-              // reads the STORE, never the doc — and it stops any late-queued
-              // frame from appending after the flush barrier was captured.
+              // reads the STORE, a repair only encodes what the doc still holds —
+              // and it stops any late-queued frame from appending after the flush
+              // barrier was captured.
               room.awareness.destroy();
               room.doc.destroy();
             }
@@ -1989,6 +2154,11 @@ export function startSyncServer(
             // load barrier must see the shutdown instead of registering onto a
             // destroyed doc.
             rooms.clear();
+            // A half-open peer never answers the close frame, and `wss.close` waits
+            // for every client.
+            setTimeout(() => {
+              for (const client of wss.clients) client.terminate();
+            }, CLOSE_GRACE_MS).unref();
             void Promise.all(flushes).then(() =>
               wss.close(() =>
                 httpServer.close((err) => (err ? rej(err) : res())),

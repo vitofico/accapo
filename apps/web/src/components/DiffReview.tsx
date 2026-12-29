@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
 import { meaningChanges } from "../meaning-changes.js";
+import { plural } from "../ui-locale.js";
 import { DiffBody } from "./DiffBody.js";
+import { outcomeLabel } from "./agent-trace.js";
 
 /**
  * The diff review UI (docs/editing-and-diff.md): a unified line diff from base →
@@ -36,10 +38,11 @@ export function DiffReview({
   onReject: () => void;
   /**
    * Optional (11.8c): iterate on this pending proposal. Receives the trimmed,
-   * non-empty refine instruction; the caller starts a chained run. Absent → no
+   * non-empty refine instruction; the caller starts a chained run. Returning
+   * false means no run started, so the typed instruction stays. Absent → no
    * Refine affordance.
    */
-  onRefine?: (instruction: string) => void;
+  onRefine?: (instruction: string) => boolean | void;
   /** Dedicated review can arrange the shared source view beside its preview. */
   renderBody?: (body: ReactNode) => ReactNode;
   actionNote?: ReactNode;
@@ -55,7 +58,7 @@ export function DiffReview({
 
   const submitRefine = () => {
     if (!onRefine || trimmed === "") return;
-    onRefine(trimmed);
+    if (onRefine(trimmed) === false) return;
     // The chained run resets the agent state and unmounts this DiffReview when it
     // completes; reset our local affordance so a re-mount starts clean.
     setRefining(false);
@@ -77,7 +80,7 @@ export function DiffReview({
     <>
       {(changes.length > 0 || !renderBody) && <details data-testid="meaning-changes">
         <summary>
-          Meaning changes to check ({changes.length} categories)
+          {plural(changes.length, "Meaning changes to check (1 category)", "Meaning changes to check ({n} categories)")}
         </summary>
         <p>
           Deterministic token changes only; verify context in the diff. This
@@ -103,7 +106,7 @@ export function DiffReview({
     >
       {renderBody?.(sourceBody)}
       <div className="diff-head">
-        <span>{actionNote ?? `Proposed changes (${outcome})`}</span>
+        <span>{actionNote ?? `Proposed changes (${outcomeLabel(outcome)})`}</span>
         <span className="diff-actions">
           {/* B13(8): Accept applies immediately (single-click contract kept — the
               edit is reversible via version history), but the title spells out

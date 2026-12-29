@@ -120,20 +120,16 @@ export function saveState(layout: Layout, state: PanesState): void {
 }
 
 /**
- * Apply a drag between the column at `index` and its right neighbour. `deltaFr`
+ * Apply a drag between two columns, `left` and `right` of the splitter. `deltaFr`
  * is the signed change in `fr` weight to move from the right column into the
  * left one. Both stay >= MIN_FR (the drag is clamped at the joint). Pure.
  */
 export function resizeAt(
-  layout: Layout,
   sizes: Record<string, number>,
-  index: number,
+  left: ColName,
+  right: ColName,
   deltaFr: number,
 ): Record<string, number> {
-  const cols = colsFor(layout);
-  const left = cols[index];
-  const right = cols[index + 1];
-  if (!left || !right) return sizes;
   const leftSize = sizes[left] ?? 0;
   const rightSize = sizes[right] ?? 0;
   const total = leftSize + rightSize;
@@ -145,17 +141,15 @@ export function resizeAt(
 
 /** Convert a pixel delta over a container width into an `fr` delta. */
 export function pxToFr(
-  layout: Layout,
   sizes: Record<string, number>,
-  collapsed: Record<string, boolean>,
+  visible: readonly ColName[],
   deltaPx: number,
   containerPx: number,
 ): number {
   if (containerPx <= 0) return 0;
-  // Only non-collapsed columns occupy track space, so the visible fr total maps
-  // onto the full container width.
-  const cols = colsFor(layout);
-  const visibleTotal = cols.reduce((s, c) => (collapsed[c] ? s : s + (sizes[c] ?? 0)), 0);
+  // Only visible columns occupy track space, so their fr total maps onto the
+  // full container width.
+  const visibleTotal = visible.reduce((s, c) => s + (sizes[c] ?? 0), 0);
   if (visibleTotal <= 0) return 0;
   return (deltaPx / containerPx) * visibleTotal;
 }
@@ -178,37 +172,34 @@ export function gridVars(
   return out;
 }
 
+/** Where a drag starts: its two columns, and every column that has a width. */
+export type ResizeStart = {
+  left: ColName;
+  right: ColName;
+  visible: readonly ColName[];
+  clientX: number;
+};
+
 export type UsePanes = {
   state: PanesState;
   vars: Record<string, string>;
   isCollapsed: (col: ColName) => boolean;
   toggleCollapse: (col: ColName) => void;
-  /** Begin a drag at the joint after column `index` (0-based, left of joint). */
-  beginResize: (index: number, e: { clientX: number }, containerPx: number) => void;
+  beginResize: (start: ResizeStart) => void;
   /** Continuous drag update (pointer move). */
   dragTo: (clientX: number, containerPx: number) => void;
   endResize: () => void;
-  /** Reset the whole layout to defaults (double-click a splitter). */
+  /** Reset the widths to defaults (double-click a splitter). Closed panes stay closed. */
   reset: () => void;
 };
 
 export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] = []): UsePanes {
   const [state, setState] = useState<PanesState>(() => loadState(layout, initiallyCollapsed));
-  const drag = useRef<{ index: number; startX: number; startSizes: Record<string, number> } | null>(
-    null,
-  );
-
-  const commit = useCallback(
-    (next: PanesState) => {
-      setState(next);
-      saveState(layout, next);
-    },
-    [layout],
-  );
+  const drag = useRef<(ResizeStart & { sizes: Record<string, number> }) | null>(null);
 
   const beginResize = useCallback(
-    (index: number, e: { clientX: number }) => {
-      drag.current = { index, startX: e.clientX, startSizes: { ...state.sizes } };
+    (start: ResizeStart) => {
+      drag.current = { ...start, sizes: { ...state.sizes } };
     },
     [state.sizes],
   );
@@ -217,13 +208,12 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
     (clientX: number, containerPx: number) => {
       const d = drag.current;
       if (!d) return;
-      const deltaPx = clientX - d.startX;
-      const deltaFr = pxToFr(layout, d.startSizes, state.collapsed, deltaPx, containerPx);
-      const sizes = resizeAt(layout, d.startSizes, d.index, deltaFr);
+      const deltaFr = pxToFr(d.sizes, d.visible, clientX - d.clientX, containerPx);
+      const sizes = resizeAt(d.sizes, d.left, d.right, deltaFr);
       // Live update without persisting on every pixel; persisted on endResize.
       setState((s) => ({ ...s, sizes }));
     },
-    [layout, state.collapsed],
+    [],
   );
 
   const endResize = useCallback(() => {
@@ -249,7 +239,13 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
     [layout],
   );
 
-  const reset = useCallback(() => commit(defaultState(layout)), [commit, layout]);
+  const reset = useCallback(() => {
+    setState((s) => {
+      const next = { ...s, sizes: { ...DEFAULTS[layout] } };
+      saveState(layout, next);
+      return next;
+    });
+  }, [layout]);
 
   const isCollapsed = useCallback((col: ColName) => state.collapsed[col] === true, [state.collapsed]);
 

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   removeProjectLocalData,
   pendingProjectDeletions,
+  PENDING_DELETION_KEY,
 } from "./project-deletion.js";
 import { IdbVersionStore } from "./idb-version-store.js";
 import { InMemoryKeyValueBackend } from "./idb-project-store.js";
@@ -12,7 +13,17 @@ it("retains a resumable journal when another tab blocks removal, then removes al
     setItem: (key: string, value: string) => {
       values.set(key, value);
     },
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    get length() { return values.size; },
   };
+  values.set("galley.agentSessions.other-p", "{}");
+  values.set("galley.agentSessions.p", "{}");
+  values.set("galley.copy.confirmed.p", "{}");
+  values.set("galley.copy.changed.p", "1");
+  values.set("galley.seed.p", "{}");
   const removed: string[] = [];
   let blocked = true;
   let versions = 0;
@@ -49,6 +60,7 @@ it("retains a resumable journal when another tab blocks removal, then removes al
   expect(removed).toEqual(["galley-local-project-v1-p", "galley.blobs.p"]);
   expect(versions).toBe(1);
   expect(pendingProjectDeletions(storage)).toEqual([]);
+  expect([...values.keys()]).toEqual(["galley.agentSessions.other-p", PENDING_DELETION_KEY]);
 });
 it("purges only the selected project's history, including trees", async () => {
   const backend = new InMemoryKeyValueBackend();

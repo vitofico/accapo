@@ -21,6 +21,7 @@ import {
 } from "../managed-provider.js";
 import { modelDisplayName } from "../model-display-name.js";
 import { loadStoredImageModel } from "../provider-storage.js";
+import { ui } from "../ui-locale.js";
 import "./authoring-panels.css";
 import "./generated-image-panel.css";
 
@@ -38,6 +39,10 @@ interface ImagePreview extends ImageFigureDetails {
   description: string;
   excerpt: string;
   customName: string;
+  /** The alt text was written for the image before this one. */
+  checkAltText: boolean;
+  /** The last drafted text. The author did not write it, so a new draft may replace it. */
+  drafted?: ImageFigureDetails;
   url: string;
   sent: string;
 }
@@ -76,9 +81,10 @@ export function GeneratedImagePanel({
   });
   const [reload, setReload] = useState(0);
   const [prompt, setPrompt] = useState("");
-  const [excerpt, setExcerpt] = useState(() =>
+  const [selection] = useState(() =>
     target.source.slice(target.from, target.to),
   );
+  const [excerpt, setExcerpt] = useState(selection);
   const [style, setStyle] = useState("");
   const [placement, setPlacement] = useState<Placement>("paragraph");
   const [editing, setEditing] = useState(true);
@@ -88,6 +94,8 @@ export function GeneratedImagePanel({
   const [elapsed, setElapsed] = useState(0);
   const [confirmClose, setConfirmClose] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [outcome, setOutcome] = useState("");
   const [savedId, setSavedId] = useState(loadStoredImageModel);
   const [choice, setChoice] = useState<string>();
   const [preview, setPreview] = useState<ImagePreview>();
@@ -173,6 +181,11 @@ export function GeneratedImagePanel({
     const timer = window.setInterval(() => setElapsed((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
   }, [generating]);
+  const reviewing = !!preview && !editing;
+  // The control that had focus leaves with the prompt form.
+  useEffect(() => {
+    if (reviewing) heading.current?.focus();
+  }, [reviewing]);
   if (!open) return null;
   const catalog: Catalog = directProvider
     ? {
@@ -216,7 +229,6 @@ export function GeneratedImagePanel({
   const selected = target.from !== target.to;
   const range = figureRange(target, placement);
   const line = target.source.slice(0, range.from).split("\n").length;
-  const reviewing = !!preview && !editing;
   const filename = preview
     ? figureFilename(
         preview.file.type,
@@ -242,7 +254,7 @@ export function GeneratedImagePanel({
   };
   const requestClose = () => {
     if (inserting) return;
-    if (preview || generating || prompt || style || excerpt)
+    if (preview || generating || prompt || style || excerpt !== selection)
       setConfirmClose(true);
     else close(false);
   };
@@ -272,6 +284,7 @@ export function GeneratedImagePanel({
     generation.current = request;
     setGenerating(true);
     setError(undefined);
+    setOutcome("");
     let writing = textOnly;
     try {
       let next = preview;
@@ -298,12 +311,15 @@ export function GeneratedImagePanel({
           url,
           description: prompt,
           excerpt,
-          customName: "",
-          altText: "",
-          caption: "",
+          customName: preview?.customName ?? "",
+          caption: preview?.caption ?? "",
+          altText: preview?.altText ?? "",
+          checkAltText: !!preview?.altText.trim(),
+          ...(preview?.drafted ? { drafted: preview.drafted } : {}),
         };
         setPreview(next);
         setEditing(false);
+        setOutcome(ui("The image is ready to review."));
       }
       if (next && vision && (autoText || textOnly)) {
         writing = true;
@@ -316,21 +332,24 @@ export function GeneratedImagePanel({
           request.signal,
         );
         if (!request.signal.aborted)
-          setPreview((current) =>
-            current?.file === initial.file
-              ? {
-                  ...current,
-                  caption:
-                    current.caption === initial.caption
-                      ? text.caption
-                      : current.caption,
-                  altText:
-                    current.altText === initial.altText
-                      ? text.altText
-                      : current.altText,
-                }
-              : current,
-          );
+          setPreview((current) => {
+            if (current?.file !== initial.file) return current;
+            // An automatic draft fills what the author left empty. Asking for a
+            // new draft replaces all text that was not edited meanwhile.
+            const replace = (field: "caption" | "altText") =>
+              current[field] === initial[field] &&
+              (textOnly ||
+                !initial[field].trim() ||
+                initial[field] === initial.drafted?.[field]);
+            return {
+              ...current,
+              ...(replace("caption") ? { caption: text.caption } : {}),
+              ...(replace("altText")
+                ? { altText: text.altText, checkAltText: false }
+                : {}),
+              drafted: text,
+            };
+          });
       }
     } catch (failure) {
       if (!request.signal.aborted)
@@ -430,7 +449,12 @@ export function GeneratedImagePanel({
       }}
     >
       <header className="authoring-header">
-        <h2 className="authoring-title" id="illustration-heading">
+        <h2
+          className="authoring-title"
+          id="illustration-heading"
+          ref={heading}
+          tabIndex={-1}
+        >
           {confirmClose
             ? "Close illustration?"
             : reviewing
@@ -447,6 +471,9 @@ export function GeneratedImagePanel({
           ×
         </button>
       </header>
+      <p role="status" className="sr-only">
+        {outcome}
+      </p>
       {confirmClose ? (
         <div className="authoring-body">
           <p>
@@ -685,14 +712,25 @@ export function GeneratedImagePanel({
                         value={preview.altText}
                         disabled={inserting}
                         placeholder="Describe the visual for someone who cannot see it"
+                        aria-describedby={
+                          preview.checkAltText ? "alt-text-check" : undefined
+                        }
                         onChange={(event) =>
                           setPreview({
                             ...preview,
                             altText: event.target.value,
+                            checkAltText: false,
                           })
                         }
                       />
                     </label>
+                    {preview.checkAltText && (
+                      <small id="alt-text-check">
+                        {ui(
+                          "Written for the previous image. Check that it still fits.",
+                        )}
+                      </small>
+                    )}
                     {textControls}
                   </div>
                 </div>
@@ -788,13 +826,20 @@ export function GeneratedImagePanel({
           <footer className="authoring-actions">
             {generating ? (
               <>
-                <span role="status">
-                  {drafting ? "Drafting text…" : "Generating…"} {elapsed}s
+                <span>
+                  <span role="status">
+                    {drafting ? "Drafting text…" : "Generating…"}
+                  </span>{" "}
+                  <span aria-hidden="true">{elapsed}s</span>
                 </span>
                 <button
                   type="button"
                   className="authoring-secondary"
-                  onClick={cancel}
+                  onClick={() => {
+                    cancel();
+                    setOutcome(ui("Cancelled."));
+                    heading.current?.focus();
+                  }}
                 >
                   Cancel
                 </button>

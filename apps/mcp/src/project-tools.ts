@@ -7,6 +7,7 @@ import { registerScratchTools, type PreviewBinding } from "./scratch-tools.js";
 import type { HostedCompileInput } from "./hosted/compile-assets.js";
 import { READ_LIMITS } from "./surface.js";
 import {
+  compileDiagnostics,
   compileServiceResult,
   cursorParam,
   errorResult,
@@ -59,14 +60,14 @@ async function compileLive(b: ProjectBinding) {
         message:
           "Compile service not configured. Start the kernel with --compile-url or open a paired browser.",
       });
-    if ("error" in browser) return errorResult("compile: " + browser.error);
+    if ("error" in browser) return errorResult("compile: " + browser.error, browser.code);
     return withLiveness(b, {
       status: "ok",
       source: "browser",
       target: "live",
       ok: browser.ok,
       pageCount: browser.pageCount,
-      diagnostics: browser.diagnostics,
+      ...compileDiagnostics(browser.diagnostics),
     });
   } catch (err) {
     return errorResult(

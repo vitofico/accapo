@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { IdbVersionStore, VersionCursor } from "../idb-version-store.js";
+import type {
+  IdbVersionStore,
+  VersionCursor,
+  VersionMetadata,
+} from "../idb-version-store.js";
 import type { ProjectId, Version, VersionStore } from "@galley/shared";
+import { ui, uiLocale } from "../ui-locale.js";
 import "./history-panel.css";
 import type { RestoreSettings } from "../complete-version.js";
 
@@ -18,14 +23,27 @@ import type { RestoreSettings } from "../complete-version.js";
  * directly.
  */
 export interface HistoryPanelProps {
-  store: VersionStore & Partial<Pick<IdbVersionStore, "listVersionPage">>;
+  store: VersionStore &
+    Partial<
+      Pick<IdbVersionStore, "listVersionPage" | "listVersionMetadata">
+    >;
   projectId: ProjectId;
-  /** Emit the version id to restore. (Host applies it; the panel does not.) */
-  onRestore: (versionId: string, settings?: RestoreSettings) => void;
+  /** Emit the version id to restore. (Host applies it; the panel does not.)
+   * Resolves once the restore succeeded or failed; the host explains a failure. */
+  onRestore: (
+    versionId: string,
+    settings?: RestoreSettings,
+  ) => Promise<boolean>;
+  /** False for viewers: Restore is disabled and the panel says why. */
+  canRestore?: boolean;
   /** When supplied, the panel offers selecting exactly two versions to compare. */
   onCompare?: (aId: string, bId: string) => void;
-  /** When supplied, the panel offers a "save version" form. */
-  onSaveVersion?: (input: { name: string; message?: string }) => void;
+  /** When supplied, the panel offers a "save version" form. Resolves to false when
+   * nothing was saved, and then the form keeps its text. */
+  onSaveVersion?: (input: {
+    name: string;
+    message?: string;
+  }) => Promise<boolean>;
   /**
    * Current auto-snapshot (#10) opt-in state, shown by the toggle's checked box.
    * Optional — when omitted the toggle reads as off.
@@ -37,6 +55,31 @@ export interface HistoryPanelProps {
    * value; the host persists and drives the cadence.
    */
   onToggleAutoSnapshot?: (enabled: boolean) => void;
+  /** Changes whenever a version may have been saved elsewhere: list it, and keep
+   * everything the person was typing, filtering or selecting. */
+  refresh?: number;
+}
+
+interface LoadedVersions {
+  items: VersionMetadata[];
+  nextCursor: VersionCursor | null;
+}
+
+/**
+ * The loaded timeline with its newest page read again. Older pages already loaded
+ * stay, unless so many versions are new that the page no longer reaches them. Pure.
+ */
+export function withLatestPage(
+  loaded: LoadedVersions | null,
+  page: LoadedVersions,
+): LoadedVersions {
+  const last = page.items.at(-1)?.id;
+  const reached =
+    loaded?.items.findIndex((version) => version.id === last) ?? -1;
+  const older = reached < 0 ? [] : loaded!.items.slice(reached + 1);
+  return older.length === 0
+    ? page
+    : { items: [...page.items, ...older], nextCursor: loaded!.nextCursor };
 }
 
 /**
@@ -44,7 +87,7 @@ export interface HistoryPanelProps {
  * order (oldest → newest); a history timeline reads most-recent-at-top, so we
  * reverse a copy. Pure — covered by tests.
  */
-export function orderVersions(versions: readonly Version[]): Version[] {
+export function orderVersions<T extends Version>(versions: readonly T[]): T[] {
   return [...versions].reverse();
 }
 
@@ -72,8 +115,10 @@ export function historyView(
   return count === 0 ? "empty" : "list";
 }
 
+const NO_VERSIONS: VersionMetadata[] = [];
+
 function filterVersions(
-  versions: Version[],
+  versions: VersionMetadata[],
   query: string,
   withMessage: boolean,
 ) {
@@ -88,61 +133,73 @@ function filterVersions(
   );
 }
 
+function SavedAt({ time }: { time: number | undefined }) {
+  const date = new Date(time ?? NaN);
+  if (Number.isNaN(date.getTime())) return null;
+  return (
+    <time className="history-version-time" dateTime={date.toISOString()}>
+      {date.toLocaleString(uiLocale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })}
+    </time>
+  );
+}
+
 export function HistoryPanel({
   store,
   projectId,
   onRestore,
+  canRestore = true,
   onCompare,
   onSaveVersion,
   autoSnapshotEnabled,
   onToggleAutoSnapshot,
+  refresh = 0,
 }: HistoryPanelProps) {
   const [query, setQuery] = useState("");
   const [withMessage, setWithMessage] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const [versions, setVersions] = useState<Version[]>([]);
-  const [nextCursor, setNextCursor] = useState<VersionCursor | null>(null);
+  const [loaded, setLoaded] = useState<LoadedVersions | null>(null);
+  const versions = loaded?.items ?? NO_VERSIONS;
+  const nextCursor = loaded?.nextCursor ?? null;
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreInstructions, setRestoreInstructions] = useState(false);
   const [restoreWorkbench, setRestoreWorkbench] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
     setError(false);
-    setNextCursor(null);
-    setSelected([]);
-    setMoreError(false);
     const request = store.listVersionPage
       ? store.listVersionPage(projectId, { direction: "prev", limit: 50 })
-      : store
-          .listVersions(projectId)
-          .then((list) => ({ items: orderVersions(list), nextCursor: null }));
+      : (store.listVersionMetadata
+          ? store.listVersionMetadata(projectId)
+          : store.listVersions(projectId)
+        ).then((list: VersionMetadata[]) => ({
+          items: orderVersions(list),
+          nextCursor: null,
+        }));
     void request
       .then((page) => {
-        if (alive) {
-          setVersions(page.items);
-          setNextCursor(page.nextCursor);
-        }
+        if (alive) setLoaded((previous) => withLatestPage(previous, page));
       })
       .catch(() => {
         if (alive) setError(true);
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [store, projectId, attempt]);
+  }, [store, projectId, attempt, refresh]);
+  const loading = loaded === null && !error;
 
   const loadMore = async () => {
     if (!store.listVersionPage || !nextCursor || loadingMore) return;
@@ -154,8 +211,14 @@ export function HistoryPanel({
         after: nextCursor,
         limit: 50,
       });
-      setVersions((previous) => [...previous, ...page.items]);
-      setNextCursor(page.nextCursor);
+      setLoaded((previous) =>
+        previous?.nextCursor === nextCursor
+          ? {
+              items: [...previous.items, ...page.items],
+              nextCursor: page.nextCursor,
+            }
+          : previous,
+      );
     } catch {
       setMoreError(true);
     } finally {
@@ -185,22 +248,41 @@ export function HistoryPanel({
   }, [onCompare, selected]);
 
   const handleSave = useCallback(
-    (event: React.FormEvent) => {
+    async (event: React.FormEvent) => {
       event.preventDefault();
-      if (!onSaveVersion) return;
+      if (!onSaveVersion || saving) return;
       const cleanName = name.trim();
       if (cleanName.length === 0) return;
       const cleanMessage = message.trim();
       // exactOptionalPropertyTypes is ON: only include `message` when non-empty.
-      onSaveVersion({
-        name: cleanName,
-        ...(cleanMessage.length > 0 ? { message: cleanMessage } : {}),
-      });
-      setName("");
-      setMessage("");
+      setSaving(true);
+      try {
+        const saved = await onSaveVersion({
+          name: cleanName,
+          ...(cleanMessage.length > 0 ? { message: cleanMessage } : {}),
+        });
+        if (!saved) return;
+        setName("");
+        setMessage("");
+      } finally {
+        setSaving(false);
+      }
     },
-    [onSaveVersion, name, message],
+    [onSaveVersion, name, message, saving],
   );
+
+  const handleRestore = async (versionId: string) => {
+    if (restoringId !== null) return;
+    setRestoringId(versionId);
+    try {
+      await onRestore(versionId, {
+        instructions: restoreInstructions,
+        workbench: restoreWorkbench,
+      });
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   return (
     <section
@@ -218,6 +300,13 @@ export function HistoryPanel({
         checkpoint provides Undo. Agent instructions and workbench settings
         change only when selected below.
       </p>
+      {!canRestore && (
+        <p id="history-restore-reason" data-testid="restore-unavailable">
+          {ui(
+            "You can view and compare versions here. Only people who can edit this project can restore one.",
+          )}
+        </p>
+      )}
       <label>
         <input
           type="checkbox"
@@ -240,7 +329,8 @@ export function HistoryPanel({
         <form
           className="history-save"
           data-testid="save-version-form"
-          onSubmit={handleSave}
+          aria-busy={saving}
+          onSubmit={(event) => void handleSave(event)}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -258,6 +348,7 @@ export function HistoryPanel({
             required
             data-testid="save-version-name"
             type="text"
+            readOnly={saving}
             value={name}
             placeholder="Version name"
             aria-label="Version name"
@@ -267,6 +358,7 @@ export function HistoryPanel({
             className="history-save-message"
             data-testid="save-version-message"
             type="text"
+            readOnly={saving}
             value={message}
             placeholder="Message (optional)"
             aria-label="Version message"
@@ -281,6 +373,7 @@ export function HistoryPanel({
               </small>
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => {
                   setName("");
                   setMessage("");
@@ -295,9 +388,9 @@ export function HistoryPanel({
             className="history-save-submit"
             data-testid="save-version"
             type="submit"
-            disabled={name.trim().length === 0}
+            disabled={saving || name.trim().length === 0}
           >
-            Save version
+            {saving ? ui("Saving…") : "Save version"}
           </button>
         </form>
       )}
@@ -420,6 +513,7 @@ export function HistoryPanel({
               >
                 <div className="history-version-main">
                   <span className="history-version-name">{version.name}</span>
+                  <SavedAt time={version.createdAt} />
                   {version === versions[0] && <small>Latest version</small>}
                   {version.message != null && version.message.length > 0 && (
                     <span className="history-version-message">
@@ -459,16 +553,25 @@ export function HistoryPanel({
                     className="history-version-restore"
                     data-testid="restore-version"
                     type="button"
-                    aria-label={`Restore ${version.name}${restoreInstructions ? ", including agent instructions" : ""}${restoreWorkbench ? ", including workbench settings" : ""}`}
-                    onClick={() =>
-                      onRestore(version.id, {
-                        instructions: restoreInstructions,
-                        workbench: restoreWorkbench,
-                      })
+                    aria-label={`${restoringId === version.id ? ui("Restoring…") : "Restore"} ${version.name}${restoreInstructions ? ", including agent instructions" : ""}${restoreWorkbench ? ", including workbench settings" : ""}`}
+                    disabled={
+                      !canRestore ||
+                      (restoringId !== null && restoringId !== version.id)
                     }
+                    // Keeps the focus here while this version is restored.
+                    aria-disabled={restoringId === version.id || undefined}
+                    aria-describedby={
+                      canRestore ? undefined : "history-restore-reason"
+                    }
+                    onClick={() => void handleRestore(version.id)}
                   >
-                    Restore
-                    {(restoreInstructions || restoreWorkbench) && " + settings"}
+                    {restoringId === version.id ? ui("Restoring…") : (
+                      <>
+                        Restore
+                        {(restoreInstructions || restoreWorkbench) &&
+                          " + settings"}
+                      </>
+                    )}
                   </button>
                 </div>
               </li>

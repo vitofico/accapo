@@ -12,6 +12,7 @@ import {
 } from "react";
 import {
   deskKey,
+  forgetProject,
   readDesk,
   defaultDesk,
   readCriteria,
@@ -24,7 +25,7 @@ import {
   type Desk,
   type Criteria,
 } from "../library-desk.js";
-import { navigate, routeHref } from "../router.js";
+import { canGoBackInApp, navigate, routeHref } from "../router.js";
 import { withBase } from "../base.js";
 import { LibraryNavigation, LibraryPalette } from "./LibraryNavigation.js";
 import {
@@ -32,11 +33,17 @@ import {
   DeskDialog,
   RemoteCard,
   LibraryFilters,
+  FilterChip,
+  OWNERSHIP_LABELS,
+  STORAGE_LABELS,
+  pastDays,
 } from "./DeskTools.js";
 import type { ProjectAction } from "./LibraryProjectAction.js";
 import { reading, requestReviews } from "../portable-receipt.js";
 import {
   ui,
+  uiFill,
+  statusCount,
   uiLocale,
   projectCollator,
   projectSearchKey,
@@ -57,13 +64,18 @@ import {
   finishRemoteDeletion,
   type DeletionIntent,
 } from "../project-deletion.js";
-import { downloadBytes } from "../download.js";
+import { downloadBytes, fileStem } from "../download.js";
 import { OfflinePreparation } from "./OfflinePreparation.js";
 import type { Project, ProjectId, ProjectStore, UserId } from "@galley/shared";
 import { ProjectImportPanel } from "./ProjectImportPanel.js";
 import { TemplatePicker } from "./TemplatePicker.js";
 import { EINSTEIN_TEMPLATE_ID, BLANK_TEMPLATE_ID } from "../templates/index.js";
-import { createProject, einsteinSeed, blankSeed } from "../project-create.js";
+import {
+  createProject,
+  einsteinSeed,
+  blankSeed,
+  uniqueName,
+} from "../project-create.js";
 import {
   JOURNAL_DEMO_ID,
   loadJournalDemoFonts,
@@ -75,6 +87,7 @@ import type { AuthUser } from "../auth-gate.js";
 import { connectedElsewhere } from "../hosted-connector.js";
 import { libraryOwnerScope, localEditTime } from "../library-activity.js";
 import { loadLibraryThumbnail } from "../library-thumbnail.js";
+import { matchesKeys } from "../use-shortcuts.js";
 import {
   isSearchDeviceOnly,
   listAccountLocalOnlyForSearch,
@@ -201,6 +214,28 @@ const SERVER_COPY_LABELS: Record<ServerCopyState, string> = {
 
 type ProjectOrder = "recent" | "name";
 
+/** One message at a time. A new one also replaces what the last could undo. */
+interface LibraryNotice {
+  text: string;
+  /** Interrupts a screen reader; everything else is announced politely. */
+  failed?: boolean;
+  /** Projects this notice reports as moved to trash, for its Undo button. */
+  undo?: string[];
+}
+
+const failure = (text: string): LibraryNotice => ({ text: ui(text), failed: true });
+
+/** Thrown and returned messages are translated where the app knows them. */
+const failureOf = (error: unknown, fallback: string) =>
+  failure(error instanceof Error ? error.message : fallback);
+
+const addedTo = (name: string, count: number): LibraryNotice => ({
+  text: uiFill(
+    count === 1 ? "Added to {name}." : "Added {n} projects to {name}.",
+    { n: count, name },
+  ),
+});
+
 export function sortProjects(
   projects: readonly Project[],
   order: ProjectOrder = "recent",
@@ -273,6 +308,15 @@ export function formatProjectUpdatedLabel(
       day: "numeric",
       year: "numeric",
     }),
+  );
+}
+
+/** A sentence's list of projects: at most five, then how many more there are. */
+export function shortList(items: readonly string[]): string {
+  const rest = items.length - 5;
+  return (
+    items.slice(0, 5).join(", ") +
+    (rest > 0 ? " " + ui("and {n} more").replace("{n}", String(rest)) : "")
   );
 }
 
@@ -372,11 +416,20 @@ export function LibraryApp({
 }: LibraryAppProps) {
   // What a server-copy action or a refused delete has to tell the person.
   const scope = useMemo(() => libraryOwnerScope(), []);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<LibraryNotice | null>(null);
   const [recoverable, setRecoverable] = useState<Project[] | null>(null);
+  // Shown in the recovery section itself: a notice stays behind the open dialog.
+  const [recoveryStatus, setRecoveryStatus] = useState<{
+    text: string;
+    failed?: boolean;
+  } | null>(null);
+  const [backingUp, setBackingUp] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [changingStorage, setChangingStorage] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const createInProgress = useRef(false);
   const key = deskKey(scope);
@@ -416,7 +469,6 @@ export function LibraryApp({
   const [collect, setCollect] = useState<Project[] | null>(null);
   const [duplicatePicker, setDuplicatePicker] = useState(false);
   const [collectionName, setCollectionName] = useState("");
-  const [undo, setUndo] = useState<string[]>([]);
   const [selectMode, setSelectMode] = useState(false);
   const [moreTags, setMoreTags] = useState(false);
   const anchor = useRef<string | null>(null);
@@ -457,14 +509,6 @@ export function LibraryApp({
       /* Still usable with session storage disabled. */
     }
   }, [key, query, activeTag, showArchived, order, criteria]);
-  useEffect(() => {
-    function refresh(e: StorageEvent) {
-      if (e.key === key || e.key === null) setDesk(readDesk(e.newValue));
-    }
-    window.addEventListener("storage", refresh);
-    return () => window.removeEventListener("storage", refresh);
-  }, [key]);
-
   function updateDesk(change: Partial<Desk>) {
     const next = { ...desk, ...change };
     try {
@@ -472,12 +516,16 @@ export function LibraryApp({
     } catch {
       if (change.collections) {
         setNotice(
-          "Could not save this collection. Check browser storage and try again.",
+          failure(
+            "Could not save this collection. Check browser storage and try again.",
+          ),
         );
         return false;
       }
       setNotice(
-        "These library preferences will last only until you leave Projects.",
+        failure(
+          "These library preferences will last only until you leave Projects.",
+        ),
       );
     }
     setDesk(next);
@@ -512,6 +560,21 @@ export function LibraryApp({
       return [];
     }
   });
+  const [previousViews, setPreviousViews] = useState<LibrarySavedView[] | null>(
+    null,
+  );
+  // Another tab changed what this one would otherwise write over.
+  useEffect(() => {
+    function refresh(e: StorageEvent) {
+      if (e.key === key || e.key === null) setDesk(readDesk(e.newValue));
+      if (e.key === viewsKey || e.key === null) {
+        setSavedViews(readLibraryViews(e.newValue));
+        setPreviousViews(null);
+      }
+    }
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [key, viewsKey]);
   const [viewName, setViewName] = useState("");
   useEffect(() => {
     setSelection(new Set());
@@ -584,6 +647,16 @@ export function LibraryApp({
     };
   }, [menuProjectId]);
 
+  /** A new project must be told apart from those the library already lists. */
+  const freeName = useCallback(
+    async (base: string) =>
+      uniqueName(
+        base,
+        (await store.listProjectsForUser(userId)).map((p) => p.name),
+      ),
+    [store, userId],
+  );
+
   const handleTemplatePick = useCallback(
     async (template: ProjectTemplate) => {
       if (template.id === EINSTEIN_TEMPLATE_ID) {
@@ -604,7 +677,7 @@ export function LibraryApp({
         files: template.files,
         mainPath: template.main,
         demoHistory: false,
-        name: template.name,
+        name: await freeName(template.name),
       };
       if (template.id === JOURNAL_DEMO_ID) {
         // An unavailable face can fall back to the built-in serif and leave the
@@ -615,7 +688,7 @@ export function LibraryApp({
         await createProject(seed, { store, ownerId: userId });
       }
     },
-    [store, userId],
+    [store, userId, freeName],
   );
 
   // B11 rename — click-to-edit the project name on its card. `renamingId` is the
@@ -630,6 +703,7 @@ export function LibraryApp({
   const reload = useCallback(async () => {
     const list = await store.listProjectsForUser(userId);
     setProjects(withLocalEdits(list, scope));
+    setLoadFailed(false);
   }, [store, userId, scope]);
 
   useEffect(() => {
@@ -638,13 +712,18 @@ export function LibraryApp({
     void store
       .listProjectsForUser(userId)
       .then((list) => {
-        if (alive) setProjects(withLocalEdits(list, scope));
+        if (!alive) return;
+        setProjects(withLocalEdits(list, scope));
+        setLoadFailed(false);
       })
       .catch(() => {
-        if (alive)
-          setNotice(
-            "Could not open the project library. Close other Accapo tabs and reload. Your existing projects have not been deleted.",
-          );
+        if (!alive) return;
+        setLoadFailed(true);
+        setNotice(
+          failure(
+            "Could not open the project library. Close other Accapo tabs and try again. Your existing projects have not been deleted.",
+          ),
+        );
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -652,7 +731,33 @@ export function LibraryApp({
     return () => {
       alive = false;
     };
-  }, [store, userId, scope]);
+  }, [store, userId, scope, loadAttempt]);
+
+  // Keyboard focus after the control that had it left the page: back to the same
+  // card's menu, to the card now in its place, or to the search field.
+  const [focusRequest, setFocusRequest] = useState<{
+    id: string;
+    index: number;
+  } | null>(null);
+  const projectCards = () => [
+    ...document.querySelectorAll<HTMLElement>("[data-testid='project-card']"),
+  ];
+  const cardIndex = (id: string) =>
+    projectCards().findIndex((card) => card.dataset.projectId === id);
+  const focusCard = (id: string, index = cardIndex(id)) =>
+    setFocusRequest({ id, index });
+  useEffect(() => {
+    // The person has moved on when something else already holds the focus.
+    if (!focusRequest || document.activeElement !== document.body) return;
+    const cards = projectCards();
+    const card =
+      cards.find((item) => item.dataset.projectId === focusRequest.id) ??
+      cards[Math.min(focusRequest.index, cards.length - 1)];
+    (
+      card?.querySelector<HTMLElement>("[data-testid='project-menu']") ??
+      searchRef.current
+    )?.focus();
+  }, [focusRequest]);
 
   const handleCreate = async () => {
     if (createInProgress.current) return;
@@ -660,7 +765,7 @@ export function LibraryApp({
     setBusy(true);
     setNotice(null);
     try {
-      const seed = blankSeed(ui("Untitled project"));
+      const seed = blankSeed(await freeName(ui("Untitled project")));
       await createProject(
         {
           ...seed,
@@ -671,7 +776,9 @@ export function LibraryApp({
       );
     } catch {
       setNotice(
-        "Could not create the project. Check this browser’s available storage and try again.",
+        failure(
+          "Could not create the project. Check this browser’s available storage and try again.",
+        ),
       );
     } finally {
       createInProgress.current = false;
@@ -695,6 +802,7 @@ export function LibraryApp({
       if (deletingId !== null) return;
       setNotice(null);
       setDeletingId(id);
+      const index = cardIndex(id);
       try {
         const project = projects.find((p) => p.id === id);
         if (project?.archived !== true) {
@@ -702,8 +810,7 @@ export function LibraryApp({
             archived: true,
             updatedAt: Date.now(),
           });
-          setNotice("Moved to trash.");
-          setUndo([id]);
+          setNotice({ text: ui("Moved to trash."), undo: [id] });
         } else {
           await store.updateProject(id, {});
           const pending = deletionIntent(id);
@@ -714,7 +821,9 @@ export function LibraryApp({
             if (!verified) {
               setUnverified(true);
               setNotice(
-                "No complete server copy was verified. Back up this project first or explicitly confirm permanent loss.",
+                failure(
+                  "No complete server copy was verified. Back up this project first or explicitly confirm permanent loss.",
+                ),
               );
               return;
             }
@@ -749,22 +858,32 @@ export function LibraryApp({
           await store.deleteProject(id);
           rememberSearchDeviceOnly(id, false);
           finishDeletion(id);
-          setUndo((previous) => previous.filter((item) => item !== id));
-          setNotice(
-            remote
-              ? "Project permanently deleted from this browser and its server copy, where enabled."
-              : verified
-                ? "Local project removed. The server confirmed the retained copy."
-                : "Local project permanently deleted. No server copy was verified.",
-          );
+          try {
+            const saved = readDesk(localStorage.getItem(key));
+            localStorage.setItem(key, JSON.stringify(forgetProject(saved, id)));
+          } catch {
+            /* Library preferences are optional. */
+          }
+          setDesk((current) => forgetProject(current, id));
+          setNotice({
+            text: ui(
+              remote
+                ? "Project permanently deleted from this browser and its server copy, where enabled."
+                : verified
+                  ? "Local project removed. The server confirmed the retained copy."
+                  : "Local project permanently deleted. No server copy was verified.",
+            ),
+          });
         }
         setConfirmingDeleteId(null);
         await reload();
+        focusCard(id, index);
       } catch (error) {
         setNotice(
-          error instanceof Error
-            ? error.message
-            : "Deletion did not finish. Retry to complete cleanup.",
+          failureOf(
+            error,
+            "Deletion did not finish. Retry to complete cleanup.",
+          ),
         );
       } finally {
         setDeletingId(null);
@@ -781,6 +900,7 @@ export function LibraryApp({
       user,
       acceptLoss,
       deletingId,
+      key,
     ],
   );
 
@@ -804,9 +924,20 @@ export function LibraryApp({
         setBulkProgress,
       );
       const updated = result.completed - result.failures.length;
-      const summary = `${updated} of ${result.total} selected projects updated.`;
-      const failures = result.failures.length
-        ? ` ${result.failures.length} failed: ${result.failures.map((f) => `${f.id}: ${f.error}`).join("; ")}`
+      const summary = uiFill("{n} of {total} selected projects updated.", {
+        n: updated,
+        total: result.total,
+      });
+      const failed = result.failures.map((f) => {
+        const name = targets.find((project) => project.id === f.id)!.name;
+        return `${name}: ${f.error.replaceAll(f.id, name)}`;
+      });
+      const failures = failed.length
+        ? " " +
+          uiFill("{n} failed: {list}", {
+            n: failed.length,
+            list: shortList(failed),
+          })
         : "";
       // Publish completion only when the refreshed cards and their final
       // selection are ready. Keep failed items selected for a retry.
@@ -814,26 +945,25 @@ export function LibraryApp({
       try {
         await reload();
       } catch {
-        refreshWarning = " Reload to refresh this project list.";
+        refreshWarning = " " + ui("Reload to refresh this project list.");
       }
       setSelection(new Set(result.failures.map((f) => f.id)));
-      setNotice(summary + failures + refreshWarning);
-      if (action.kind === "archive" && !action.archived) setUndo([]);
-      if (action.kind === "archive" && action.archived)
-        setUndo(
-          targets
-            .filter((p) => !result.failures.some((f) => f.id === p.id))
-            .map((p) => p.id),
-        );
+      setNotice({
+        text: summary + failures + refreshWarning,
+        failed: failures !== "" || refreshWarning !== "",
+        undo:
+          action.kind === "archive" && action.archived
+            ? targets
+                .filter((p) => !result.failures.some((f) => f.id === p.id))
+                .map((p) => p.id)
+            : [],
+      });
       setSelectMode(false);
     } finally {
       setBulkBusy(false);
     }
   };
   const [pickedView, setPickedView] = useState("");
-  const [previousViews, setPreviousViews] = useState<LibrarySavedView[] | null>(
-    null,
-  );
   const writeViews = (next: LibrarySavedView[], undo = false) => {
     try {
       localStorage.setItem(viewsKey, JSON.stringify(next));
@@ -842,7 +972,7 @@ export function LibraryApp({
       setPickedView("");
       setViewName("");
     } catch {
-      setNotice("This browser could not save the view.");
+      setNotice(failure("This browser could not save the view."));
     }
   };
   const currentView = savedViews.find((view) => view.name === pickedView);
@@ -868,7 +998,7 @@ export function LibraryApp({
     if (!name || (rename && !previous)) return;
     if (
       savedViews.some((view) => view.name === name) &&
-      !window.confirm("Replace saved view “" + name + "”?")
+      !window.confirm(uiFill("Replace saved view “{name}”?", { name }))
     )
       return;
     writeViews([
@@ -892,21 +1022,48 @@ export function LibraryApp({
         error: "Restore stopped. Check local storage and try again.",
       }))
       .finally(() => setRestoringId(null));
-    if (result.status === "failed") setNotice(result.error);
+    if (result.status === "failed") setNotice(failure(result.error));
     else if (result.status === "incomplete") {
       await reload();
       setNotice(
-        "Text restored. Some images or fonts are missing. Open the project to retry.",
+        failure(
+          "Text restored. Some images or fonts are missing. Open the project to retry.",
+        ),
       );
     } else onOpen(copy.projectId);
   };
 
   const handleSetLocalOnly = async (project: Project, localOnly: boolean) => {
-    setNotice(null);
+    if (serverCopies === undefined || changingStorage) return;
+    setChangingStorage(true);
+    // The check reads the server, the document and every asset.
+    setNotice({
+      text: ui(
+        localOnly
+          ? "Checking the copy on this device…"
+          : "Copying the project to this server…",
+      ),
+    });
     try {
-      setNotice((await serverCopies?.setLocalOnly(project, localOnly)) ?? null);
+      const problem = await serverCopies.setLocalOnly(project, localOnly);
+      setNotice(
+        problem !== null
+          ? failure(problem)
+          : {
+              text: uiFill(
+                localOnly
+                  ? "“{name}” is now kept only in this browser."
+                  : "“{name}” is no longer kept only in this browser.",
+                { name: project.name },
+              ),
+            },
+      );
     } catch {
-      setNotice("Could not verify the retained copy. Check storage and retry.");
+      setNotice(
+        failure("Could not verify the retained copy. Check storage and retry."),
+      );
+    } finally {
+      setChangingStorage(false);
     }
   };
 
@@ -920,48 +1077,59 @@ export function LibraryApp({
         : [];
 
   const cancelDelete = useCallback(() => {
-    const projectId = confirmingDeleteId;
     setConfirmingDeleteId(null);
-    requestAnimationFrame(() => {
-      const card = [
-        ...document.querySelectorAll<HTMLElement>(
-          "[data-testid='project-card']",
-        ),
-      ].find((element) => element.dataset.projectId === projectId);
-      card
-        ?.querySelector<HTMLButtonElement>("[data-testid='project-menu']")
-        ?.focus();
-    });
+    if (confirmingDeleteId !== null) focusCard(confirmingDeleteId);
   }, [confirmingDeleteId]);
 
+  const backUp = async (project: Project, failed: () => void) => {
+    if (backingUp !== null) return;
+    setBackingUp(project.id);
+    try {
+      const { exportDeviceProject } = await import("../account-device-data.js");
+      downloadBytes(
+        await exportDeviceProject(project),
+        fileStem(project.name, "project") + "-with-history.tar",
+      );
+    } catch {
+      failed();
+    } finally {
+      setBackingUp(null);
+    }
+  };
+
+  /** Resolves to false, with a notice, when nothing was saved. */
   const saveMetadata = useCallback(
     async (id: ProjectId, patch: Parameters<typeof store.updateProject>[1]) => {
       try {
         await store.updateProject(id, patch);
       } catch (error) {
         setNotice(
-          error instanceof Error && error.message.includes("newer")
-            ? "This project needs a newer version of Accapo. Its record was left unchanged."
-            : "Could not update this project. Check local storage and try again.",
+          failure(
+            error instanceof Error && error.message.includes("newer")
+              ? "This project needs a newer version of Accapo. Its record was left unchanged."
+              : "Could not update this project. Check local storage and try again.",
+          ),
         );
-        return;
+        return false;
       }
       try {
         await reload();
       } catch {
-        setNotice("The update was saved. Reload to refresh this project list.");
+        setNotice(
+          failure("The update was saved. Reload to refresh this project list."),
+        );
       }
+      return true;
     },
     [store, reload],
   );
 
   const handleSetArchived = useCallback(
     async (id: ProjectId, archived: boolean) => {
-      await saveMetadata(id, { archived, updatedAt: Date.now() });
-      if (!archived) {
-        setUndo((items) => items.filter((item) => item !== id));
-        setNotice("Restored from trash.");
-      }
+      const index = cardIndex(id);
+      if (!(await saveMetadata(id, { archived, updatedAt: Date.now() }))) return;
+      if (!archived) setNotice({ text: ui("Restored from trash.") });
+      focusCard(id, index);
     },
     [saveMetadata],
   );
@@ -976,27 +1144,36 @@ export function LibraryApp({
     setRenameValue(project.name);
   }, []);
 
-  const cancelRename = useCallback(() => {
+  const cancelRename = useCallback((id: ProjectId) => {
     renameCancelledRef.current = true;
     setRenamingId(null);
     setRenameValue("");
+    focusCard(id);
   }, []);
 
   const commitRename = useCallback(
-    async (project: Project) => {
+    async (project: Project, byKey = false) => {
       // A cancel (Escape) unmounts the input and fires its blur — skip the write.
       if (renameCancelledRef.current) {
         renameCancelledRef.current = false;
         return;
       }
       const clean = normalizeProjectName(renameValue);
+      const index = cardIndex(project.id);
       setRenamingId(null);
       setRenameValue("");
+      if (byKey) focusCard(project.id, index);
       if (clean === null || clean === project.name) return;
-      await saveMetadata(project.id, {
+      const saved = await saveMetadata(project.id, {
         name: clean,
         updatedAt: Date.now(),
       });
+      if (!saved) {
+        // Reopen with the typed name, unless another card is being renamed.
+        renameCancelledRef.current = false;
+        setRenamingId((current) => current ?? project.id);
+        setRenameValue((current) => current || clean);
+      } else if (byKey) focusCard(project.id, index);
     },
     [renameValue, saveMetadata],
   );
@@ -1004,10 +1181,10 @@ export function LibraryApp({
   const handleAddTag = useCallback(
     async (project: Project, raw: string) => {
       const tag = normalizeProjectName(raw);
-      if (tag === null) return;
+      if (tag === null) return true;
       const tags = project.tags ?? [];
-      if (tags.includes(tag)) return;
-      await saveMetadata(project.id, {
+      if (tags.includes(tag)) return true;
+      return saveMetadata(project.id, {
         tagAction: { kind: "add", tag },
         updatedAt: Date.now(),
       });
@@ -1024,6 +1201,22 @@ export function LibraryApp({
     },
     [saveMetadata],
   );
+
+  // Another tab may have created, renamed or trashed projects meanwhile.
+  const settled =
+    !loading &&
+    !bulkBusy &&
+    renamingId === null &&
+    confirmingDeleteId === null &&
+    deletingId === null;
+  useEffect(() => {
+    if (!settled) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void reload().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [settled, reload]);
 
   const inTrash = section === "trash";
   const active = projects.filter((p) => !p.archived);
@@ -1095,6 +1288,9 @@ export function LibraryApp({
     section === "all" &&
     order === "recent" &&
     visible.some((p) => desk.pins.includes(p.id));
+  // Below the headings of the two groups, a project's name is one level down.
+  const cardHeading = hasPins ? "h3" : "h2";
+  const CardHeading = cardHeading;
   const eligible = visible.filter(
     (project) => !pendingIds.has(project.id) && project.ownerId === userId,
   );
@@ -1160,15 +1356,19 @@ export function LibraryApp({
   ) {
     const current = "collection:" + name;
     if (action === "drop") {
-      if (!data || pendingIds.has(data) || !active.some((p) => p.id === data))
-        return;
+      const dropped: unknown = JSON.parse(data ?? "[]");
+      if (!Array.isArray(dropped)) return;
+      const ids = active
+        .map((p) => p.id)
+        .filter((id) => dropped.includes(id) && !pendingIds.has(id));
       if (
+        !ids.length ||
         !updateDesk({
-          collections: assignCollection(desk.collections, name, [data]),
+          collections: assignCollection(desk.collections, name, ids),
         })
       )
         return;
-      setNotice("Added to " + name + ".");
+      setNotice(addedTo(name, ids.length));
     } else if (action === "create") {
       if (
         !updateDesk({
@@ -1220,7 +1420,11 @@ export function LibraryApp({
       setFilingError(true);
       return false;
     }
-    setNotice((remove ? "Removed from " : "Added to ") + name + ".");
+    setNotice(
+      remove
+        ? { text: uiFill("Removed from {name}.", { name }) }
+        : addedTo(name, rows.length),
+    );
     setCollect(null);
     setSelection(new Set());
     setSelectMode(false);
@@ -1234,7 +1438,7 @@ export function LibraryApp({
     );
     anchor.current = id;
   }
-  async function undoTrash() {
+  async function undoTrash(undo: string[]) {
     setBulkBusy(true);
     try {
       const current = await store.listProjectsForUser(userId);
@@ -1251,15 +1455,20 @@ export function LibraryApp({
         kind: "archive",
         archived: false,
       });
-      setUndo(result.failures.map((f) => f.id));
       setNotice(
         result.failures.length
-          ? "Some projects could not be restored."
-          : "Restored " + ids.length + " from trash.",
+          ? {
+              ...failure("Some projects could not be restored."),
+              undo: result.failures.map((f) => f.id),
+            }
+          : { text: uiFill("Restored {n} from trash.", { n: ids.length }) },
       );
       await reload();
     } catch {
-      setNotice("Could not restore the projects. Check Trash.");
+      setNotice({
+        ...failure("Could not restore the projects. Check Trash."),
+        undo,
+      });
     } finally {
       setBulkBusy(false);
     }
@@ -1293,17 +1502,17 @@ export function LibraryApp({
     (p) => !isShared(p, userId) && !pendingIds.has(p.id),
   );
   const creation = [
-    { label: "From template…", run: () => setTemplatesOpen(true) },
-    { label: "Import project…", run: () => setImporting(true) },
+    { label: ui("From template…"), run: () => setTemplatesOpen(true) },
+    { label: ui("Import project…"), run: () => setImporting(true) },
     ...(canCreateCopy.length
       ? [
           {
-            label: "From existing project…",
+            label: ui("From existing project…"),
             run: () => setDuplicatePicker(true),
           },
         ]
       : []),
-    { label: "Describe a project…", run: () => setAssistant(null) },
+    { label: ui("Describe a project…"), run: () => setAssistant(null) },
   ];
   const commands = [
     { label: ui("New project"), run: () => void handleCreate() },
@@ -1316,7 +1525,7 @@ export function LibraryApp({
     ...(user && window.__GALLEY_CONFIG__?.managedProvider
       ? [
           {
-            label: "Search passages",
+            label: ui("Search passages"),
             run: () =>
               document
                 .querySelector<HTMLButtonElement>(".library-passages")
@@ -1325,13 +1534,13 @@ export function LibraryApp({
         ]
       : []),
     {
-      label: desk.gallery ? "List view" : "Gallery view",
+      label: ui(desk.gallery ? "List view" : "Gallery view"),
       run: () => updateDesk({ gallery: !desk.gallery }),
     },
-    { label: "Saved views", run: showViews },
-    { label: "Pinned projects", run: () => clearFilters("pinned") },
-    { label: "Trash", run: () => clearFilters("trash") },
-    { label: "Storage & recovery", run: () => setStorage(true) },
+    { label: ui("Saved views"), run: showViews },
+    { label: ui("Pinned projects"), run: () => clearFilters("pinned") },
+    { label: ui("Trash"), run: () => clearFilters("trash") },
+    { label: ui("Storage & recovery"), run: () => setStorage(true) },
     ...(onOpenSettings ? [{ label: ui("Settings"), run: onOpenSettings }] : []),
   ];
   useEffect(() => {
@@ -1365,7 +1574,7 @@ export function LibraryApp({
         }
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (matchesKeys(event, "Mod-k")) {
         event.preventDefault();
         setMenuProjectId(null);
         setPalette(true);
@@ -1431,6 +1640,32 @@ export function LibraryApp({
     </label>
   );
 
+  const noticeBox = notice && (
+    <p
+      className="library-empty"
+      role={notice.failed ? "alert" : undefined}
+      data-testid="library-notice"
+    >
+      {notice.text}
+      {!!notice.undo?.length && (
+        <button
+          type="button"
+          disabled={bulkBusy}
+          onClick={() => void undoTrash(notice.undo!)}
+        >
+          {ui("Undo move to trash")}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label={ui("Dismiss notice")}
+        onClick={() => setNotice(null)}
+      >
+        ×
+      </button>
+    </p>
+  );
+
   return (
     <section
       className="library"
@@ -1443,7 +1678,7 @@ export function LibraryApp({
             type="button"
             className="desk-nav-toggle"
             data-collapsed={desk.collapsed}
-            aria-label="Open navigation"
+            aria-label={ui("Open navigation")}
             onClick={() =>
               window.matchMedia("(max-width: 899px)").matches
                 ? setDrawer(true)
@@ -1468,16 +1703,18 @@ export function LibraryApp({
               {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}
             </kbd>
           </button>
-          <button
-            type="button"
-            className="library-back"
-            data-testid="library-back"
-            aria-label={ui("Back")}
-            title={ui("Back")}
-            onClick={() => window.history.back()}
-          >
-            ←
-          </button>
+          {canGoBackInApp() && (
+            <button
+              type="button"
+              className="library-back"
+              data-testid="library-back"
+              aria-label={ui("Back")}
+              title={ui("Back")}
+              onClick={() => window.history.back()}
+            >
+              ←
+            </button>
+          )}
           {onOpenSettings && (
             <button
               type="button"
@@ -1532,7 +1769,7 @@ export function LibraryApp({
         >
           <header className="desk-heading">
             <h1 className="library-title">
-              <bdi>{heading}</bdi> {!loading && <span>{total}</span>}
+              <bdi>{heading}</bdi> {!loading && !loadFailed && <span>{total}</span>}
             </h1>
             <div className="desk-create">
               <button
@@ -1566,7 +1803,7 @@ export function LibraryApp({
                   {ui("New project")}
                 </button>
                 <details ref={creationRef}>
-                  <summary role="button" aria-label="More creation options">
+                  <summary role="button" aria-label={ui("More creation options")}>
                     <DeskIcon icon="down" />
                   </summary>
                   <div className="desk-popup">
@@ -1594,8 +1831,9 @@ export function LibraryApp({
           </header>
           {!canJournal && (
             <p role="status">
-              Browser storage is restricted. Permanent deletion is unavailable.
-              Use Storage &amp; recovery to back up your documents.
+              {ui(
+                "Browser storage is restricted. Permanent deletion is unavailable. Use Storage & recovery to back up your documents.",
+              )}
             </p>
           )}
           {serverCopies === undefined && (
@@ -1700,7 +1938,7 @@ export function LibraryApp({
               {compact && <div className="desk-view-options">{orderPicker}{layoutSwitch}</div>}
               <div className="library-saved-views">
                 <label>
-                  Saved view{" "}
+                  {ui("Saved view")}{" "}
                   <select
                     aria-label={ui("Saved view")}
                     value={pickedView}
@@ -1712,7 +1950,7 @@ export function LibraryApp({
                       if (view) applyView(view);
                     }}
                   >
-                    <option value="">Choose a view</option>
+                    <option value="">{ui("Choose a view")}</option>
                     {savedViews.map((view) => (
                       <option key={view.name}>{view.name}</option>
                     ))}
@@ -1726,11 +1964,11 @@ export function LibraryApp({
                     if (event.key === "Enter" && !event.nativeEvent.isComposing)
                       saveView();
                   }}
-                  placeholder="Name this view"
+                  placeholder={ui("Name this view")}
                 />
                 {viewName && !viewName.trim() && (
                   <small role="status">
-                    Use a name with at least one visible character.
+                    {ui("Use a name with at least one visible character.")}
                   </small>
                 )}
                 <button
@@ -1738,7 +1976,7 @@ export function LibraryApp({
                   disabled={!viewName.trim()}
                   onClick={() => saveView()}
                 >
-                  Save view
+                  {ui("Save view")}
                 </button>
                 {pickedView && (
                   <>
@@ -1749,7 +1987,7 @@ export function LibraryApp({
                       }
                       onClick={() => saveView(true)}
                     >
-                      Rename view
+                      {ui("Rename view")}
                     </button>
                     <button
                       type="button"
@@ -1759,7 +1997,7 @@ export function LibraryApp({
                         )
                       }
                     >
-                      Remove view
+                      {ui("Remove view")}
                     </button>
                   </>
                 )}
@@ -1768,13 +2006,13 @@ export function LibraryApp({
                     type="button"
                     onClick={() => writeViews(previousViews, true)}
                   >
-                    Undo view change
+                    {ui("Undo view change")}
                   </button>
                 )}
               </div>
             </details>
             {!inTrash &&
-              ((trashCount > 0 && (filtering || !!undo.length)) ||
+              ((trashCount > 0 && (filtering || !!notice?.undo?.length)) ||
                 showArchived) && (
                 <label className="library-archived-toggle">
                   <input
@@ -1783,7 +2021,7 @@ export function LibraryApp({
                     checked={showArchived}
                     onChange={(e) => setShowArchived(e.target.checked)}
                   />{" "}
-                  Include trash ({trashCount})
+                  {uiFill("Include trash ({n})", { n: trashCount })}
                 </label>
               )}
             {eligible.length > 0 && !selection.size && (
@@ -1794,17 +2032,17 @@ export function LibraryApp({
                 onClick={() => setSelectMode(!selectMode)}
               >
                 <DeskIcon icon="select" />
-                {selectMode ? "Done" : ui("Select")}
+                {ui(selectMode ? "Done" : "Select")}
               </button>
             )}
             {selectMode && !bulkBusy && selection.size === 0 && eligible.length > 1 && (
               <button
                 type="button"
                 className="desk-all"
-                aria-label={`Select all ${eligible.length} shown`}
+                aria-label={uiFill("Select all {n} shown", { n: eligible.length })}
                 onClick={() => setSelection(new Set(eligible.map((p) => p.id)))}
               >
-                Select all
+                {ui("Select all")}
               </button>
             )}
           </div>
@@ -1842,10 +2080,10 @@ export function LibraryApp({
                           <bdi>{p.name}</bdi>
                           <small>
                             {saved.remember && saved.last
-                              ? "Resume writing"
+                              ? ui("Resume writing")
                               : p.updatedAt
                                 ? formatProjectUpdatedLabel(p.updatedAt)
-                                : "Open project"}
+                                : ui("Open project")}
                           </small>
                         </span>
                       </button>
@@ -1858,7 +2096,7 @@ export function LibraryApp({
             <div className="library-filter-feedback">
               <small>
                 <bdi>{currentView.name}</bdi>
-                {viewChanged && " (modified)"} ·{" "}
+                {viewChanged && ` (${ui("modified")})`} ·{" "}
                 {currentView.query && (
                   <>
                     “<bdi>{currentView.query}</bdi>” ·{" "}
@@ -1869,7 +2107,8 @@ export function LibraryApp({
                     #<bdi>{currentView.tag}</bdi> ·{" "}
                   </>
                 )}
-                {currentView.showArchived ? "Including trash" : "Active only"} ·{" "}
+                {ui(currentView.showArchived ? "Including trash" : "Active only")}{" "}
+                ·{" "}
                 {ui(
                   currentView.order === "name"
                     ? "Name (A–Z)"
@@ -1878,7 +2117,7 @@ export function LibraryApp({
               </small>
               {viewChanged && (
                 <button type="button" onClick={() => applyView(currentView)}>
-                  Reapply saved view
+                  {ui("Reapply saved view")}
                 </button>
               )}
             </div>
@@ -1891,28 +2130,22 @@ export function LibraryApp({
                 </small>
               )}
               {criteria.days !== 0 && (
-                <button
-                  type="button"
-                  onClick={() => setCriteria({ ...criteria, days: 0 })}
-                >
-                  Past {criteria.days} days ×
-                </button>
+                <FilterChip
+                  label={pastDays(criteria.days)}
+                  onRemove={() => setCriteria({ ...criteria, days: 0 })}
+                />
               )}
               {criteria.storage !== "any" && (
-                <button
-                  type="button"
-                  onClick={() => setCriteria({ ...criteria, storage: "any" })}
-                >
-                  Storage · {criteria.storage} ×
-                </button>
+                <FilterChip
+                  label={ui(STORAGE_LABELS[criteria.storage])}
+                  onRemove={() => setCriteria({ ...criteria, storage: "any" })}
+                />
               )}
               {criteria.ownership !== "any" && (
-                <button
-                  type="button"
-                  onClick={() => setCriteria({ ...criteria, ownership: "any" })}
-                >
-                  {criteria.ownership} ×
-                </button>
+                <FilterChip
+                  label={ui(OWNERSHIP_LABELS[criteria.ownership])}
+                  onRemove={() => setCriteria({ ...criteria, ownership: "any" })}
+                />
               )}
               {query && (
                 <button
@@ -1922,19 +2155,17 @@ export function LibraryApp({
                     searchRef.current?.focus();
                   }}
                 >
-                  {uiLocale === "it" ? "Azzera ricerca" : "Clear search"}
+                  {ui("Clear search")}
                 </button>
               )}
               {activeTag && (
-                <button
-                  type="button"
-                  onClick={() => {
+                <FilterChip
+                  label={activeTag}
+                  onRemove={() => {
                     setActiveTag(null);
                     setPickedView("");
                   }}
-                >
-                  × <bdi>{activeTag}</bdi>
-                </button>
+                />
               )}
               <button type="button" onClick={() => clearFilters()}>
                 {ui("Clear filters")}
@@ -1946,7 +2177,7 @@ export function LibraryApp({
               className="library-tag-filter"
               data-testid="tag-filter"
               role="group"
-              aria-label="Filter by tag"
+              aria-label={ui("Filter by tag")}
             >
               {(moreTags ? allTags : allTags.slice(0, 5)).map((tag) => (
                 <button
@@ -1972,82 +2203,78 @@ export function LibraryApp({
                   onClick={() => setMoreTags(!moreTags)}
                 >
                   {moreTags
-                    ? "Fewer tags"
-                    : "+" + (allTags.length - 5) + " tags"}
+                    ? ui("Fewer tags")
+                    : uiFill("+{n} tags", { n: allTags.length - 5 })}
                 </button>
               )}
             </div>
           )}
-          {loading ? (
-            <div className="library-loading" data-testid="library-loading">
-              {ui("Loading projects…")}
-            </div>
-          ) : (
+          {/* Always present: a live region added with its text is often not read. */}
+          <div role="status" className="library-announcements">
+            {loading ? (
+              <div className="library-loading" data-testid="library-loading">
+                {ui("Loading projects…")}
+              </div>
+            ) : (
+              !notice?.failed && noticeBox
+            )}
+          </div>
+          {!loading && (
             <>
-              {notice !== null && (
-                <p
-                  className="library-empty"
-                  role="alert"
-                  data-testid="library-notice"
-                >
-                  {notice}
-                  {undo.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={bulkBusy}
-                      onClick={() => void undoTrash()}
-                    >
-                      Undo move to trash
-                    </button>
-                  )}
+              {notice?.failed && noticeBox}
+              {loadFailed && (
+                <p className="library-empty" data-testid="library-load-failed">
                   <button
                     type="button"
-                    aria-label="Dismiss notice"
                     onClick={() => {
                       setNotice(null);
-                      setUndo([]);
+                      setLoadAttempt((n) => n + 1);
                     }}
                   >
-                    ×
+                    {ui("Try again")}
                   </button>
                 </p>
               )}
               {total === 0 &&
+                !loadFailed &&
                 (projects.length === 0 &&
                 !allRemote.length &&
                 !filtering &&
                 section === "all" ? (
                   <p className="library-empty" data-testid="library-empty">
-                    Your next document starts here. Choose a template or create
-                    a blank project.
+                    {ui(
+                      "Your next document starts here. Choose a template or create a blank project.",
+                    )}
                   </p>
                 ) : (
                   <div
                     className="library-empty"
                     data-testid="library-no-matches"
                   >
-                    {filtering
-                      ? "No projects match your search."
-                      : inTrash
-                        ? "Trash is empty."
-                        : section === "pinned"
-                          ? "Pin a project to keep it here."
-                          : section === "recent"
-                            ? "Projects you open in this browser will appear here."
-                            : section.startsWith("collection:")
-                              ? "Drag a project here from All projects, or use Add to collection in a project menu."
-                              : "No projects in this view."}
+                    {ui(
+                      filtering
+                        ? "No projects match your search."
+                        : inTrash
+                          ? "Trash is empty."
+                          : section === "pinned"
+                            ? "Pin a project to keep it here."
+                            : section === "recent"
+                              ? "Projects you open in this browser will appear here."
+                              : section.startsWith("collection:")
+                                ? "Drag a project here from All projects, or use Add to collection in a project menu."
+                                : "No projects in this view.",
+                    )}
                     {!inTrash && !showArchived && trashCount > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowArchived(true)}
                       >
-                        Include trash in results
+                        {ui("Include trash in results")}
                       </button>
                     )}
                     {section !== "all" && (
                       <button type="button" onClick={() => clearFilters("all")}>
-                        Show all projects
+                        {ui("Show all projects")}
                       </button>
                     )}
                   </div>
@@ -2056,7 +2283,7 @@ export function LibraryApp({
                 <div
                   className="library-bulk"
                   role="group"
-                  aria-label="Organize selected projects"
+                  aria-label={ui("Organize selected projects")}
                 >
                   <button
                     type="button"
@@ -2066,7 +2293,7 @@ export function LibraryApp({
                       setSelection(new Set(eligible.map((p) => p.id)));
                     }}
                   >
-                    Select all {eligible.length} shown
+                    {uiFill("Select all {n} shown", { n: eligible.length })}
                   </button>
                   <button
                     type="button"
@@ -2082,7 +2309,7 @@ export function LibraryApp({
                       );
                     }}
                   >
-                    Invert selection
+                    {ui("Invert selection")}
                   </button>
                   <button
                     type="button"
@@ -2092,30 +2319,40 @@ export function LibraryApp({
                       setSelection(new Set());
                     }}
                   >
-                    Clear selection
+                    {ui("Clear selection")}
                   </button>
                   <span role="status">
-                    {selection.size} selected
+                    {uiFill("{n} selected", { n: selection.size })}
                     {!!toRestore.length &&
                       !!toTrash.length &&
-                      ` · ${toTrash.length} active, ${toRestore.length} in trash`}
+                      " · " +
+                        uiFill("{active} active, {trashed} in trash", {
+                          active: toTrash.length,
+                          trashed: toRestore.length,
+                        })}
                     {!!hiddenCount &&
                       !bulkBusy &&
-                      " · Some projects became unavailable. Select again."}
+                      " · " +
+                        ui("Some projects became unavailable. Select again.")}
                     {bulkBusy && bulkProgress
-                      ? ` · ${bulkProgress.completed}/${bulkProgress.total} processed · ${bulkProgress.failures.length} failed`
+                      ? " · " +
+                        uiFill("{done}/{total} processed · {failed} failed", {
+                          done: bulkProgress.completed,
+                          total: bulkProgress.total,
+                          failed: bulkProgress.failures.length,
+                        })
                       : ""}
                   </span>
                   <input
-                    aria-label="Tag selected projects"
-                    placeholder="Tag selected"
+                    aria-label={ui("Tag selected projects")}
+                    placeholder={ui("Tag selected")}
                     disabled={bulkBusy}
                     value={bulkTag}
                     onChange={(event) => setBulkTag(event.target.value)}
                   />
                   {bulkTag && !bulkTag.trim() && (
                     <small role="status">
-                      A tag cannot contain only spaces.
+                      {ui("A tag cannot contain only spaces.")}
                     </small>
                   )}
                   {bulkTag && (
@@ -2124,7 +2361,7 @@ export function LibraryApp({
                       disabled={bulkBusy}
                       onClick={() => setBulkTag("")}
                     >
-                      Clear tag
+                      {ui("Clear tag")}
                     </button>
                   )}
                   <button
@@ -2137,21 +2374,21 @@ export function LibraryApp({
                     }
                     onClick={() => void runBulk({ kind: "tag", tag: bulkTag })}
                   >
-                    Add tag
+                    {ui("Add tag")}
                   </button>
                   <button
                     type="button"
                     disabled={bulkBusy || !!hiddenCount || !toTrash.length}
                     onClick={() => setConfirmBulkArchive(true)}
                   >
-                    Move selected to trash
+                    {ui("Move selected to trash")}
                   </button>
                   <button
                     type="button"
                     disabled={bulkBusy || !!hiddenCount}
                     onClick={() => showCollections(checked)}
                   >
-                    Collection…
+                    {ui("Collection…")}
                   </button>
                   <button
                     type="button"
@@ -2166,25 +2403,25 @@ export function LibraryApp({
                         const mod =
                           await import("../library-project-action.js");
                         await mod.exportLibraryProjects(checked);
-                        setNotice(
-                          checked.length > 1
-                            ? "Backup downloaded. Extract the archive and import individual project TARs from the projects folder."
-                            : "Backup downloaded.",
-                        );
+                        setNotice({
+                          text: ui(
+                            checked.length > 1
+                              ? "Backup downloaded. Import the same file to restore a project from it."
+                              : "Backup downloaded.",
+                          ),
+                        });
                         setSelection(new Set());
                         setSelectMode(false);
                       } catch (error) {
                         setNotice(
-                          error instanceof Error
-                            ? error.message
-                            : "Could not export projects.",
+                          failureOf(error, "Could not export projects."),
                         );
                       } finally {
                         setBulkBusy(false);
                       }
                     }}
                   >
-                    Export
+                    {ui("Export")}
                   </button>
                   {toRestore.length > 0 && (
                     <button
@@ -2194,17 +2431,21 @@ export function LibraryApp({
                         void runBulk({ kind: "archive", archived: false })
                       }
                     >
-                      Restore selected
+                      {ui("Restore selected")}
                     </button>
                   )}
                   {confirmBulkArchive && !hiddenCount && toTrash.length > 0 && (
-                    <div role="group" aria-label="Confirm selected trash">
+                    <div role="group" aria-label={ui("Confirm selected trash")}>
                       <p>
-                        Move {toTrash.length} selected{" "}
-                        {toTrash.length === 1 ? "project" : "projects"} to
-                        recoverable trash:{" "}
-                        {toTrash.map((p) => p.name).join(", ")}. Documents and
-                        history are kept until permanent deletion.
+                        {uiFill(
+                          toTrash.length === 1
+                            ? "Move 1 selected project to recoverable trash: {list}. Documents and history are kept until permanent deletion."
+                            : "Move {n} selected projects to recoverable trash: {list}. Documents and history are kept until permanent deletion.",
+                          {
+                            n: toTrash.length,
+                            list: shortList(toTrash.map((p) => p.name)),
+                          },
+                        )}
                       </p>
                       <button
                         type="button"
@@ -2212,13 +2453,13 @@ export function LibraryApp({
                           void runBulk({ kind: "archive", archived: true })
                         }
                       >
-                        Confirm move to trash
+                        {ui("Confirm move to trash")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmBulkArchive(false)}
                       >
-                        Cancel
+                        {ui("Cancel")}
                       </button>
                     </div>
                   )}
@@ -2233,6 +2474,7 @@ export function LibraryApp({
                         key={c.projectId}
                         c={c}
                         restoringId={restoringId}
+                        heading={cardHeading}
                         serverCopy={!!serverCopies}
                         open={() =>
                           serverCopies
@@ -2262,7 +2504,7 @@ export function LibraryApp({
                           desk.pins.includes(visible[index - 1]!.id) !==
                             pinned) && (
                           <h2 className="desk-row-label">
-                            {pinned ? "Pinned" : "All other projects"}
+                            {ui(pinned ? "Pinned" : "All other projects")}
                           </h2>
                         )}
                       <article
@@ -2276,10 +2518,15 @@ export function LibraryApp({
                         }
                         onDragStart={(e) => {
                           e.dataTransfer.effectAllowed = "copy";
+                          const ids = selection.has(project.id)
+                            ? toTrash.map((p) => p.id)
+                            : [project.id];
                           e.dataTransfer.setData(
                             "application/x-accapo-project",
-                            project.id,
+                            JSON.stringify(ids),
                           );
+                          if (ids.length > 1)
+                            showDragCount(e.dataTransfer, ids.length);
                         }}
                         onContextMenu={(e) => {
                           if (touched.current) {
@@ -2343,15 +2590,15 @@ export function LibraryApp({
                                   if (e.nativeEvent.isComposing) return;
                                   if (e.key === "Enter") {
                                     e.preventDefault();
-                                    void commitRename(project);
+                                    void commitRename(project, true);
                                   } else if (e.key === "Escape") {
                                     e.preventDefault();
-                                    cancelRename();
+                                    cancelRename(project.id);
                                   }
                                 }}
                               />
                             ) : (
-                              <h2 className="library-card-name">
+                              <CardHeading className="library-card-name">
                                 <bdi
                                   className="desk-title"
                                   onClick={(e) => {
@@ -2392,7 +2639,7 @@ export function LibraryApp({
                                 >
                                   {project.name}
                                 </bdi>
-                              </h2>
+                              </CardHeading>
                             )}
                             <p className="library-card-meta">
                               {sampleId === project.id && (
@@ -2415,9 +2662,9 @@ export function LibraryApp({
                                   {formatProjectUpdatedLabel(project.updatedAt)}
                                 </time>
                               ) : (
-                                "Typst project"
+                                ui("Typst project")
                               )}
-                              {project.archived === true ? " · In trash" : ""}
+                              {project.archived === true ? " · " + ui("In trash") : ""}
                               {serverCopies?.copies != null && (
                                 <button
                                   type="button"
@@ -2437,7 +2684,7 @@ export function LibraryApp({
                                             : "warn"
                                     }
                                   />
-                                  {SERVER_COPY_LABELS[state]}
+                                  {ui(SERVER_COPY_LABELS[state])}
                                 </button>
                               )}
                             </p>
@@ -2547,10 +2794,11 @@ export function LibraryApp({
                             <button
                               type="button"
                               className="desk-pin"
-                              aria-label={
-                                (pinned ? "Unpin " : "Pin ") + project.name
-                              }
-                              title={pinned ? "Unpin" : "Pin"}
+                              aria-label={uiFill(
+                                pinned ? "Unpin {name}" : "Pin {name}",
+                                { name: project.name },
+                              )}
+                              title={ui(pinned ? "Unpin" : "Pin")}
                               aria-pressed={pinned}
                               onClick={() => togglePin(project.id)}
                             >
@@ -2619,7 +2867,7 @@ export function LibraryApp({
                                   <bdi>{project.name}</bdi>
                                   <button
                                     type="button"
-                                    aria-label="Close project actions"
+                                    aria-label={ui("Close project actions")}
                                     onClick={closeCardMenu}
                                   >
                                     ×
@@ -2638,7 +2886,7 @@ export function LibraryApp({
                                       rel="noopener"
                                       onClick={() => setMenuProjectId(null)}
                                     >
-                                      Open in new tab
+                                      {ui("Open in new tab")}
                                     </a>
                                     {!project.archived && (
                                       <button
@@ -2648,7 +2896,7 @@ export function LibraryApp({
                                           setMenuProjectId(null);
                                         }}
                                       >
-                                        {pinned ? "Unpin" : "Pin project"}
+                                        {ui(pinned ? "Unpin" : "Pin project")}
                                       </button>
                                     )}
                                   </>
@@ -2662,7 +2910,7 @@ export function LibraryApp({
                                       beginRename(project);
                                     }}
                                   >
-                                    Rename <kbd>F2</kbd>
+                                    {ui("Rename")} <kbd>F2</kbd>
                                   </button>
                                 )}
                                 {personal && (
@@ -2673,7 +2921,7 @@ export function LibraryApp({
                                         runProject(project, "duplicate")
                                       }
                                     >
-                                      Duplicate…
+                                      {ui("Duplicate…")}
                                     </button>
                                     <hr />
                                     <button
@@ -2682,7 +2930,7 @@ export function LibraryApp({
                                         runProject(project, "share")
                                       }
                                     >
-                                      Share…
+                                      {ui("Share…")}
                                     </button>
                                     <button
                                       type="button"
@@ -2690,7 +2938,7 @@ export function LibraryApp({
                                         runProject(project, "export")
                                       }
                                     >
-                                      Export…
+                                      {ui("Export…")}
                                     </button>
                                     <button
                                       type="button"
@@ -2698,7 +2946,7 @@ export function LibraryApp({
                                         runProject(project, "template")
                                       }
                                     >
-                                      Save as template…
+                                      {ui("Save as template…")}
                                     </button>
                                     <hr />
                                     {canAsk && (
@@ -2709,7 +2957,7 @@ export function LibraryApp({
                                           setAssistant(project);
                                         }}
                                       >
-                                        Summarize &amp; organize…
+                                        {ui("Summarize & organize…")}
                                       </button>
                                     )}
                                   </>
@@ -2720,7 +2968,7 @@ export function LibraryApp({
                                       type="button"
                                       onClick={() => showCollections([project])}
                                     >
-                                      Add to collection…
+                                      {ui("Add to collection…")}
                                     </button>
                                   )}
                                 {canManage &&
@@ -2729,7 +2977,7 @@ export function LibraryApp({
                                     <button
                                       type="button"
                                       data-testid="archive-project"
-                                      aria-label={`Restore ${project.name}`}
+                                      aria-label={`${ui("Restore")} ${project.name}`}
                                       onClick={() => {
                                         setMenuProjectId(null);
                                         void handleSetArchived(
@@ -2738,20 +2986,23 @@ export function LibraryApp({
                                         );
                                       }}
                                     >
-                                      Restore
+                                      {ui("Restore")}
                                     </button>
                                   )}
                                 {canManage && (
                                   <details className="library-tag-editor">
                                     <summary data-testid="edit-tags">
-                                      Edit tags
+                                      {ui("Edit tags")}
                                     </summary>
                                     {(project.tags ?? []).map((tag) => (
                                       <button
                                         key={tag}
                                         type="button"
                                         data-testid="remove-tag"
-                                        aria-label={`Remove tag ${tag} from ${project.name}`}
+                                        aria-label={uiFill(
+                                          "Remove tag {tag} from {name}",
+                                          { tag, name: project.name },
+                                        )}
                                         onClick={() =>
                                           void handleRemoveTag(project, tag)
                                         }
@@ -2774,7 +3025,7 @@ export function LibraryApp({
                                         runProject(project, "history")
                                       }
                                     >
-                                      Version history
+                                      {ui("Version history")}
                                     </button>
                                     <button
                                       type="button"
@@ -2782,7 +3033,7 @@ export function LibraryApp({
                                         runProject(project, "details")
                                       }
                                     >
-                                      Project details
+                                      {ui("Project details")}
                                     </button>
                                   </>
                                 )}
@@ -2795,6 +3046,7 @@ export function LibraryApp({
                                     <button
                                       type="button"
                                       data-testid="toggle-server-copy"
+                                      disabled={changingStorage}
                                       onClick={() => {
                                         setMenuProjectId(null);
                                         if (
@@ -2807,9 +3059,11 @@ export function LibraryApp({
                                         else setConfirmingLocal(project.id);
                                       }}
                                     >
-                                      {serverCopies.isLocalOnly(project.id)
-                                        ? "Keep a copy on this server"
-                                        : "Keep only in this browser"}
+                                      {ui(
+                                        serverCopies.isLocalOnly(project.id)
+                                          ? "Keep a copy on this server"
+                                          : "Keep only in this browser",
+                                      )}
                                     </button>
                                   )}
                                 {owned && (
@@ -2817,7 +3071,7 @@ export function LibraryApp({
                                     type="button"
                                     className="library-card-delete"
                                     data-testid="delete-project"
-                                    aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
+                                    aria-label={`${ui(project.archived ? "Delete permanently" : "Move to trash")} ${project.name}`}
                                     onClick={() => {
                                       setMenuProjectId(null);
                                       setDeleteServerToo(
@@ -2829,9 +3083,11 @@ export function LibraryApp({
                                       setConfirmingDeleteId(project.id);
                                     }}
                                   >
-                                    {project.archived
-                                      ? "Delete permanently"
-                                      : "Move to trash"}
+                                    {ui(
+                                      project.archived
+                                        ? "Delete permanently"
+                                        : "Move to trash",
+                                    )}
                                   </button>
                                 )}
                               </div>
@@ -2843,17 +3099,16 @@ export function LibraryApp({
                             <div
                               className="library-card-confirm"
                               role="group"
-                              aria-label="Remove the server copy"
+                              aria-label={ui("Remove the server copy")}
                               onKeyDown={(e) => {
                                 if (e.key === "Escape")
                                   setConfirmingLocal(null);
                               }}
                             >
                               <span>
-                                Finish editing on other devices and back up
-                                first. This removes the server copy after
-                                checking this browser. Changes on another device
-                                during the switch may be lost.
+                                {ui(
+                                  "Finish editing on other devices and back up first. This removes the server copy after checking this browser. Changes on another device during the switch may be lost.",
+                                )}
                               </span>
                               <button
                                 className="library-card-delete-cancel"
@@ -2861,18 +3116,19 @@ export function LibraryApp({
                                 type="button"
                                 onClick={() => setConfirmingLocal(null)}
                               >
-                                Cancel
+                                {ui("Cancel")}
                               </button>
                               <button
                                 className="library-card-delete-confirm"
                                 type="button"
                                 data-testid="confirm-keep-local"
+                                disabled={changingStorage}
                                 onClick={() => {
                                   setConfirmingLocal(null);
                                   void handleSetLocalOnly(project, true);
                                 }}
                               >
-                                Verify and remove server copy
+                                {ui("Verify and remove server copy")}
                               </button>
                             </div>
                           )}
@@ -2881,7 +3137,7 @@ export function LibraryApp({
                             className="library-card-confirm"
                             data-testid="delete-confirm"
                             role="group"
-                            aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}?`}
+                            aria-label={`${ui(project.archived ? "Delete permanently" : "Move to trash")} ${project.name}?`}
                             onKeyDown={(e) => {
                               if (e.key === "Escape") {
                                 e.preventDefault();
@@ -2890,9 +3146,12 @@ export function LibraryApp({
                             }}
                           >
                             <span className="library-card-confirm-text">
-                              {project.archived
-                                ? `Permanently remove “${project.name}”, including this browser’s document, assets and saved history? This cannot be undone.`
-                                : `Move “${project.name}” to recoverable trash? Its document and history will be kept.`}
+                              {uiFill(
+                                project.archived
+                                  ? "Permanently remove “{name}”, including this browser’s document, assets and saved history? This cannot be undone."
+                                  : "Move “{name}” to recoverable trash? Its document and history will be kept.",
+                                { name: project.name },
+                              )}
                             </span>
                             {project.archived &&
                               (serverCopies || beforeDelete) && (
@@ -2908,9 +3167,9 @@ export function LibraryApp({
                                       setDeleteServerToo(event.target.checked)
                                     }
                                   />
-                                  Also revoke sharing and delete the server copy
-                                  if present. Leave unchecked to remove this
-                                  browser’s copy only.
+                                  {ui(
+                                    "Also revoke sharing and delete the server copy if present. Leave unchecked to remove this browser’s copy only.",
+                                  )}
                                 </label>
                               )}
                             {project.archived &&
@@ -2918,25 +3177,22 @@ export function LibraryApp({
                                 <>
                                   <button
                                     type="button"
+                                    disabled={backingUp !== null}
                                     onClick={() =>
-                                      void import("../account-device-data.js")
-                                        .then(({ exportDeviceProject }) =>
-                                          exportDeviceProject(project),
-                                        )
-                                        .then((bytes) =>
-                                          downloadBytes(
-                                            bytes,
-                                            "project-with-history.tar",
-                                          ),
-                                        )
-                                        .catch(() =>
-                                          setNotice(
+                                      void backUp(project, () =>
+                                        setNotice(
+                                          failure(
                                             "Could not prepare a complete backup. Open the document to check missing files.",
                                           ),
-                                        )
+                                        ),
+                                      )
                                     }
                                   >
-                                    Back up files and device-only history
+                                    {ui(
+                                      backingUp === project.id
+                                        ? "Preparing backup…"
+                                        : "Back up files and device-only history",
+                                    )}
                                   </button>
                                   {unverified && !deleteServerToo && (
                                     <label>
@@ -2947,8 +3203,9 @@ export function LibraryApp({
                                           setAcceptLoss(event.target.checked)
                                         }
                                       />
-                                      This may be the only copy. Permanently
-                                      delete it anyway.
+                                      {ui(
+                                        "This may be the only copy. Permanently delete it anyway.",
+                                      )}
                                     </label>
                                   )}
                                 </>
@@ -2956,8 +3213,9 @@ export function LibraryApp({
                             {(deletionPending.includes(project.id) ||
                               deletionIntent(project.id)) && (
                               <p role="status">
-                                Local cleanup is pending. Close other tabs with
-                                this project and retry permanent deletion.
+                                {ui(
+                                  "Local cleanup is pending. Close other tabs with this project and retry permanent deletion.",
+                                )}
                               </p>
                             )}
                             <div className="library-card-confirm-buttons">
@@ -2969,26 +3227,28 @@ export function LibraryApp({
                                   deletingId !== null ||
                                   (!!project.archived && !canJournal)
                                 }
-                                aria-label={`${project.archived ? "Delete permanently" : "Move to trash"} ${project.name}`}
+                                aria-label={`${ui(project.archived ? "Delete permanently" : "Move to trash")} ${project.name}`}
                                 onClick={() => void handleDelete(project.id)}
                               >
-                                {deletingId === project.id
-                                  ? project.archived
-                                    ? "Deleting…"
-                                    : "Moving to trash…"
-                                  : project.archived
-                                    ? "Delete permanently"
-                                    : "Move to trash"}
+                                {ui(
+                                  deletingId === project.id
+                                    ? project.archived
+                                      ? "Deleting…"
+                                      : "Moving to trash…"
+                                    : project.archived
+                                      ? "Delete permanently"
+                                      : "Move to trash",
+                                )}
                               </button>
                               <button
                                 className="library-card-delete-cancel"
                                 data-testid="delete-project-cancel"
                                 type="button"
                                 autoFocus
-                                aria-label="Cancel"
+                                aria-label={ui("Cancel")}
                                 onClick={cancelDelete}
                               >
-                                Cancel
+                                {ui("Cancel")}
                               </button>
                             </div>
                           </div>
@@ -3015,7 +3275,7 @@ export function LibraryApp({
               })),
             ...allRemote.map((p) => ({
               id: p.projectId,
-              name: (p.name ?? p.projectId) + " · Not on this device",
+              name: (p.name ?? p.projectId) + " · " + ui("Not on this device"),
               run: () =>
                 serverCopies
                   ? void handleRestore(p)
@@ -3027,21 +3287,23 @@ export function LibraryApp({
       )}
       {collect && (
         <DeskDialog
-          title="Organize in collections"
+          title={ui("Organize in collections")}
           close={() => setCollect(null)}
         >
           {filingError && (
             <p role="alert">
-              Could not save this collection. Check browser storage and retry.
+              {ui(
+                "Could not save this collection. Check browser storage and retry.",
+              )}
             </p>
           )}
           <p>
             {collect.length === 1 ? (
               <bdi>{collect[0]?.name}</bdi>
             ) : (
-              collect.length + " selected projects"
+              uiFill("{n} selected projects", { n: collect.length })
             )}{" "}
-            · Saved in this browser
+            · {ui("Saved in this browser")}
           </p>
           {desk.collections.map((c) => {
             const included = collect.every((p) => c.ids.includes(p.id));
@@ -3053,7 +3315,7 @@ export function LibraryApp({
                 onClick={() => fileProjects(c.name, collect, included)}
               >
                 <bdi>{c.name}</bdi>
-                <span>{included ? "Remove" : "Add"}</span>
+                <span>{ui(included ? "Remove" : "Add")}</span>
               </button>
             );
           })}
@@ -3064,7 +3326,7 @@ export function LibraryApp({
             }}
           >
             <label>
-              New collection
+              {ui("New collection")}
               <input
                 value={collectionName}
                 maxLength={60}
@@ -3076,14 +3338,14 @@ export function LibraryApp({
               className="library-action library-action-primary"
               disabled={!collectionName.trim()}
             >
-              Add
+              {ui("Add")}
             </button>
           </form>
         </DeskDialog>
       )}
       {duplicatePicker && (
         <DeskDialog
-          title="Choose a project to duplicate"
+          title={ui("Choose a project to duplicate")}
           close={() => setDuplicatePicker(false)}
         >
           {canCreateCopy.map((p) => (
@@ -3102,7 +3364,7 @@ export function LibraryApp({
         </DeskDialog>
       )}
       {operation && (
-        <Suspense fallback={<p role="status">Opening…</p>}>
+        <Suspense fallback={<p role="status">{ui("Opening…")}</p>}>
           <LibraryProjectAction
             key={operation.project.id + operation.action}
             {...operation}
@@ -3113,7 +3375,7 @@ export function LibraryApp({
         </Suspense>
       )}
       {assistant !== undefined && (
-        <Suspense fallback={<p role="status">Opening…</p>}>
+        <Suspense fallback={<p role="status">{ui("Opening…")}</p>}>
           <LibraryAssistant
             key={assistant?.id ?? "new"}
             project={assistant}
@@ -3153,7 +3415,7 @@ export function LibraryApp({
                 );
               } finally {
                 await reload().catch(() =>
-                  setNotice("Reload to see the latest tags."),
+                  setNotice(failure("Reload to see the latest tags.")),
                 );
               }
             }}
@@ -3161,14 +3423,16 @@ export function LibraryApp({
         </Suspense>
       )}
       {storage && (
-        <DeskDialog title="Storage & recovery" close={() => setStorage(null)}>
+        <DeskDialog
+          title={ui("Storage & recovery")}
+          close={() => setStorage(null)}
+        >
           {storage === true ? (
             <>
               <p>
-                Export a backup from a project’s menu. Use Import for a single
-                project backup. For a bulk backup, extract the archive and
-                import each TAR in the projects folder. Visit Trash to restore
-                removed projects.
+                {ui(
+                  "Export a backup from a project’s menu. Use Import to restore one. From a backup of several projects, choose the project to import. Visit Trash to restore removed projects.",
+                )}
               </p>
               <div className="desk-button-row">
                 <button
@@ -3179,7 +3443,7 @@ export function LibraryApp({
                     setImporting(true);
                   }}
                 >
-                  Import backup
+                  {ui("Import backup")}
                 </button>
                 <button
                   type="button"
@@ -3189,7 +3453,7 @@ export function LibraryApp({
                     clearFilters("trash");
                   }}
                 >
-                  Trash ({trashCount})
+                  {ui("Trash")} ({trashCount})
                 </button>
               </div>
             </>
@@ -3197,15 +3461,17 @@ export function LibraryApp({
             <>
               <h3>{storage.name}</h3>
               <p>
-                {
+                {ui(
                   SERVER_COPY_LABELS[
                     serverCopies?.states.get(storage.id) ?? "local"
-                  ]
-                }
+                  ],
+                )}
                 .{" "}
-                {serverCopies?.states.get(storage.id) === "assets"
-                  ? "Open this project to retry missing assets."
-                  : "Export a backup to keep an independent copy."}
+                {ui(
+                  serverCopies?.states.get(storage.id) === "assets"
+                    ? "Open this project to retry missing assets."
+                    : "Export a backup to keep an independent copy.",
+                )}
               </p>
               {!isShared(storage, userId) && !pendingIds.has(storage.id) && (
                 <button
@@ -3216,7 +3482,7 @@ export function LibraryApp({
                     runProject(storage, "export");
                   }}
                 >
-                  Export backup
+                  {ui("Export backup")}
                 </button>
               )}
             </>
@@ -3230,6 +3496,7 @@ export function LibraryApp({
               <button
                 type="button"
                 className="desk-choice"
+                disabled={changingStorage}
                 onClick={() => {
                   setStorage(null);
                   if (serverCopies.isLocalOnly(storage.id))
@@ -3237,9 +3504,11 @@ export function LibraryApp({
                   else setConfirmingLocal(storage.id);
                 }}
               >
-                {serverCopies.isLocalOnly(storage.id)
-                  ? "Keep a copy on this server"
-                  : "Keep only in this browser"}
+                {ui(
+                  serverCopies.isLocalOnly(storage.id)
+                    ? "Keep a copy on this server"
+                    : "Keep only in this browser",
+                )}
               </button>
             )}
           {storage === true && serverCopies && (
@@ -3258,7 +3527,7 @@ export function LibraryApp({
                     onClick={() => onOpen(p.id)}
                   >
                     {p.name} ·{" "}
-                    {SERVER_COPY_LABELS[serverCopies.states.get(p.id)!]}
+                    {ui(SERVER_COPY_LABELS[serverCopies.states.get(p.id)!])}
                   </button>
                 ))}
             </div>
@@ -3266,45 +3535,59 @@ export function LibraryApp({
           {storage === true && recovery && (
             <details
               onToggle={(event) => {
-                if (event.currentTarget.open)
-                  void recovery
-                    .list()
-                    .then(setRecoverable)
-                    .catch(() =>
-                      setNotice("Could not read the local project registry."),
-                    );
+                if (!event.currentTarget.open) return;
+                setRecoveryStatus({ text: ui("Looking for projects…") });
+                void recovery
+                  .list()
+                  .then((found) => {
+                    setRecoverable(found);
+                    setRecoveryStatus(null);
+                  })
+                  .catch(() =>
+                    setRecoveryStatus({
+                      text: ui(
+                        "Could not read the projects in this browser. Close and open this section to try again.",
+                      ),
+                      failed: true,
+                    }),
+                  );
               }}
             >
               <summary>{ui("Recover projects from this browser")}</summary>
               <p>
-                Choose a project from an earlier local profile to add it to this
-                library. Recovered projects stay in this browser until you
-                enable a server copy.
+                {ui(
+                  "Choose a project from an earlier local profile to add it to this library. Recovered projects stay in this browser until you enable a server copy.",
+                )}
               </p>
-              {recoverable?.length === 0 && (
-                <p>No other local projects found.</p>
+              {recoveryStatus && (
+                <p role={recoveryStatus.failed ? "alert" : "status"}>
+                  {recoveryStatus.text}
+                </p>
+              )}
+              {recoverable?.length === 0 && !recoveryStatus && (
+                <p>{ui("No other local projects found.")}</p>
               )}
               {recoverable?.map((project) => (
                 <div key={project.id}>
                   {!canJournal && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void import("../account-device-data.js")
-                          .then(({ exportDeviceProject }) =>
-                            exportDeviceProject(project),
-                          )
-                          .then((bytes) =>
-                            downloadBytes(bytes, "project-with-history.tar"),
-                          )
-                          .catch(() =>
-                            setNotice(
+                      disabled={backingUp !== null}
+                      onClick={() => {
+                        setRecoveryStatus(null);
+                        void backUp(project, () =>
+                          setRecoveryStatus({
+                            text: ui(
                               "Could not read all the project files. Restore browser access and retry.",
                             ),
-                          )
-                      }
+                            failed: true,
+                          }),
+                        );
+                      }}
                     >
-                      Back up {project.name}
+                      {backingUp === project.id
+                        ? ui("Preparing backup…")
+                        : uiFill("Back up {name}", { name: project.name })}
                     </button>
                   )}
                   <button
@@ -3314,6 +3597,7 @@ export function LibraryApp({
                       !!deletionIntent(project.id)
                     }
                     onClick={async () => {
+                      setRecoveryStatus(null);
                       try {
                         await recovery.recover(project);
                         await reload();
@@ -3321,13 +3605,16 @@ export function LibraryApp({
                         setStorage(null);
                         clearFilters("all");
                       } catch {
-                        setNotice(
-                          "Could not recover the project. Its stored document is still in this browser.",
-                        );
+                        setRecoveryStatus({
+                          text: ui(
+                            "Could not recover the project. Its stored document is still in this browser.",
+                          ),
+                          failed: true,
+                        });
                       }
                     }}
                   >
-                    Recover {project.name}
+                    {uiFill("Recover {name}", { name: project.name })}
                   </button>
                 </div>
               ))}
@@ -3357,7 +3644,8 @@ function AddTagForm({
   onAdd,
 }: {
   project: Project;
-  onAdd: (project: Project, raw: string) => void | Promise<void>;
+  /** Resolves to false when the tag was not saved. */
+  onAdd: (project: Project, raw: string) => Promise<boolean>;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -3366,7 +3654,9 @@ function AddTagForm({
       data-testid="add-tag-form"
       onSubmit={(e) => {
         e.preventDefault();
-        void Promise.resolve(onAdd(project, value)).then(() => setValue(""));
+        void onAdd(project, value).then((added) => {
+          if (added) setValue("");
+        });
       }}
     >
       <input
@@ -3374,12 +3664,23 @@ function AddTagForm({
         data-testid="add-tag-input"
         type="text"
         value={value}
-        placeholder="+ tag"
-        aria-label={`Add a tag to ${project.name}`}
+        placeholder={ui("+ tag")}
+        aria-label={uiFill("Add a tag to {name}", { name: project.name })}
         onChange={(e) => setValue(e.target.value)}
       />
     </form>
   );
+}
+
+/** The browser would draw only the card under the pointer. */
+function showDragCount(transfer: DataTransfer, count: number) {
+  const label = document.createElement("div");
+  label.className = "desk-drag-count";
+  label.textContent = statusCount(count, "project");
+  document.body.append(label);
+  transfer.setDragImage(label, 0, 0);
+  // The browser copies the label once this event is over.
+  setTimeout(() => label.remove());
 }
 
 function ReviewCue({ id, open }: { id: string; open: () => void }) {
@@ -3392,7 +3693,7 @@ function ReviewCue({ id, open }: { id: string; open: () => void }) {
         open();
       }}
     >
-      {saved.open} open comments at last visit · Check
+      {uiFill("{n} open comments at last visit · Check", { n: saved.open })}
     </button>
   ) : null;
 }

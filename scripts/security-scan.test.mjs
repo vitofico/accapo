@@ -86,3 +86,14 @@ test("blocking high advisories still fail, while moderate reports are allowed", 
     assert.equal(evaluate(report).status, expected);
   }
 });
+
+test("--image without a name says so instead of ending silently", () => {
+  const run = spawnSync(
+    "bash",
+    [new URL("./security-scan.sh", import.meta.url).pathname, "--image"],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 2);
+  assert.equal(run.stdout, "");
+  assert.match(run.stderr, /--image needs an image name/);
+});

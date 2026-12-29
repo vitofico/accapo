@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import {
   mkdtemp,
   mkdir,
+  open,
   readFile,
+  readdir,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -81,6 +84,45 @@ test("coherent offline backup verifies and restores while original stores are un
     );
     await writeFile(join(backup, "crdt", "room.bin"), "changed");
     await assert.rejects(verifyBackup(backup), /match/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+test("a reported backup or restore is on disk, down to its directories", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "galley-backup-"));
+  const probe = await open(root, "r");
+  const handles = Object.getPrototypeOf(probe);
+  await probe.close();
+  const synced = new Set();
+  const sync = handles.sync;
+  t.mock.method(handles, "sync", async function () {
+    synced.add((await this.stat()).ino);
+    return sync.call(this);
+  });
+  // Every file and directory of the result, and the directory that names it.
+  const unsynced = async (target) => {
+    const missing = [];
+    for (const path of [
+      "..",
+      ".",
+      ...(await readdir(target, { recursive: true })),
+    ])
+      if (!synced.has((await stat(join(target, path))).ino)) missing.push(path);
+    return missing;
+  };
+  try {
+    const stores = { data: join(root, "data"), crdt: join(root, "crdt") };
+    await mkdir(join(stores.crdt, "assets", "deep"), { recursive: true });
+    await mkdir(stores.data);
+    await writeFile(join(stores.data, "membership.json"), "{}");
+    await writeFile(join(stores.crdt, "assets", "deep", "image.bin"), "image");
+    const backup = join(root, "backup"),
+      restored = join(root, "restored");
+    await createBackup({ stores }, backup, true);
+    assert.deepEqual(await unsynced(backup), []);
+    synced.clear();
+    await restoreBackup(backup, restored, true);
+    assert.deepEqual(await unsynced(restored), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, useEffect } from "react";
+import { useId, useState, useEffect, type MouseEvent, type RefObject } from "react";
 import "./composer-tools.css";
 import { completionKey } from "./completion-key.js";
 import type { ProviderConfig } from "@galley/shared";
@@ -9,6 +9,7 @@ import {
 } from "../cost-estimate.js";
 import {
   activeMentionQuery,
+  mentionToken,
   suggestMentions,
   type MentionableFile,
 } from "./agent-mentions.js";
@@ -19,29 +20,47 @@ import {
   SLASH_ACTIONS,
 } from "./agent-slash.js";
 import { ProviderDestination } from "./ProviderDestination.js";
+import { ui } from "../ui-locale.js";
+
+/** Touch keyboards have no usable Shift+Enter, so Enter cannot mean Send there. */
+const touchFirst = () =>
+  typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 
 export function AgentComposer(props: {
+  /** The request box, for a parent that sends the author back to it. */
+  textareaRef: RefObject<HTMLTextAreaElement>;
   request: string;
   provider?: ProviderConfig | null;
   onRequestChange(v: string): void;
-  onFocus?(): void;
+  /** The box holds the untouched example: select it, so typing replaces it. */
+  selectOnFocus?: boolean;
   onSend(): void;
   onStop(): void;
   running: boolean;
+  /** Set when the active run belongs to a chat other than the one on screen. */
+  runningElsewhere?: { title: string; onOpen(): void };
   mentionFiles?: () => MentionableFile[];
+  /** The files the next run may read. */
+  contextPaths: readonly string[];
+  /** A file was picked from the suggestions. */
+  onMention(path: string): void;
   usage: UsageEstimate;
   showCost: boolean;
   tokenBudget?: number;
 }): JSX.Element {
   const {
+    textareaRef,
     request,
     provider,
     onRequestChange,
-    onFocus,
+    selectOnFocus = false,
     onSend,
     onStop,
     running,
+    runningElsewhere,
     mentionFiles,
+    contextPaths,
+    onMention,
     usage,
     showCost,
     tokenBudget,
@@ -49,7 +68,13 @@ export function AgentComposer(props: {
   const [expanded, setExpanded] = useState(false);
   const destinationId = useId();
   const suggestionsId = useId();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const touch = touchFirst();
+  // These buttons disable or disappear once used, which would drop the keyboard
+  // position to the top of the page. A tap has none, and focusing the box there
+  // would open the on-screen keyboard over the answer.
+  const keepPlace = (event: MouseEvent) => {
+    if (!touch || event.detail === 0) textareaRef.current?.focus();
+  };
   const [activeSuggestion, setActiveSuggestion] = useState(0);
   const [dismissedRequest, setDismissedRequest] = useState<string | null>(null);
   const [caretAtEnd, setCaretAtEnd] = useState(true);
@@ -80,14 +105,15 @@ export function AgentComposer(props: {
 
   const budget = checkBudget(usage, tokenBudget);
 
-  // The mention-insert handler: replace the trailing `@<query>` with `@<path> `
+  // The mention-insert handler: replace the trailing `@<query>` with the file's mention and a space
   // (same slice logic as the monolith's `insertMention`). Presentational — calls
   // the parent's `onRequestChange` with the updated string.
   const insertMention = (path: string) => {
     const q = activeMentionQuery(request);
     if (q === null) return;
-    const next = `${request.slice(0, request.length - (q.length + 1))}@${path} `;
+    const next = `${request.slice(0, request.length - (q.length + 1))}${mentionToken(path)} `;
     onRequestChange(next);
+    onMention(path);
   };
 
   // Choosing a quick-action EXPANDS its prompt into the composer and stops there:
@@ -129,8 +155,18 @@ export function AgentComposer(props: {
           value={request}
           onChange={(e) => { setCaretAtEnd(e.target.selectionStart === e.target.value.length); onRequestChange(e.target.value); }}
           onSelect={(e) => setCaretAtEnd(e.currentTarget.selectionStart === request.length)}
-          onFocus={onFocus}
-          // Enter sends; Shift+Enter inserts a newline. Skip while an IME
+          onFocus={(e) => {
+            if (selectOnFocus) e.currentTarget.select();
+          }}
+          onMouseDown={(e) => {
+            // The press that focuses the box would also place a caret and drop the selection.
+            if (!selectOnFocus || document.activeElement === e.currentTarget) return;
+            e.preventDefault();
+            e.currentTarget.focus();
+          }}
+          enterKeyHint={touch ? "enter" : "send"}
+          // Enter sends; Shift+Enter inserts a newline. On touch keyboards Enter
+          // inserts it and Ctrl/Cmd+Enter or the button sends. Skip while an IME
           // composition is active so confirming a candidate never fires a send.
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -157,6 +193,7 @@ export function AgentComposer(props: {
             if (
               e.key === "Enter" &&
               !e.shiftKey &&
+              (!touch || e.ctrlKey || e.metaKey) &&
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
@@ -178,7 +215,7 @@ export function AgentComposer(props: {
             data-testid="agent-mention-suggestions"
           >
             {mentionOptions.map((f, index) => (
-              <li key={f.path}>
+              <li key={f.path} role="presentation">
                 <button
                   type="button"
                   id={`${suggestionsId}-${index}`}
@@ -194,6 +231,7 @@ export function AgentComposer(props: {
                   onClick={() => { insertMention(f.path); textareaRef.current?.focus(); }}
                 >
                   {f.path}
+                  {!contextPaths.includes(f.path) && <small> · {ui("not in context")}</small>}
                 </button>
               </li>
             ))}
@@ -208,7 +246,7 @@ export function AgentComposer(props: {
             data-testid="agent-slash-suggestions"
           >
             {slashOptions.map((a, index) => (
-              <li key={a.id}>
+              <li key={a.id} role="presentation">
                 <button
                   type="button"
                   id={`${suggestionsId}-${index}`}
@@ -248,7 +286,7 @@ export function AgentComposer(props: {
             }}>Hide suggestions</button>}
             {request && !request.trim() ? <span role="status">Type more than spaces to send.</span>
               : suggestionCount ? <span>{selectedSuggestion + 1}/{suggestionCount} · PgUp/PgDn first/last · Esc dismiss</span>
-              : <span className="composer-key-hint">Shift+Enter for a new line</span>}
+              : <span className="composer-key-hint">{ui(touch ? "Enter for a new line" : "Shift+Enter for a new line")}</span>}
           </div>
         )}
         {provider !== undefined && (
@@ -256,8 +294,19 @@ export function AgentComposer(props: {
             <ProviderDestination config={provider} />
           </div>
         )}
+        {runningElsewhere && (
+          <button
+            type="button"
+            className="agent-running-elsewhere"
+            data-testid="agent-running-elsewhere"
+            title={ui("Open the chat this run belongs to")}
+            onClick={(e) => { keepPlace(e); runningElsewhere.onOpen(); }}
+          >
+            {ui("Running in “{title}”").replace("{title}", () => runningElsewhere.title)}
+          </button>
+        )}
         <button
-          onClick={onSend}
+          onClick={(e) => { onSend(); keepPlace(e); }}
           disabled={running || !request.trim()}
           aria-describedby={destinationDescription}
           data-testid="agent-send"
@@ -277,10 +326,10 @@ export function AgentComposer(props: {
           <button
             type="button"
             className="galley-stop"
-            onClick={onStop}
+            onClick={(e) => { keepPlace(e); onStop(); }}
             data-testid="agent-stop"
           >
-            Stop
+            {ui(runningElsewhere ? "Stop that run" : "Stop")}
           </button>
         )}
       </div>

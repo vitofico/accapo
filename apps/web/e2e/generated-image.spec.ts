@@ -46,7 +46,12 @@ test("previews a generated image before adding it to the document", async ({
     }),
   );
   let requests = 0;
-  await page.route("**/auth/managed-models/images", (route) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/auth/managed-models/images", async (route) => {
+    if (!requests) await held;
     expect(route.request().postDataJSON()).toEqual({
       model: ++requests === 1 ? "illustration" : "cover-art",
       prompt: "One blue square",
@@ -79,6 +84,11 @@ test("previews a generated image before adding it to the document", async ({
   await page
     .getByRole("button", { name: "Generate image", exact: true })
     .click();
+  // The seconds pass on screen only: the status region is read aloud once.
+  const waiting = page.getByRole("status").filter({ hasText: "Generating…" });
+  await expect(waiting.locator("xpath=..")).toContainText(/[2-9]s/);
+  await expect(waiting).toHaveText("Generating…");
+  release();
   const preview = page.getByRole("img", { name: "Generated image preview" });
   await expect(preview).toBeVisible();
   await expect
@@ -234,11 +244,32 @@ test("uses the configured direct image model and shared preview", async ({
   await expect(
     page.getByRole("img", { name: "Generated image preview" }),
   ).toBeVisible();
+  const panel = page.getByTestId("generated-image-panel");
+  await expect(
+    panel.getByRole("heading", { name: "Review figure" }),
+  ).toBeFocused();
+  await expect(
+    panel
+      .getByRole("status")
+      .filter({ hasText: "The image is ready to review." }),
+  ).toHaveCount(1);
   await expect(editor).not.toContainText("one-red-square.png");
   await page.getByText("File · one-red-square.png").click();
   await page.getByLabel("Image filename").fill("Red tile.jpg");
   await page.getByLabel("Alt text", { exact: true }).fill("A red square");
   await page.getByLabel("Caption (optional)").fill("Sample caption");
+  // Another attempt at the image keeps what the author wrote for this one.
+  await page.getByRole("button", { name: "Edit prompt" }).click();
+  await page.getByRole("button", { name: "Regenerate image" }).click();
+  await expect(page.getByLabel("Caption (optional)")).toHaveValue(
+    "Sample caption",
+  );
+  await expect(panel.getByLabel("Alt text")).toHaveValue("A red square");
+  const check = panel.getByText("Written for the previous image.");
+  await expect(check).toBeVisible();
+  await panel.getByLabel("Alt text").fill("A red square.");
+  await expect(check).toHaveCount(0);
+  await panel.getByLabel("Alt text").fill("A red square");
   await page
     .getByRole("button", { name: "Insert figure", exact: true })
     .click();
@@ -289,6 +320,7 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
   );
   const images: string[] = [],
     text: string[] = [];
+  let altText = "Two arrows";
   await page.route("**/illustrate/v1/images/generations", (route) => {
     images.push(route.request().postDataJSON().prompt);
     return route.fulfill({
@@ -304,7 +336,7 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
           ? "invalid"
           : JSON.stringify({
               caption: "Velocity in motion",
-              altText: "Two arrows",
+              altText,
             });
     return route.fulfill({
       json: {
@@ -331,11 +363,20 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
   );
   await page.keyboard.press("ControlOrMeta+Home");
   for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+ArrowRight");
-  await page.locator(".cm-comment-bubble").getByText("Illustrate").click();
+  const illustrate = page.locator(".cm-comment-bubble").getByText("Illustrate");
+  await illustrate.click();
   const panel = page.getByTestId("generated-image-panel");
-  await expect(panel.getByLabel(/Based on your selection/)).toHaveValue(
-    "Velocity",
-  );
+  const excerpt = panel.getByLabel(/Based on your selection/);
+  await expect(excerpt).toHaveValue("Velocity");
+  // Only an edited excerpt is a draft worth asking about.
+  await excerpt.fill("Velocity and time");
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Continue editing" }).click();
+  await excerpt.fill("Velocity");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await illustrate.click();
+  await expect(excerpt).toHaveValue("Velocity");
   await panel
     .getByRole("button", { name: "Check vision for captions" })
     .click();
@@ -361,12 +402,21 @@ test("Illustrate preserves prose, retries captions independently and inserts in 
   expect(text).toHaveLength(3);
   expect(text[2]).toContain("Velocity");
   expect([...images, ...text].join("")).not.toContain("Private note");
+  // A new image keeps an edited caption; only the drafted alt text is redrafted.
+  await panel.getByLabel("Caption (optional)").fill("Velocity in motion.");
+  altText = "Three arrows";
+  await panel.getByRole("button", { name: "Edit prompt" }).click();
+  await panel.getByRole("button", { name: "Regenerate image" }).click();
+  await expect(panel.getByLabel("Alt text")).toHaveValue("Three arrows");
+  await expect(panel.getByLabel("Caption (optional)")).toHaveValue(
+    "Velocity in motion.",
+  );
   await panel.getByRole("button", { name: "Insert figure" }).click();
   await expect(editor).toContainText("Velocity changes. More context.");
   await expect(editor).toContainText(
-    'image("/velocity-motion.png", alt: "Two arrows")',
+    'image("/velocity-motion.png", alt: "Three arrows")',
   );
-  await expect(editor).toContainText('caption: text("Velocity in motion")');
+  await expect(editor).toContainText('caption: text("Velocity in motion.")');
   const content = await editor.innerText();
   expect(content.indexOf("#figure")).toBeGreaterThan(
     content.indexOf("More context."),

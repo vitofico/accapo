@@ -10,7 +10,9 @@
  * function with unit tests (the repo's test layer is the `node` env, no jsdom).
  */
 
-import type { AgentEvent } from "@galley/shared";
+import type { AgentEvent, AgentRunOutcome } from "@galley/shared";
+import { ANSWER_CUT_NOTE } from "@galley/agent";
+import { plural, statusCount, ui } from "../ui-locale.js";
 
 /** A non-text agent event — everything except the streamed `assistant_text`. */
 export type StepEvent = Exclude<AgentEvent, { type: "assistant_text" }>;
@@ -38,8 +40,9 @@ export function coalesce(events: readonly AgentEvent[]): TraceRow[] {
   for (const event of events) {
     if (event.type === "assistant_text") {
       const last = rows[rows.length - 1];
-      if (last && last.kind === "text") last.text += event.text;
-      else rows.push({ kind: "text", text: event.text });
+      const text = event.text === ANSWER_CUT_NOTE ? ui(ANSWER_CUT_NOTE) : event.text;
+      if (last && last.kind === "text") last.text += text;
+      else rows.push({ kind: "text", text });
     } else {
       rows.push({ kind: "event", event });
     }
@@ -138,6 +141,19 @@ export function describeArgs(args: unknown): string {
   return clean.length > ARGS_MAX_LEN ? clean.slice(0, ARGS_MAX_LEN - 1) + "…" : clean;
 }
 
+const OUTCOME_LABELS: Record<AgentRunOutcome, string> = {
+  compiled_clean: "compiles cleanly",
+  max_iters_reached: "stopped at the step limit, may not compile",
+  no_edits: "no changes proposed",
+  cancelled: "stopped",
+  error: "failed",
+};
+
+/** How a run ended, in words. A review that is no agent run names its source itself. */
+export function outcomeLabel(outcome: string): string {
+  return ui((OUTCOME_LABELS as Record<string, string>)[outcome] ?? outcome);
+}
+
 /** One-line summary of a non-text step event for the live trace. */
 export function describe(event: StepEvent): string {
   switch (event.type) {
@@ -156,19 +172,29 @@ export function describe(event: StepEvent): string {
       return `↻ iteration ${event.index}/${event.max}`;
     case "diagnostics": {
       const errs = event.diagnostics.filter((d) => d.severity === "error").length;
-      return errs > 0 ? `⚠ ${errs} error(s)` : "✓ compiled clean";
+      return errs > 0 ? `⚠ ${statusCount(errs, "error")}` : "✓ compiled clean";
     }
     case "edit_applied":
-      return `✎ applied ${event.blocks.length} edit(s)`;
+      return `✎ ${plural(event.blocks.length, "applied 1 edit", "applied {n} edits")}`;
     case "edit_failed":
-      return `✗ ${event.failures.length} edit failure(s)`;
+      return `✗ ${plural(event.failures.length, "1 edit failed", "{n} edits failed")}`;
     case "usage":
       return `Usage: ${event.totalTokens} reported tokens (${event.inputTokens} in / ${event.outputTokens} out)`;
     case "run_finished":
-      return `■ finished: ${event.outcome}`;
+      return `■ finished: ${outcomeLabel(event.outcome)}`;
     case "error":
       return `error: ${event.message}`;
   }
+}
+
+/** What the run is doing now, without the tool arguments: it is also read aloud. */
+export function currentStep(events: readonly AgentEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.type === "assistant_text") continue;
+    return describe(event.type === "tool_call" ? { ...event, args: undefined } : event);
+  }
+  return ui("Starting the compiler…");
 }
 
 // ---------------------------------------------------------------------------

@@ -30,6 +30,8 @@ export class FsHostedStorage implements HostedStorage {
       now?: () => number;
     } = {},
   ) {}
+  /** Rooms already cleared of what a crash left. Only this process writes them. */
+  private readonly cleared = new Set<string>();
   private dir(kind: string, room: string): string {
     if (!SAFE.test(room)) throw new Error("Invalid room");
     return join(this.root, kind, room);
@@ -93,11 +95,34 @@ export class FsHostedStorage implements HostedStorage {
       await rm(tmp, { force: true });
     }
   }
+  /**
+   * Delete half-written files of an earlier process and give their space back.
+   * Runs under the room lock, before this process writes to the room, so no
+   * temporary file it finds can belong to a write in progress.
+   */
+  private async clearLeftovers(room: string): Promise<void> {
+    if (this.cleared.has(room)) return;
+    for (const kind of ["assets", "history"]) {
+      const dir = this.dir(kind, room);
+      const names = await readdir(dir).catch((e: NodeJS.ErrnoException) => {
+        if (e.code === "ENOENT") return [];
+        throw e;
+      });
+      for (const name of names) {
+        if (!name.includes(".bin.tmp-")) continue;
+        const { size } = await lstat(join(dir, name));
+        await rm(join(dir, name));
+        this.budget.release(room, size);
+      }
+    }
+    this.cleared.add(room);
+  }
   private async write(
     room: string,
     path: string,
     bytes: Uint8Array,
   ): Promise<void> {
+    await this.clearLeftovers(room);
     const rollback = await this.budget.reserve(room, bytes.byteLength);
     let installed = false;
     try {

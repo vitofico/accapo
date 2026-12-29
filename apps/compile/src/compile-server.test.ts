@@ -137,6 +137,21 @@ describe("apps/compile input caps (DoS guard, slice 4)", () => {
     expect(res.status).toBe(413);
   });
 
+  it("413s a body of undeclared size as soon as it is over the cap, without reading the rest", async () => {
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 100;
+        if (sent > 5_000) controller.close();
+        else controller.enqueue(new Uint8Array(100));
+      },
+    });
+    const res = await tiny.request("/compile", { method: "POST", body, duplex: "half" } as RequestInit);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "request too large" });
+    expect(sent).toBeLessThan(1_000);
+  });
+
   it("413s a single source over the per-file cap", async () => {
     const res = await tinyPost({ op: "check", input: "y".repeat(120) }); // < 200 req, > 50 file
     expect(res.status).toBe(413);

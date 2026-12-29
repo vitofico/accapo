@@ -25,7 +25,6 @@ export type SyncDestinationKind = "github" | "git";
 export interface SyncDestinationStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 }
 
 /** Namespaced, versioned key prefix — one entry per project id. */
@@ -80,19 +79,6 @@ export function saveSyncDestination(
     storage.setItem(syncDestinationKey(projectId), kind);
   } catch {
     // Best-effort (quota / private mode).
-  }
-}
-
-/** Remove a project's stored destination kind entirely. */
-export function clearSyncDestination(
-  projectId: string,
-  storage: SyncDestinationStorage | null = defaultStorage(),
-): void {
-  if (!storage) return;
-  try {
-    storage.removeItem(syncDestinationKey(projectId));
-  } catch {
-    // Best-effort.
   }
 }
 

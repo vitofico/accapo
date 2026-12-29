@@ -1,8 +1,13 @@
-import { beforeEach, afterEach, describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FsProjectStore, FsGroupStore, FsCrdtStore } from "@galley/persistence";
+import {
+  FsProjectStore,
+  FsGroupStore,
+  FsCrdtStore,
+  FsConnectorTokenStore,
+} from "@galley/persistence";
 import {
   FsAccountLifecycle,
   createAccountLifecycleRouter,
@@ -133,6 +138,27 @@ describe("account lifecycle", () => {
     expect(await crdt.loadUpdates("theirs")).toEqual([new Uint8Array([3, 4])]);
     expect(JSON.stringify(receipt)).not.toContain("alice");
   });
+  it("removes the closed account's connector tokens and nobody else's", async () => {
+    const tokens = new FsConnectorTokenStore(root);
+    for (const [createdBy, digit] of [
+      ["alice", "a"],
+      ["bob", "b"],
+    ] as const)
+      await tokens.put({
+        version: 1,
+        tokenId: createdBy,
+        hash: digit.repeat(64),
+        createdBy,
+        name: `${createdBy}'s laptop`,
+        createdAtMs: 0,
+        expiresAtMs: Date.now() + 60000,
+      });
+    const s = service();
+    await s.close("alice", "op", false);
+    const receipt = await s.purge("alice", "op");
+    expect((await tokens.list()).map((t) => t.createdBy)).toEqual(["bob"]);
+    expect(await s.purge("alice", "op")).toEqual(receipt);
+  });
   it("remains closed and retryable until the live relay acknowledges retirement", async () => {
     await new FsProjectStore(root).createProject({
       id: "p",
@@ -239,5 +265,39 @@ describe("account lifecycle", () => {
       (await post(JSON.stringify({ subject: "a", operationId: "other" }), auth))
         .status,
     ).toBe(409);
+  });
+  it("logs an unfinished account action by its cause, without the account", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await new FsProjectStore(root).createProject({
+        id: "p",
+        name: "P",
+        ownerId: "alice",
+      });
+      const key = new Uint8Array(32).fill(3);
+      const app = createAccountLifecycleRouter(
+        service(async () => {
+          throw Object.assign(new Error("connect http://sync.internal"), {
+            code: "ECONNREFUSED",
+          });
+        }),
+        key,
+      );
+      const post = (action: string) =>
+        app.request(`http://test/${action}`, {
+          method: "POST",
+          body: JSON.stringify({ subject: "alice", operationId: "op" }),
+          headers: {
+            authorization: `Bearer ${Buffer.from(key).toString("base64url")}`,
+          },
+        });
+      expect((await post("close")).status).toBe(200);
+      expect((await post("purge")).status).toBe(503);
+      expect(log.mock.calls).toEqual([
+        ["[galley/web-server] account purge failed: Error ECONNREFUSED"],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

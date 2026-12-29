@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   appendFile,
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -82,6 +83,15 @@ describe("FsConnectorActivityLog", () => {
         '{"version":1,"changeId":"x"}\n{"torn',
       );
       expect(await log.read(ROOM)).toEqual([entry()]);
+    }));
+
+  it("loses only the fragment when an append was cut short", () =>
+    withLog(async (log, root) => {
+      await log.append(ROOM, entry());
+      await appendFile(join(root, "activity", `${ROOM}.jsonl`), '{"torn');
+      await log.append(ROOM, entry({ atMs: 2 }));
+      await log.append(ROOM, entry({ atMs: 3 }));
+      expect((await log.read(ROOM)).map((e) => e.atMs)).toEqual([1, 2, 3]);
     }));
 
   it("stays bounded: an overgrown trail is rewritten with its newest entries", () =>
@@ -186,6 +196,20 @@ describe("eraseDisconnectedConnectorState", () => {
     }
   });
 });
+
+it("erases the other disconnected projects when one of them cannot be erased", () =>
+  withLog(async (log, root) => {
+    const activity = join(root, "activity");
+    await log.append("room-b", entry());
+    await log.append(ROOM, entry());
+    await mkdir(join(activity, "room-a.jsonl")); // a folder: deleting it as a file fails
+    await writeFile(join(activity, "room-c.jsonl.tmp-0a"), "trail"); // an interrupted rewrite
+    const failure = await eraseDisconnectedConnectorState(root, async (room) => room === ROOM)
+      .then(() => null, (error: Error) => error);
+    expect(failure).toMatchObject({ failures: 1 });
+    expect(failure!.message).not.toContain("room-a");
+    expect((await readdir(activity)).sort()).toEqual(["room-a.jsonl", `${ROOM}.jsonl`]);
+  }));
 
 describe("foldConnectorActivity", () => {
   it("shows each change once, in its final state, newest first", () => {

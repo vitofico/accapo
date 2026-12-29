@@ -22,6 +22,7 @@
  *    renders honest copy from — never raw wire text alone.
  */
 import { base64Utf8 } from "@galley/persistence/browser";
+import { ui, uiFill } from "./ui-locale.js";
 
 /** The error vocabulary the UI maps to honest copy. */
 export type GithubErrorKind =
@@ -37,6 +38,8 @@ export type GithubErrorKind =
 export class GithubApiError extends Error {
   readonly kind: GithubErrorKind;
   readonly status: number | undefined;
+  /** The branch update was sent, but no answer says whether it was applied. */
+  unconfirmed = false;
 
   constructor(kind: GithubErrorKind, message: string, status?: number) {
     super(message);
@@ -57,7 +60,7 @@ export interface GithubResponseLike {
 /** The injected fetch seam (unit tests pass a recording fake; prod the global). */
 export type GithubFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<GithubResponseLike>;
 
 export interface GithubApiOptions {
@@ -68,6 +71,9 @@ export interface GithubApiOptions {
 }
 
 export const GITHUB_API_BASE = "https://api.github.com";
+
+/** How long a single-request action (token check, repository creation) waits for GitHub. */
+const ACTION_TIMEOUT_MS = 15_000;
 
 /**
  * Cap on error excerpts and small API responses.
@@ -178,6 +184,19 @@ function apiMessage(bodyText: string): string | null {
   return null;
 }
 
+/** Add when GitHub accepts requests again. Without a readable header, `message` stays as it is. */
+function withRetryTime(res: GithubResponseLike, message: string): string {
+  const seconds = Number(res.headers.get("retry-after") ?? NaN);
+  const reset =
+    res.headers.get("x-ratelimit-remaining") === "0"
+      ? Number(res.headers.get("x-ratelimit-reset") ?? NaN)
+      : NaN;
+  const at = new Date(seconds > 0 ? Date.now() + seconds * 1000 : reset * 1000);
+  if (Number.isNaN(at.getTime())) return message;
+  const time = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return `${message.replace(/[.\s]*$/, "")}. ${uiFill("Try again after {time}.", { time })}`;
+}
+
 /** Map a non-2xx response to a typed, token-scrubbed {@link GithubApiError}. */
 function mapHttpError(res: GithubResponseLike, bodyText: string, token: string): GithubApiError {
   const detail = apiMessage(bodyText);
@@ -188,12 +207,12 @@ function mapHttpError(res: GithubResponseLike, bodyText: string, token: string):
     return make("bad-token", `GitHub rejected the token (HTTP 401)${suffix}`);
   }
   if (res.status === 429) {
-    return make("rate-limited", `GitHub rate limit hit (HTTP 429)${suffix}`);
+    return make("rate-limited", withRetryTime(res, `GitHub rate limit hit (HTTP 429)${suffix}`));
   }
   if (res.status === 403) {
     const remaining = res.headers.get("x-ratelimit-remaining");
     if (remaining === "0" || (detail ?? "").toLowerCase().includes("rate limit")) {
-      return make("rate-limited", `GitHub rate limit hit (HTTP 403)${suffix}`);
+      return make("rate-limited", withRetryTime(res, `GitHub rate limit hit (HTTP 403)${suffix}`));
     }
     return make("bad-token", `GitHub refused — the token lacks access (HTTP 403)${suffix}`);
   }
@@ -216,7 +235,17 @@ async function request(
   method: string,
   path: string,
   body?: unknown,
+  extra: {
+    /** Give up after {@link ACTION_TIMEOUT_MS} with this message. */
+    timeoutMessage?: string;
+    /** Read the headers of a successful response. */
+    onHeaders?: (headers: GithubResponseLike["headers"]) => void;
+  } = {},
 ): Promise<unknown> {
+  const signal = extra.timeoutMessage ? AbortSignal.timeout(ACTION_TIMEOUT_MS) : undefined;
+  const failTimeout = () => {
+    if (signal?.aborted) throw new GithubApiError("network", ui(extra.timeoutMessage!));
+  };
   let res: GithubResponseLike;
   try {
     res = await o.fetchImpl(`${o.baseUrl}${path}`, {
@@ -228,8 +257,10 @@ async function request(
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
   } catch (err) {
+    failTimeout();
     throw new GithubApiError(
       "network",
       scrubToken(`Could not reach GitHub: ${errMessage(err)}`, o.token),
@@ -240,9 +271,11 @@ async function request(
     text = await responseText(res, path, method);
   } catch (error) {
     if (error instanceof GithubApiError) throw error;
-    throw new GithubApiError("network", "The GitHub response was interrupted. Fetch to verify the branch.");
+    failTimeout();
+    throw new GithubApiError("network", "The GitHub response was interrupted.");
   }
   if (res.status >= 200 && res.status < 300) {
+    extra.onHeaders?.(res.headers);
     try {
       return JSON.parse(text) as unknown;
     } catch {
@@ -273,7 +306,7 @@ function stringField(value: unknown, field: string, context: string): string {
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+$/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
-function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
+export function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
   const v = value.trim();
   if (!v || !OWNER_REPO_RE.test(v) || v === "." || v === "..") {
     throw new GithubApiError("invalid", `That is not a valid GitHub ${what} name.`);
@@ -281,7 +314,7 @@ function assertOwnerRepo(value: string, what: "owner" | "repository"): string {
   return v;
 }
 
-function assertBranch(value: string): string {
+export function assertBranch(value: string): string {
   const v = value.trim();
   // `.` and `..` segments are rejected: they would URL-normalize the ref path
   // onto a DIFFERENT branch (`release/./main` → `release/main`), and a
@@ -308,16 +341,28 @@ function encodeBranchPath(branch: string): string {
 
 // --- Public API ---------------------------------------------------------------
 
-/** `GET /user` — proves the PAT works and resolves who it belongs to. */
+/**
+ * `GET /user` — proves the PAT works and resolves who it belongs to. A classic
+ * token passes this check without any scope, so `warning` says when it cannot
+ * push. Fine-grained tokens report no scopes and get no warning.
+ */
 export async function validateToken(
   token: string,
   opts: GithubApiOptions = {},
-): Promise<{ login: string }> {
+): Promise<{ login: string; warning?: string }> {
   const t = token.trim();
   if (!t) throw new GithubApiError("invalid", "Paste a personal access token first.");
   const o = resolve(t, opts);
-  const user = await request(o, "GET", "/user");
-  return { login: stringField(user, "login", "user") };
+  let scopes: string | null = null;
+  const user = await request(o, "GET", "/user", undefined, {
+    timeoutMessage: "GitHub did not answer in time. Try again.",
+    onHeaders: (headers) => { scopes = headers.get("x-oauth-scopes"); },
+  });
+  const canPush = scopes === null || /(^|[\s,])(public_)?repo($|[\s,])/.test(scopes);
+  return {
+    login: stringField(user, "login", "user"),
+    ...(canPush ? {} : { warning: ui("Connected, but this token has no repo scope, so pushes will fail.") }),
+  };
 }
 
 export interface CreateRepoRequest {
@@ -340,6 +385,9 @@ export async function createRepo(
     private: req.private ?? true,
     ...(req.description ? { description: req.description.slice(0, 300) } : {}),
     auto_init: false,
+  }, {
+    timeoutMessage:
+      "GitHub did not answer in time. The repository may have been created; check GitHub before trying again.",
   });
   const ownerObj =
     typeof repo === "object" && repo !== null
@@ -555,6 +603,9 @@ export async function pushSnapshot(
     if (error instanceof GithubApiError && error.kind === "conflict") {
       throw new GithubApiError("conflict", "GitHub declined the update. Fetch and review the branch before retrying.", error.status);
     }
+    // Only a 4xx answer says that GitHub refused the update.
+    if (error instanceof GithubApiError)
+      error.unconfirmed = !(error.status && error.status >= 400 && error.status < 500);
     throw error;
   }
 
@@ -656,6 +707,8 @@ export async function fetchSnapshot(
 
   // 1. Resolve the branch ref to a commit sha. 404 (no ref) and 409 (wholly
   //    empty repo, whose Git Data API 409s) both mean "nothing to import".
+  //    GitHub also answers 404 for a repository that is missing or hidden from
+  //    this token: ask for the repository itself to tell these apart.
   let commitSha: string;
   try {
     const ref = await request(o, "GET", `${repoPath}/git/ref/heads/${branchPath}`);
@@ -663,10 +716,23 @@ export async function fetchSnapshot(
       typeof ref === "object" && ref !== null ? (ref as { object?: unknown }).object : undefined;
     commitSha = stringField(obj, "sha", "ref");
   } catch (err) {
-    if (err instanceof GithubApiError && (err.kind === "not-found" || err.kind === "conflict")) {
-      return null;
+    if (err instanceof GithubApiError && err.kind === "conflict") return null;
+    if (!(err instanceof GithubApiError && err.kind === "not-found")) throw err;
+    try {
+      await request(o, "GET", repoPath);
+    } catch (repoError) {
+      if (repoError instanceof GithubApiError && repoError.kind === "not-found") {
+        throw new GithubApiError(
+          "not-found",
+          uiFill("Repository {repo} was not found, or this token cannot access it.", {
+            repo: `${owner}/${repo}`,
+          }),
+          404,
+        );
+      }
+      throw repoError;
     }
-    throw err;
+    return null;
   }
 
   target.onFetchedTip?.(commitSha);

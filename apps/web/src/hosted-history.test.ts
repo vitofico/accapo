@@ -232,4 +232,10 @@ it("merges dated local and hosted versions chronologically for correct compariso
     `hosted:room:${id}`,
     newer.id,
   ]);
+  request.mockResolvedValue(
+    new Response(JSON.stringify([{ id, createdAt: 1800000000000, size: 10 }])),
+  );
+  expect(
+    (await store.listVersionMetadata!("p")).map((v) => v.createdAt),
+  ).toEqual([1799999999999, 1800000000000, 1800000000001]);
 });

@@ -70,6 +70,62 @@ test("doctor probes explicit URLs, refuses redirects, reports outages without pr
     { path: "/sync/internal/installation", redirect: "error" },
   ]);
   assert.equal(result.ok, false);
+  assert.deepEqual(result.checks.slice(0, 3), [
+    { code: "web.reachable", ok: true },
+    { code: "web.endpoint", ok: true },
+    { code: "sync.reachable", ok: false },
+  ]);
   for (const field of ["private", "example.test", "prefix"])
     assert.equal(JSON.stringify(result).includes(field), false);
+});
+test("doctor tells an endpoint that refuses or garbles its answer from one that is down", async () => {
+  for (const answer of [
+    new Response("not found", { status: 404 }),
+    new Response("<html>private</html>"),
+  ]) {
+    const result = await inspectInstallation(
+      { services: { web: "https://example.test" } },
+      "private-token",
+      async () => answer,
+    );
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.checks.slice(0, 2), [
+      { code: "web.reachable", ok: true },
+      { code: "web.endpoint", ok: false },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /private|example\.test/);
+  }
+});
+test("doctor refuses requirements it does not know, before it contacts a service", async () => {
+  const inspect = (require) =>
+    inspectInstallation(
+      { services: { web: "https://example.test" }, require },
+      "private-token",
+      async () => assert.fail("no request expected"),
+    );
+  for (const require of [{ hostedConector: true }, { auto: "true" }, true])
+    await assert.rejects(inspect(require), /Unknown requirement/);
+  // The example in docs/operations.md.
+  const result = await inspectInstallation(
+    {
+      services: {
+        web: "https://workspace.example",
+        sync: "http://relay.internal:1234",
+        connector: "http://connector.internal:8790",
+      },
+      require: { serverCopy: true, hostedConnector: true, auto: true },
+    },
+    "private-token",
+    async (url) =>
+      Response.json(
+        services[
+          url.hostname.startsWith("relay")
+            ? "sync"
+            : url.hostname.startsWith("connector")
+              ? "connector"
+              : "web"
+        ],
+      ),
+  );
+  assert.equal(result.ok, true);
 });

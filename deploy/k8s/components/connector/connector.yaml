@@ -70,7 +70,7 @@ spec:
         - name: connector
           image: galley-runtime:latest
           imagePullPolicy: IfNotPresent
-          command: ["apps/mcp/node_modules/.bin/tsx", "apps/mcp/src/hosted/main.ts"]
+          command: ["node", "--import", "./apps/mcp/node_modules/tsx/dist/loader.mjs", "apps/mcp/src/hosted/main.ts"]
           env:
             - { name: PORT, value: "8790" }
             - { name: GALLEY_DATA_DIR, value: "/var/lib/galley/projects" }

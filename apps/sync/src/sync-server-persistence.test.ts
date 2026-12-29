@@ -453,6 +453,60 @@ describe("sync server — CRDT persistence (load barrier + append seam)", () => 
     }
   });
 
+  for (const recovers of ["while people type", "at shutdown"])
+    it(`stores the text again when a write failed and the disk recovers ${recovers}`, async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const dir = await makeDir();
+      const files = new FsCrdtStore(dir);
+      let full = false;
+      let refused = 0;
+      const server = await startSyncServer(0, {
+        crdtStore: {
+          loadUpdates: (room) => files.loadUpdates(room),
+          compact: (room) => files.compact(room),
+          appendUpdate: async (room, update) => {
+            if (full) {
+              refused++;
+              throw new Error("ENOSPC");
+            }
+            await files.appendUpdate(room, update);
+          },
+        },
+        persistRepairMs: recovers === "at shutdown" ? 60_000 : 50,
+      });
+      const doc = new CollabDocument("before ");
+      const a = client(server, "room-hole", doc);
+      try {
+        a.connect();
+        await vi.waitFor(
+          async () => expect(await persistedSource(files, "room-hole")).toBe("before "),
+          settle,
+        );
+        full = true;
+        doc.transact((t) => t.insert(t.length, "during "), HUMAN);
+        await vi.waitFor(() => expect(refused).toBeGreaterThan(0), settle);
+        full = false;
+        doc.transact((t) => t.insert(t.length, "after"), HUMAN);
+        if (recovers !== "at shutdown")
+          await vi.waitFor(
+            async () =>
+              expect(await persistedSource(files, "room-hole")).toBe("before during after"),
+            settle,
+          );
+        else
+          await vi.waitFor(
+            async () => expect((await files.loadUpdates("room-hole")).length).toBe(2),
+            settle,
+          );
+        await server.close();
+        expect(await persistedSource(files, "room-hole")).toBe("before during after");
+      } finally {
+        a.destroy();
+        errorSpy.mockRestore();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
   it("a failed load refuses joiners (1013) instead of silently serving an empty doc", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     let loads = 0;

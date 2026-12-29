@@ -19,6 +19,10 @@ describe("statusGlyph (unified status chip severity ladder)", () => {
     expect(statusGlyph({ ...base, ready: false, errorCount: 3 }).tone).toBe("busy");
   });
 
+  it("a compiler that did not start is an error, not a wait", () => {
+    expect(statusGlyph({ ...base, ready: false, initFailed: true }).tone).toBe("error");
+  });
+
   it("errors outrank package warnings and server info", () => {
     expect(
       statusGlyph({ ...base, errorCount: 1, packagesUnavailable: true, serverActive: true })

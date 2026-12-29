@@ -29,7 +29,14 @@ const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_EXPORT_PDF_BYTES = 4 * 1024 * 1024;
 // The PDF travels as base64 alongside service diagnostics.
 const MAX_EXPORT_RESPONSE_BYTES = 6 * 1024 * 1024;
-export class CompileSizeError extends Error {}
+/** A failed call. Its message is written here or by the service itself, so it is safe to show. */
+export class CompileServiceError extends Error {}
+/** The project or its output is over a limit: retrying cannot help, a smaller project can. */
+export class CompileSizeError extends CompileServiceError {}
+
+export function compileFailureCode(error: unknown): "too_large" | "compile_unavailable" {
+  return error instanceof CompileSizeError ? "too_large" : "compile_unavailable";
+}
 
 /** The slice of `fetch` this client uses — injectable for tests. */
 export type FetchLike = (
@@ -97,7 +104,7 @@ function asCheckResult(body: unknown): CheckResult {
     typeof r.ok !== "boolean" ||
     !Array.isArray(r.diagnostics)
   ) {
-    throw new Error("compile service returned an unexpected response shape");
+    throw new CompileServiceError("compile service returned an unexpected response shape");
   }
   // ADDITIVE (D3): pass through a well-formed artifact descriptor, drop a
   // malformed one. The bytes/hash are advisory — a service that predates the
@@ -167,13 +174,18 @@ export function createHttpCompileService(
             // Non-JSON error body.
           }
         }
-        throw new Error(`compile service responded ${res.status}${reason}`);
+        const Refusal = res.status === 413 ? CompileSizeError : CompileServiceError;
+        throw new Refusal(`compile service responded ${res.status}${reason}`);
       }
-      return JSON.parse(raw);
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new CompileServiceError("compile service returned invalid JSON");
+      }
     } catch (err) {
-      if (controller.signal.aborted) throw new Error(`compile service timed out after ${timeoutMs}ms`);
+      if (controller.signal.aborted) throw new CompileServiceError(`compile service timed out after ${timeoutMs}ms`);
       controller.abort(); // cancel the stream on a size refusal
-      throw err;
+      throw err instanceof CompileServiceError ? err : new CompileServiceError("compile service unreachable");
     } finally {
       clearTimeout(timer);
     }

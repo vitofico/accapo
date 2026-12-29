@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoEditor } from "./app-helpers.js";
+import { gotoEditor, openAgentPanel } from "./app-helpers.js";
 
 /**
  * L9 — the pane splitters were `role="separator"` but `tabIndex={-1}` and
@@ -17,6 +17,7 @@ test("L9: a splitter is keyboard-focusable and Arrow keys resize the panes", asy
   const splitter = page.locator('[data-testid="splitter"][data-left="editor"]');
   await expect(splitter).toBeVisible();
   await expect(splitter).toHaveAttribute("tabindex", "0");
+  await expect(splitter).toHaveAccessibleName("Resize editor and page");
 
   const valueNow = async () =>
     Number.parseInt((await splitter.getAttribute("aria-valuenow")) ?? "", 10);
@@ -34,4 +35,26 @@ test("L9: a splitter is keyboard-focusable and Arrow keys resize the panes", asy
   const grew = await valueNow();
   for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowLeft");
   await expect.poll(valueNow).toBeLessThan(grew);
+
+  // Enter restores the default widths, as a double click does.
+  await page.keyboard.press("Enter");
+  await expect.poll(valueNow).toBe(start);
+});
+
+test("Write view keeps a splitter between the editor and the agent", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await gotoEditor(page);
+  await openAgentPanel(page);
+  await page.getByTestId("view-write").click();
+  const splitter = page.locator('[data-testid="splitter"][data-left="editor"]');
+  await expect(splitter).toHaveAccessibleName("Resize editor and agent");
+
+  // The hidden page takes no room, so the splitter stays under the pointer.
+  const x = async () => (await splitter.boundingBox())!.x;
+  const from = await x();
+  await splitter.hover();
+  await page.mouse.down();
+  await page.mouse.move(from + 3 - 200, 400, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.abs((await x()) - (from - 200))).toBeLessThan(12);
 });

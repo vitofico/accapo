@@ -121,6 +121,54 @@ export interface DiscoverOidcOptions {
   allowHttp?: boolean;
 }
 
+const DISCOVERY_ATTEMPTS = 3;
+const DISCOVERY_TIMEOUT_MS = 10_000;
+const DISCOVERY_RETRY_MS = 1_000;
+
+/**
+ * Load the discovery document. The web server waits for it before it listens, so
+ * every attempt has a time limit. A provider that is still starting gets another
+ * try (network error, timeout, 5xx); any other answer is final.
+ */
+async function fetchDiscoveryDocument(
+  url: string,
+  fetchImpl: typeof fetch,
+): Promise<Record<string, unknown>> {
+  for (let attempt = 1; ; attempt++) {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failure: Error;
+    let retry = true;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`discovery timed out after ${DISCOVERY_TIMEOUT_MS / 1000} s: ${url}`));
+          abort.abort();
+        }, DISCOVERY_TIMEOUT_MS);
+      });
+      const load = async () => {
+        const res = await fetchImpl(url, { signal: abort.signal }).catch((cause: unknown) => {
+          throw new Error(`discovery failed: no answer from ${url}`, { cause });
+        });
+        return { res, doc: res.ok ? ((await res.json()) as Record<string, unknown>) : undefined };
+      };
+      const { res, doc } = await Promise.race([load(), timeout]);
+      if (doc !== undefined) return doc;
+      failure = new Error(`discovery failed: HTTP ${res.status} from ${url}`);
+      retry = res.status >= 500;
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error(`discovery failed: ${url} did not return JSON`, { cause: error });
+      }
+      failure = error as Error;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!retry || attempt >= DISCOVERY_ATTEMPTS) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, DISCOVERY_RETRY_MS));
+  }
+}
+
 /**
  * Fetch + validate an IdP's OpenID configuration. HTTPS-only by default, the
  * document's `issuer` must EXACTLY equal the configured issuer (mix-up defense),
@@ -154,10 +202,15 @@ export async function discoverOidcProvider(
   const endpointScheme = allowHttpEndpoints ? "http(s)" : "https";
   const endpointOk = (protocol: string): boolean =>
     protocol === "https:" || (allowHttpEndpoints && protocol === "http:");
-  const res = await fetchImpl(url.toString());
-  if (!res.ok) throw new Error(`discovery failed: HTTP ${res.status}`);
-  const doc = (await res.json()) as Record<string, unknown>;
-  if (doc.issuer !== issuer) throw new Error("discovery issuer mismatch");
+  const doc = await fetchDiscoveryDocument(url.toString(), fetchImpl);
+  if (doc.issuer !== issuer) {
+    const reported = typeof doc.issuer === "string" ? doc.issuer : "no issuer";
+    const slashOnly = reported.replace(/\/$/, "") === issuer.replace(/\/$/, "");
+    throw new Error(
+      `discovery issuer mismatch: configured ${issuer}, provider reports ${reported}` +
+        (slashOnly ? " (they differ only by a trailing slash)" : ""),
+    );
+  }
   const pick = (k: string): string => {
     const v = doc[k];
     if (typeof v !== "string" || !endpointOk(new URL(v).protocol)) {

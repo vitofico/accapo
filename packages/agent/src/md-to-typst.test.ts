@@ -228,11 +228,15 @@ describe("markdownToTypst — math (G2)", () => {
 
 describe("markdownToTypst — blockquotes", () => {
   it("maps a > blockquote to a Typst #quote block", () => {
-    expect(markdownToTypst("> hello").typst).toBe("#quote[hello]");
+    expect(markdownToTypst("> hello").typst).toBe("#quote(block: true)[hello]");
   });
 
   it("applies inline mapping inside a blockquote", () => {
-    expect(markdownToTypst("> a **b**").typst).toBe("#quote[a *b*]");
+    expect(markdownToTypst("> a **b**").typst).toBe("#quote(block: true)[a *b*]");
+  });
+
+  it("keeps the paragraphs of a quotation", () => {
+    expect(markdownToTypst("> a\n>\n> b").typst).toBe("#quote(block: true)[a\n\nb]");
   });
 });
 
@@ -287,5 +291,177 @@ describe("markdownToTypst — honest unmapped reporting", () => {
   it("does not report unmapped constructs for fully-supported input", () => {
     const md = "# Title\n\nSome **bold** text.\n\n- a\n- b";
     expect(markdownToTypst(md).unmapped).toEqual([]);
+  });
+});
+
+describe("markdownToTypst — text that Typst would read as markup", () => {
+  const md = (s: string): string => markdownToTypst(s).typst;
+
+  it("marks a part of a word with the call form, and leaves snake_case alone", () => {
+    expect(md("un*frig*able **H**yper**T**ext")).toBe(
+      "un#emph[frig]able #strong[H]yper#strong[T]ext",
+    );
+    expect(md("snake_case_name _foo_bar_ x__y__z")).toBe(
+      "snake\\_case\\_name _foo\\_bar_ x\\_\\_y\\_\\_z",
+    );
+  });
+
+  it("keeps bold text apart from a slash, a comment or a web address", () => {
+    // `*/` ends a comment in Typst, and an address takes a star that follows it.
+    expect(md("**yes**/no **/usr/bin** **and/** or, **a**\\/b")).toBe(
+      "#strong[yes]/no #strong[/usr/bin] #strong[and/] or, #strong[a]/b",
+    );
+    expect(md("**a**<!-- c --> **<!-- c -->b**")).toBe("#strong[a]/* c */ #strong[/* c */b]");
+    expect(md("**https://x.org** *see https://x.org* ***a***/b")).toBe(
+      "#strong[https://x.org] #emph[see https://x.org] #strong[#emph[a]]/b",
+    );
+    expect(md("and/*or* *a* a*- b*c")).toBe("and/_or_ _a_ a#emph[\\- b]c");
+  });
+
+  it("ends a call before text that would extend it", () => {
+    expect(md("[a](u)(b) [a](u)[1] [a](u); c")).toBe(
+      '#link("u")[a];(b) #link("u")[a];\\[1\\] #link("u")[a];; c',
+    );
+  });
+
+  it("escapes brackets and tildes, and strikes text out", () => {
+    expect(md("- (0, 1] about ~100 ~~gone~~")).toBe(
+      "- (0, 1\\] about \\~100 #strike[gone]",
+    );
+  });
+
+  it("stays fast on openers that never close", () => {
+    const start = performance.now();
+    md(" _a __b".repeat(40_000) + " _ ");
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+});
+
+describe("markdownToTypst — other spellings of common blocks", () => {
+  const md = (s: string): string => markdownToTypst(s).typst;
+
+  it("reads 1) as an ordered item, but not at the start of a wrapped line", () => {
+    expect(md("1) one\n2) two")).toBe("+ one\n+ two");
+    expect(md("3) c")).toBe("3. c");
+    expect(md("text (see section\n3) for more")).toBe("text (see section\n3) for more");
+  });
+
+  it("reads underlined headings", () => {
+    expect(md("Title\r\n=====\r\n\r\nSub *x*\n---\nText\n\n---")).toBe(
+      "= Title\n\n== Sub _x_\n\nText\n\n#line(length: 100%)",
+    );
+  });
+
+  it("reads spaced rules, also right below a list", () => {
+    expect(md("* a\n* * *\n- - -")).toBe(
+      "- a\n\n#line(length: 100%)\n\n#line(length: 100%)",
+    );
+  });
+});
+
+describe("markdownToTypst — text that runs over a line break", () => {
+  const md = (s: string): string => markdownToTypst(s).typst;
+
+  it("keeps a wrapped item together, in any kind of list", () => {
+    expect(md("- first item that is\n  wrapped **here\n  and** there\n- second")).toBe(
+      "- first item that is\n  wrapped *here\n  and* there\n- second",
+    );
+    expect(md("1. one\nlazy\n2. two\n   - sub\n     more")).toBe("+ one\n  lazy\n+ two\n  - sub\n    more");
+    expect(md("- a\n# H")).toBe("- a\n\n= H");
+  });
+
+  it("keeps a year at the start of a line in its sentence", () => {
+    expect(md("It was in\n1986. It was good.")).toBe("It was in\n1986\\. It was good.");
+    expect(md("- It was in\n  1986. It was good.")).toBe("- It was in\n  1986\\. It was good.");
+    expect(md("text\n1. one")).toBe("text\n\n+ one");
+  });
+
+  it("converts bold text and links across lines, but no two prices", () => {
+    expect(md("**bold\nacross** [a\nb](https://x.org) `c\nd`")).toBe(
+      '*bold\nacross* #link("https://x.org")[a\nb] `c d`',
+    );
+    expect(md("costs $5 or\n(US$6)")).toBe("costs \\$5 or\n(US\\$6)");
+  });
+
+  it("reports the line of each construct in a paragraph", () => {
+    const { unmapped } = markdownToTypst("a\nb ![i](x.png)\n**c\nd [^1]**");
+    expect(unmapped.map((u) => [u.kind, u.line])).toEqual([["image", 2], ["footnote", 4]]);
+  });
+
+  it("reads a backslash at the end of a line as a hard break", () => {
+    expect(md("a\\\nb  \nc\\")).toBe("a \\\nb \\\nc\\\\");
+  });
+});
+
+describe("markdownToTypst — start of a line", () => {
+  const md = (s: string): string => markdownToTypst(s).typst;
+
+  it("escapes what Typst would read as a heading, a term or a list", () => {
+    expect(md("== a\n/ b\n\\- c\n1\\. d")).toBe("=\\= a\n\\/ b\n\\- c\n1\\. d");
+    expect(md("a = b / c - d")).toBe("a = b / c - d");
+    expect(md("# 1. Intro\n**2. x**")).toBe("= 1. Intro\n\n*2. x*");
+  });
+
+  it("does not let a slash and bold text open a comment", () => {
+    expect(md("and/**or** x")).toBe("and\\/*or* x");
+  });
+
+  it("keeps the blocks inside a quotation", () => {
+    expect(md("> - a\n> - b\n>> c")).toBe("#quote(block: true)[- a\n- b\n\n#quote(block: true)[c]]");
+    expect(md(">".repeat(5000) + " x")).toContain("x");
+  });
+});
+
+describe("markdownToTypst — comments, addresses and entities", () => {
+  it("turns comments into Typst comments and reports nothing", () => {
+    expect(markdownToTypst("a <!-- x */ #y --> b\n<!-- p\n\nq -->\nc /<!-- d/-->")).toEqual({
+      typst: "a /* x * / #y */ b\n\n/* p\n\nq */\n\nc \\//* d/ */",
+      unmapped: [],
+    });
+    expect(markdownToTypst("a <!-- b").typst).toBe("a \\<!-- b");
+  });
+
+  it("links an address in angle brackets, and still reports a tag", () => {
+    expect(markdownToTypst("<https://x.org/a_b?c&amp;d>\nor <me@x.org>")).toEqual({
+      typst: '#link("https://x.org/a_b?c&d")\nor #link("mailto:me@x.org")',
+      unmapped: [],
+    });
+    expect(markdownToTypst('<a href="https://x.org">x</a>').unmapped[0]?.kind).toBe("html");
+  });
+
+  it("combines bold and italics", () => {
+    expect(markdownToTypst("***a*** ___b___ x***y***z").typst).toBe("*_a_* *_b_* x#strong[#emph[y]]z");
+  });
+
+  it("decodes entities outside code, and leaves invalid ones", () => {
+    expect(markdownToTypst("a &amp;&nbsp;b &#233;&#xE9; &lt;x&gt; `&amp;` &#0; &#xD800; &zzz;").typst).toBe(
+      "a &\u00a0b éé \\<x> `&amp;` &\\#0; &\\#xD800; &zzz;",
+    );
+  });
+});
+
+describe("markdownToTypst — front matter", () => {
+  it("uses the title and reports the other keys", () => {
+    expect(
+      markdownToTypst("---\ntitle: 'It''s [1]' # c\nauthor: X\ntags:\n  - a\n---\nHello"),
+    ).toEqual({
+      typst: "= It's \\[1\\]\n\nHello",
+      unmapped: [
+        { kind: "front-matter", line: 3, snippet: "author: X" },
+        { kind: "front-matter", line: 4, snippet: "tags:" },
+      ],
+    });
+  });
+
+  it("keeps the heading of the text and reports the title", () => {
+    const r = markdownToTypst("---\ntitle: Other\n---\n# Real");
+    expect(r.typst).toBe("= Real");
+    expect(r.unmapped.map((u) => u.snippet)).toEqual(["title: Other"]);
+  });
+
+  it("still reads a rule where no YAML follows", () => {
+    expect(markdownToTypst("---\n\nSome text\n\n---").typst).toBe(
+      "#line(length: 100%)\n\nSome text\n\n#line(length: 100%)",
+    );
   });
 });

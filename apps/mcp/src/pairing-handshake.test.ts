@@ -14,6 +14,7 @@ import {
   readControlRequests,
   observeControlRequests,
   type DocHost,
+  type WebSocketLike,
   type ControlRequest,
   type PairingPayload,
 } from "@galley/collab";
@@ -102,7 +103,19 @@ describe("runPairingHandshake — failure modes", () => {
 
   it("times out (rejects) when no responder ever answers", async () => {
     const host = makeHost();
-    await expect(runPairingHandshake(mintPairingCode(), { host, timeoutMs: 300 })).rejects.toThrow();
+    const failure = await runPairingHandshake(mintPairingCode(), { host, timeoutMs: 300 })
+      .catch((error: Error) => error.message);
+    expect(failure).toMatch(/Agent Access.*ten minutes.*--sync/);
+    // No request id: it says nothing to the person reading the line.
+    expect(failure).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  });
+
+  it("names the relay when its own connection never opened", async () => {
+    const socketFactory = () => ({
+      readyState: 0, binaryType: "arraybuffer", send() {}, close() {}, addEventListener() {}, removeEventListener() {},
+    }) as unknown as WebSocketLike;
+    await expect(runPairingHandshake(mintPairingCode(), { syncUrl: SYNC, socketFactory, timeoutMs: 100 }))
+      .rejects.toThrow(/relay could not be reached.*--sync/);
   });
 
   it("rejects a sealed payload whose responseKey is not 32 bytes (shape validation)", async () => {

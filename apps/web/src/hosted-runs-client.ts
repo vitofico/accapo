@@ -159,6 +159,14 @@ export function hostedError(status: number, code?: string): string {
               : "The hosted request failed. Refresh status before explicitly trying again.")
   );
 }
+export class HostedRequestError extends Error {
+  constructor(
+    readonly status: number,
+    code?: string,
+  ) {
+    super(hostedError(status, code));
+  }
+}
 export function createHostedRunsClient(
   config: HostedRunsConfig,
   fetchImpl: typeof fetch = fetch,
@@ -186,16 +194,12 @@ export function createHostedRunsClient(
     try {
       body = await response.json();
     } catch {
-      throw new Error(hostedError(response.status));
+      throw new HostedRequestError(response.status);
     }
     if (!response.ok)
-      throw new Error(
-        hostedError(
-          response.status,
-          record(body) && typeof body.error === "string"
-            ? body.error
-            : undefined,
-        ),
+      throw new HostedRequestError(
+        response.status,
+        record(body) && typeof body.error === "string" ? body.error : undefined,
       );
     return body;
   }

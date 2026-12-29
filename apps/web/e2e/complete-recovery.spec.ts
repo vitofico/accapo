@@ -121,3 +121,35 @@ test("named history backup imports into a fresh browser and verification leaves 
     await fresh.close();
   }
 });
+
+test("the copy reminder and the multi-tab warning are notices that can be dismissed", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
+  });
+  await gotoEditor(page, { id: "copy-reminder" });
+  await expect(page.getByTestId("status")).toContainText("page(s)", { timeout: 60_000 });
+  const tabs = page.getByTestId("multi-tab-warning");
+  await expect(tabs).toContainText("Keep this project open in one tab");
+  await page.getByRole("button", { name: "Dismiss multi-tab warning" }).click();
+  await expect(tabs).toHaveCount(0);
+
+  // Reading memory shares the record that holds the last verified archive.
+  await page.getByTestId("status-chip").click();
+  await page.getByText("Reading trail and reminders", { exact: true }).click();
+  await page.getByLabel("Remember my cursor when leaving").check();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((name) => name.startsWith("galley.library.reading."))!;
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    localStorage.setItem(key, JSON.stringify({ ...saved, verified: { digest: "", revision: "", at: 1 } }));
+  });
+  await replaceSource(page, "New words");
+  const reminder = page.getByTestId("copy-reminder");
+  await expect(reminder).toContainText("New edits since your last verified archive.");
+  const download = page.waitForEvent("download");
+  await reminder.getByRole("button", { name: "Download copy" }).click();
+  await download;
+  await page.getByRole("button", { name: "Dismiss copy reminder" }).click();
+  await expect(reminder).toHaveCount(0);
+  await expect(tabs).toHaveCount(0);
+});

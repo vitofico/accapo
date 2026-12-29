@@ -329,6 +329,7 @@ describe("tool registry — project tools are default-OFF", () => {
     expect(availableToolsLine(true)).toBe(
       "read_document, propose_edit, compile, search_project, list_files, read_file, list_bibliography",
     );
+    expect(availableToolsLine(true, true)).toMatch(/list_bibliography, propose_files$/);
   });
 });
 
@@ -434,10 +435,32 @@ describe("tool registry — project tool output caps", () => {
     // The numbered body is the capped slice plus per-line prefixes — well under
     // the raw size; the marker makes the truncation honest to the model.
     expect(result.resultText).toContain(
-      `… truncated: showing the first ${PROJECT_TOOL_CAPS.readFileMaxChars} of ${huge.length} characters …`,
+      `… line 1 is cut after ${PROJECT_TOOL_CAPS.readFileMaxChars} of ${huge.length} characters …`,
     );
     expect(result.resultText.length).toBeLessThan(PROJECT_TOOL_CAPS.readFileMaxChars + 500);
     expect(result.summary).toContain("(truncated)");
+  });
+
+  it("read_file goes on after the cap, line by line, with the true numbers", async () => {
+    const lines = Array.from({ length: 1_000 }, (_, i) => `line ${i + 1} ${"x".repeat(50)}`);
+    const seams = bareSeams({
+      projectTools: fakeSeam([{ fileId: "f", path: "/long.typ", text: lines.join("\n") }]),
+    });
+    const read = async (args: object) =>
+      (await runEntry("read_file", seams, { path: "/long.typ", ...args })).result.resultText;
+    const seen: string[] = [];
+    for (let startLine: number | undefined = 1; startLine; ) {
+      const text = await read({ startLine });
+      const shown = text.split("\n").filter((line) => !line.startsWith("…"));
+      expect(shown[0]).toMatch(new RegExp(`^ *${startLine}\\| line ${startLine} `));
+      seen.push(...shown.map((line) => line.replace(/^ *\d+\| /, "")));
+      const next = /startLine (\d+)/.exec(text)?.[1];
+      startLine = next ? Number(next) : undefined;
+    }
+    expect(seen).toEqual(lines);
+    expect(await read({ startLine: 9, endLine: 10 })).toBe(` 9| ${lines[8]}\n10| ${lines[9]}`);
+    expect(await read({ startLine: 1_001 })).toContain("The file has 1000 line(s)");
+    expect(await read({ startLine: "x" })).toContain("Invalid arguments");
   });
 
   it("list_files clamps the entry count", async () => {
@@ -571,7 +594,7 @@ describe("tool registry — hostile echoes are sanitized and every result is cla
     });
     const { result } = await runEntry("read_file", seams, { path: "/nl.typ" });
     expect(result.resultText.length).toBeLessThanOrEqual(PROJECT_TOOL_CAPS.resultMaxChars);
-    expect(result.resultText).toContain("… (tool result truncated) …");
+    expect(result.resultText).toMatch(/… truncated after line \d+ of \d+: read on with startLine \d+ …$/);
   });
 
   it("read_file: a hostile unknown path is echoed sanitized + capped", async () => {

@@ -137,3 +137,13 @@ describe("semantic helpers (pure, injected embeddings)", () => {
     expect(ranked[ranked.length - 1]!.chunk.headingPath).toEqual(["A"]);
   });
 });
+
+it("finds the passage in a text written without spaces", () => {
+  const chunks = chunkDocument(
+    "= 引言\n本文介绍背景。\n\n= 方法\n我们使用深度学习训练模型。\n",
+  );
+  const [best, ...others] = rankChunks(chunks, "深度学习");
+  expect(best!.chunk.text).toContain("深度学习");
+  expect(best!.score).toBeGreaterThan(0);
+  expect(others.every((r) => r.score === 0)).toBe(true);
+});

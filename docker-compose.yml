@@ -15,23 +15,33 @@
 #
 # ONE shared runtime image (galley-runtime, built by the `web` service from the
 # Dockerfile `runtime` target) runs every service; each overrides `command:` to
-# exec its own package's tsx entry. The web app is STANDALONE by default
+# run its own entry with its package's tsx loader. The web app is STANDALONE by default
 # (in-browser worker compile, local CRDT); proxy/sync/compile are opt-in from the
 # browser (query params / settings), so `web` alone is a complete Galley.
 #
 # Ports bind to 127.0.0.1 by default — sync has no auth/persistence yet, so do not
 # expose it publicly without the auth seam (roadmap #4). Override the host bind /
 # ALLOWED_ORIGINS for a real deployment.
+
+# Every service runs without a writable root filesystem or extra privileges, as in
+# deploy/k8s. Durable data goes to the volumes below; scratch files go to /tmp.
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+
 services:
   # The static web server — serves the built @galley/web SPA bundle. Owns the
   # build of the shared runtime image; the other services reuse the same tag.
   web:
+    <<: *hardening
     build:
       context: .
       target: runtime
     image: galley-runtime
     # (default CMD = the web-server; stated here for clarity)
-    command: ["apps/web-server/node_modules/.bin/tsx", "apps/web-server/src/server.ts"]
+    command: ["node", "--import", "./apps/web-server/node_modules/tsx/dist/loader.mjs", "apps/web-server/src/server.ts"]
     environment:
       PORT: "8080"
       # No CSP override needed: the web-server's DEFAULT_CSP already grants the
@@ -87,11 +97,14 @@ services:
   # The model proxy (ADR-0004): holds cloud keys server-side, relays streaming,
   # solves CORS. Configure upstreams via UPSTREAM_<ID>_* env (none by default).
   proxy:
+    <<: *hardening
     image: galley-runtime
-    command: ["apps/proxy/node_modules/.bin/tsx", "apps/proxy/src/server.ts"]
+    command: ["node", "--import", "./apps/proxy/node_modules/tsx/dist/loader.mjs", "apps/proxy/src/server.ts"]
     environment:
       PORT: "8787"
       ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
+    # Above the 60 s the proxy gives running model answers to finish.
+    stop_grace_period: 70s
     ports:
       - "127.0.0.1:8787:8787"
     depends_on:
@@ -109,9 +122,10 @@ services:
   # The collaboration sync relay (ADR-0008): a doc-holding y-websocket server.
   # Health is GET / -> 200 "galley-sync ok". No auth/persistence yet.
   sync:
+    <<: *hardening
     stop_grace_period: 35s
     image: galley-runtime
-    command: ["apps/sync/node_modules/.bin/tsx", "apps/sync/src/server.ts"]
+    command: ["node", "--import", "./apps/sync/node_modules/tsx/dist/loader.mjs", "apps/sync/src/server.ts"]
     environment:
       PORT: "1234"
       # Room authorization (default OFF — open rooms). To enable, uncomment these
@@ -155,19 +169,23 @@ services:
   # Packages stay fail-closed unless REGISTRY_BASE_URL + REGISTRY_INTEGRITY_FILE
   # are configured (ADR-0016).
   compile:
+    <<: *hardening
     stop_grace_period: 35s
     image: galley-runtime
-    command: ["apps/compile/node_modules/.bin/tsx", "apps/compile/src/server.ts"]
+    command: ["node", "--import", "./apps/compile/node_modules/tsx/dist/loader.mjs", "apps/compile/src/server.ts"]
     profiles: ["compile"]
     environment:
       PORT: "3001"
       ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080"
-      # Compile isolation (default since the 2026-07 flip: worker). Each compile
-      # runs in a terminable worker_thread so a runaway document returns 503
-      # instead of wedging the service. Registry users MUST override to inline
-      # (worker isolation is incompatible with REGISTRY_BASE_URL — the server
-      # throws at startup if both are set): GALLEY_COMPILE_ISOLATION=inline.
+      # Each compile runs in a terminable worker_thread, so a runaway document
+      # returns 503 instead of wedging the service. Pinned packages work there too.
       GALLEY_COMPILE_ISOLATION: "${GALLEY_COMPILE_ISOLATION:-worker}"
+      # Universe packages stay off unless both are set (ADR-0016). The integrity
+      # file is a path inside the container: mount it below as well.
+      REGISTRY_BASE_URL: "${REGISTRY_BASE_URL:-}"
+      REGISTRY_INTEGRITY_FILE: "${REGISTRY_INTEGRITY_FILE:-}"
+    # volumes:
+    #   - ./universe-integrity.json:/etc/galley/universe-integrity.json:ro
     ports:
       - "127.0.0.1:3001:3001"
     depends_on:

@@ -374,15 +374,26 @@ export class HttpRemoteSync implements RemoteSync {
           throw new Error("The remote branch changed. Fetch and review it before pushing again.");
         }
         const result = await commitTreeOnto(this.fs, gitdir, fullRef, parent, tree, this.nowSec());
+        let sent = false;
+        const http: GitHttpClient = {
+          request: (request) => {
+            if ((request as { method?: string }).method === "POST") sent = true;
+            return this.http.request(request);
+          },
+        };
         const report = await git.push({
           fs: this.fs,
-          http: this.http as never,
+          http: http as never,
           gitdir,
           url: config.url,
           ref: fullRef,
           remoteRef: fullRef,
           force: false,
           ...(this.onAuth(config) ? { onAuth: this.onAuth(config) } : {}),
+        }).catch((error: { code?: string; data?: { statusCode?: number } }) => {
+          const status = error.data?.statusCode ?? 0;
+          const refused = error.code === "GitPushError" || (status >= 400 && status < 500);
+          throw sent && !refused ? Object.assign(error, { unconfirmed: true }) : error;
         });
         if (report.ok === false || report.error) {
           // Don't surface the raw report (could echo the URL/creds); summarize.

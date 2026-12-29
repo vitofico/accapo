@@ -56,7 +56,7 @@ function SignInScreen() {
           data-testid="auth-signin-button"
           onClick={() =>
             window.location.assign(
-              signInUrl(window.location.pathname, window.location.search),
+              signInUrl(window.location.pathname, window.location.search, window.location.hash),
             )
           }
         >
@@ -74,6 +74,10 @@ function SignInScreen() {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState | null>(null);
   const [attempt, retry] = useState(0);
+  const tryAgain = () => {
+    setState(null);
+    retry((n) => n + 1);
+  };
 
   useEffect(() => {
     let alive = true; // StrictMode double-mount: only the live effect commits
@@ -94,6 +98,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
+  const unavailable = state?.kind === "unavailable";
+  useEffect(() => {
+    if (!unavailable) return;
+    window.addEventListener("online", tryAgain, { once: true });
+    return () => window.removeEventListener("online", tryAgain);
+  }, [unavailable]);
+
   if (state === null) {
     // Session readiness owns the duration; there is no minimum splash delay.
     return (
@@ -106,7 +117,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (state.kind === "unavailable") return <main className="auth-shell">
     <div className="auth-card" role="alert">
       <p>We couldn’t verify your session. Check your connection and try again.</p>
-      <button className="auth-signin-btn" onClick={()=>{setState(null); retry(n=>n+1);}}>Retry</button>
+      <button className="auth-signin-btn" onClick={tryAgain}>Retry</button>
     </div>
   </main>;
   return <>{children}</>;

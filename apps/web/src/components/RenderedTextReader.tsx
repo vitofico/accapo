@@ -43,6 +43,38 @@ export function RenderedTextReader({
         : [],
     [sourceMap, runs, files],
   );
+  const runHeadings = useMemo(
+    () =>
+      new Map(
+        runs.map((run) => [
+          run,
+          headings.find(
+            (heading) =>
+              heading.page === run.page &&
+              heading.rect &&
+              Math.abs(heading.rect.y - run.rect.y) < 2 &&
+              Math.abs(heading.rect.x - run.rect.x) < 3,
+          ),
+        ]),
+      ),
+    [runs, headings],
+  );
+  // Each lookup scans the whole source map, so nothing is looked up until the links show.
+  const positions = useMemo(
+    () =>
+      new Map(
+        showSources && sourceMap
+          ? runs.map((run) => [
+              run,
+              lookupSourceAtPoint(sourceMap, {
+                x: run.rect.x + run.rect.width / 2,
+                y: run.rect.y + run.rect.height / 2,
+              }),
+            ])
+          : [],
+      ),
+    [runs, sourceMap, showSources],
+  );
   const tables = sourceMap?.document?.tables ?? [];
   const byPage=useMemo(()=>{
     let physicalPages=pageCount;
@@ -232,19 +264,8 @@ export function RenderedTextReader({
         const content = hit?.page === ordinal && hit.run === index ? (
           <>{run.text.slice(0, hit.start)}<mark ref={mark}>{run.text.slice(hit.start, hit.end)}</mark>{run.text.slice(hit.end)}</>
         ) : run.text;
-        const heading = headings.find(
-          (heading) =>
-            heading.page === run.page &&
-            heading.rect &&
-            Math.abs(heading.rect.y - run.rect.y) < 2 &&
-            Math.abs(heading.rect.x - run.rect.x) < 3,
-        );
-        const position = sourceMap
-          ? lookupSourceAtPoint(sourceMap, {
-              x: run.rect.x + run.rect.width / 2,
-              y: run.rect.y + run.rect.height / 2,
-            })
-          : undefined;
+        const heading = runHeadings.get(run);
+        const position = positions.get(run);
         return (
           <section key={index}>
             {heading ? (
@@ -254,7 +275,7 @@ export function RenderedTextReader({
             ) : (
               <p dir="auto" lang={language}>{content}</p>
             )}
-            {showSources && position && onSourceClick && (
+            {position && onSourceClick && (
               <button
                 type="button"
                 className="reader-source"

@@ -26,6 +26,20 @@
   cursor: pointer;
 }
 
+.authoring-panel[data-dropping] {
+  outline: 2px dashed var(--accent-deep);
+  outline-offset: 2px;
+}
+
+.import-backup-projects {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.import-backup-projects button {
+  overflow-wrap: anywhere;
+}
+
 .import-project-report {
   display: flex;
   flex-direction: column;

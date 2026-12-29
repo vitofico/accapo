@@ -85,3 +85,16 @@ test("preview 'fit' follows a pane resize (B16)", async ({ page }) => {
     .poll(readZoom, { timeout: 10_000 })
     .toBeLessThan(fitted);
 });
+
+test("a compiler that cannot be downloaded says so and starts on Try again", async ({ page }) => {
+  const wasm = "**/typst_ts_web_compiler_bg*.wasm";
+  await page.route(wasm, (route) => route.abort());
+  await gotoEditor(page);
+  const preview = page.getByTestId("preview");
+  await expect(preview.getByRole("alert")).toContainText("The compiler could not start", { timeout: 60_000 });
+  await expect(page.getByTestId("status")).toHaveText("Compiler unavailable");
+  await page.unroute(wasm);
+  await preview.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await expect(preview.locator("svg").first()).toBeVisible();
+});

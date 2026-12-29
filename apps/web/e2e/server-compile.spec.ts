@@ -88,7 +88,7 @@ test("a failed remote preview surfaces an error instead of cached success", asyn
   await expect(page.getByTestId("status")).toContainText(/error/i, {
     timeout: 30_000,
   });
-  await expect(page.getByTestId("diagnostics")).toContainText("413");
+  await expect(page.getByTestId("diagnostics")).toContainText("The project is too large for the compile server.");
 });
 
 test("server capacity retry is visible and completes without another edit", async ({

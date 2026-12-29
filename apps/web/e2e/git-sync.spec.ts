@@ -36,6 +36,7 @@ test("git-sync panel: generic destination persists across reload, errors are red
   // Pick the generic git destination → the URL/branch/token form.
   await page.getByTestId("git-dest-generic").click();
   await expect(page.getByTestId("git-dest-generic-form")).toBeVisible();
+  await expect(page.getByTestId("git-sync-url")).toBeFocused();
 
   // The privacy disclosure is present (token-stays-local promise).
   await expect(page.getByTestId("git-sync-disclosure")).toContainText(
@@ -45,9 +46,10 @@ test("git-sync panel: generic destination persists across reload, errors are red
   // Save a remote with a token. Use an unreachable host so a later Push fails
   // fast without a real git server.
   await page.getByTestId("git-sync-url").fill(REMOTE_URL);
+  await expect(page.getByTestId("git-sync-ref")).toHaveAttribute("autocapitalize", "none");
   await page.getByTestId("git-sync-ref").fill("main");
   await page.getByTestId("git-sync-token").fill(TOKEN_SENTINEL);
-  await page.getByTestId("git-sync-save").click();
+  await page.getByTestId("git-sync-token").press("Enter"); // the form submits like any other
 
   // After save: the configured card shows, Push/Fetch enabled, repo/branch named.
   await expect(page.getByTestId("git-dest-configured")).toBeVisible();
@@ -86,10 +88,22 @@ test("git-sync panel: generic destination persists across reload, errors are red
   await expect(status).not.toContainText(TOKEN_SENTINEL);
   await expect(page.locator("body")).not.toContainText(TOKEN_SENTINEL);
 
-  // Change wipes the kind marker; reopening the chooser shows the two cards again.
+  // Change alone loses nothing: keep the destination from the chooser…
+  const card = page.getByTestId("git-dest-configured");
   await page.getByTestId("git-dest-change").click();
-  await expect(page.getByTestId("git-dest-chooser")).toBeVisible();
-  await expect(page.getByTestId("git-dest-generic")).toBeVisible();
+  await expect(page.getByTestId("git-dest-github")).toBeFocused();
+  await page.getByTestId("git-dest-generic").click();
+  await page.getByTestId("git-dest-back").click();
+  await expect(page.getByTestId("git-dest-github")).toBeFocused();
+  await page.getByTestId("git-dest-keep").click();
+  await expect(card).toContainText(REMOTE_URL);
+  await expect(page.getByTestId("git-dest-change")).toBeFocused();
+
+  // …or close the panel there and find it again.
+  await page.getByTestId("git-dest-change").click();
+  await page.getByTestId("git-sync-panel").getByRole("button", { name: "Close" }).click();
+  await chooseWorkspaceAction(page, "git-sync");
+  await expect(card).toContainText(REMOTE_URL);
 });
 
 /**

@@ -130,8 +130,10 @@ describe("file-proposal mailbox — a shared multi-file pending-proposal record"
     const { a, b, connA, connB } = twoPeers();
     const id = await publishFileProposal(b, INPUT, MCP);
 
-    resolveFileProposal(b, id, "accepted", MCP);
+    expect(resolveFileProposal(b, id, "accepted", MCP)).toBe(true);
     expect(getFileProposal(a, id)?.status).toBe("accepted");
+    expect(resolveFileProposal(a, id, "rejected", HUMAN)).toBe(false); // the first verdict stands
+    expect(getFileProposal(b, id)?.status).toBe("accepted");
     expect(getPendingFileProposals(a)).toHaveLength(0);
 
     expect(() => resolveFileProposal(b, "nope", "rejected", MCP)).toThrow(/unknown/);

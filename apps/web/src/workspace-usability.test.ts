@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { displayCounts } from "./components/manuscript-count.js";
 import { examples, lessonSource, mappedLesson } from "./authoring-lesson.js";
 import { createKeydownHandler } from "./use-shortcuts.js";
 import {
   ui,
+  uiFill,
   uiLocale,
   interfaceLocale,
   nameCollator,
@@ -25,6 +27,34 @@ it("keeps English fallback strings, plural labels and language tags consistent",
   expect(statusCount(5, "page", "it")).toBe("5 pagine");
   expect(statusCount(1, "error", "en")).toBe("1 error");
   expect(statusCount(2, "error", "en")).toBe("2 errors");
+});
+
+it("translates every message the assistant panel and composer look up", () => {
+  const source = ["AgentPanel", "AgentComposer", "SessionBar", "ProviderSettings",
+    "ManagedProviderSettings", "HostedConnectorSettings", "McpSetup", "SharePopover"]
+    .map((name) => readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8"))
+    .join("\n");
+  const messages = Array.from(
+    source.matchAll(/\b(?:ui\((?:\w+ \? "[^"]+" : )?|fallBack\(|explainFallback\(target, )"([^"]+)"/g),
+    (match) => match[1]!,
+  );
+  expect(messages).toContain("saving the restore point took too long");
+  expect(messages.filter((message) => ui(message, "it") === message)).toEqual([]);
+});
+
+it("translates every message of the library, its dialogs and the import review", () => {
+  const source = ["LibraryApp", "DeskTools", "LibraryNavigation", "LibraryProjectAction",
+    "ProjectImportPanel", "project-import-review", "TemplateShelf"]
+    .map((name) => readFileSync(new URL(`./components/${name}.tsx`, import.meta.url), "utf8"))
+    .join("\n");
+  const messages = Array.from(
+    source.matchAll(/\b(?:ui|uiFill|failure)\(\s*(?:[^"`;?]*\?\s*)?"([^"]+)"/g),
+    (match) => match[1]!,
+  );
+  expect(messages).toContain("Moved to trash.");
+  expect(messages.filter((message) => ui(message, "it") === message)).toEqual([]);
+  expect(uiFill("Added {n} projects to {name}.", { n: 2, name: "{n} $&" }, "it"))
+    .toBe("2 progetti aggiunti a {n} $&.");
 });
 
 it("normalizes pasted names and sorts in the reader's alphabet", () => {
@@ -64,7 +94,7 @@ it("ignores consumed, composing and modal keystrokes while preserving the origin
   const run = vi.fn();
   const handler = createKeydownHandler([
     { id: "export", keys: "Mod-e", label: "Export", run },
-  ]);
+  ], false);
   const event = {
     key: "e",
     ctrlKey: true,

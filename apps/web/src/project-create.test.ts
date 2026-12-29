@@ -5,10 +5,26 @@ import {
   einsteinSeed,
   blankSeed,
   projectNameFromZipFilename,
+  uniqueName,
 } from "./project-create.js";
 import { takePendingSeed } from "./pending-seed.js";
 import { IdbProjectStore, InMemoryKeyValueBackend } from "./idb-project-store.js";
 import { ADJECTIVES } from "./random-project-name.js";
+
+describe("uniqueName", () => {
+  it("numbers a name that the library already lists", () => {
+    expect(uniqueName("Article", ["Report"])).toBe("Article");
+    expect(uniqueName("Article", ["article ", "Report"])).toBe("Article 2");
+    expect(uniqueName("Article", ["Article", "Article 2"])).toBe("Article 3");
+  });
+
+  it("keeps the number within the length limit", () => {
+    const long = "x".repeat(MAX_PROJECT_NAME_LENGTH);
+    const name = uniqueName(long, [long]);
+    expect(name).toHaveLength(MAX_PROJECT_NAME_LENGTH);
+    expect(name.endsWith("x 2")).toBe(true);
+  });
+});
 
 describe("projectNameFromZipFilename (project-model redesign §3)", () => {
   it("strips a trailing .zip", () => {

@@ -1,4 +1,5 @@
 import { ui } from "../ui-locale.js";
+import { useDocumentTitle } from "../use-document-title.js";
 import { modelDisplayName } from "../model-display-name.js";
 /**
  * `SettingsApp` — the unified `/settings` surface (#19.7, Rail & Islands).
@@ -27,9 +28,9 @@ import { modelDisplayName } from "../model-display-name.js";
  * mount; the in-page nav uses plain `#<id>` anchors (native scroll, no router
  * involvement).
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProviderConfig } from "@galley/shared";
-import { navigate } from "../router.js";
+import { navigate, subscribeToRoute } from "../router.js";
 import { withBase } from "../base.js";
 import {
   SETTINGS_SECTIONS,
@@ -68,7 +69,12 @@ import {
   saveStoredProvider,
   clearStoredProvider,
 } from "../provider-storage.js";
-import { loadLocalProfile, updateLocalProfile } from "../local-profile.js";
+import {
+  loadLocalProfile,
+  MAX_DISPLAY_NAME_LENGTH,
+  updateLocalProfile,
+} from "../local-profile.js";
+import { detectMac, formatKeys } from "../use-shortcuts.js";
 import { getActiveAuthUser } from "../auth-gate.js";
 import {
   clearGithubConnection,
@@ -108,6 +114,16 @@ function GithubConnectSettings() {
   const [tokenDraft, setTokenDraft] = useState("");
   const [busy, setBusy] = useState<null | "validate">(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const tokenRef = useRef<HTMLInputElement>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
+  // The pressed button is replaced: keep keyboard focus in the card.
+  const connected = view !== null;
+  const shown = useRef(connected);
+  useEffect(() => {
+    if (shown.current === connected) return;
+    shown.current = connected;
+    (connected ? disconnectRef : tokenRef).current?.focus();
+  }, [connected]);
 
   const errorText = (err: unknown) =>
     err instanceof Error ? err.message : String(err);
@@ -118,7 +134,7 @@ function GithubConnectSettings() {
     setBusy("validate");
     setNote(null);
     try {
-      const { login } = await validateToken(draft);
+      const { login, warning } = await validateToken(draft);
       setTokenDraft(""); // write-only: the secret never lingers in component state
       if (!saveGithubConnection({ token: draft, login },undefined,remember)) {
         setNote({
@@ -128,7 +144,7 @@ function GithubConnectSettings() {
         return;
       }
       setView(loadRedactedGithubConnection());
-      setNote({ ok: true, text: `Connected as ${login}.` });
+      setNote(warning ? { ok: false, text: warning } : { ok: true, text: `Connected as ${login}.` });
     } catch (err) {
       setTokenDraft(""); // clear on failure too — no secret left in the DOM
       setNote({ ok: false, text: errorText(err) });
@@ -164,6 +180,7 @@ function GithubConnectSettings() {
           <label><input type="checkbox" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember GitHub on this device</label>
           <div className="settings-github-row">
             <input
+              ref={tokenRef}
               type="password"
               autoComplete="off"
               data-testid="github-token-input"
@@ -197,7 +214,10 @@ function GithubConnectSettings() {
           <p className="settings-github-connected">
             Connected as{" "}
             <strong data-testid="github-login">{view.login}</strong>.{" "}
+            {isTemporaryConnection(GITHUB_CONNECT_KEY) &&
+              `${ui("This connection ends when you reload the page.")} `}
             <button
+              ref={disconnectRef}
               type="button"
               className="settings-secondary"
               data-testid="github-disconnect"
@@ -207,9 +227,7 @@ function GithubConnectSettings() {
             </button>
           </p>
           <p className="settings-note">
-            Choose which repository each project pushes to from its Git panel —
-            pushing replaces the branch contents with that project’s current
-            files (one-way; Accapo never fetches from GitHub in this version).
+            {ui("Choose which repository each project uses in its Git panel. Pushing replaces the branch contents with that project’s current files. Fetch brings remote changes back for you to review before they are imported.")}
           </p>
         </>
       )}
@@ -284,6 +302,10 @@ export function SettingsApp() {
         : `Saved — the agent panel now uses ${label}.`);
     },
     onUseDemo() {
+      if (provider && !window.confirm(
+        ui("Switch to the demo model? The saved connection to {name}, with any API key, will be removed from this browser.")
+          .replace("{name}", provider.label ?? ui("your provider")),
+      )) return;
       if (!clearStoredProvider().ok) {
         setProvider(loadStoredProvider());
         setProviderNote("Could not confirm removal of the remembered provider. Check browser storage and retry.");
@@ -301,30 +323,33 @@ export function SettingsApp() {
   // When login is on, the boot AuthGate publishes the signed-in user before any
   // shell mounts (null in every auth-off run) — read it ONCE, same pattern as
   // ProjectApp. Prefill priority: a name the user already saved locally wins
-  // (an explicit override), else the auth-provided display, else empty.
+  // (an explicit override, unless cleared), else the auth-provided display, else empty.
   const [authUser] = useState(() => getActiveAuthUser());
   const [displayName, setDisplayName] = useState<string>(
-    () => loadLocalProfile().displayName ?? authUser?.display ?? "",
+    () => loadLocalProfile().displayName?.trim() || authUser?.display || "",
   );
-  const [nameSaved, setNameSaved] = useState(false);
+  const [nameSaved, setNameSaved] = useState<boolean | null>(null);
+  useDocumentTitle(ui("Settings"));
 
   // Deep link (#19.7 R8): `/settings#compile` etc. scrolls the section into
-  // view once the page is mounted (a pushState navigation never auto-scrolls).
+  // view (a pushState navigation never auto-scrolls), also from this page.
   useEffect(() => {
-    const section = sectionFromHash(window.location.hash);
-    if (!section) return;
-    const target = document.getElementById(section);
-    if (!target) return;
-    target.tabIndex = -1;
-    target.focus({preventScroll:true});
-    target.scrollIntoView({ block: "start" });
+    const showSection = () => {
+      const section = sectionFromHash(window.location.hash);
+      const target = section && document.getElementById(section);
+      if (!target) return;
+      target.tabIndex = -1;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({ block: "start" });
+    };
+    showSection();
+    return subscribeToRoute(showSection);
   }, []);
 
   const saveName = () => {
     const trimmed = displayName.trim();
-    updateLocalProfile({ displayName: trimmed });
+    setNameSaved(updateLocalProfile({ displayName: trimmed }).saved);
     setDisplayName(trimmed);
-    setNameSaved(true);
   };
 
   const sectionTitle = (id: SettingsSectionId) =>
@@ -332,7 +357,11 @@ export function SettingsApp() {
 
   const returnTo = settingsReturnHref(window.location.search);
   return (
-    <div className="settings-page" data-testid="settings-page">
+    <main
+      className="settings-page"
+      aria-labelledby="settings-title"
+      data-testid="settings-page"
+    >
       <div className="settings-page-inner">
         <div className="settings-topbar">
           <button
@@ -351,7 +380,7 @@ export function SettingsApp() {
         </div>
 
         <header className="settings-header">
-          <h1 className="settings-title">Settings</h1>
+          <h1 id="settings-title" className="settings-title">Settings</h1>
           <p className="settings-subtitle">
             Preferences for this browser — they apply everywhere you write, not
             to any one project. Project things (sharing, git remotes) live with
@@ -409,10 +438,11 @@ export function SettingsApp() {
                   data-testid="settings-display-name"
                   aria-label="Display name"
                   placeholder="Your name as collaborators see it"
+                  maxLength={MAX_DISPLAY_NAME_LENGTH}
                   value={displayName}
                   onChange={(e) => {
                     setDisplayName(e.target.value);
-                    setNameSaved(false);
+                    setNameSaved(null);
                   }}
                   onKeyDown={(e) => {
                     if (!e.nativeEvent.isComposing && e.key === "Enter") saveName();
@@ -436,6 +466,15 @@ export function SettingsApp() {
                   Saved. It takes effect the next time you join or share a live
                   session — peers already in a room keep seeing your old name
                   until then.
+                </p>
+              )}
+              {nameSaved === false && (
+                <p
+                  className="settings-note"
+                  data-testid="settings-display-name-unsaved"
+                  role="alert"
+                >
+                  {ui("Could not save your name in this browser. Check browser storage and try again.")}
                 </p>
               )}
               <AccountDataPanel user={authUser} />
@@ -574,7 +613,7 @@ export function SettingsApp() {
                 </button>
               </div>
               <p className="settings-note">
-                Also one keystroke away anywhere: <kbd>⌘J</kbd> toggles the
+                Also one keystroke away anywhere: <kbd>{formatKeys("Mod-j", detectMac())}</kbd> toggles the
                 theme.
               </p>
             </section>
@@ -692,6 +731,6 @@ export function SettingsApp() {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

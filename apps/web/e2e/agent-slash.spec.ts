@@ -24,6 +24,8 @@ test("slash: typing / offers quick-actions and picking one expands it in place",
   await composer.fill("/");
   await expect(list).toBeVisible();
   await expect(page.getByTestId("agent-slash-option-fix")).toBeVisible();
+  // The listbox owns options only, so screen readers can announce the position.
+  await expect(list.getByRole("listitem")).toHaveCount(0);
 
   // Typing filters it down to the matching action.
   await composer.fill("/fi");

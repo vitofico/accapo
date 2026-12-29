@@ -7,7 +7,7 @@
  * entry can never point at a section the page doesn't render.
  */
 
-import { parseRoute, routeHref } from "./router.js";
+import { currentRoute, parseRoute, routeHref } from "./router.js";
 
 export const SETTINGS_SECTIONS = [
   // Ordered most-reached-first for a collaboration-first, agent-forward tool:
@@ -51,6 +51,16 @@ export function settingsHref(section?: SettingsSectionId, from?: string): string
   const query = from ? `?from=${encodeURIComponent(from)}` : "";
   const hash = section ? `#${section}` : "";
   return `/settings${query}${hash}`;
+}
+
+/** {@link settingsHref} from the current page: "Back" returns here, or, on the
+ * settings page itself, still to where the person came from. */
+export function settingsHrefHere(section?: SettingsSectionId): string {
+  const route = currentRoute();
+  const from = route.kind === "settings"
+    ? settingsReturnHref(window.location.search)
+    : routeHref(route);
+  return settingsHref(section, from === "/" ? undefined : from);
 }
 
 /**

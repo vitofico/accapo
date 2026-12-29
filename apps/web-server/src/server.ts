@@ -125,6 +125,7 @@ import {
   isOidcEnabled,
   isOidcHttpAllowed,
   resolveAuthStores,
+  startAuthSweep,
   resolveInternalMembershipConfig,
 } from "./server-config.js";
 
@@ -317,6 +318,7 @@ async function buildAuthRouter(): Promise<Hono | null> {
         }
       : {}),
   };
+  startAuthSweep({ sessionStore, loginStateStore });
   return createOriginBoundAuthRouter(deps, publicAlias);
 }
 

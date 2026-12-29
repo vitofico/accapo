@@ -25,6 +25,8 @@ import {
   type BinaryAsset,
   type BlobStore,
 } from "@galley/collab";
+import { megabytes } from "./binary-files.js";
+import { ui } from "./ui-locale.js";
 
 /** Default per-project blob byte cap (generous — a paper's images, not a media library). */
 export const DEFAULT_BLOB_QUOTA_BYTES = 512 * 1024 * 1024;
@@ -43,7 +45,9 @@ export class BlobQuotaExceededError extends Error {
     readonly currentBytes: number,
   ) {
     super(
-      `Blob store is full: adding ${attemptedBytes} B would exceed the ${capBytes} B cap (currently ${currentBytes} B).`,
+      ui(
+        "This project has reached its {limit} limit for images and files.",
+      ).replace("{limit}", megabytes(capBytes)),
     );
     this.name = "BlobQuotaExceededError";
   }
@@ -229,6 +233,8 @@ export class IndexeddbBlobBackend implements BlobBackend {
         req.onsuccess = () => {
           const db = req.result;
           db.onversionchange = () => { db.close(); this.dbPromise = undefined; };
+          // Closed by the browser (storage pressure, cleared site data).
+          db.onclose = () => { this.dbPromise = undefined; };
           resolve(db);
         };
         req.onerror = () => reject(req.error ?? new Error("blob db open failed"));

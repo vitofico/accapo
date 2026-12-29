@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { searchProjectFiles, type SearchInputFile } from "./project-search.js";
+import { searchProjectFiles, splitSnippet, type SearchInputFile } from "./project-search.js";
 
 /** Tiny helper to build the {fileId, path, text} input rows tersely. */
 function file(fileId: string, path: string, text: string): SearchInputFile {
@@ -24,6 +24,25 @@ describe("searchProjectFiles — empty / no-match", () => {
     const r = searchProjectFiles(files, "zzz");
     expect(r.files).toEqual([]);
     expect(r.totalMatches).toBe(0);
+  });
+});
+
+describe("splitSnippet", () => {
+  it("shows a late match with the few words before it", () => {
+    const line = `${"word ".repeat(80)}needle${" more".repeat(80)}`;
+    const parts = splitSnippet(line, 400, 406);
+    expect(parts.hit).toBe("needle");
+    expect(parts.before).toMatch(/^…(word )+$/);
+    expect(parts.before.length).toBeLessThanOrEqual(17);
+    expect(parts.after).toMatch(/^( more)+.*…$/);
+    expect(parts.after.length).toBeLessThan(170);
+  });
+
+  it("keeps a short line whole and never splits a character", () => {
+    expect(splitSnippet("a needle b", 2, 8)).toEqual({ before: "a ", hit: "needle", after: " b" });
+    const faces = "😀".repeat(40);
+    const { before, after } = splitSnippet(`${faces}x!${faces.repeat(3)}`, 80, 81);
+    expect(before + after).not.toMatch(/\p{Surrogate}/u);
   });
 });
 

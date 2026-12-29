@@ -266,14 +266,22 @@ export class AggregateStorageQuota implements StorageQuota {
     };
   }
   allowGrowth(room: string, bytes: number): boolean {
-    const subject = this.owners.get(room);
-    if (!subject) return false;
-    const policy = this.policies.get(subject);
-    if (!policy || policy.expiresAt <= (this.options.now ?? Date.now)())
-      return false;
-    if (this.ownershipUncertain || this.uncertain.has(subject)) return false;
+    if (this.isUncertain(room)) return false;
+    const subject = this.owners.get(room)!;
     const total = this.totals.get(subject) ?? 0;
-    return total + bytes <= policy.maxBytes;
+    return total + bytes <= this.policies.get(subject)!.maxBytes;
+  }
+  /** The owner, the policy or the usage behind this room is not known right now. */
+  isUncertain(room: string): boolean {
+    const subject = this.owners.get(room);
+    const policy = subject && this.policies.get(subject);
+    return (
+      !subject ||
+      !policy ||
+      policy.expiresAt <= (this.options.now ?? Date.now)() ||
+      this.ownershipUncertain ||
+      this.uncertain.has(subject)
+    );
   }
   recordContent(room: string, bytes: number): void {
     this.update(this.usage,room,bytes);

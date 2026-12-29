@@ -132,6 +132,23 @@ describe("bundleProject (export-as-tar bundle)", () => {
     expect(names).toContain(".galley/project.json");
   });
 
+  it("refuses a file that shares its name with a folder, and names both", () => {
+    const main = { fileId: "m", path: "/main.typ", text: "" };
+    const chapter = { fileId: "c", path: "/notes/ch1.typ", text: "" };
+    const asText = bundleProject(snap([main, chapter, { fileId: "n", path: "/notes", text: "" }], "m"));
+    const asBinary = bundleProject(
+      { ...snap([main, chapter], "m"), binaryFiles: [{ fileId: "n", path: "/notes", hash: "h", mime: "image/png", size: 1, deleted: false }] },
+      new Map([["h", new Uint8Array(1)]]),
+    );
+    for (const out of [asText, asBinary]) {
+      if (!("error" in out)) throw new Error("expected a refusal");
+      expect(out.error).toContain("/notes is a file");
+      expect(out.error).toContain("/notes/ch1.typ");
+    }
+    const sameStem = snap([main, chapter, { fileId: "n", path: "/notes.typ", text: "" }], "m");
+    expect("bytes" in bundleProject(sameStem)).toBe(true);
+  });
+
   it("is deterministic: identical snapshots produce byte-identical bundles", () => {
     const build = () =>
       bundleProject(

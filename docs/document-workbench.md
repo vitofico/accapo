@@ -44,6 +44,10 @@ passage. Completeness requires both a non-empty response and an addressed/declin
 resolution. Final response-letter export is blocked while any item is incomplete;
 an explicitly incomplete draft remains available. Completed responses appear once.
 
+A typed response stays while you filter, page or switch files, until you reload. A
+record of another file offers to open that file for review. **Undo** restores a
+removed record until the next change.
+
 Save edited drafts and explicitly choose open/addressed/declined. Reviewing a
 revision produces a normal proposal. Accepting does not automatically mark the
 comment addressed. Download or copy the Markdown response letter with comments,
@@ -51,7 +55,8 @@ locations, decisions, draft replies and proposed revisions.
 
 All record types offer explicit relinking to the active document and, where
 applicable, a current source file, including after a rename. Relinking evidence
-clears the previous review. Bindings with a different selector can be removed
+clears the previous review. The excerpt and retained version stay unless you choose
+another source. Bindings with a different selector can be removed
 and created again.
 
 ## Review and persistence contract
@@ -76,8 +81,9 @@ Metadata changes (linking, reviewing, saving drafts, resolving, removing) requir
 explicit user actions and are blocked for viewers. Whole metadata saves use a
 fresh compare-and-swap check. Unsupported or malformed JSON is preserved and
 blocks saving. Limits are 100 total records, 500 KB per retained source version,
-64 KB per other field and 2 MB serialized metadata. CSV supports quoted commas,
-newlines and escaped quotes; ambiguous headers and non-scalar JSON are rejected.
+64 KB per other field and 2 MB serialized metadata. CSV supports quoted separators,
+newlines and escaped quotes. The first record sets the separator: a comma where it
+has one, otherwise a semicolon or tab; ambiguous headers and non-scalar JSON are rejected.
 
 Project browser persistence retains these records. Native source bundles (`.tar`)
 and git projections explicitly carry only validated `.galley/workbench.json` from
@@ -98,8 +104,8 @@ duplicate metadata entries and malformed/over-limit records fail closed. Other
 reserved/device/secret paths remain excluded; lookalike or normalized aliases do
 not gain metadata admission. Complete named versions now retain selected configuration while legacy versions retain their config-free
 projection and a restore omitting workbench records leaves current records intact.
-Only the bounded regular-file ustar format emitted by Galley's source bundle is
-supported (`.tar.gz`, Git-repository archives and general tar extensions are not).
+Only the bounded regular-file ustar format emitted by Galley's source bundle,
+with a PAX path record before a path ustar cannot hold, is supported (`.tar.gz`, Git-repository archives and general tar extensions are not).
 The separate response letter download is portable Markdown. No automatic claim
 checking, implicit data replacement, provider-based response generation or
 unlinked dependency discovery is implied.

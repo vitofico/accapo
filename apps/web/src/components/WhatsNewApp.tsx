@@ -3,6 +3,8 @@ import { getActiveAuthUser } from "../auth-gate.js";
 import { withBase } from "../base.js";
 import { navigate, routeHref } from "../router.js";
 import { settingsHref, type SettingsSectionId } from "../settings-sections.js";
+import { ui } from "../ui-locale.js";
+import { useDocumentTitle } from "../use-document-title.js";
 import { AccountChip } from "./AccountChip.js";
 
 type Update = {
@@ -175,6 +177,7 @@ export function WhatsNewApp() {
     new URLSearchParams(window.location.search).get("from") ?? undefined;
   const authUser = getActiveAuthUser();
   const title = useRef<HTMLHeadingElement>(null);
+  useDocumentTitle(ui("What’s new"));
   useEffect(() => {
     markUpdateSeen();
     window.scrollTo(0, 0);

@@ -8,6 +8,7 @@ import {
   MAX_EMBEDDING_REQUEST_BYTES,
 } from "./embeddings.js";
 import { readGeneratedImage } from "./generated-image.js";
+import { logFailure, UpstreamError } from "./log-failure.js";
 
 export interface ManagedProviderConfig {
   baseUrl: string;
@@ -67,10 +68,9 @@ interface SvincoloCatalog {
   partial: boolean;
 }
 
-class TemporaryCatalogFailure extends Error {}
-
 function isTemporaryFailure(error: unknown): boolean {
-  if (error instanceof TemporaryCatalogFailure) return true;
+  if (error instanceof UpstreamError)
+    return [408, 500, 502, 503, 504].includes(error.status ?? 0);
   if (!(error instanceof Error)) return false;
   if (error.name === "TimeoutError") return true;
   const code = (error.cause as { code?: string } | undefined)?.code;
@@ -94,9 +94,7 @@ async function readCatalog(
   });
   if (!response.ok) {
     await response.body?.cancel();
-    if ([408, 500, 502, 503, 504].includes(response.status))
-      throw new TemporaryCatalogFailure();
-    throw new Error("Model catalog unavailable");
+    throw new UpstreamError(`HTTP ${response.status}`, response.status);
   }
   const catalog = (await response.json()) as {
     data?: Array<{
@@ -114,7 +112,7 @@ async function readCatalog(
     catalog.svincolo?.api_version !== 1 ||
     (kind === "anthropic" && typeof catalog.has_more !== "boolean")
   ) {
-    throw new Error("Invalid Svincolo model catalog");
+    throw new UpstreamError("invalid model catalog");
   }
   const models: CatalogModel[] = [];
   for (const entry of catalog.data) {
@@ -175,7 +173,7 @@ function catalogReader(config: ManagedProviderConfig, request: typeof fetch) {
             throw result.reason;
         }
         if (first.status === "rejected" && second.status === "rejected")
-          throw new TemporaryCatalogFailure();
+          throw first.reason;
         const missing: SvincoloCatalog = { models: [], partial: true };
         const openai = first.status === "fulfilled" ? first.value : missing;
         const anthropic = second.status === "fulfilled" ? second.value : missing;
@@ -240,7 +238,8 @@ export function createManagedProviderRouter(
         partial,
       };
       return c.json(result);
-    } catch {
+    } catch (error) {
+      logFailure("model catalog", error);
       return c.json({ error: "Could not load models." }, 502);
     }
   });
@@ -356,7 +355,8 @@ export function createManagedProviderRouter(
           },
         );
         return await readGeneratedImage(response);
-      } catch {
+      } catch (error) {
+        if (!c.req.raw.signal.aborted) logFailure("image request", error);
         return c.json(
           { error: "Could not get an image from Svincolo. Try again." },
           502,
@@ -404,7 +404,8 @@ export function createManagedProviderRouter(
       let model: CatalogModel | undefined;
       try {
         model = (await catalog()).models.find((entry) => entry.id === id);
-      } catch {
+      } catch (error) {
+        logFailure("model catalog", error);
         return c.json(
           {
             error: { message: "Could not check the model catalog. Try again." },
@@ -460,8 +461,9 @@ export function createManagedProviderRouter(
           });
         }
         await response.body?.cancel();
-      } catch {
-        // Network errors can include the internal Svincolo URL.
+        logFailure("model request", response.status);
+      } catch (error) {
+        if (!c.req.raw.signal.aborted) logFailure("model request", error);
       }
       return c.json(
         { error: { message: "Could not reach the model service. Try again." } },

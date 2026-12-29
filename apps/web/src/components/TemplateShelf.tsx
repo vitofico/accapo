@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectInput } from "@galley/shared";
-import { initCompiler } from "../compiler-assets.js";
+import { compileErrorText, initCompiler } from "../compiler-assets.js";
 import {
   createProjectWithBinaries,
   projectProfileGuard,
 } from "../import-create.js";
 import { shelf, shelfPath, templateCopy } from "../template-shelf.js";
-import { projectSearchKey } from "../ui-locale.js";
+import { projectSearchKey, ui, uiFill } from "../ui-locale.js";
 import "./template-shelf.css";
 import { Preview } from "./Preview.js";
 
@@ -52,7 +52,7 @@ export function SaveTemplate({
         const rendered = await compiler.render(input);
         if (!rendered.ok || !rendered.pages.length)
           throw Error(
-            rendered.diagnostics.map((d) => d.message).join(" ") || "No proof.",
+            rendered.diagnostics.map((d) => d.message).join(" ") || ui("No proof."),
           );
         if (run.current === id)
           setProof({
@@ -65,9 +65,7 @@ export function SaveTemplate({
       }
     } catch (error) {
       if (run.current === id)
-        setMessage(
-          error instanceof Error ? error.message : "Local proof unavailable.",
-        );
+        setMessage(compileErrorText(error) ?? ui("Local proof unavailable."));
     } finally {
       setBusy(false);
     }
@@ -80,17 +78,16 @@ export function SaveTemplate({
         if (!e.currentTarget.open) invalidate();
       }}
     >
-      <summary>Save a private template</summary>
+      <summary>{ui("Save a private template")}</summary>
       {open && (
         <>
           <p>
-            Only checked files are copied on this device. Replace identifying
-            details with prompts below. Source comments inside selected files
-            remain. History, chats, review threads and hidden records are
-            excluded.
+            {ui(
+              "Only checked files are copied on this device. Replace identifying details with prompts below. Source comments inside selected files remain. History, chats, review threads and hidden records are excluded.",
+            )}
           </p>
           <label>
-            Template name
+            {ui("Template name")}
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -98,11 +95,16 @@ export function SaveTemplate({
             />
           </label>
           {name && !name.trim() && (
-            <small role="status">Enter a name with more than spaces.</small>
+            <small role="status">
+              {ui("Enter a name with more than spaces.")}
+            </small>
           )}
           <div className="template-shelf-controls">
             <small role="status">
-              {included.length} of {paths.length} files included
+              {uiFill("{n} of {total} files included", {
+                n: included.length,
+                total: paths.length,
+              })}
             </small>
             {paths.length > 1 && (
               <>
@@ -114,7 +116,7 @@ export function SaveTemplate({
                     setPicked(new Set(paths));
                   }}
                 >
-                  Include all files
+                  {ui("Include all files")}
                 </button>
                 <button
                   type="button"
@@ -124,7 +126,7 @@ export function SaveTemplate({
                     setPicked(new Set([source.main]));
                   }}
                 >
-                  Main file only
+                  {ui("Main file only")}
                 </button>
               </>
             )}
@@ -144,11 +146,11 @@ export function SaveTemplate({
                 }}
               />
               <bdi>{path}</bdi>
-              {path === source.main && " (required)"}
+              {path === source.main && ` (${ui("required")})`}
             </label>
           ))}
           <label>
-            Main source for new copies
+            {ui("Main source for new copies")}
             <textarea
               rows={8}
               value={main ?? original}
@@ -159,22 +161,24 @@ export function SaveTemplate({
             />
           </label>
           <p>
-            Omitted files ·{" "}
-            {paths.filter((p) => !picked.has(p)).join(", ") || "none"}
+            {ui("Omitted files")} ·{" "}
+            {paths.filter((p) => !picked.has(p)).join(", ") || ui("none")}
           </p>
           <button type="button" disabled={busy} onClick={() => void compile()}>
-            Check included files locally
+            {ui("Check included files locally")}
           </button>
           {shown && (
             <>
               <p className="template-shelf-files">
-                Checked locally with {included.join(", ")}. All included files
-                are saved, even those unused in the proof.
+                {uiFill(
+                  "Checked locally with {files}. All included files are saved, even those unused in the proof.",
+                  { files: included.join(", ") },
+                )}
               </p>
               <Preview
                 temporary
                 svg={shown.svg}
-                placeholder="Private proof"
+                placeholder={ui("Private proof")}
                 testId="shelf-preview"
               />
               <button
@@ -184,7 +188,7 @@ export function SaveTemplate({
                   try {
                     assertProfile();
                   } catch {
-                    setMessage("The current profile changed. Reopen Projects.");
+                    setMessage(ui("The current profile changed. Reopen Projects."));
                     return;
                   }
                   setBusy(true);
@@ -192,15 +196,15 @@ export function SaveTemplate({
                     await shelf("readwrite", (s) =>
                       s.add(shown.input, name.trim()),
                     );
-                    setMessage("Saved to Private templates in Library.");
+                    setMessage(ui("Saved to Private templates in Library."));
                   } catch {
-                    setMessage("Use a unique name and check browser storage.");
+                    setMessage(ui("Use a unique name and check browser storage."));
                   } finally {
                     setBusy(false);
                   }
                 }}
               >
-                Save reviewed template
+                {ui("Save reviewed template")}
               </button>
             </>
           )}
@@ -217,25 +221,44 @@ export function TemplateShelf() {
   const [names, list] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  useEffect(() => {
-    void shelf("readonly", (s) => s.getAllKeys())
-      .then((keys) => list(keys.map(String)))
-      .catch(() => {});
-  }, []);
+  const [unreadable, setUnreadable] = useState(false);
+  const load = () => {
+    void shelf("readonly", (s) => s.getAllKeys()).then(
+      (keys) => {
+        list(keys.map(String));
+        setUnreadable(false);
+      },
+      () => setUnreadable(true),
+    );
+  };
+  useEffect(load, []);
+  if (unreadable)
+    return (
+      <p role="status">
+        {ui(
+          "Private templates could not be read. Close other Accapo tabs and retry.",
+        )}{" "}
+        <button type="button" onClick={load}>
+          {ui("Retry")}
+        </button>
+      </p>
+    );
   if (!names.length) return null;
   const matches = names.filter((name) =>
     projectSearchKey(name).includes(projectSearchKey(query.trim())),
   );
   return (
     <details>
-      <summary>Private templates ({names.length})</summary>
+      <summary>
+        {ui("Private templates")} ({names.length})
+      </summary>
       {(names.length > 1 || query) && (
         <div className="template-shelf-controls">
           <input
             ref={searchRef}
             type="search"
-            aria-label="Find a private template"
-            placeholder="Find a private template"
+            aria-label={ui("Find a private template")}
+            placeholder={ui("Find a private template")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -247,11 +270,11 @@ export function TemplateShelf() {
                 searchRef.current?.focus();
               }}
             >
-              Show all templates
+              {ui("Show all templates")}
             </button>
           )}
           {!matches.length && (
-            <small role="status">No private templates match.</small>
+            <small role="status">{ui("No private templates match.")}</small>
           )}
         </div>
       )}
@@ -292,23 +315,23 @@ export function TemplateShelf() {
                   );
                 } catch {
                   setMessage(
-                    "Could not open this template. Check storage and retry.",
+                    ui("Could not open this template. Check storage and retry."),
                   );
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              New from {name}
+              {uiFill("New from {name}", { name })}
             </button>
             <button
               type="button"
               disabled={busy}
-              aria-label={"Remove template " + name}
+              aria-label={uiFill("Remove template {name}", { name })}
               onClick={async () => {
                 if (
                   !window.confirm(
-                    "Remove template “" + name + "” from this device?",
+                    uiFill("Remove template “{name}” from this device?", { name }),
                   )
                 )
                   return;
@@ -317,11 +340,11 @@ export function TemplateShelf() {
                   await shelf("readwrite", (s) => s.delete(name));
                   list((old) => old.filter((n) => n !== name));
                 } catch {
-                  setMessage("The template could not be removed.");
+                  setMessage(ui("The template could not be removed."));
                 }
               }}
             >
-              Remove
+              {ui("Remove")}
             </button>
           </li>
         ))}

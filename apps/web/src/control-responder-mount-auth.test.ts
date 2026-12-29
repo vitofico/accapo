@@ -9,7 +9,7 @@
  * suite continues to pin that path untouched; here we additionally prove the
  * registration seam is never consulted.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as Y from "yjs";
 import { bytesToBase64Url, type DocHost } from "@galley/collab";
 import {
@@ -295,5 +295,92 @@ describe("auth ON — resume re-registers the persisted room before re-joining",
     expect(mgr.isEnabled()).toBe(false);
     expect(h.joins).toHaveLength(0); // never joined an unregistered room
     expect(store.getItem(AGENT_ACCESS_SESSION_KEY)).not.toBeNull(); // kept for next load
+  });
+
+  describe("while the server cannot be reached", () => {
+    const page = new EventTarget();
+    beforeEach(() => {
+      vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+      vi.stubGlobal("removeEventListener", page.removeEventListener.bind(page));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    function unreachable(answers: RegisterCapabilityRoomResult[]) {
+      const store = makeMemoryStore();
+      seed(store);
+      const asked: string[] = [];
+      const h = makeHarness({
+        authActive: () => true,
+        sessionStore: store,
+        registerControlRoom: async (room) => {
+          asked.push(room);
+          return answers.shift() ?? { ok: true };
+        },
+      });
+      return { store, asked, h, mgr: getControlResponderManager(h.deps) };
+    }
+    const DOWN: RegisterCapabilityRoomResult = { ok: false, error: "down", reason: "unreachable" };
+
+    it("resumes the SAME room once the browser is online again", async () => {
+      const { asked, h, mgr } = unreachable([DOWN]);
+      await flush();
+      expect(mgr.getState()).toMatchObject({ enabled: false, reconnecting: true });
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      expect(mgr.getState()).toMatchObject({
+        enabled: true,
+        reconnecting: false,
+        controlRoom: RESUME_ROOM,
+        error: null,
+      });
+      expect(asked).toEqual([RESUME_ROOM, RESUME_ROOM]);
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      expect(h.joins).toEqual([RESUME_ROOM]);
+    });
+
+    it("enable() tries the stored room before it mints a new one", async () => {
+      const { asked, mgr } = unreachable([DOWN]);
+      await flush();
+      mgr.enable();
+      await flush();
+      expect(asked).toEqual([RESUME_ROOM, RESUME_ROOM]);
+      expect(mgr.getState().controlRoom).toBe(RESUME_ROOM);
+    });
+
+    it("stops after the server refused the room, and enable() then mints a new one", async () => {
+      const { asked, mgr } = unreachable([DOWN, { ok: false, error: "no", reason: "refused" }]);
+      await flush();
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      expect(asked).toHaveLength(2);
+      expect(mgr.getState()).toMatchObject({ enabled: false, reconnecting: false, error: "no" });
+      mgr.enable();
+      await flush();
+      expect(mgr.isEnabled()).toBe(true);
+      expect(mgr.getState().controlRoom).not.toBe(RESUME_ROOM);
+    });
+
+    it("a revoke, here or in another tab, ends the attempts", async () => {
+      const here = unreachable([DOWN]);
+      await flush();
+      here.mgr.disable();
+      expect(here.store.getItem(AGENT_ACCESS_SESSION_KEY)).toBeNull();
+      expect(here.h.revoked).toEqual([RESUME_ROOM]);
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      expect(here.asked).toHaveLength(1);
+
+      __resetControlResponderManagerForTests();
+      const other = unreachable([DOWN]);
+      await flush();
+      other.store.removeItem(AGENT_ACCESS_SESSION_KEY);
+      page.dispatchEvent(new Event("online"));
+      await flush();
+      expect(other.asked).toHaveLength(1);
+      expect(other.mgr.getState()).toMatchObject({ enabled: false, reconnecting: false });
+    });
   });
 });

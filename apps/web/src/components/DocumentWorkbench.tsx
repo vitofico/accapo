@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { RevisionHistory } from "../revision-render.js";
 import { LivingNumberPicker } from "./LivingNumberPicker.js";
 import { DiffReview } from "./DiffReview.js";
@@ -15,6 +15,7 @@ import {
   reviewerCompleteness,
   reviewerQueue,
   uniquePassage,
+  type ReviewerItem,
   type Workbench,
   type WorkbenchFile,
 } from "../document-workbench.js";
@@ -25,6 +26,7 @@ import type { Compiler } from "@galley/compiler";
 import { initCompiler } from "../compiler-assets.js";
 import { compileInputKey } from "../useCompiler.js";
 import { Preview } from "./Preview.js";
+import { ui } from "../ui-locale.js";
 
 import {
   workbenchScratchInput,
@@ -48,7 +50,58 @@ type Proposal = {
   expectedInputKey: string;
   expectedScratchInputKey: string;
 };
-export function DocumentWorkbench({
+type RecordKind = "bindings" | "evidence" | "reviews";
+type ResponseFields = Record<
+  "reviewer" | "response" | "revision" | "state",
+  string
+>;
+/** What outlives the switch to another file, which starts every form anew. */
+type Carried = {
+  /** Typed but unsaved responses, by the saved response they started from. */
+  drafts: Map<string, ResponseFields>;
+  /** The record to show once its file is open. */
+  show: { kind: RecordKind; id: string } | null;
+};
+const ELEMENT_ID: Record<RecordKind, string> = {
+  bindings: "binding-",
+  evidence: "evidence-",
+  reviews: "review-",
+};
+/** Identifies a saved response, so that a draft never covers a newer one. */
+const savedResponse = (item: ReviewerItem) =>
+  `${item.id}:${item.response}:${item.revision}:${item.state}`;
+const focusRecord = (kind: RecordKind, id: string) =>
+  document.getElementById(ELEMENT_ID[kind] + id)?.focus();
+
+type Props = {
+  revisionHistory?: RevisionHistory;
+  jumpToPassage?: (fileId: string, offset?: number) => void;
+  onImportSource: (name: string, text: string) => boolean;
+  captureSelection?: () => { text: string; anchor: string } | null;
+  captureAnchor?: (fileId: string, from: number, to: number) => string;
+  resolveAnchor?: (anchor: string) => WorkbenchAnchorRange | null;
+  buildInput: (scratch: string) => CompileInput;
+  files: WorkbenchFile[];
+  activePath: string;
+  activeFileId: string;
+  source: string;
+  metadataText: string;
+  canMutate: boolean;
+  onSave: (next: string, expected: string) => boolean;
+  onAccept: (run: WorkbenchAcceptRequest) => boolean;
+};
+export function DocumentWorkbench(props: Props) {
+  const carried = useRef<Carried>({ drafts: new Map(), show: null });
+  return (
+    <FileWorkbench
+      key={props.activeFileId}
+      {...props}
+      carried={carried.current}
+    />
+  );
+}
+
+function FileWorkbench({
   files,
   activePath,
   activeFileId,
@@ -64,24 +117,21 @@ export function DocumentWorkbench({
   resolveAnchor,
   revisionHistory,
   jumpToPassage,
-}: {
-  revisionHistory?: RevisionHistory;
-  jumpToPassage?: (fileId: string, offset: number) => void;
-  onImportSource: (name: string, text: string) => boolean;
-  captureSelection?: () => { text: string; anchor: string } | null;
-  captureAnchor?: (fileId: string, from: number, to: number) => string;
-  resolveAnchor?: (anchor: string) => WorkbenchAnchorRange | null;
-  buildInput: (scratch: string) => CompileInput;
-  files: WorkbenchFile[];
-  activePath: string;
-  activeFileId: string;
-  source: string;
-  metadataText: string;
-  canMutate: boolean;
-  onSave: (next: string, expected: string) => boolean;
-  onAccept: (run: WorkbenchAcceptRequest) => boolean;
-}) {
-  const [message, setMessage] = useState("");
+  carried,
+}: Props & { carried: Carried }) {
+  const root = useRef<HTMLDetailsElement>(null);
+  const [message, setMessage] = useState({ text: "", failed: false });
+  const report = (text: string) => setMessage({ text, failed: false });
+  const fail = (error: unknown) =>
+    setMessage({
+      text: error instanceof Error ? error.message : String(error),
+      failed: true,
+    });
+  const [removed, setRemoved] = useState<{
+    kind: RecordKind;
+    index: number;
+    record: Workbench[RecordKind][number];
+  } | null>(null);
   const [compiled, setCompiled] = useState(false);
   const [pending, setPending] = useState<Proposal | null>(null);
   const [reviewerFilter, setReviewerFilter] = useState("");
@@ -104,27 +154,77 @@ export function DocumentWorkbench({
   } catch {
     invalid = true;
   }
+  /** Show every reviewer comment from the page that holds this one. */
+  const showReview = (id: string) => {
+    setReviewerFilter("");
+    setReviewStateFilter("all");
+    setReviewPage(Math.floor(data.reviews.findIndex((r) => r.id === id) / 20));
+    setSelectedReview(id);
+  };
+  useEffect(() => {
+    const { show } = carried;
+    carried.show = null;
+    if (!show || !root.current) return;
+    root.current.open = true;
+    if (show.kind === "reviews") showReview(show.id);
+    else focusRecord(show.kind, show.id);
+  }, []);
   const save = (next: Workbench, expected = metadataText) => {
     const serialized = JSON.stringify(next, null, 2);
     try {
       readWorkbench(serialized);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      fail(error);
       return false;
     }
     const ok = onSave(serialized, expected);
-    setMessage(
-      ok
-        ? "Saved in this project."
-        : "Project metadata changed. Review the current records and retry.",
-    );
+    if (ok) {
+      setRemoved(null);
+      report("Saved in this project.");
+    } else
+      fail("Project metadata changed. Review the current records and retry.");
     return ok;
+  };
+  const remove = (kind: RecordKind, id: string) => {
+    const index = data[kind].findIndex((record) => record.id === id);
+    const record = data[kind][index];
+    if (
+      record &&
+      save({ ...data, [kind]: data[kind].filter((r) => r.id !== id) })
+    ) {
+      setRemoved({ kind, index, record });
+      report(ui("Removed."));
+    }
+  };
+  const undoRemove = () => {
+    if (!removed) return;
+    const { kind, index, record } = removed;
+    const records = [...data[kind]] as (typeof record)[];
+    records.splice(index, 0, record);
+    if (save({ ...data, [kind]: records }))
+      requestAnimationFrame(() => focusRecord(kind, record.id));
+  };
+  /** The way to a record of another file, in place of its review button. */
+  const openToReview = (kind: RecordKind, id: string, path: string) => {
+    const target = files.find((file) => file.path === path);
+    if (path === activePath || !target || !jumpToPassage) return null;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          carried.show = { kind, id };
+          jumpToPassage(target.fileId);
+        }}
+      >
+        {ui("Open {path} to review").replace("{path}", path)}
+      </button>
+    );
   };
   const act = (action: () => void) => {
     try {
       action();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      fail(error);
     }
   };
   const submit = (
@@ -323,7 +423,7 @@ export function DocumentWorkbench({
               (
                 form.elements.namedItem("targetAnchor") as HTMLInputElement
               ).value = selected.anchor;
-              setMessage(
+              report(
                 "Document selection attached. Identical sentences remain distinct.",
               );
             })
@@ -340,7 +440,7 @@ export function DocumentWorkbench({
               "targetAnchor",
             ) as HTMLInputElement
           ).value = "";
-          setMessage("Using pasted passage matching instead.");
+          report("Using pasted passage matching instead.");
         }}
       >
         Use pasted passage
@@ -365,11 +465,20 @@ export function DocumentWorkbench({
     reviewPage * 20,
     reviewPage * 20 + 20,
   );
+  const fields = (item: ReviewerItem): ResponseFields =>
+    carried.drafts.get(savedResponse(item)) ?? {
+      ...item,
+      reviewer: item.reviewer ?? "Unassigned",
+    };
   const letterItems = draftLetter ? data.reviews : completion.complete;
   const selectedOrigin =
     origins.find((file) => file.path === sourceSelectionPath) ?? origins[0];
   return (
-    <details className="document-workbench" data-testid="document-workbench">
+    <details
+      ref={root}
+      className="document-workbench"
+      data-testid="document-workbench"
+    >
       <summary>
         Document workbench · numbers, evidence, reviewer responses
       </summary>
@@ -377,7 +486,20 @@ export function DocumentWorkbench({
         Explicit links and retained source versions stay in this project. Review
         states record your decisions; they do not verify truth.
       </p>
-      {message && <p role="status">{message}</p>}
+      <div className="document-workbench-message">
+        <p role="status">{!message.failed && message.text}</p>
+        <p role="alert">{message.failed && message.text}</p>
+        {removed && (
+          <button
+            key={removed.record.id}
+            type="button"
+            autoFocus
+            onClick={undoRemove}
+          >
+            {ui("Undo")}
+          </button>
+        )}
+      </div>
       {invalid ? (
         <p role="alert">
           Workbench metadata is invalid or unsupported. Repair
@@ -397,11 +519,8 @@ export function DocumentWorkbench({
                   jump={jumpToPassage}
                   history={canMutate ? revisionHistory : undefined}
                   review={(id) => {
-                    setReviewerFilter("");
-                    setReviewStateFilter("all");
-                    setReviewPage(Math.floor(data.reviews.findIndex(r => r.id === id) / 20));
-                    setSelectedReview(id);
-                    requestAnimationFrame(() => document.getElementById("review-" + id)?.focus());
+                    showReview(id);
+                    requestAnimationFrame(() => focusRecord("reviews", id));
                   }}
                 />
               </Suspense>
@@ -424,9 +543,7 @@ export function DocumentWorkbench({
                   event.currentTarget.value = "";
                   if (!file) return;
                   if (file.size > MAX_SOURCE_VERSION) {
-                    setMessage(
-                      "Data file exceeds the 500 KB retained-version limit",
-                    );
+                    fail("Data file exceeds the 500 KB retained-version limit");
                     return;
                   }
                   void file
@@ -436,17 +553,13 @@ export function DocumentWorkbench({
                         throw new Error("Choose a CSV or JSON file");
                       if (file.name.toLowerCase().endsWith(".json"))
                         JSON.parse(text);
-                      setMessage(
-                        onImportSource(file.name, text)
-                          ? "Data file imported into this project."
-                          : "Import failed: the path exists or this project is read-only. Rename the file and retry.",
-                      );
+                      if (!onImportSource(file.name, text))
+                        throw new Error(
+                          "Import failed: the path exists or this project is read-only. Rename the file and retry.",
+                        );
+                      report("Data file imported into this project.");
                     })
-                    .catch((error) =>
-                      setMessage(
-                        error instanceof Error ? error.message : String(error),
-                      ),
-                    );
+                    .catch(fail);
                 }}
               />
             </label>
@@ -497,6 +610,7 @@ export function DocumentWorkbench({
                 <blockquote>{binding.passage}</blockquote>
                 <RelinkForm
                   files={origins}
+                  sourcePath={binding.sourcePath}
                   activePath={activePath}
                   onLink={(passage, origin) =>
                     act(() => {
@@ -537,42 +651,35 @@ export function DocumentWorkbench({
                   <summary>Retained source version</summary>
                   <pre>{binding.sourceVersion}</pre>
                 </details>
-                <button
-                  disabled={binding.targetPath !== activePath}
-                  onClick={() =>
-                    act(() => {
-                      const result = refreshedBinding(binding, files);
-                      const updated = {
-                        ...data,
-                        bindings: data.bindings.map((b) =>
-                          b.id === binding.id ? result.binding : b,
-                        ),
-                      };
-                      if (result.search === result.replace) {
-                        save(updated);
-                        return;
-                      }
-                      propose(result.search, result.replace, updated, [
-                        {
-                          path: binding.sourcePath,
-                          text: result.binding.sourceVersion,
-                        },
-                      ]);
-                    })
-                  }
-                >
-                  Preview reviewed refresh
-                </button>
-                <button
-                  onClick={() =>
-                    save({
-                      ...data,
-                      bindings: data.bindings.filter(
-                        (b) => b.id !== binding.id,
-                      ),
-                    })
-                  }
-                >
+                {openToReview("bindings", binding.id, binding.targetPath) ?? (
+                  <button
+                    disabled={binding.targetPath !== activePath}
+                    onClick={() =>
+                      act(() => {
+                        const result = refreshedBinding(binding, files);
+                        const updated = {
+                          ...data,
+                          bindings: data.bindings.map((b) =>
+                            b.id === binding.id ? result.binding : b,
+                          ),
+                        };
+                        if (result.search === result.replace) {
+                          save(updated);
+                          return;
+                        }
+                        propose(result.search, result.replace, updated, [
+                          {
+                            path: binding.sourcePath,
+                            text: result.binding.sourceVersion,
+                          },
+                        ]);
+                      })
+                    }
+                  >
+                    Preview reviewed refresh
+                  </button>
+                )}
+                <button onClick={() => remove("bindings", binding.id)}>
                   Remove binding
                 </button>
               </article>
@@ -660,6 +767,7 @@ export function DocumentWorkbench({
                 })}>Relink claim using editor selection</button>}
                 <RelinkForm
                   files={origins}
+                  sourcePath={item.sourcePath}
                   activePath={activePath}
                   onLink={(passage, origin) =>
                     act(() => {
@@ -677,12 +785,14 @@ export function DocumentWorkbench({
                                 ...e,
                                 targetPath: activePath,
                                 passage,
-                                sourcePath: origin,
-                                sourceVersion: selected.text,
-                                excerpt: "",
-                                reviewed: false,
                                 targetAnchor: "",
-                                sourceAnchor: "",
+                                reviewed: false,
+                                ...(origin !== e.sourcePath && {
+                                  sourcePath: origin,
+                                  sourceVersion: selected.text,
+                                  excerpt: "",
+                                  sourceAnchor: "",
+                                }),
                               }
                             : e,
                         ),
@@ -797,14 +907,7 @@ export function DocumentWorkbench({
                 >
                   Attach current source version
                 </button>
-                <button
-                  onClick={() =>
-                    save({
-                      ...data,
-                      evidence: data.evidence.filter((e) => e.id !== item.id),
-                    })
-                  }
-                >
+                <button onClick={() => remove("evidence", item.id)}>
                   Remove evidence link
                 </button>
               </article>
@@ -976,11 +1079,19 @@ export function DocumentWorkbench({
                 />
                 <form
                   aria-label="Edit reviewer response"
-                  key={`${item.id}:${item.response}:${item.revision}:${item.state}`}
+                  key={savedResponse(item)}
+                  onChange={(event) =>
+                    carried.drafts.set(
+                      savedResponse(item),
+                      Object.fromEntries(
+                        new FormData(event.currentTarget),
+                      ) as ResponseFields,
+                    )
+                  }
                   onSubmit={(event) => {
                     event.preventDefault();
                     const f = new FormData(event.currentTarget);
-                    save({
+                    const ok = save({
                       ...data,
                       reviews: data.reviews.map((r) =>
                         r.id === item.id
@@ -996,26 +1107,27 @@ export function DocumentWorkbench({
                           : r,
                       ),
                     });
+                    if (ok) carried.drafts.delete(savedResponse(item));
                   }}
                 >
                   <label>
                     Reviewer or editor
                     <input
                       name="reviewer"
-                      defaultValue={item.reviewer ?? "Unassigned"}
+                      defaultValue={fields(item).reviewer}
                     />
                   </label>
                   <label>
                     Draft response
-                    <textarea name="response" defaultValue={item.response} />
+                    <textarea name="response" defaultValue={fields(item).response} />
                   </label>
                   <label>
                     Proposed replacement
-                    <textarea name="revision" defaultValue={item.revision} />
+                    <textarea name="revision" defaultValue={fields(item).revision} />
                   </label>
                   <label>
                     Resolution
-                    <select name="state" defaultValue={item.state}>
+                    <select name="state" defaultValue={fields(item).state}>
                       <option value="open">Open</option>
                       <option value="addressed">Addressed</option>
                       <option value="declined">Declined</option>
@@ -1023,37 +1135,38 @@ export function DocumentWorkbench({
                   </label>
                   <button>Save response draft</button>
                 </form>
-                <button
-                  disabled={item.targetPath !== activePath || !item.revision}
-                  onClick={() =>
-                    act(() =>
-                      propose(
-                        item.passage,
-                        item.revision,
-                        {
-                          ...data,
-                          reviews: data.reviews.map((r) =>
-                            r.id === item.id
-                              ? { ...r, passage: r.revision, targetAnchor: "" }
-                              : r,
+                {!item.revision ? (
+                  <p>
+                    {ui("Save a proposed replacement to review it in the document.")}
+                  </p>
+                ) : (
+                  openToReview("reviews", item.id, item.targetPath) ?? (
+                    <button
+                      disabled={item.targetPath !== activePath}
+                      onClick={() =>
+                        act(() =>
+                          propose(
+                            item.passage,
+                            item.revision,
+                            {
+                              ...data,
+                              reviews: data.reviews.map((r) =>
+                                r.id === item.id
+                                  ? { ...r, passage: r.revision, targetAnchor: "" }
+                                  : r,
+                              ),
+                            },
+                            [],
+                            item.targetAnchor,
                           ),
-                        },
-                        [],
-                        item.targetAnchor,
-                      ),
-                    )
-                  }
-                >
-                  Review proposed revision
-                </button>
-                <button
-                  onClick={() =>
-                    save({
-                      ...data,
-                      reviews: data.reviews.filter((r) => r.id !== item.id),
-                    })
-                  }
-                >
+                        )
+                      }
+                    >
+                      Review proposed revision
+                    </button>
+                  )
+                )}
+                <button onClick={() => remove("reviews", item.id)}>
                   Remove comment
                 </button>
               </article>
@@ -1151,7 +1264,7 @@ export function DocumentWorkbench({
                       ) {
                         setPending(null);
                       } else {
-                        setMessage(
+                        fail(
                           "The document, source or metadata changed. Reject this proposal and preview again.",
                         );
                       }
@@ -1238,13 +1351,17 @@ function ScratchPreview({
 
 function RelinkForm({
   files,
+  sourcePath,
   activePath,
   onLink,
 }: {
   files?: WorkbenchFile[];
+  /** The source linked now, kept unless the reader chooses another. */
+  sourcePath?: string;
   activePath: string;
   onLink: (passage: string, origin: string) => void;
 }) {
+  const linked = files?.some((file) => file.path === sourcePath);
   return (
     <details>
       <summary>Relink to current document or source</summary>
@@ -1266,7 +1383,13 @@ function RelinkForm({
         {files && (
           <label>
             Current source project file
-            <select name="origin">
+            <select
+              key={sourcePath}
+              name="origin"
+              required
+              defaultValue={linked ? sourcePath : ""}
+            >
+              {!linked && <option value="">{ui("Choose a source file")}</option>}
               {files.map((f) => (
                 <option key={f.fileId} value={f.path}>
                   {f.path}

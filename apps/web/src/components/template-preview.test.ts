@@ -4,7 +4,7 @@ import {
   universeTemplate,
   templateCategory,
 } from "./template-preview.js";
-import type { ProjectTemplate } from "../templates/index.js";
+import { findTemplate, type ProjectTemplate } from "../templates/index.js";
 it("personalizes exactly the source that will be created and safely quotes Typst strings", () => {
   const template: ProjectTemplate = {
     id: "article",
@@ -27,6 +27,14 @@ it("personalizes exactly the source that will be created and safely quotes Typst
   expect(template.files[0]!.text).toContain('title: "Old"');
   expect(result.id).not.toBe(template.id);
   expect(templateCategory(template)).toBe("Reports and research");
+});
+it("keeps the person's job title when a CV project gets a name", () => {
+  const cv = personalizeTemplate(findTemplate("cv")!, "CV 2027", "Ada Example");
+  const main = cv.files.find((file) => file.path === cv.main)!.text;
+  expect(main).toContain('title: "Numerical Software Engineer"');
+  expect(main).toContain('name: "Ada Example"');
+  expect(main).toContain('#set document(title: "CV 2027", author: "Ada Example")');
+  expect(cv.name).toBe("CV 2027");
 });
 it("requires exact Universe versions and named entry points without creating a project", () => {
   expect(() => universeTemplate("@preview/report", "template", "")).toThrow(

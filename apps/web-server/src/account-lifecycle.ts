@@ -7,9 +7,11 @@ import {
   FsProjectStore,
   FsGroupStore,
   FsCapabilityRoomRegistry,
+  FsConnectorTokenStore,
   FsSessionStore,
 } from "@galley/persistence";
 import type { Project, CapabilityRoomRecord } from "@galley/shared";
+import { logFailure } from "./log-failure.js";
 
 const safe = /^[A-Za-z0-9_-]{1,128}$/;
 const locks = new Map<string, Promise<unknown>>();
@@ -232,6 +234,9 @@ export class FsAccountLifecycle {
       for (const id of i.groups) {
         await this.groups.removeAccountMember(id, subject);
       }
+      const tokens = new FsConnectorTokenStore(this.options.dataDir);
+      for (const token of await tokens.list())
+        if (token.createdBy === subject) await tokens.remove(token.hash);
       // Keep only an irreversible, hashed fence and idempotent receipt. Backups must replay it.
       const receipt = {
         version: 1,
@@ -422,6 +427,8 @@ export function createAccountLifecycleRouter(
           return c.json({ error: "not_found" }, 404);
       }
     } catch (error) {
+      if (!(error instanceof AccountClosureConflict))
+        logFailure(`account ${c.req.param("action")}`, error);
       return c.json(
         {
           error:

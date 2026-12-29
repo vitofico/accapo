@@ -1,3 +1,5 @@
+import { ui } from "../ui-locale.js";
+
 /**
  * The text shown in the preview pane when there is no rendered page yet (`svg`
  * is null). Historically this was a flat `ready ? "Compiling…" : "Loading
@@ -22,6 +24,8 @@
 export interface PreviewPlaceholderState {
   /** Whether the compiler has finished initializing. */
   ready: boolean;
+  /** Initialization failed; the shell offers a retry beside this text. */
+  initFailed?: boolean;
   /** Number of ERROR-severity diagnostics from the latest compile. */
   errorCount: number;
   /** H1: a recompile is in flight (past the busy threshold). */
@@ -32,10 +36,12 @@ export interface PreviewPlaceholderState {
 
 export function previewPlaceholder({
   ready,
+  initFailed,
   errorCount,
   busy,
   pageCount,
 }: PreviewPlaceholderState): string {
+  if (initFailed) return ui("The compiler could not start. Check your connection and try again.");
   if (!ready) return "Loading compiler…";
   if (errorCount > 0) {
     return `Couldn't compile — ${errorCount} ${errorCount === 1 ? "error" : "errors"}. See the diagnostics below.`;

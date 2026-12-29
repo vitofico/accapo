@@ -13,14 +13,12 @@ import { test, expect } from "@playwright/test";
  *   - authors a `## Constraints` block (max-words: 5, required-section) via the
  *     ⌘K → "Project instructions…" modal and Saves;
  *   - asserts the card appears showing the live word count in an UNMET state
- *     (the default doc is well over 5 words; the Introduction section is missing);
+ *     once the document holds more than 5 words (the Introduction section is missing);
  *   - the summary chip reports "to go", not "All goals met".
  */
 test("18.7: writing-goals card is opt-in and shows live unmet progress", async ({ page }) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(e.message));
-  // Boot the Einstein demo so the active document is comfortably over the 5-word
-  // goal below (the blank starter would be borderline).
   await page.goto("/?seed=einstein");
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
 
@@ -53,10 +51,15 @@ test("18.7: writing-goals card is opt-in and shows live unmet progress", async (
   const card = page.getByTestId("writing-goals");
   await expect(card).toBeVisible();
 
-  // Word goal: the default document is well over 5 words → unmet (shows "over").
+  // Word goal: the cover sheet only sets up the document, so nothing counts until
+  // prose is written. Eight words are three over.
   const words = page.getByTestId("writing-goals-words");
-  await expect(words).toContainText(/\/\s*5 words/);
-  await expect(page.getByTestId("writing-goals-words-over")).toBeVisible();
+  await expect(words).toContainText("0 / 5 words");
+  await page.locator('[data-testid="editor"] .cm-content').click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("\nLight is grain and wave in one body.\n");
+  await expect(words).toContainText("8 / 5 words");
+  await expect(page.getByTestId("writing-goals-words-over")).toHaveText("3 over");
 
   // Required "Introduction" section is missing (default doc has no such heading).
   const section = page.getByTestId("writing-goals-section");

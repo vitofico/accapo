@@ -37,7 +37,13 @@ Configure explicit operator-reachable URLs in `installation.json`:
 node scripts/installation-doctor.mjs check installation.json
 ```
 
-A failed check exits nonzero and identifies a fixed check code. Prefixes such as
+A failed check exits nonzero and identifies a fixed check code. Read the first
+failure of a service: the later ones often follow from it. `<service>.reachable`
+fails when no HTTP answer arrives within three seconds, or the address redirects.
+`<service>.endpoint` fails when an answer arrives that is not the expected JSON,
+which usually means a wrong or unset `GALLEY_METRICS_TOKEN` on one side. `require`
+accepts only `serverCopy`, `hostedConnector` and `auto`, each `true` or `false`.
+Prefixes such as
 `/sync` are retained. The doctor does not create projects, issue grants or mutate
 live documents. Complete the end-to-end close-all-tabs/reconnect test before
 promising hosted durability. Static builds can declare
@@ -56,7 +62,11 @@ service. An optional service that is not configured cannot block readiness.
 Metrics are cumulative since process start. Web and connector report aggregate active,
 completed, failed/refused counts and total/max duration. Relay reports active room and
 connection counts, pending persistence writes, write duration, persistence/load/
-compaction failures and storage totals. Compile reports its own fixed latency buckets
+compaction failures and storage totals. It also counts the connections it refused or
+cut, by reason: `closedAuth`, `closedOrigin`, `closedRooms` (room table full),
+`closedRate`, `closedAwareness` (presence limits), `closedSlowPeer` (could not keep
+up), `closedUnresponsive` (stopped answering) and `closedRetired`. If these stay flat
+while people report disconnects, look at the network or proxy. Compile reports its own fixed latency buckets
 and admission counters. A zero storage total can mean accounting is disabled; it does
 not establish that a deployment stores no documents. No per-document lag estimate is
 claimed. Poll readiness separately from capacity and storage-failure counters.
@@ -66,7 +76,7 @@ requests. Repeated signals cannot bypass that drain. The default compile deadlin
 at least 30 seconds or its configured worker timeout plus five seconds; connector gets
 95 seconds. Forced expiry exits nonzero. Kubernetes grace periods and Compose stop
 deadlines exceed the application deadlines; increase both when increasing compile
-budgets. A request interrupted by a hard deadline remains an uncertain outcome: read
+budgets. The model proxy gives running answers 60 seconds to finish. A request interrupted by a hard deadline remains an uncertain outcome: read
 the project/proposal/checkpoint status before retrying an applying operation.
 
 ## Take and rehearse an offline backup

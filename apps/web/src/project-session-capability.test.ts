@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createProjectSession,
   connectProjectSession,
+  disconnectProjectSession,
 } from "./project-session.js";
 import {
   __resetCapabilityRoomsClientForTests,
@@ -150,25 +151,34 @@ describe("connectProjectSession — auth ON (#1 slice 2)", () => {
     session.destroy();
   });
 
-  it("NEVER connects when registration fails (the error is tracked for the popover)", async () => {
+  it("NEVER connects when registration fails, says why, and registers again on the next attempt", async () => {
     g.__GALLEY_CONFIG__ = { auth: true };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: false,
-        status: 401,
-        json: async () => ({ ok: false, code: "unauthenticated" }),
-      })),
-    );
+    const fetchSpy = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, code: "unauthenticated" }),
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
     const session = makeSession();
     await session.whenReady;
     const probe = probeSocketFactory();
-    connectProjectSession(session, "ws://localhost:1234", ROOM, {
-      socketFactory: probe.factory,
-    });
+    const onRegistrationFailed = vi.fn(() => disconnectProjectSession(session));
+    const share = () =>
+      connectProjectSession(session, "ws://localhost:1234", ROOM, {
+        socketFactory: probe.factory,
+        onRegistrationFailed,
+      });
+    share();
     await flush();
     expect(probe.calls).toHaveLength(0); // no socket, no doc bytes
     expect(peekShareRegistration(ROOM)?.status).toBe("error");
+    expect(onRegistrationFailed).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/sign/i));
+
+    share();
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(onRegistrationFailed).toHaveBeenCalledTimes(2);
+    expect(probe.calls).toHaveLength(0);
     session.destroy();
   });
 

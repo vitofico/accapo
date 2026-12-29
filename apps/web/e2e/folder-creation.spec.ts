@@ -146,3 +146,61 @@ test("a read-only viewer gets no new-folder affordance", async ({ browser }) => 
     await ctxV.close();
   }
 });
+
+test("a refused file or folder name keeps the typed text and creates nothing", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  const files = page.getByTestId("project-file");
+  const count = await files.count();
+  const notice = page.getByTestId("accept-notice");
+
+  const file = page.getByRole("textbox", { name: "New file path" });
+  for (const path of ["/.galley/x.typ", "../x.typ", "/a//b.typ"]) {
+    await file.fill(path);
+    await file.press("Enter");
+    await expect(notice).toContainText("valid, non-reserved project path");
+    await expect(file).toHaveValue(path);
+    await page.getByTestId("notice-dismiss").click();
+  }
+
+  const folder = page.getByRole("textbox", { name: "New folder name" });
+  await folder.fill(".galley/notes");
+  await folder.press("Enter");
+  await expect(notice).toContainText("valid, non-reserved project path");
+  await expect(folder).toHaveValue(".galley/notes");
+  await expect(files).toHaveCount(count);
+
+  // A corrected name goes through, and the subfolder field follows the same rule.
+  await folder.fill("notes");
+  await folder.press("Enter");
+  await page.getByTestId("rename-input").press("Escape");
+  await page.getByRole("button", { name: "New subfolder in /notes" }).click();
+  const subfolder = page.getByRole("textbox", { name: "Name of the new subfolder in /notes" });
+  await subfolder.fill("..");
+  await subfolder.press("Enter");
+  await expect(subfolder).toHaveValue("..");
+  await expect(files).toHaveCount(count + 1);
+});
+
+test("New file in this folder moves to the name field, ready for the name", async ({ page }) => {
+  await gotoEditor(page);
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  await page.getByTestId("new-folder-path").fill("chapters");
+  await page.getByTestId("add-folder").click();
+  await page.getByTestId("rename-input").press("Escape");
+
+  const input = page.getByTestId("new-file-path");
+  await page.getByRole("button", { name: "New file in /chapters" }).click();
+  await expect(input).toBeFocused();
+  await page.keyboard.type("one.typ");
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-testid="project-file"][data-path="/chapters/one.typ"]')).toBeVisible();
+
+  // The context menu runs the same action, and its focus restore must not win.
+  await page.locator('[data-testid="project-folder"][data-path="/chapters"]').click({ button: "right" });
+  await page.getByTestId("menu-new-file-in-folder").click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("/chapters/");
+});

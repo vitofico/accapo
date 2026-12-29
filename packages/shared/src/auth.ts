@@ -92,11 +92,13 @@ export interface OidcLoginState {
 /**
  * One-time login-state storage. `consume` ALWAYS deletes the entry (so a `state`
  * can never be replayed, even an expired one) and returns it only if still valid
- * at `nowMs` — expired states burn and return null.
+ * at `nowMs` — expired states burn and return null. `deleteExpired` reaps the
+ * attempts whose callback never came.
  */
 export interface OidcLoginStateStore {
   put(state: OidcLoginState): Promise<void>;
   consume(state: string, nowMs: number): Promise<OidcLoginState | null>;
+  deleteExpired(nowMs: number): Promise<void>;
 }
 
 /**

@@ -136,6 +136,13 @@ describe("refDiagnostics ignores comments and raw blocks", () => {
     expect(diags[0]!.message).toContain("@broken");
   });
 
+  it("a bare web address hides neither a broken ref nor a label after it", () => {
+    expect(refDiagnostics("see https://x.org then @missing", []).map((d) => d.message)).toEqual([
+      "unknown reference @missing",
+    ]);
+    expect(refDiagnostics("= See https://x.org <links>\n@links", [])).toEqual([]);
+  });
+
   it("a <label> inside a comment does not satisfy a real ref", () => {
     const src = "// <ghost> defined only in a comment\n@ghost";
     const diags = refDiagnostics(src, []);

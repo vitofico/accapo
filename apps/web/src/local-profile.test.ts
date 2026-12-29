@@ -72,17 +72,18 @@ describe("updateLocalProfile (#19.4 join identity)", () => {
   it("merges a patch and persists it, keeping the stable userId", () => {
     const store = fakeStore();
     const minted = loadLocalProfile(store);
-    const next = updateLocalProfile({ displayName: "Bobbie", namePromptSeen: true }, store);
+    const { profile: next, saved } = updateLocalProfile({ displayName: "Bobbie", namePromptSeen: true }, store);
     expect(next.userId).toBe(minted.userId);
     expect(next.displayName).toBe("Bobbie");
     expect(next.namePromptSeen).toBe(true);
+    expect(saved).toBe(true);
     const stored = JSON.parse(store.getItem(LOCAL_PROFILE_KEY) as string) as LocalProfile;
     expect(stored).toEqual(next);
   });
 
   it("a skip persists namePromptSeen without inventing a displayName", () => {
     const store = fakeStore();
-    const next = updateLocalProfile({ namePromptSeen: true }, store);
+    const { profile: next } = updateLocalProfile({ namePromptSeen: true }, store);
     expect(next.namePromptSeen).toBe(true);
     expect(next.displayName).toBeUndefined();
     // A later load sees the flag → the prompt never re-appears.
@@ -91,7 +92,7 @@ describe("updateLocalProfile (#19.4 join identity)", () => {
 
   it("mints a profile first when none exists yet", () => {
     const store = fakeStore();
-    const next = updateLocalProfile({ displayName: "Ada" }, store);
+    const { profile: next } = updateLocalProfile({ displayName: "Ada" }, store);
     expect(next.userId.startsWith("local-")).toBe(true);
     expect(loadLocalProfile(store).displayName).toBe("Ada");
   });
@@ -100,7 +101,20 @@ describe("updateLocalProfile (#19.4 join identity)", () => {
     const store = fakeStore({
       [LOCAL_PROFILE_KEY]: JSON.stringify({ userId: "local-keep" } satisfies LocalProfile),
     });
-    const next = updateLocalProfile({ displayName: "X" }, store);
+    const { profile: next } = updateLocalProfile({ displayName: "X" }, store);
     expect(next.userId).toBe("local-keep");
+  });
+
+  it("reports a name the browser refused to store", () => {
+    const store = {
+      ...fakeStore({ [LOCAL_PROFILE_KEY]: JSON.stringify({ userId: "local-keep" }) }),
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    expect(updateLocalProfile({ displayName: "X" }, store)).toEqual({
+      profile: { userId: "local-keep", displayName: "X" },
+      saved: false,
+    });
   });
 });

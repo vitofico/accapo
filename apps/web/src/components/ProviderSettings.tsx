@@ -1,5 +1,7 @@
 import { isTemporaryConnection } from "../connection-storage.js";
 import { PROVIDER_KEY } from "../provider-storage.js";
+import { ui } from "../ui-locale.js";
+import { TECHNICAL_FIELD } from "./technical-field.js";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   createModelClient,
@@ -42,10 +44,27 @@ type ProviderDraft = {
   upstreamId: string;
 };
 
-type AvailableModels = Extract<
-  Awaited<ReturnType<typeof listProviderModels>>,
-  { ok: true }
->;
+type ModelListing = Awaited<ReturnType<typeof listProviderModels>>;
+type AvailableModels = Extract<ModelListing, { ok: true }>;
+
+/** Why the models could not be loaded, and what to correct. */
+function listingProblem(failure: Extract<ModelListing, { ok: false }>): string {
+  switch (failure.reason) {
+    case "unauthorized":
+      return ui("The provider rejected the API key.");
+    case "network":
+      return ui("The browser could not reach this address. It may be offline or may not allow browser requests.");
+    case "malformed":
+      return ui("This address did not return a model list. Check the base URL.");
+    case "server":
+      return failure.status === 404
+        ? ui("No model list at this address. Check the base URL, or enter the text model ID.")
+        : ui("Could not load models. The provider answered with error {status}. Try again later, or enter the text model ID.")
+            .replace("{status}", String(failure.status));
+    case "unsupported":
+      return ui("This connection cannot list models. Enter the text model ID.");
+  }
+}
 
 type SettingsProps = {
   config: ProviderConfig | null;
@@ -133,7 +152,9 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     modelsRequest.current++;
   }, []);
 
-  function resetDiscovery(imageModelId = "") {
+  // Editing the connection keeps the chosen image model, as it keeps the text model.
+  // A proxy hides the image model without forgetting it.
+  function resetDiscovery(imageModelId = directImages ? selectedImageModel : imageModel) {
     modelsRequest.current++;
     setCatalog(undefined);
     setFilter("");
@@ -167,6 +188,10 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
     // serve multiple named upstreams. Credentials stay with their provider.
   };
 
+  // Pasted values often carry a space or a line break. The drafts stay as typed.
+  const key = apiKey.trim();
+  const proxy = proxyUrl.trim();
+  const upstream = upstreamId.trim();
   const build = (): ProviderConfig => ({
     kind,
     label: label || kind,
@@ -180,8 +205,8 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       endpointDestination(effectiveBaseUrl).scope === "loopback",
     transport:
       mode === "direct"
-        ? { mode: "direct", ...(apiKey ? { apiKey } : {}) }
-        : { mode: "proxy", proxyUrl, upstreamId },
+        ? { mode: "direct", ...(key ? { apiKey: key } : {}) }
+        : { mode: "proxy", proxyUrl: proxy, upstreamId: upstream },
     ...(kind === "openai-compatible" && useResponses
       ? { responsesApi: true }
       : {}),
@@ -193,20 +218,20 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
   };
   const missing = [
     !selectedTextModel && "a text model",
-    mode === "proxy" && !proxyUrl.trim() && "proxy URL",
-    mode === "proxy" && !upstreamId.trim() && "upstream ID",
+    mode === "proxy" && !proxy && "proxy URL",
+    mode === "proxy" && !upstream && "upstream ID",
   ].filter(Boolean);
   const invalid = !!missing.length || invalidTime(total) || invalidTime(idle);
   const original = config?.transport;
   const previous = PRESETS[config?.kind ?? "openai-compatible"];
   const dirty = kind !== (config?.kind ?? "openai-compatible") ||
-    baseUrl !== (config?.baseUrl ?? previous.baseUrl) ||
+    baseUrl.trim() !== (config?.baseUrl ?? previous.baseUrl) ||
     selectedTextModel !== (config?.model ?? "") ||
     selectedImageModel !== (config?.imageModel ?? "") ||
     mode !== (original?.mode ?? "direct") ||
     (mode === "direct"
-      ? apiKey !== (original?.mode === "direct" ? original.apiKey ?? "" : "")
-      : original?.mode !== "proxy" || proxyUrl !== original.proxyUrl || upstreamId !== original.upstreamId) ||
+      ? key !== (original?.mode === "direct" ? original.apiKey ?? "" : "")
+      : original?.mode !== "proxy" || proxy !== original.proxyUrl || upstream !== original.upstreamId) ||
     (kind === "openai-compatible" && useResponses) !== (config?.responsesApi ?? false) ||
     totalTimeout !== (config?.modelTimeoutMs ?? 300000) ||
     idleTimeout !== (config?.modelIdleTimeoutMs ?? 60000) ||
@@ -265,9 +290,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       setCatalog(undefined);
       setLoadFailed(true);
       setManual(true);
-      setModelStatus(
-        "Could not load models. Check the endpoint and credentials, or enter the text model ID.",
-      );
+      setModelStatus(listingProblem(result));
     }
   };
 
@@ -291,6 +314,8 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
           <label className="settings-row">
             Base URL
             <input
+              {...TECHNICAL_FIELD}
+              inputMode="url"
               value={baseUrl}
               onChange={(event) => {
                 setBaseUrl(event.currentTarget.value);
@@ -354,6 +379,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
         <label className="settings-row">
           Text model ID
           <input
+            {...TECHNICAL_FIELD}
             value={model}
             onChange={(event) => setModel(event.currentTarget.value)}
             placeholder={isOllama ? "Enter an installed model ID" : "Enter the provider’s model ID"}
@@ -431,6 +457,8 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
             <label className="settings-row">
               Proxy URL
               <input
+                {...TECHNICAL_FIELD}
+                inputMode="url"
                 value={proxyUrl}
                 onChange={(e) => setProxyUrl(e.target.value)}
                 data-testid="provider-proxyurl"
@@ -439,6 +467,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
             <label className="settings-row">
               Upstream ID
               <input
+                {...TECHNICAL_FIELD}
                 value={upstreamId}
                 onChange={(e) => setUpstreamId(e.target.value)}
                 data-testid="provider-upstream"
@@ -485,7 +514,7 @@ function ProviderForm({config, onSave, onUseDemo, discard}: SettingsProps & {dis
       </div>
       <label><input type="checkbox" data-testid="provider-remember" checked={remember} onChange={event=>setRemember(event.target.checked)}/> Remember on this device</label>
       {remember
-        ? <small>Saving replaces the remembered connection{mode === "direct" && apiKey ? " and stores this key in this browser" : ""}.</small>
+        ? <small>Saving replaces the remembered connection{mode === "direct" && key ? " and stores this key in this browser" : ""}.</small>
         : <p>Use in memory until reload. This keeps any earlier saved settings.</p>}
       {missing.length > 0 && <p role="status">Enter {missing.join(", ")} to test or use this provider.</p>}
       {dirty && <div className="settings-actions">

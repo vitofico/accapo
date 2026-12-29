@@ -452,3 +452,38 @@
 .agent-literal-options code {
   white-space: pre-wrap;
 }
+
+/* Files picked with @ or in the context controls, each with a way out. */
+.agent-context-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.4rem 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+}
+.agent-context-files li {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding-left: 0.6rem;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--chrome-border);
+  border-radius: var(--radius-pill);
+}
+.agent-context-files button {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .agent-context-files button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

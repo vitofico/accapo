@@ -27,7 +27,12 @@
  * `WebSocketLike`, so `@galley/collab` stays network-library-free.
  */
 
-import type { WebSocketLike, SchedulerLike } from "./websocket-transport.js";
+import {
+  linkWorked,
+  reconnectDelay,
+  type WebSocketLike,
+  type SchedulerLike,
+} from "./websocket-transport.js";
 import {
   encodeFrame,
   decodeFrame,
@@ -216,6 +221,8 @@ export interface BlobTransportOptions {
   terminalVerifier?: BlobTerminalVerifier;
   /** Timer seam (tests). Defaults to globalThis timers. */
   scheduler?: SchedulerLike;
+  /** Source of reconnect jitter, from 0 to 1 (tests). Defaults to Math.random. */
+  random?: () => number;
   /** Monotonic clock (tests). Defaults to Date.now. */
   now?: () => number;
   /** Mint a transfer id. Defaults to a random token; injectable for tests. */
@@ -308,8 +315,6 @@ interface Outbound {
   nextToSend: number;
   /** Highest CONTIGUOUS index the receiver has ACKed (-1 = none). */
   acked: number;
-  /** Whether the receiver has confirmed (ACKed/COMPLETEd) our HEADER yet. */
-  headerConfirmed: boolean;
   lastActivity: number;
   resolve: () => void;
   reject: (err: Error) => void;
@@ -328,6 +333,8 @@ export class BlobTransport {
   private wantConnected = false;
   private reconnectTimer: unknown;
   private attempt = 0;
+  private openedAt: number | undefined;
+  private received = false;
   private sweepTimer: unknown;
 
   private readonly requests = new Map<string, RequestFrame>();
@@ -350,6 +357,7 @@ export class BlobTransport {
   private expectedBytesOutstanding = 0;
   private readonly opts: ResolvedOpts;
   private readonly scheduler: SchedulerLike;
+  private readonly random: () => number;
   private readonly now: () => number;
   private readonly mintTransferId: () => string;
   private readonly onReceiveSettled: ((transferId: string) => void) | undefined;
@@ -384,6 +392,7 @@ export class BlobTransport {
         options.requireExpectation ?? DEFAULTS.requireExpectation,
     };
     this.scheduler = options.scheduler ?? defaultScheduler;
+    this.random = options.random ?? Math.random;
     this.now = options.now ?? Date.now;
     this.mintTransferId = options.mintTransferId ?? randomToken;
     this.onBlob = options.onBlob;
@@ -566,26 +575,30 @@ export class BlobTransport {
   private openSocket(): void {
     const socket = this.factory();
     socket.binaryType = "arraybuffer";
+    this.openedAt = undefined;
+    this.received = false;
     const open = (): void => {
-      this.attempt = 0;
+      this.openedAt = Date.now();
       if (this.requestRetryMs === 0)
         for (const request of this.requests.values()) this.send_(request);
       else {
         this.retryRequests();
         this.armRequestRetry();
       }
-      // Resume outbound transfers that were mid-flight before a (re)connect. A
-      // send-before-open or a drop before the first ACK could otherwise strand
-      // the receiver: re-send the HEADER if it isn't confirmed, then re-prime the
-      // window from the last contiguous ACK (rework §B5).
+      // Restart outbound transfers that were mid-flight before a (re)connect. The
+      // receiver may have dropped its partial copy too (a relay restart closes
+      // both sockets), so begin again at the HEADER. A receiver that kept its
+      // copy re-ACKs that HEADER at its own progress and onAck skips ahead.
       for (const out of this.outbound.values()) {
         if (out.settled) continue;
-        if (!out.headerConfirmed) this.send_(out.header);
-        out.nextToSend = out.acked + 1;
+        this.send_(out.header);
+        out.acked = -1;
+        out.nextToSend = 0;
         this.pump(out);
       }
     };
     const message = (event: unknown): void => {
+      this.received = true;
       const data = asBytes((event as { data?: unknown }).data);
       if (data !== undefined) this.onFrameBytes(data);
     };
@@ -603,18 +616,16 @@ export class BlobTransport {
     this.unbind(socket);
     this.stopRequestRetry();
     this.socket = undefined;
-    // Inbound reassembly cannot survive a socket loss (the sender restarts on its
-    // own reconnect); drop partial transfers + release their reserved bytes.
+    // Inbound reassembly cannot survive a socket loss (the sender restarts from the
+    // header on its own reconnect); drop partial transfers + release their reserved bytes.
     this.clearInbound();
     if (!this.wantConnected || !this.opts.reconnect) {
       // No reconnect coming: fail outstanding sends so callers don't hang.
       this.failAllOutbound(new Error("blob channel disconnected"));
       return;
     }
-    const delay = Math.min(
-      this.opts.maxDelayMs,
-      this.opts.baseDelayMs * this.opts.factor ** this.attempt,
-    );
+    if (linkWorked(this.openedAt, this.received)) this.attempt = 0;
+    const delay = reconnectDelay(this.opts, this.attempt, this.random);
     this.attempt += 1;
     this.reconnectTimer = this.scheduler.setTimeout(() => {
       this.reconnectTimer = undefined;
@@ -828,7 +839,6 @@ export class BlobTransport {
       data: data.map((d) => ({ index: d.index, bytes: d.bytes })),
       nextToSend: 0,
       acked: -1,
-      headerConfirmed: false,
       lastActivity: this.now(),
       resolve,
       reject,
@@ -1223,12 +1233,12 @@ export class BlobTransport {
   private onAck(frame: { transferId: string; index: number }): void {
     const out = this.outbound.get(frame.transferId);
     if (out === undefined || out.settled) return;
-    // Any valid ACK confirms the header reached the receiver.
-    out.headerConfirmed = true;
     // Ignore an out-of-range ACK: it must be within [-? , data.length-1]. An ACK
     // of -1 (header-only resync) is allowed and advances nothing.
     if (frame.index < -1 || frame.index >= out.data.length) return;
     if (frame.index > out.acked) out.acked = frame.index;
+    // The receiver already holds everything up to its ACK.
+    out.nextToSend = Math.max(out.nextToSend, out.acked + 1);
     out.lastActivity = this.now();
     this.pump(out);
   }

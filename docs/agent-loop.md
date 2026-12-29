@@ -33,7 +33,7 @@ core trio:
 | Tool | Signature | Effect |
 | --- | --- | --- |
 | `list_files` | `() → string` | List the project's file paths. |
-| `read_file` | `(path) → string` | Read one project file by path (line-numbered, size-capped). |
+| `read_file` | `(path, startLine?, endLine?) → string` | Read one project file by path (line-numbered, size-capped). A cut result names the line to continue from. |
 | `search_project` | `(query) → string` | Literal, case-insensitive substring search across every file. |
 | `list_bibliography` | `() → string` | Compact, de-duplicated, globally-uniquely-keyed list of every `.bib` entry (`key — authors (year). title. doi/url`). **Prefer it over `read_file` for a bibliography** — a large `.bib` usually exceeds `read_file`'s cap and is silently truncated, whereas this returns one bounded line per entry. Only BibTeX `.bib` is covered, **not** Hayagriva `.yml`. |
 
@@ -157,7 +157,10 @@ The in-app driver assigns a unique run ID and captures the text dependencies,
 images and fonts before starting. Its isolated scratch compiler uses the selected
 local/server/auto policy, including trusted package routing; local mode never
 falls back to a server. A server check is identified in the trace. Stop cancels
-only that run's compiler and immediately releases the composer.
+only that run's compiler and immediately releases the composer. The chat keeps
+the text a stopped or failed run already produced, and the prompt returns to the
+composer unless something else was typed there. Unsent text stays with its chat,
+in memory only.
 
 Project reads and searches use the captured dependency snapshot with the active
 scratch file overlaid, so they agree with `read_document`. Retrieval pins spans
@@ -184,7 +187,20 @@ Conversation history is opt-in and reviewable: at most six prior messages and
 12000 characters are resent to the currently selected model destination. New
 sessions begin with no history. Private sessions remain in memory; per-project
 retention and clearing affect optional conversation text, while audit and Undo
-records remain in their separate stores.
+records remain in their separate stores. A chat that loses all its messages this
+way is removed, unless it is open or still holds a draft or a run. The token cap
+and the choice to include recent conversation are remembered per project on this
+device.
+
+A project keeps up to 30 chats and stores at most 4000 characters per message;
+a shortened message says so. A new chat reuses an empty one, and asks before it
+removes the oldest conversation from a full list. A deleted chat can be restored
+for eight seconds while the panel stays open. Mention a file as `@/path.typ`, or
+as `@"/my notes.typ"` when the path contains spaces.
+
+In Auto mode a finished run waits at most 15 seconds for its restore point. When
+that fails, or the draft did not compile cleanly or no longer fits the document,
+the panel says why and leaves the draft for manual review.
 
 An explicit project-editing opt-in additionally advertises `propose_files` for
 bounded text `edit` and `create` operations. The tool stages an atomic batch in an

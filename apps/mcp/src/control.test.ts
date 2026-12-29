@@ -14,7 +14,9 @@ import {
   type DocHost,
   type WebSocketLike,
 } from "@galley/collab";
-import { joinControlRoom, verifyControlResponseSig } from "./control.js";
+import { classifyRefusal, joinControlRoom, verifyControlResponseSig } from "./control.js";
+import { envelope } from "./catalog.js";
+import { errorResult } from "./read-tools.js";
 import { joinRoom, type KernelSession } from "./session.js";
 import { startFakeControlResponder, type FakeResponderOptions } from "./fake-control-responder.js";
 
@@ -45,11 +47,15 @@ const SYNC_SERVER_SPECIFIER = "../../sync/src/sync-server.js";
 let server: SyncHandle;
 let syncUrl: string;
 
-beforeAll(async () => {
+async function startRelay(): Promise<SyncHandle> {
   const { startSyncServer } = (await import(SYNC_SERVER_SPECIFIER)) as {
     startSyncServer: (port?: number) => Promise<SyncHandle>;
   };
-  server = await startSyncServer(0);
+  return startSyncServer(0);
+}
+
+beforeAll(async () => {
+  server = await startRelay();
   syncUrl = `ws://127.0.0.1:${server.port}`;
 });
 
@@ -130,6 +136,97 @@ function firstText(result: unknown): string {
   return first?.text ?? "";
 }
 
+describe("a refused or undelivered control request", () => {
+  const envelopeOf = (failure: { error: string; code?: string }) =>
+    JSON.parse((envelope(errorResult(failure.error, failure.code)).content[0] as { text: string }).text).error;
+
+  it.each([
+    ["the document is not ready to compile yet", "compile_pending", true, /preview/],
+    ["the request to share this project was not approved in time", "approval_timeout", true, /dialog/],
+    ["another agent request is awaiting your decision", "approval_busy", true, /dialog/],
+    ["the request to share this project was declined", "approval_denied", false, /declined/],
+    ["the document is not ready to export yet", "project_not_ready", true, /settles/],
+    ["no compiled PDF is available to export right now", "export_unavailable", true, /settles/],
+    ["A scratch check is still running.", "compile_pending", true, /Wait/],
+    ["Project changed during scratch check.", "stale_preview", false, /preview/],
+    ["Scratch inputs exceed the 4 MiB limit.", "too_large", false, /Reduce/],
+    ["consent-required: anything", "consent_required", false, /grant/],
+  ])("%s → %s", (wire, code, retryable, recovery) => {
+    expect(envelopeOf(classifyRefusal(wire))).toMatchObject({
+      code, retryable, recovery: expect.stringMatching(recovery),
+    });
+  });
+
+  // The strings apps/web sends (ProjectApp.tsx, control-responder*.ts, paired-scratch.ts).
+  it.each([
+    "unknown project",
+    "unknown project or version",
+    "no file exists at that path in this version",
+    "no project is open to compile for that id",
+    "no project is open to export for that id",
+    "this session is viewing a shared project — it cannot compile it for the agent",
+    "this session is viewing a shared project — it cannot export it for the agent",
+    "the document could not be compiled for export",
+    "the project's byte channel is not connected",
+    "the project's byte channel is not securely authenticated for the agent",
+    "the compiled PDF could not be delivered to the agent",
+    "The live project cannot fit a complete scratch preview.",
+    "Scratch operations are invalid or no longer pending.",
+    "Scratch changes conflict with the current project.",
+    "Scratch asset is unavailable or too large.",
+    "Scratch asset is missing or changed.",
+    "The local scratch compiler is unavailable.",
+    "The browser cannot confirm this scratch check.",
+  ])("explains in the kernel's own words: %s", (wire) => {
+    const { error } = classifyRefusal(wire);
+    expect(error).not.toBe(classifyRefusal("some unknown refusal").error);
+    expect(error).not.toContain(wire);
+  });
+
+  it("reports an unreachable relay soon, not a missing browser after the whole wait", async () => {
+    const closed = await startRelay();
+    await closed.close();
+    const room = "ctl-no-relay";
+    const control = joinControlRoom(
+      { syncUrl: `ws://127.0.0.1:${closed.port}`, room, responseKey: RESPONSE_KEY },
+      { socketFactory: quietSocket, relayGraceMs: 50 },
+    );
+    try {
+      const started = Date.now();
+      const outcome = await control.rpc("list_projects", {}, 10_000);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(outcome).toMatchObject({ ok: false, code: "relay_unreachable", error: expect.stringContaining("--sync") });
+      expect(JSON.stringify(outcome)).not.toContain(room);
+    } finally {
+      control.destroy();
+    }
+  });
+});
+
+describe("control session over an unsteady link", () => {
+  it("keeps waiting for the answer when the relay link only drops for a moment", async () => {
+    const room = "ctl-link-drop";
+    let socket: WebSocketLike | undefined;
+    const control = joinControlRoom(
+      { syncUrl, room, responseKey: RESPONSE_KEY },
+      { socketFactory: (url) => (socket = quietSocket(url)), relayGraceMs: 20 },
+    );
+    let responder: { stop(): void } | undefined;
+    try {
+      await vi.waitFor(() => expect(control.relayConnected()).toBe(true));
+      const answer = control.rpc("list_projects", {}, 10_000);
+      socket!.close();
+      await vi.waitFor(() => expect(control.relayConnected()).toBe(false));
+      await new Promise((resolve) => setTimeout(resolve, 40)); // past the grace period
+      responder = startFakeControlResponder({ syncUrl, controlRoom: room, projects: PROJECTS, responseKey: RESPONSE_KEY });
+      expect(await answer).toMatchObject({ ok: true });
+    } finally {
+      responder?.stop();
+      control.destroy();
+    }
+  });
+});
+
 describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", () => {
   it("pairs and lists the project library (bounded, validated metadata)", async () => {
     const room = "ctl-list-projects";
@@ -181,9 +278,9 @@ describe("mcp kernel control mode ⇄ real relay ⇄ fake browser responder", ()
         arguments: { project: "proj-nope" },
       });
       expect(unknown.isError).toBe(true);
-      // MEDIUM-3: even this VERIFIED browser refusal surfaces only as the
-      // kernel's LOCAL generic line — no responder bytes reach the client.
-      expect(firstText(unknown)).toContain("the responder refused this request");
+      // MEDIUM-3: even this VERIFIED browser refusal surfaces only as a line
+      // written in the kernel — no responder bytes reach the client.
+      expect(firstText(unknown)).toMatch(/^list_versions: unknown-project:/);
       expect(firstText(unknown)).not.toContain("unknown project");
     } finally {
       k.destroy();

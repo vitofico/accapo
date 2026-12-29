@@ -283,6 +283,29 @@ describe("managed providers", () => {
     expect((await list()).status).toBe(502);
   });
 
+  it("logs why a managed request failed, without the token, the address or the prompt", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { list, send, embed, catalogs, fetch } = await setup();
+      const refused = () =>
+        Object.assign(new TypeError(`fetch failed ${baseUrl}`), { cause: { code: "ECONNREFUSED" } });
+      await list();
+      fetch.mockRejectedValueOnce(refused());
+      expect((await send("responses")).status).toBe(502);
+      fetch.mockRejectedValueOnce(refused());
+      expect((await embed({ purpose: "query", input: ["PRIVATE_TEXT"] })).status).toBe(502);
+      catalogs.openaiStatus = 401;
+      expect((await list()).status).toBe(502);
+      expect(log.mock.calls).toEqual([
+        ["[galley/web-server] model request failed: TypeError ECONNREFUSED"],
+        ["[galley/web-server] embedding request failed: TypeError ECONNREFUSED"],
+        ["[galley/web-server] model catalog failed: HTTP 401"],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("withholds a route whose binding changes during degraded discovery", async () => {
     const { list, catalogs } = await setup();
     await list();

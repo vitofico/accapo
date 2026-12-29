@@ -9,6 +9,8 @@ import {
 } from "../git-remote-config.js";
 import { saveSyncDestination } from "../sync-destination.js";
 import { clearRepoTarget } from "../github-repo-target.js";
+import { TECHNICAL_FIELD } from "./technical-field.js";
+import { ui } from "../ui-locale.js";
 
 /**
  * Generic git destination — the self-contained URL / branch / token form for any
@@ -75,7 +77,7 @@ export function GenericGitDestination({
       // Validation failure (e.g. credentials in the URL) — keep inputs, show why.
       // Still clear the token field so a secret never lingers in the DOM.
       setToken("");
-      setStatus({ ok: false, text: result.error ?? "Could not save." });
+      setStatus({ ok: false, text: ui(result.error ?? "Could not save.") });
       return;
     }
     setToken(""); // clear the secret from component state after persisting
@@ -88,7 +90,15 @@ export function GenericGitDestination({
   };
 
   return (
-    <div className="git-dest-form" data-testid="git-dest-generic-form">
+    <form
+      className="git-dest-form"
+      data-testid="git-dest-generic-form"
+      noValidate // saveRemoteConfig checks the URL and explains what is wrong
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
       <label className="git-sync-field">
         <span className="git-sync-label">Remote URL</span>
         <input
@@ -106,6 +116,7 @@ export function GenericGitDestination({
         <span className="git-sync-label">Branch (ref)</span>
         <input
           className="authoring-input git-sync-input"
+          {...TECHNICAL_FIELD}
           data-testid="git-sync-ref"
           type="text"
           placeholder="main"
@@ -150,15 +161,14 @@ export function GenericGitDestination({
           ← Back
         </button>
         <button
-          type="button"
+          type="submit"
           className="authoring-primary"
           data-testid="git-sync-save"
           disabled={!canSave}
-          onClick={save}
         >
           Save remote
         </button>
       </div>
-    </div>
+    </form>
   );
 }

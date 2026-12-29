@@ -411,3 +411,23 @@ describe("runAgent — deterministic constraints in iterate-until-clean", () => 
     expect(result.outcome).toBe("compiled_clean");
   });
 });
+
+describe("countWords — styled preambles and unspaced scripts", () => {
+  it.each([
+    ['#set page(\n  paper: "a4 (",\n  margin: 2cm,\n)\nHi', 1],
+    ['#show heading: it => [\n  He said "hi and (\n  #it.body\n]\nHi', 1],
+    ["#let f(x) = {\n  let y = [a b c]\n  y\n}\nHi", 1],
+    ["#set text(12pt)\nHi there", 2],
+    // A bracket that never closes must not swallow the document.
+    ["#let x = (\nHi there\n#set y(\nyou", 3],
+    ["See @fig-città <parte-è> now", 2],
+  ])("counts the prose of %j", (source, words) => {
+    expect(countWords(source)).toBe(words);
+  });
+
+  it("counts words of scripts without spaces, and leaves the rest alone", () => {
+    expect(countWords("你好世界这是中文")).toBeGreaterThan(1);
+    expect(countWords("ภาษาไทยง่าย")).toBeGreaterThan(1);
+    expect(countWords("한국어 문장 naïve don't")).toBe(4);
+  });
+});

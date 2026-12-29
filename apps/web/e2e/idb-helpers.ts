@@ -49,3 +49,36 @@ export async function committedUpdateCount(page: Page, dbPrefix: string): Promis
     });
   }, dbPrefix);
 }
+
+/** Add projects owned by this browser's local profile to an existing registry. */
+export async function seedProjects(page: Page, projects: { id: string; name: string }[]) {
+  await page.evaluate(async (rows) => {
+    const { userId } = JSON.parse(localStorage.getItem("galley.localProfile")!) as { userId: string };
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("galley-registry-v1");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction(["projects", "members"], "readwrite");
+        for (const { id, name } of rows) {
+          tx.objectStore("projects").put({ id, name, ownerId: userId });
+          tx.objectStore("members").put({ key: `${id}\u0000${userId}`, projectId: id, userId, role: "owner" });
+        }
+        tx.oncomplete = () => {
+          open.result.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }, projects);
+}
+
+/** Make every clipboard write fail, as a browser that blocks it does. */
+export async function blockClipboard(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error("clipboard denied")) },
+    });
+  });
+}

@@ -13,11 +13,12 @@
  * (export-failure) slices reuse so every surfaced outcome routes through one
  * banner with the right ARIA semantics.
  */
-import type { NoticeSeverity } from "./components/Notice.js";
+import type { NoticeAction, NoticeSeverity } from "./components/Notice.js";
 
 export interface AppNotice {
   readonly message: string;
   readonly severity: NoticeSeverity;
+  readonly action?: NoticeAction;
 }
 
 /** A failure the user must notice now (interrupts: `role="alert"`). */

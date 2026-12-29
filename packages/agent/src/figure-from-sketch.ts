@@ -1,4 +1,4 @@
-import { runSnippetCorrection } from "./snippet-correction.js";
+import { runSnippetCorrection, unwrapTypst } from "./snippet-correction.js";
 /**
  * Sketch → Typst (CeTZ) core (roadmap #8, sketch half) — multimodal, riding E3.
  *
@@ -16,7 +16,7 @@ import { runSnippetCorrection } from "./snippet-correction.js";
 
 import type { ContentPart, LanguageModelClient, ModelMessage } from "./model.js";
 import type { AgentCompiler } from "./run-agent.js";
-import { cetzScaffold, buildRetryPrompt, extractSnippet } from "./figure-to-typst.js";
+import { cetzScaffold, buildRetryPrompt } from "./figure-to-typst.js";
 import type { FigureResult } from "./figure-to-typst.js";
 
 export type { FigureResult } from "./figure-to-typst.js";
@@ -35,6 +35,8 @@ export interface SketchFigureInput {
   compiler: AgentCompiler;
   /** Cap on self-correction rounds. Defaults to 3. */
   maxAttempts?: number;
+  /** Stops the model call and any further round; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -68,8 +70,15 @@ export async function figureFromSketch(
   ];
 
   return runSnippetCorrection({
-    model, compiler, messages, system: SKETCH_SYSTEM_PROMPT, maxAttempts,
-    extract: extractSnippet, fallback: cetzScaffold(scaffoldSeed(description)), retry: buildRetryPrompt,
+    model,
+    compiler,
+    messages,
+    system: SKETCH_SYSTEM_PROMPT,
+    maxAttempts,
+    extract: unwrapTypst,
+    fallback: cetzScaffold(scaffoldSeed(description)),
+    retry: buildRetryPrompt,
+    ...(input.signal ? { signal: input.signal } : {}),
   });
 }
 

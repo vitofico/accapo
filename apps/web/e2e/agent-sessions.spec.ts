@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { gotoEditor, openAgentPanel } from "./app-helpers.js";
+import { openFilesDock } from "./files-dock.js";
 
 /**
  * Agent sessions (redesign/agent-mode) — the session bar lets authors maintain
@@ -185,4 +186,196 @@ test("deleting a session always leaves at least one session in the bar", async (
   // Can still send a new message in the surviving session.
   await page.getByTestId("agent-request").fill("Post-delete prompt");
   await expect(page.getByTestId("agent-send")).toBeEnabled();
+});
+
+/** Conversations as an earlier visit stored them, newest first. */
+async function seedChats(
+  page: import("@playwright/test").Page,
+  id: string,
+  chats: { title: string; answer: string }[],
+) {
+  await page.addInitScript(([key, list]) => {
+    if (localStorage.getItem(key)) return;
+    const hour = 3_600_000;
+    const sessions = list.map(({ title, answer }, i) => {
+      const at = Date.now() - (i + 1) * 2 * hour;
+      return {
+        id: `s-${i}`, title, createdAt: at, updatedAt: at,
+        messages: [
+          { id: `m-${i}-1`, role: "user", text: title, at },
+          { id: `m-${i}-2`, role: "assistant", text: answer, status: "finished", at },
+        ],
+      };
+    });
+    localStorage.setItem(key, JSON.stringify({ sessions, activeId: "s-0" }));
+  }, [`galley.agentSessions.${id}`, chats] as const);
+  await gotoEditor(page, { id });
+  await expect(page.locator('[data-testid="tab"][data-tab="agent"], [data-testid="rail-agent"]').filter({ visible: true })).toBeVisible();
+  await openAgentPanel(page);
+}
+const long = (name: string) =>
+  Array.from({ length: 80 }, (_, i) => `${name} line ${i + 1}`).join("\n");
+
+test("a chat keeps its lines, names its speakers, scrolls by keyboard and opens at its end", async ({ page }) => {
+  await seedChats(page, "e2e-read", [
+    { title: "First", answer: long("First") },
+    { title: "Second", answer: long("Second") },
+  ]);
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await expect(conversation).toContainText("You: First");
+  await expect(conversation).toContainText("Agent: Finished.");
+  const answer = conversation.locator(".agent-turn-assistant .agent-turn-text");
+  // 80 lines of at least 15px each: as one paragraph they would be far shorter.
+  expect((await answer.boundingBox())!.height).toBeGreaterThan(80 * 15);
+
+  const top = () => conversation.evaluate((el) => el.scrollTop);
+  const fromEnd = () => conversation.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await conversation.focus();
+  await page.keyboard.press("Home");
+  await expect.poll(top).toBe(0);
+  await page.keyboard.press("PageDown");
+  await expect.poll(top).toBeGreaterThan(0);
+
+  await page.getByTestId("agent-session-title").click();
+  await page.getByTestId("agent-session-item").nth(1).click();
+  await expect(conversation).toContainText("Second line 80");
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+test("the chat list tells chats apart, closes on an outside click and undoes a deletion", async ({ page }) => {
+  await seedChats(page, "e2e-list", [
+    { title: "Alpha", answer: "Alpha answer" },
+    { title: "Beta", answer: "Beta answer" },
+    { title: "Gamma", answer: "Gamma answer" },
+  ]);
+  const id = (key: string) => page.getByTestId(key);
+  const items = id("agent-session-item");
+  await page.getByText("Context, budget and privacy", { exact: true }).click();
+  await page.getByLabel(/Private conversation/).check();
+  await id("agent-session-title").click();
+  await expect(items.nth(0)).toHaveAccessibleDescription("Private · 2 messages · 2 hours ago");
+  await expect(items.nth(1)).toHaveAccessibleDescription("2 messages · 4 hours ago");
+  await id("agent-session-rename").first().click();
+  await id("agent-session-rename-input").fill("");
+  await id("agent-session-rename-input").pressSequentially("x".repeat(65));
+  await expect(id("agent-session-rename-input")).toHaveValue("x".repeat(60));
+  await page.keyboard.press("Escape");
+  await expect(id("agent-session-switcher")).toBeVisible();
+  // A click elsewhere closes the list and keeps the name typed so far.
+  await id("agent-session-rename").nth(2).click();
+  await id("agent-session-rename-input").fill("Gamma renamed");
+  await id("agent-request").click();
+  await expect(id("agent-session-switcher")).toHaveCount(0);
+
+  await id("agent-session-title").click();
+  await expect(items.nth(2)).toHaveAccessibleName("Gamma renamed");
+  await page.getByRole("button", { name: "Delete Beta", exact: true }).click();
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(1)).toBeFocused();
+  await expect(items.nth(1)).toHaveAccessibleName("Gamma renamed");
+  await id("agent-undo-delete").click();
+  await expect(id("agent-undo-delete")).toHaveCount(0);
+  await id("agent-session-title").click();
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await expect(id("agent-transcript")).toContainText("Beta answer");
+
+  // Cleared text must not come back through Undo.
+  await id("agent-session-title").click();
+  await page.getByRole("button", { name: "Delete Gamma renamed", exact: true }).click();
+  await expect(id("agent-undo-delete")).toBeVisible();
+  await page.getByRole("button", { name: "Clear project conversation text" }).click();
+  await expect(id("agent-undo-delete")).toHaveCount(0);
+  await id("agent-session-title").click();
+  await expect(items).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
+  // The remaining chat is empty, so a new one is that chat, ready to write in.
+  await id("agent-session-new").click();
+  await expect(id("agent-request")).toBeFocused();
+  await id("agent-session-title").click();
+  await expect(items).toHaveCount(1);
+});
+
+test("a second tab of the project keeps the chats of both", async ({ page, context }) => {
+  await seedChats(page, "e2e-two-tabs", [
+    { title: "Alpha", answer: "Alpha answer" },
+    { title: "Beta", answer: "Beta answer" },
+    { title: "Gamma", answer: "Gamma answer" },
+  ]);
+  const other = await context.newPage();
+  await gotoEditor(other, { id: "e2e-two-tabs" });
+  await openAgentPanel(other);
+  const items = (tab: typeof page) => tab.getByTestId("agent-session-item");
+
+  await page.getByTestId("agent-session-title").click();
+  await page.getByRole("button", { name: "Delete Gamma", exact: true }).click();
+  await expect(items(page)).toHaveCount(2);
+
+  // The other tab writes its own change; it must not bring Gamma back.
+  await other.getByTestId("agent-session-title").click();
+  await expect(items(other)).toHaveCount(2);
+  await other.getByTestId("agent-session-rename").nth(1).click();
+  await other.getByTestId("agent-session-rename-input").fill("Beta renamed");
+  await other.keyboard.press("Enter");
+  await expect(items(page).nth(1)).toHaveAccessibleName("Beta renamed");
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("galley.agentSessions.e2e-two-tabs")!).sessions.map(
+      (chat: { title: string }) => chat.title,
+    ),
+  );
+  expect(stored.sort()).toEqual(["Alpha", "Beta renamed"]);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("the chat controls are finger-sized", async ({ page }) => {
+    await seedChats(page, "e2e-touch", [
+      { title: "Alpha", answer: "Alpha answer" },
+      { title: "Beta", answer: "Beta answer" },
+    ]);
+    const size = async (key: string) => {
+      const box = (await page.getByTestId(key).first().boundingBox())!;
+      return Math.round(Math.min(box.width, box.height));
+    };
+    expect(await size("agent-session-new")).toBeGreaterThanOrEqual(44);
+    expect(await size("agent-overflow-button")).toBeGreaterThanOrEqual(44);
+    await page.getByTestId("agent-session-title").tap();
+    expect(await size("agent-session-rename")).toBeGreaterThanOrEqual(44);
+    expect(await size("agent-session-delete")).toBeGreaterThanOrEqual(44);
+    await page.getByRole("button", { name: "Delete Beta", exact: true }).tap();
+    expect(await size("agent-undo-delete")).toBeGreaterThanOrEqual(44);
+    const dismiss = (await page.getByTestId("agent-toast-notice").getByRole("button", { name: "Dismiss" }).boundingBox())!;
+    expect(Math.round(Math.min(dismiss.width, dismiss.height))).toBeGreaterThanOrEqual(44);
+  });
+});
+
+test("opening another file warns about the running agent and records why it stopped", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("galley.provider", JSON.stringify({
+      kind: "openai-compatible", label: "Fixture", baseUrl: location.origin + "/slow-agent/v1",
+      model: "slow-text", isLocal: false, transport: { mode: "direct", apiKey: "fixture" },
+    })));
+  await page.route("**/slow-agent/v1/chat/completions", () => {}); // never answers
+  await gotoEditor(page, { id: "e2e-switch-file" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  await page.getByTestId("new-file-path").fill("/notes.typ");
+  await page.getByTestId("add-file").click();
+  await expect(page.getByTestId("agent-target")).toContainText("/notes.typ");
+  await openAgentPanel(page);
+  await page.getByTestId("agent-request").fill("Tighten the notes");
+  await page.getByTestId("agent-send").click();
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+
+  await openFilesDock(page);
+  await page.getByTestId("project-file").filter({ hasText: "main.typ" }).click();
+  await expect(page.getByTestId("accept-notice")).toContainText("stops the agent's current run");
+  await expect(page.getByTestId("agent-stop")).toBeVisible();
+  await page.getByTestId("switch-file-anyway").click();
+  await expect(page.getByTestId("agent-target")).toContainText("/main.typ");
+  await openAgentPanel(page);
+  const transcript = page.getByTestId("agent-transcript");
+  await expect(transcript).toContainText("Tighten the notes");
+  await expect(transcript).toContainText("Stopped when you left this file.");
 });

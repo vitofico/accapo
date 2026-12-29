@@ -5,8 +5,8 @@
  * Input is an ALREADY-UNPACKED project tree (tar/zip extraction is explicitly
  * out of scope — Architect ruling): an array of `{ path, text?, binary? }`
  * entries. Binary assets either carry `binary: true` or simply omit `text`;
- * either way they are never converted, only listed in the asset manifest so a
- * wiring layer can copy the bytes itself.
+ * either way they are never converted. They are listed in the asset manifest,
+ * and the bytes an entry carries come back in `binaryFiles`.
  *
  * The core:
  *   1. classifies the tree (main .tex detection, the \input/\include/\subfile
@@ -33,8 +33,15 @@
  * with a report note, never silently resolved.
  */
 
-import {parseBibtex} from "./citation.js";
-import { latexToTypst, escapeTypstString, type UnconvertedItem } from "./latex-to-typst.js";
+import { parseBibtex } from "./citation.js";
+import {
+  latexToTypst,
+  escapeTypstString,
+  imageCall,
+  inlineCall,
+  type LatexReference,
+  type UnconvertedItem,
+} from "./latex-to-typst.js";
 import type { ProjectTextFile } from "./cross-file-labels.js";
 
 // ---------------------------------------------------------------------------
@@ -95,7 +102,7 @@ export interface UnresolvedInclude {
   reason: "missing" | "outside-root";
 }
 
-/** A referenced (or shipped) asset — manifest only; bytes are NOT handled here. */
+/** A referenced (or shipped) asset — manifest only; the bytes are in `binaryFiles`. */
 export interface ProjectAssetRef {
   /** Normalized best-effort root-absolute path. */
   path: string;
@@ -114,7 +121,8 @@ export interface ProjectWarning {
     | "preamble-include"
     | "ambiguous-graphic"
     | "orphan-bibliography"
-    | "bib-appended";
+    | "bib-appended"
+    | "legacy-encoding";
   message: string;
   /** The file the warning concerns, when there is one. */
   path?: string;
@@ -166,6 +174,8 @@ interface Directive {
     | "includegraphics";
   /** Raw brace argument as written (trimmed). */
   arg: string;
+  /** The `[…]` options of an \includegraphics. */
+  options?: string;
   /** 1-based source line. */
   line: number;
   /** True when the directive sits before \begin{document} in its file. */
@@ -188,6 +198,7 @@ interface ScannedTex {
   hasBeginDocument: boolean;
   /** The \documentclass{...} class name, if any. */
   documentClass: string | null;
+  hasChapters: boolean;
   graphicsPaths: string[];
 }
 
@@ -327,7 +338,10 @@ export function importLatexProject(
   );
 
   const keys=new Map<string,number>(),labels=new Map<string,number>();
-  const references=new Map<string,{cmd:"ref"|"cite";key:string;line:number;path:string}>();
+  const headingLabels=new Set<string>();
+  const references=new Map<string,LatexReference&{path:string}>();
+  const starredHeadings=new Map<string,string>();
+  const chapters=active.some(e=>scanned.get(e.path)!.hasChapters);
   if(input.resolveDocumentLinks){
     if(!anyBibliographyCall||active.some(e=>scanned.get(e.path)!.directives.some(d=>d.kind==="printbibliography"&&!d.inPreamble)))
       for(const path of bibResources)referencedBibs.add(path);
@@ -343,7 +357,9 @@ export function importLatexProject(
         outputPath: null,
         action: "asset",
         orphaned: false,
-        note: "binary asset — bytes are not handled by the core; copy alongside",
+        note: binaryBytes.has(entry.path)
+          ? "image, font or other binary file, kept unchanged"
+          : "image, font or other binary file without its contents",
       });
       continue;
     }
@@ -383,16 +399,29 @@ export function importLatexProject(
     const reachableFile=reachable.has(entry.path);
     const resources=reachableFile?bibResources:scan.directives.filter(d=>d.kind==="addbibresource").flatMap(d=>splitArgList(d.arg).map(raw=>resolveBibTarget(entry.path,raw,entries)??normalizeOrRaw(entry.path,raw)));
     if(!reachableFile&&resources.length)warnings.push({kind:"orphan-bibliography",path:entry.path,message:"Unused draft bibliography omitted from main · "+resources.join(", ")});
-    const result = latexToTypst(scan.rewrittenText,input.resolveDocumentLinks?{
-      math:true,
-      image:raw=>resolveAssetTarget(entry.path,raw,graphicsDirs,entries,warnings),
-      label:key=>{if(reachableFile)labels.set(key,(labels.get(key)??0)+1)},
-      ...(reachableFile?{reference:(cmd:"ref"|"cite",key:string,line:number)=>{
-        const id=tokens.next();
-        references.set(id,{cmd,key,line,path:entry.path});
-        return id;
-      }}:{})
-    }:{});
+    const result = latexToTypst(scan.rewrittenText,{
+      ...(reachableFile?{chapters}:{}),
+      ...(input.resolveDocumentLinks?{
+        math:true,
+        image:(raw:string)=>resolveAssetTarget(entry.path,raw,graphicsDirs,entries,warnings),
+      }:{}),
+      ...(input.resolveDocumentLinks&&reachableFile?{
+        label:(key:string,onHeading:boolean)=>{
+          labels.set(key,(labels.get(key)??0)+1);
+          if(onHeading)headingLabels.add(key);
+        },
+        reference:(reference:LatexReference)=>{
+          const id=tokens.next();
+          references.set(id,{...reference,path:entry.path});
+          return id;
+        },
+        starredHeading:(marks:string)=>{
+          const id=tokens.next();
+          starredHeadings.set(id,marks);
+          return id;
+        },
+      }:{}),
+    });
     let typst = result.typst;
 
     // Substitute placeholder tokens with their Typst renderings. Each token is
@@ -414,6 +443,7 @@ export function importLatexProject(
         unresolvedIncludes,
         warnings,
         graphicsDirs,
+        (item) => unconverted.push({ path: entry.path, ...item }),
       );
       if (d.inPreamble && d.kind === "input") preambleIncludes++;
       renderings.set(d.token, rendering);
@@ -483,18 +513,39 @@ export function importLatexProject(
 
   // Resolve only actual converted references after all reachable figures have
   // emitted their labels. A name shared with a citation would be ambiguous.
-  if(references.size)for(const file of outFiles){
+  const resolves=({kind,key}:LatexReference)=>
+    kind==="cite"?keys.get(key)===1&&!labels.has(key):labels.get(key)===1&&!keys.has(key);
+  // Typst refuses a reference to a heading without a number. LaTeX numbers every
+  // heading that has no star.
+  const numbered=[...references.values()].some(r=>r.kind==="ref"&&headingLabels.has(r.key)&&resolves(r));
+  if(references.size||starredHeadings.size)for(const file of outFiles){
     if(!file.path.endsWith(".typ"))continue;
-    file.text=file.text.replace(TOKEN_RE,(id:string,offset:number)=>{
+    file.text=file.text.replace(STARRED_HEADING_RE,(line:string,indent:string,id:string,text:string,label="")=>{
+      const marks=starredHeadings.get(id);
+      if(!marks)return line;
+      return numbered
+        ? `${indent}#heading(level: ${marks.length}, numbering: none)[${text}]${label}`
+        : `${indent}${marks} ${text}${label}`;
+    });
+    const resolve=(source:string):string=>source.replace(TOKEN_RE,(id:string,offset:number)=>{
       const ref=references.get(id);
       if(!ref||texToTypPath(ref.path)!==file.path)return id;
-      const {cmd,key,line,path}=ref;
-      if(cmd==="cite"?keys.get(key)===1&&!labels.has(key):labels.get(key)===1&&!keys.has(key))
-        return /[\p{L}\p{N}_-]/u.test(file.text[offset + id.length] ?? "")
-          ? "#ref(<" + key + ">)" : "@" + key;
-      unconverted.push({path,kind:cmd,line,snippet:"\\"+cmd+"{"+key+"}"});
-      return "/* TODO "+cmd+": "+key+" */";
+      const {kind,key,line,path,snippet,fallback,prose}=ref;
+      if(!resolves(ref)){
+        unconverted.push({path,kind,line,snippet});
+        return fallback;
+      }
+      const end=offset+id.length;
+      const supplement=resolve(ref.supplement);
+      if(prose)return inlineCall(`#cite(<${key}>, ${supplement&&`supplement: [${supplement}], `}form: "prose")`,source,end);
+      if(supplement)return `@${key}[${supplement}]`;
+      // Text right after the key would be read as part of it.
+      return /^[.:]*[\p{L}\p{N}_-]/u.test(source.slice(end,end+8))
+        ? inlineCall(`#ref(<${key}>)`,source,end) : "@"+key;
     });
+    file.text=resolve(file.text);
+    if(numbered&&file.path===texToTypPath(mainSourcePath!))
+      file.text='#set heading(numbering: "1.1")\n'+file.text;
   }
   // -- Assemble deterministically ------------------------------------------------
   outFiles.sort((a, b) => cmp(a.path, b.path));
@@ -675,6 +726,10 @@ class TokenFactory {
  */
 const TOKEN_RE = /GALLEYIMPORTDIRECTIVE\d+X/g;
 
+/** The line of a starred heading: its token, its text and its label. */
+const STARRED_HEADING_RE =
+  /^([ \t]*)(GALLEYIMPORTDIRECTIVE\d+X) (.*?)( <[\w.:-]+>)?$/gm;
+
 const INPUT_RE = /\\(input|include|subfile)\s*\{([^{}]*)\}/g;
 const BIB_RE = /\\bibliography\s*\{([^{}]*)\}/g;
 const ADDBIB_RE = /\\addbibresource\s*\{([^{}]*)\}/g;
@@ -682,9 +737,10 @@ const PRINTBIB_RE = /\\printbibliography(?:\s*\[[^\]]*\])?/g;
 // Float-env markers interleaved with \includegraphics, walked together so a
 // graphic is tokenized (→ #image) only at float depth 0; figure/table-embedded
 // graphics carry no token and stay in the text for latex-to-typst's renderFloat.
-// Group 1 = begin|end (float marker only), group 2 = env, group 3 = graphics arg.
+// Group 1 = begin|end (float marker only), group 2 = env, group 3 = graphics
+// options, group 4 = graphics arg.
 const FLOAT_GRAPHICS_RE =
-  /\\(begin|end)\{(figure\*?|table\*?)\}|\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/g;
+  /\\(begin|end)\{(figure\*?|table\*?)\}|\\includegraphics\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/g;
 const GRAPHICSPATH_RE = /\\graphicspath\s*\{((?:\{[^{}]*\}|[^{}])*)\}/g;
 const DOCCLASS_RE = /\\documentclass(?:\s*\[[^\]]*\])?\s*\{([^{}]*)\}/;
 
@@ -704,6 +760,7 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
   let hasDocumentClass = false;
   let hasBeginDocument = false;
   let documentClass: string | null = null;
+  let hasChapters = false;
   let sawBeginDocument = false;
   let floatDepth = 0; // persists across lines for multi-line figure/table floats
 
@@ -741,6 +798,8 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
       sawBeginDocument = true;
     }
     const inPreamble = hasDocumentClass && !sawBeginDocument;
+    if (!inPreamble && /\\chapter\*?[[{]/.test(stripped))
+      hasChapters = true;
 
     let line = stripped;
 
@@ -768,28 +827,20 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
 
     // \includegraphics: one left-to-right walk interleaving the float markers
     // with the graphics matches, so a bare graphic tokenizes to #image while a
-    // figure/table-embedded one is left for renderFloat. A \begin marker opens a
-    // float ONLY when it starts the trimmed line, mirroring latex-to-typst's
-    // dispatcher (which treats a mid-line \begin as body text); counting a
-    // mid-line \begin would suppress the graphic here yet it would never be
-    // converted there, losing the image. \end matches anywhere, and floatDepth
-    // carries across lines for multi-line floats.
+    // figure/table-embedded one is left for renderFloat. The converter finds a
+    // float marker anywhere on a line, so both markers count wherever they stand.
+    // floatDepth carries across lines for multi-line floats.
     line = line.replace(
       FLOAT_GRAPHICS_RE,
       (
         match: string,
         marker: string | undefined,
         _env: string,
+        options: string | undefined,
         arg: string | undefined,
-        offset: number,
-        source: string,
       ) => {
         if (marker !== undefined) {
-          if (marker === "begin") {
-            if (source.slice(0, offset).trim() === "") floatDepth++;
-          } else {
-            floatDepth = Math.max(0, floatDepth - 1);
-          }
+          floatDepth = Math.max(0, floatDepth + (marker === "begin" ? 1 : -1));
           return match;
         }
         const graphicArg = (arg ?? "").trim();
@@ -801,6 +852,7 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
         directives.push({
           kind: "includegraphics",
           arg: graphicArg,
+          options: options ?? "",
           line: lineNo,
           inPreamble,
           token,
@@ -817,7 +869,9 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
       }
     }
 
-    outLines.push(line);
+    // A line that is only a comment must not become the blank line that ends a
+    // paragraph.
+    outLines.push(!stripped.trim() && raw.trim() ? "%" : line);
   }
 
   return {
@@ -827,20 +881,26 @@ function scanTexFile(entry: Entry, tokens: TokenFactory): ScannedTex {
     hasDocumentClass,
     hasBeginDocument,
     documentClass,
+    hasChapters,
     graphicsPaths,
   };
 }
 
+const ADDRESS_RE = /\\(?:url|href)\s*\{[^{}]*\}/y;
+
 /**
  * Cut an unescaped `%` comment off a line (`\%` is a literal percent; `\\%`
  * is a line break followed by a comment) — the same comment discipline as
- * `latexToTypst.convertInline`, applied before the include-graph scan.
+ * `latexToTypst.convertInline`, applied before the include-graph scan. A percent
+ * sign in a web address is part of the address.
  */
 function cutComment(line: string): string {
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]!;
     if (ch === "\\") {
-      i++; // skip the escaped character
+      ADDRESS_RE.lastIndex = i;
+      // Otherwise skip only the escaped character.
+      i = ADDRESS_RE.test(line) ? ADDRESS_RE.lastIndex - 1 : i + 1;
       continue;
     }
     if (ch === "%") return line.slice(0, i);
@@ -860,6 +920,7 @@ function renderDirective(
   unresolvedIncludes: UnresolvedInclude[],
   warnings: ProjectWarning[],
   graphicsDirs: string[],
+  report: (item: UnconvertedItem) => void,
 ): string {
   switch (d.kind) {
     case "literal": return `#raw("${escapeTypstString(d.arg)}")`;
@@ -908,7 +969,16 @@ function renderDirective(
       // #image, mirroring renderFloat's emit-regardless posture; the reference
       // is still listed in the asset manifest. SEC-22.2-8: escape the path so a
       // `"`/`\` can't break out of the Typst string literal.
-      return `#image("${escapeTypstString(resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries, warnings))}")`;
+      return `#${imageCall(
+        resolveAssetTarget(fromPath, d.arg, graphicsDirs, entries, warnings),
+        d.options ?? "",
+        (option) =>
+          report({
+            kind: "image-option",
+            line: d.line,
+            snippet: `\\includegraphics[${option}]`,
+          }),
+      )}`;
   }
 }
 

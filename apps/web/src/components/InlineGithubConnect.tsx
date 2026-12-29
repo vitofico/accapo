@@ -25,8 +25,9 @@ import { validateToken } from "../github-api.js";
  *    carries the token.
  */
 export interface InlineGithubConnectProps {
-  /** Called once the connection is saved, with the redacted (token-free) view. */
-  onConnected: (view: RedactedGithubConnection) => void;
+  /** Called once the connection is saved, with the redacted (token-free) view and
+   * what the token cannot do, if anything. */
+  onConnected: (view: RedactedGithubConnection, warning?: string) => void;
   /** True while any sibling action is running — disables this control too. */
   busy?: boolean;
 }
@@ -47,14 +48,14 @@ export function InlineGithubConnect({ onConnected, busy }: InlineGithubConnectPr
     setValidating(true);
     setNote(null);
     try {
-      const { login } = await validateToken(draft);
+      const { login, warning } = await validateToken(draft);
       setTokenDraft(""); // write-only: the secret never lingers in component state
       if (!saveGithubConnection({ token: draft, login },undefined,remember)) {
         setNote({ ok: false, text: "Could not save the connection in this browser." });
         return;
       }
       const view = loadRedactedGithubConnection();
-      if (view) onConnected(view);
+      if (view) onConnected(view, warning);
     } catch (err) {
       setTokenDraft(""); // clear on failure too — no secret left in the DOM
       setNote({ ok: false, text: errorText(err) });

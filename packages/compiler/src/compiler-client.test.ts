@@ -208,6 +208,36 @@ describe("CompilerClient worker respawn on timeout (worker-factory seam)", () =>
     ).toBe(false);
   });
 
+  it("replaces a restarted worker that could not load its files", async () => {
+    const { createTransport, transports } = makeRespawnFactory();
+    const client = new CompilerClient(createTransport(), {
+      timeoutMs: 20,
+      createTransport,
+    });
+    await expect(client.render("= Slow")).rejects.toBeInstanceOf(
+      CompileTimeoutError,
+    );
+
+    const failed = client.render("= Offline");
+    const queued = client.render("= Newest");
+    transports[1]!.deliver({ type: "init_error", message: "Failed to fetch" });
+    await expect(failed).rejects.toThrow("Check your connection");
+    expect(transports[1]!.terminated).toBe(true);
+
+    // The newest edit was still waiting: it runs on a third worker. A late
+    // message from the second one must not end it.
+    transports[1]!.deliver({ type: "init_error", message: "late" });
+    const posted = transports[2]!.posts.find((p) => p.type === "render");
+    expect(posted).toMatchObject({ input: "= Newest" });
+    transports[2]!.deliver({
+      type: "render_result",
+      jobId: (posted as { jobId: number }).jobId,
+      result: { ok: true, diagnostics: [], pages: [], durationMs: 0 },
+    });
+    expect((await queued).ok).toBe(true);
+    expect(transports).toHaveLength(3);
+  });
+
   it("respawns the worker when an in-flight job is abandoned via cancel", async () => {
     const { createTransport, transports } = makeRespawnFactory();
     const client = new CompilerClient(createTransport(), {

@@ -18,25 +18,49 @@ import {
 import { connectorHistory, relayHistory } from "./history.js";
 import { createHostedAssetReader } from "./compile-assets.js";
 import { createHttpCompileService } from "../compile-client.js";
-import type { ConnectorAppDeps } from "./app.js";
+import { errorClass } from "../catalog.js";
+import { CredentialStoreError, type ConnectorAppDeps } from "./app.js";
 import type { HostedConfig } from "./config.js";
 import { createProjectRunner } from "./room.js";
+
+/**
+ * One log line when a storage fault starts and one when it ends, however often
+ * the failing step runs. Only the code is named: a message can hold a path.
+ */
+function faultLog(step: string) {
+  let failing = false;
+  return {
+    failed(error: unknown) {
+      const fault = error as (NodeJS.ErrnoException & { failures?: number }) | null;
+      const code = fault?.code ?? errorClass(error);
+      const count = fault?.failures === undefined ? "" : `, ${fault.failures} not done`;
+      if (!failing) console.error(`galley connector: ${step} fails (${code}${count})`);
+      failing = true;
+    },
+    succeeded() {
+      if (failing) console.error(`galley connector: ${step} works again`);
+      failing = false;
+    },
+  };
+}
 
 export function buildConnectorDeps(config: HostedConfig): ConnectorAppDeps {
   const tokens = new FsConnectorTokenStore(config.dataDir);
   const registry = new FsCapabilityRoomRegistry(config.dataDir);
   const accounts = new FsSessionStore(config.dataDir);
   const auto = config.stateDir ? autoStore(config.stateDir) : undefined;
+  const log = faultLog("reading access tokens");
   return {
     authenticate: async (token) => {
       try {
         const who = await verifyConnectorToken(tokens, token, Date.now());
         // ADR-0033 §3: a token for a closed account is refused.
-        if (who === null || (await accounts.isUserClosed(who.userId)))
-          return null;
-        return who;
-      } catch {
-        return null; // an unreadable store denies; it never admits
+        const admitted = who !== null && !(await accounts.isUserClosed(who.userId));
+        log.succeeded();
+        return admitted ? who : null;
+      } catch (error) {
+        log.failed(error);
+        throw new CredentialStoreError(); // admits nobody, but revokes nobody either
       }
     },
     listProjects: (userId) =>
@@ -92,21 +116,20 @@ export function createStateSweep(config: HostedConfig): () => Promise<void> {
   const { stateDir } = config;
   if (stateDir === undefined) return async () => {};
   const registry = new FsCapabilityRoomRegistry(config.dataDir);
-  return async () => {
-    try {
-      const records = await registry.list();
-      if (records.length === 0) return;
-      const now = Date.now();
-      const connected = new Set(
-        records
-          .filter((r) => r.kind === "connector" && isActiveCapabilityRoom(r, now))
-          .map((r) => r.roomId),
-      );
-      await eraseDisconnectedConnectorState(stateDir, async (room) =>
-        connected.has(room),
-      );
-    } catch {
-      // Try again on the next pass.
-    }
+  const log = faultLog("erasing the state of disconnected projects");
+  const erase = async () => {
+    const records = await registry.list();
+    if (records.length === 0) return;
+    const now = Date.now();
+    const connected = new Set(
+      records
+        .filter((r) => r.kind === "connector" && isActiveCapabilityRoom(r, now))
+        .map((r) => r.roomId),
+    );
+    await eraseDisconnectedConnectorState(stateDir, async (room) =>
+      connected.has(room),
+    );
   };
+  // A failed pass is tried again on the next one.
+  return () => erase().then(log.succeeded, log.failed);
 }

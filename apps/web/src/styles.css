@@ -55,6 +55,7 @@
   /* --err is a TRUE red, deliberately OUTSIDE the brand family, so "red"
      reads as error/destructive only and never collides with the brand accent. */
   --err: #c0392b;
+  --on-err: #ffffff;
 
   /* Warm shadows on the workspace and proof sheets. */
   --shadow-1: 0 1px 2px rgba(45, 34, 22, 0.04), 0 1px 3px rgba(45, 34, 22, 0.05);
@@ -556,6 +557,14 @@ button:disabled {
   /* The 6px track is the hit area; a hairline grip sits centered within it. */
   touch-action: none;
   user-select: none;
+}
+/* A finger needs a wider hit area than the 6px track, which stays as drawn. */
+@media (pointer: coarse) {
+  .pane-splitter::before {
+    content: "";
+    position: absolute;
+    inset: 0 -12px;
+  }
 }
 .pane-splitter-grip {
   position: absolute;

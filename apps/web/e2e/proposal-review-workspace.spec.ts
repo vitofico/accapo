@@ -230,3 +230,21 @@ test("an unmapped proposal leads with the exact source diff on a phone", async (
   await review.getByTestId("proposal-review-source").click();
   await expect(review.getByTestId("proposal-review-preview")).toBeVisible();
 });
+
+test("a short window still says what the compile check found, beside the buttons", async ({
+  page,
+}) => {
+  await propose(page);
+  await page.setViewportSize({ width: 800, height: 400 });
+  await openProposalReview(page);
+  const review = page.getByTestId("proposal-review-workspace");
+  await expect(review.getByTestId("accept")).toBeEnabled({ timeout: 60_000 });
+  const verdict = review.locator(".diff-head > span").first();
+  await expect(verdict).not.toBeEmpty();
+  await expect(verdict).toBeInViewport({ ratio: 1 });
+  await expect(review.getByTestId("accept")).toBeInViewport({ ratio: 1 });
+  const row = await verdict.boundingBox();
+  const accept = await review.getByTestId("accept").boundingBox();
+  expect(row!.x + row!.width).toBeLessThanOrEqual(accept!.x);
+  expect(row!.height).toBeLessThanOrEqual(36);
+});

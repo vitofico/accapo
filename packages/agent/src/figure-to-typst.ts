@@ -1,4 +1,4 @@
-import { runSnippetCorrection } from "./snippet-correction.js";
+import { runSnippetCorrection, unwrapTypst } from "./snippet-correction.js";
 /**
  * Figure/sketch → Typst (CeTZ) core (roadmap #8).
  *
@@ -43,6 +43,8 @@ export interface FigureDeps {
   compiler: AgentCompiler;
   /** Cap on self-correction rounds. Defaults to 3. */
   maxAttempts?: number;
+  /** Stops the model call and any further round; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -95,8 +97,15 @@ export async function figureToTypst(
   ];
 
   return runSnippetCorrection({
-    model, compiler, messages, system: FIGURE_SYSTEM_PROMPT, maxAttempts,
-    extract: extractSnippet, fallback: cetzScaffold(req.description), retry: buildRetryPrompt,
+    model,
+    compiler,
+    messages,
+    system: FIGURE_SYSTEM_PROMPT,
+    maxAttempts,
+    extract: unwrapTypst,
+    fallback: cetzScaffold(req.description),
+    retry: buildRetryPrompt,
+    ...(deps.signal ? { signal: deps.signal } : {}),
   });
 }
 
@@ -135,17 +144,6 @@ function formatDiagnostics(diagnostics: Diagnostic[]): string {
       return `${d.severity}: ${d.message}${where}`;
     })
     .join("\n");
-}
-
-/**
- * Pull a Typst snippet out of an assistant reply. The model is told to emit raw
- * source, but real models often wrap output in a ```` ```typst ```` fence — so
- * strip a single fenced block if present, else trim the whole text.
- */
-export function extractSnippet(text: string): string {
-  const fence = text.match(/```(?:typ|typst|typc)?\s*\n([\s\S]*?)```/i);
-  if (fence) return fence[1]!.trim();
-  return text.trim();
 }
 
 /** Collapse a description to a single safe comment line. */

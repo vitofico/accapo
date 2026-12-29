@@ -9,6 +9,7 @@
  * registration time and travels to every peer (presence + attribution).
  */
 import { useState } from "react";
+import { MAX_DISPLAY_NAME_LENGTH } from "../local-profile.js";
 import "./join-prompt.css";
 
 export function JoinNamePrompt({
@@ -42,7 +43,7 @@ export function JoinNamePrompt({
         type="text"
         value={value}
         autoFocus
-        maxLength={64}
+        maxLength={MAX_DISPLAY_NAME_LENGTH}
         placeholder="Your name"
         aria-label="Your display name"
         onChange={(e) => setValue(e.target.value)}

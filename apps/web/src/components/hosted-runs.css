@@ -53,14 +53,14 @@
   padding: 0.4rem 0;
 }
 .hosted-runs-error {
-  color: var(--danger, #a62424);
+  color: var(--err);
 }
 .hosted-run-list {
   list-style: none;
   padding: 0;
 }
 .hosted-run-list li {
-  border-top: 1px solid var(--border, #ddd);
+  border-top: 1px solid var(--line);
   padding: 0.65rem 0;
 }
 .hosted-run-list small {
@@ -88,6 +88,6 @@
   overflow-wrap: anywhere;
   max-height: 14rem;
   overflow: auto;
-  border: 1px solid var(--border, #ddd);
+  border: 1px solid var(--line);
   padding: 0.7rem;
 }

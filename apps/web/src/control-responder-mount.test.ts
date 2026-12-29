@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as Y from "yjs";
 import {
   publishControlRequest,
@@ -309,6 +309,98 @@ describe("control-responder-mount — drain loop answers via the core", () => {
     // The seam saw the name — proving it flowed through (not refused pre-consent
     // the way the content ops are when no grant is present).
     expect(createProjectNames).toEqual(["Fresh Doc"]);
+  });
+
+  describe("two tabs of one browser", () => {
+    const held = new Set<string>();
+    beforeEach(() => {
+      held.clear();
+      vi.stubGlobal("navigator", {
+        locks: {
+          request: async (name: string, _options: unknown, run: (lock: object | null) => unknown) => {
+            if (held.has(name)) return run(null);
+            held.add(name);
+            try {
+              return await run({ name });
+            } finally {
+              held.delete(name);
+            }
+          },
+        },
+      });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+
+    /** Two resumed tabs with their own copy of the room; `sync` plays the relay. */
+    async function twoTabs() {
+      const tabs = [];
+      for (let i = 0; i < 2; i++) {
+        vi.resetModules();
+        const mount = await import("./control-responder-mount.js");
+        const host: DocHost = { doc: new Y.Doc() };
+        const store = makeMemoryStore();
+        store.setItem(
+          AGENT_ACCESS_SESSION_KEY,
+          JSON.stringify({
+            controlRoom: "share-sharedroom0000000000",
+            responseKey: bytesToBase64Url(new Uint8Array(32).fill(9)),
+          }),
+        );
+        const mgr = mount.getControlResponderManager(
+          baseDeps({
+            joinControlRoom: () => ({ host, destroy() {} }),
+            sessionStore: store,
+          }),
+        );
+        expect(mgr.isEnabled()).toBe(true);
+        tabs.push(host);
+      }
+      const [first, second] = tabs as [DocHost, DocHost];
+      const sync = () => Y.applyUpdate(second.doc, Y.encodeStateAsUpdate(first.doc));
+      return { first, second, sync };
+    }
+    const create = (host: DocHost) =>
+      publishControlRequest(host, { op: "create_project", params: { name: "Once" } }, REQUESTER);
+
+    it("create one project when both see the request before either answer", async () => {
+      const { first, second, sync } = await twoTabs();
+      create(first);
+      sync();
+      await flush();
+      expect(createProjectNames).toEqual(["Once"]);
+      expect(getControlResponse(second, [...held][0]!.replace("accapo-control-", ""))).toBeUndefined();
+    });
+
+    it("create one project when the second tab wakes after the answer", async () => {
+      const { first, second, sync } = await twoTabs();
+      const id = create(first);
+      await flush();
+      held.clear();
+      sync();
+      await flush();
+      expect(createProjectNames).toEqual(["Once"]);
+      expect(getControlResponse(second, id)?.ok).toBe(true);
+    });
+
+    it("answers although another peer wrote a response without our signature", async () => {
+      const { second } = await twoTabs();
+      const id = "squatted-request-id-0001";
+      second.doc.transact(() => {
+        publishControlResponse(second, { id, ok: true, result: { projectId: "fake" } }, REQUESTER);
+        publishControlRequest(
+          second,
+          { op: "create_project", params: { name: "Once" } },
+          REQUESTER,
+          id,
+        );
+      });
+      await flush();
+      expect(createProjectNames).toEqual(["Once"]);
+      expect(getControlResponse(second, id)?.sig).toBeDefined();
+    });
   });
 
   it("refuses list_versions for an unknown project (fail-closed)", async () => {

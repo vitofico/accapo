@@ -42,7 +42,7 @@ import type {
   ConnectorActivityEntry,
   ConnectorCheckpoint,
 } from "@galley/shared";
-import { createConnectorApp, type ConnectorAppDeps } from "./app.js";
+import { CredentialStoreError, createConnectorApp, type ConnectorAppDeps } from "./app.js";
 import { createProjectRunner, ProjectUnavailableError } from "./room.js";
 import { MAX_PENDING_PROPOSALS } from "./tools.js";
 import { buildConnectorDeps, createStateSweep, projectCreator } from "./wiring.js";
@@ -286,7 +286,7 @@ describe("the token is the only way in", () => {
 
   it("sheds load past its concurrency limit", async () => {
     const res = await post(
-      createConnectorApp({ ...deps, maxConcurrent: 0 }),
+      createConnectorApp({ ...deps, maxConcurrent: 0, maxWaiting: 0 }),
       `/mcp/${aliceToken}`,
     );
     expect(res.status).toBe(503);
@@ -888,17 +888,25 @@ describe("Auto mode: the server applies, under its safeguards", () => {
   it("stops at once when the token is revoked or the project is switched to Ask", async () => {
     const p = await autoProject({ "/main.typ": "one\n" });
     // The token passes at the door, then is gone by the time of the change.
-    let checks = -Infinity; // not counting until the client has connected
-    const revoked = createConnectorApp({
-      ...autoDeps,
-      authenticate: async (token) =>
-        ++checks > 1 ? null : autoDeps.authenticate(token),
-    });
-    let c = await client(revoked, aliceToken);
-    checks = 0;
-    const refused = JSON.parse((await edit(c, p.projectId, "one", "two")).text);
-    expect(refused.status).toBe("unauthorized");
-    await c.close();
+    // An unreadable token store stops the change just the same.
+    let c: Client;
+    for (const gone of [
+      async () => null,
+      async () => { throw new CredentialStoreError(); },
+    ]) {
+      let checks = -Infinity; // not counting until the client has connected
+      const revoked = createConnectorApp({
+        ...autoDeps,
+        authenticate: async (token) =>
+          ++checks > 1 ? gone() : autoDeps.authenticate(token),
+      });
+      c = await client(revoked, aliceToken);
+      checks = 0;
+      const refused = JSON.parse((await edit(c, p.projectId, "one", "two")).text);
+      expect(refused.status).toBe("unauthorized");
+      expect(p.text("/main.typ")).toBe("one\n");
+      await c.close();
+    }
 
     // Switched to Ask after the call began: published for review instead.
     let reads = 0;

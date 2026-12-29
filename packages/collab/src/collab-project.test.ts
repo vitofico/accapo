@@ -24,6 +24,24 @@ function sync(a: CollabProject, b: CollabProject): void {
 }
 
 describe("CollabProject — files, ids, main", () => {
+  it("skips malformed entries a peer wrote and keeps the healthy files", () => {
+    const p = new CollabProject(new Y.Doc(), { newId: ids("f") });
+    const id = p.create("/main.typ", "= Hello", human);
+    p.create("/torn.typ", "x", human);
+    p.doc.getMap("fileMeta").set("bad", 5);
+    p.doc.getMap("binaryMeta").set("bad", "x");
+    p.doc.getMap("fileTexts").set("f2", 7);
+    expect(p.snapshot()).toEqual({
+      files: [
+        { fileId: id, path: "/main.typ", text: "= Hello", deleted: false },
+        { fileId: "f2", path: "/torn.typ", text: "", deleted: false },
+      ],
+      mainFileId: id,
+      duplicatePaths: [],
+    });
+    expect(() => p.rename("bad", "/x.typ", human)).toThrow("unknown fileId");
+  });
+
   it("creates a file, reflects path+text, and auto-assigns the first file as main", () => {
     const p = new CollabProject(new Y.Doc(), { newId: ids("f") });
     const id = p.create("/main.typ", "= Hello", human);

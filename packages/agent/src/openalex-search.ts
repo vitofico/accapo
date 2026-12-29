@@ -17,9 +17,7 @@
  * (`MAX_RESULTS`) so a surprising/hostile body can't make the map walk unbounded.
  */
 import { fetchSearchJson, searchEntries } from "./literature-json.js";
-import {
-  type CitationEntry,
-} from "./citation.js";
+import { type CitationEntry, plainMetadataText } from "./citation.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
 const OPENALEX_WORKS_HOST = "https://api.openalex.org/works";
@@ -111,7 +109,7 @@ function pageRange(first?: string | null, last?: string | null): string | undefi
  * avoid the lossy guesswork of splitting a full name into family/given. Pure.
  */
 function openAlexToEntry(work: OpenAlexWork): CitationEntry | null {
-  const title = (work.title ?? work.display_name ?? "").trim();
+  const title = plainMetadataText(work.title ?? work.display_name ?? "");
   const authors: string[] = [];
   for (const a of work.authorships ?? []) {
     const name = (a?.author?.display_name ?? a?.raw_author_name ?? "").trim();
@@ -132,7 +130,7 @@ function openAlexToEntry(work: OpenAlexWork): CitationEntry | null {
     if (doi.length > 0) entry.doi = doi;
   }
   const source = work.primary_location?.source;
-  const journal = (source?.display_name ?? "").trim();
+  const journal = plainMetadataText(source?.display_name ?? "");
   if (journal.length > 0) entry.journal = journal;
   const publisher = (source?.host_organization_name ?? "").trim();
   if (publisher.length > 0) entry.publisher = publisher;

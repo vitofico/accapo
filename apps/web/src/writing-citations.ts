@@ -4,9 +4,14 @@ import {
   type CitationEntry,
 } from "@galley/agent";
 import type { CollabProject } from "@galley/collab";
+import type { Author } from "@galley/shared";
 import { applyMinimalDiff } from "@galley/agent-apply";
 import { linkedLibrary, type SourceFile } from "./writing-paths.js";
-import type { DedupPreview } from "./components/CitationPanel.js";
+import { bibEntryText } from "./components/citation-library.js";
+import type {
+  DedupPreview,
+  ResolvedCitation,
+} from "./components/CitationPanel.js";
 import type { EditorSessions } from "./editor-session.js";
 
 export function bibliographyTarget(
@@ -68,6 +73,59 @@ export function matchWork(library: CitationEntry[], entry: CitationEntry) {
         normalized(e.title) === normalized(entry.title),
     );
   return { same, similar };
+}
+/** The key a work gets in a library, and whether that key is free for it. */
+export function placeWork(
+  library: CitationEntry[],
+  { key, entry }: ResolvedCitation,
+): { key: string; state: "new" | "present" | "taken" } {
+  const { same } = matchWork(library, entry);
+  if (same) return { key: same.key, state: "present" };
+  const holders = library.filter((e) => e.key === key);
+  if (!holders.length) return { key, state: "new" };
+  const other = holders.some(
+    (e) =>
+      e.title !== entry.title || e.year !== entry.year || e.doi !== entry.doi,
+  );
+  return { key, state: other ? "taken" : "present" };
+}
+/** Append entries to the library, or create it at `path`, as an undo step of its own. */
+export function appendEntries(
+  project: CollabProject,
+  sessions: EditorSessions,
+  library: SourceFile | undefined,
+  path: string,
+  rows: ResolvedCitation[],
+  author: Author,
+) {
+  const entries = rows.map((row) => bibEntryText(row).trimEnd() + "\n");
+  const added = entries.join("\n");
+  if (!library) {
+    project.create(path, added, author);
+    return;
+  }
+  const text = project.fileText(library.fileId)!;
+  const { undo } = sessions.get(text);
+  undo.stopCapturing();
+  project.doc.transact(() =>
+    text.insert(text.length, (text.length ? "\n\n" : "") + added),
+  );
+  undo.stopCapturing();
+}
+/** Sort works by what adding them to a library would do. */
+export function planImport(library: CitationEntry[], rows: ResolvedCitation[]) {
+  const known = [...library];
+  const plan = {
+    new: [] as ResolvedCitation[],
+    present: [] as ResolvedCitation[],
+    taken: [] as ResolvedCitation[],
+  };
+  for (const row of rows) {
+    const { state } = placeWork(known, row);
+    plan[state].push(row);
+    if (state === "new") known.push(row.entry);
+  }
+  return plan;
 }
 export function removedUses(files: SourceFile[], preview: DedupPreview) {
   const retained = new Set(parseBibtex(preview.text).map((e) => e.key));

@@ -127,6 +127,16 @@ describe("proposal mailbox — a shared pending-proposal record (ADR-0020)", () 
     connB.destroy();
   });
 
+  it("keeps the first verdict: a late Reject does not overturn an accepted proposal", async () => {
+    const { a, connA, connB } = twoPeers();
+    const id = await publishProposal(a, PROPOSAL, MCP);
+    expect(resolveProposal(a, id, "accepted", HUMAN)).toBe(true);
+    expect(resolveProposal(a, id, "rejected", HUMAN)).toBe(false);
+    expect(getProposal(a, id)?.status).toBe("accepted");
+    connA.destroy();
+    connB.destroy();
+  });
+
   it("resolveProposal throws on an unknown id (never silently no-ops)", () => {
     const { a, connA, connB } = twoPeers();
     expect(() => resolveProposal(a, "nope", "accepted", HUMAN)).toThrow(/unknown proposal/);

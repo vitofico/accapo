@@ -291,6 +291,10 @@ test("mcp tools: per-project content consent gates the read-only tools end-to-en
       .click();
     const granted = await rpc(peer.host, "read_file", { projectId, path: firstPath! });
     expect(granted.ok).toBe(true);
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByTestId("agent-access-revoke").click();
+    await expect(page.getByTestId("agent-access-revoke")).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("agent-access-revoke").click();
     await expect(page.getByTestId("agent-access-enable")).toBeVisible();
 

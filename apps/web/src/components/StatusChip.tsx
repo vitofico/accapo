@@ -125,8 +125,6 @@ export function StatusChip({
           className={`save-state save-state--${saveState}`}
           data-testid="save-state"
           data-state={saveState}
-          role="status"
-          aria-label={`${ui("Document")} ${ui(saveLabel)}`}
         >
           {ui(saveLabel)}
         </span>

@@ -11,6 +11,7 @@ import {
   resolveHostedAssets,
   type HostedAssetReader,
 } from "./hosted/compile-assets.js";
+import { CompileServiceError, compileFailureCode } from "./compile-client.js";
 import {
   buildTextOp,
   claimPath,
@@ -18,6 +19,7 @@ import {
   type TextOpInput,
 } from "./propose-build.js";
 import {
+  briefDiagnostic,
   withLiveness,
   type ReadBinding,
   type ToolResult,
@@ -47,6 +49,12 @@ function digest(
     .digest("hex");
 }
 
+export const STALE_PREVIEW = {
+  status: "stale_preview",
+  message:
+    "No proposal published. Preview these exact text operations against the current project again.",
+};
+
 // An optimistic precondition only. It never grants permission to apply a change.
 export function verifyPreview(
   surface: ToolSurface,
@@ -61,11 +69,7 @@ export function verifyPreview(
     digest(view, ops) === id
   )
     return null;
-  return {
-    status: "stale_preview",
-    message:
-      "No proposal published. Preview these exact text operations against the current project again.",
-  };
+  return STALE_PREVIEW;
 }
 
 function pending(surface: ToolSurface, id: string) {
@@ -86,7 +90,16 @@ async function preview(
   let ops: FileProposalOp[] = [];
   if ("proposalId" in request) {
     const found = pending(surface, request.proposalId);
-    if (!found) return reply({ status: "not_pending" });
+    if (!found) {
+      const verdict = surface.proposalStatus(request.proposalId);
+      return reply({
+        status: "not_pending",
+        message:
+          verdict === "accepted" || verdict === "rejected"
+            ? `This proposal was already ${verdict}. Read the current files, then preview new ops.`
+            : "No pending proposal with this id can be checked. Use get_proposal to see its status.",
+      });
+    }
     ops = found;
   } else {
     const seen = new Set<string>();
@@ -116,7 +129,12 @@ async function preview(
       message:
         "The draft and live project could not be matched. Refresh and retry.",
     });
-  const unavailable = () => reply({ status: "not_configured" });
+  const unavailable = () =>
+    reply({
+      status: "not_configured",
+      message:
+        "No compiler can check this draft. Ask the user to open the project in Accapo or to configure a compile service.",
+    });
   try {
     let checked;
     let source;
@@ -142,6 +160,8 @@ async function preview(
       if (!resolved.ok)
         return reply({
           status: resolved.status,
+          message:
+            "Some project assets could not be read, so the draft was not checked. Ask the user to add the files in missing again.",
           missing: resolved.missing.slice(0, 20),
         });
       source = b.hosted ? "server" : "loopback";
@@ -154,13 +174,7 @@ async function preview(
       mainFile: scratch.input.main,
       ok: checked.ok,
       pageCount: checked.pageCount,
-      diagnostics: checked.diagnostics.slice(0, 32).map((d) => ({
-        severity: d.severity,
-        message: d.message.slice(0, 1500),
-        path: d.path?.slice(0, 512),
-        span: d.span,
-        hints: d.hints?.slice(0, 4).map((h) => h.slice(0, 512)),
-      })),
+      diagnostics: checked.diagnostics.slice(0, 32).map(briefDiagnostic),
       truncated: checked.diagnostics.length > 32,
       ...(checked.ok
         ? { previewId }
@@ -169,10 +183,12 @@ async function preview(
               "Revise the complete operations against the unchanged live source and call preview_changes again.",
           }),
     });
-  } catch {
+  } catch (error) {
+    const reason =
+      error instanceof CompileServiceError ? `: ${error.message}` : "";
     return reply({
-      status: "compile_unavailable",
-      message: "Scratch compilation failed. No changes were published.",
+      status: compileFailureCode(error),
+      message: `Scratch compilation failed${reason}. No changes were published.`,
     });
   }
 }
