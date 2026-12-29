@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  createCommandRegistry,
   fuzzyScore,
   commandScore,
   filterCommands,
@@ -10,10 +9,9 @@ import {
 } from "./registry.js";
 
 /**
- * CommandRegistry (#19.1) tests — the single source of action truth behind the
- * ⌘K palette. Pure node-env tests per the house pattern (no jsdom): the
- * registry, the hand-rolled fuzzy matcher, the filter/group helpers, and the
- * "Open <path>" file-entry builder.
+ * Commands (#19.1) behind the ⌘K palette. Pure node-env tests per the house
+ * pattern (no jsdom): the hand-rolled fuzzy matcher, the filter/group helpers,
+ * and the "Open <path>" file-entry builder.
  */
 
 const cmd = (over: Partial<Command> & { id: string }): Command => ({
@@ -21,62 +19,6 @@ const cmd = (over: Partial<Command> & { id: string }): Command => ({
   group: "Test",
   run: () => {},
   ...over,
-});
-
-describe("createCommandRegistry (#19.1)", () => {
-  it("lists registered commands in registration order", () => {
-    const reg = createCommandRegistry([cmd({ id: "a" }), cmd({ id: "b" })]);
-    reg.register(cmd({ id: "c" }));
-    expect(reg.list().map((c) => c.id)).toEqual(["a", "b", "c"]);
-  });
-
-  it("looks up a command by id and returns undefined for unknown ids", () => {
-    const reg = createCommandRegistry([cmd({ id: "a", title: "Alpha" })]);
-    expect(reg.get("a")?.title).toBe("Alpha");
-    expect(reg.get("nope")).toBeUndefined();
-  });
-
-  it("re-registering an id replaces the command in place (stable position)", () => {
-    const reg = createCommandRegistry([cmd({ id: "a" }), cmd({ id: "b" })]);
-    reg.register(cmd({ id: "a", title: "Alpha v2" }));
-    expect(reg.list().map((c) => c.id)).toEqual(["a", "b"]);
-    expect(reg.get("a")?.title).toBe("Alpha v2");
-  });
-
-  it("list() excludes commands whose available() is false; listAll() keeps them", () => {
-    const reg = createCommandRegistry([
-      cmd({ id: "on", available: () => true }),
-      cmd({ id: "off", available: () => false }),
-      cmd({ id: "default" }), // no available() → always listed
-    ]);
-    expect(reg.list().map((c) => c.id)).toEqual(["on", "default"]);
-    expect(reg.listAll().map((c) => c.id)).toEqual(["on", "off", "default"]);
-  });
-
-  it("availability is re-evaluated on every list() (live gating)", () => {
-    let ok = false;
-    const reg = createCommandRegistry([cmd({ id: "a", available: () => ok })]);
-    expect(reg.list()).toHaveLength(0);
-    ok = true;
-    expect(reg.list()).toHaveLength(1);
-  });
-
-  it("run() executes an available command and reports true", () => {
-    const ran: string[] = [];
-    const reg = createCommandRegistry([cmd({ id: "a", run: () => ran.push("a") })]);
-    expect(reg.run("a")).toBe(true);
-    expect(ran).toEqual(["a"]);
-  });
-
-  it("run() refuses an unavailable command (conduct rule: never run when available() is false)", () => {
-    const ran: string[] = [];
-    const reg = createCommandRegistry([
-      cmd({ id: "off", available: () => false, run: () => ran.push("off") }),
-    ]);
-    expect(reg.run("off")).toBe(false);
-    expect(reg.run("missing")).toBe(false);
-    expect(ran).toEqual([]);
-  });
 });
 
 describe("fuzzyScore (#19.1) — hand-rolled subsequence matcher, no deps", () => {

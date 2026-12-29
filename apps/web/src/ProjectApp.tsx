@@ -520,7 +520,6 @@ import { useStyleSources } from "./use-style-sources.js";
 import { StyleCompiler } from "./style-compiler.js";
 import type { Diagnostic } from "@galley/shared";
 import {
-  createCommandRegistry,
   fileOpenCommands,
   type Command,
 } from "./commands/registry.js";
@@ -1148,7 +1147,7 @@ export function ProjectApp({
     endLine: number;
   } | null>(null);
   // Keep the saved editor, preview and Agent pane widths.
-  const panes = usePanes("rail", ["sidebar"]);
+  const panes = usePanes(["sidebar"]);
   const { narrow } = useResponsive();
   // Existing explicit Files preferences carry forward as pinned Contents.
   // An ordinary opening is temporary; pinning opts into restoring it on desktop.
@@ -6006,7 +6005,7 @@ export function ProjectApp({
     {section:"Backup & recovery", testId:"verify-saved-archive", label:"Verify a saved archive",
       hint:"Rebuild a downloaded .tar locally", run:()=>setRehearsalOpen(true)},
   ];
-  const paletteRegistry = createCommandRegistry([
+  const paletteCommands: Command[] = [
     { id: "show-authorship", group: "View",
       title: editorPreferences.showAuthorship ? "Hide authorship" : "Show authorship",
       keywords: ["authors", "attribution", "highlight", "colors"],
@@ -6396,8 +6395,8 @@ export function ProjectApp({
       run: () => gotoSettings("identity"),
     },
     ...fileOpenCommands(liveFiles, (id) => navigateToWritingLocation(id)),
-  ] satisfies Command[]);
-  const commandHistory = useCommandHistory(paletteRegistry.listAll(), !!selectedSourceText);
+  ];
+  const commandHistory = useCommandHistory(paletteCommands, !!selectedSourceText);
   writingActions.current = commandHistory.actions;
   const runWritingAction = (id: string) => {
     if (id === "more") return setPaletteOpen(true);
