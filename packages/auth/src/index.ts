@@ -50,7 +50,6 @@ export type {
 } from "./service-token.js";
 export {
   authorizeSyncUpgrade,
-  authorizeCapabilityRoomUpgrade,
   parseCookie,
 } from "./upgrade.js";
 export type { AuthorizeSyncUpgradeOptions } from "./upgrade.js";
