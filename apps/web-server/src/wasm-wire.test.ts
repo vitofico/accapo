@@ -69,3 +69,72 @@ it("serves the gzip copy of scripts, styles and fonts, and never of the page she
   for (const path of ["/", "/index.html", "/library"])
     expect((await get(path)).headers.get("content-encoding")).toBeNull();
 });
+
+it("answers a revalidation of an unchanged file without reading it", async () => {
+  const raw = Buffer.from("typst".repeat(300));
+  let version = "1";
+  const reads: string[] = [];
+  const app = createWebServerApp({
+    files: {
+      version: async (path) => (path.endsWith(".gz") ? null : version),
+      read: async (path) => {
+        reads.push(path);
+        return Buffer.from(raw.toString() + version);
+      },
+    },
+  });
+  const path = "/typst_ts_web_compiler_bg.wasm";
+  const get = (tag?: string, method = "GET") =>
+    app.request(path, { method, headers: tag ? { "if-none-match": tag } : {} });
+  const tag = (await get()).headers.get("etag")!;
+  expect(reads).toHaveLength(1);
+  const unchanged = await get(tag);
+  expect(unchanged.status).toBe(304);
+  expect(unchanged.headers.get("etag")).toBe(tag);
+  expect((await get(undefined, "HEAD")).headers.get("content-length")).toBe(String(raw.length + 1));
+  expect(reads).toHaveLength(1);
+  // Someone without a copy still gets the bytes, under the same tag.
+  const full = await get();
+  expect(full.headers.get("etag")).toBe(tag);
+  expect(await full.text()).toBe(raw + "1");
+  // A replaced file is noticed at once.
+  version = "2";
+  const replaced = await get(tag);
+  expect(replaced.status).toBe(200);
+  expect(await replaced.text()).toBe(raw + "2");
+});
+
+it("lets the browser keep unchanged fonts, icons and the page shell", async () => {
+  const site = (options: { syncUrl?: string; index?: string } = {}) =>
+    createWebServerApp({
+      ...(options.syncUrl ? { syncUrl: options.syncUrl } : {}),
+      files: {
+        read: async (path) =>
+          path.endsWith(".gz")
+            ? null
+            : Buffer.from(path === "index.html" ? (options.index ?? "<head></head>") : path),
+      },
+    });
+  const app = site({ syncUrl: "wss://one.test" });
+  const pages = ["/", "/library", "/config.js"];
+  for (const path of ["/fonts/NewCM10-Regular.otf", "/favicon.ico", ...pages]) {
+    const first = await app.request(path);
+    const tag = first.headers.get("etag")!;
+    expect(tag, path).toMatch(/^"[a-f0-9]{64}"$/);
+    const again = await app.request(path, { headers: { "if-none-match": `W/${tag}` } });
+    expect(again.status, path).toBe(304);
+    expect(await again.text()).toBe("");
+    expect(again.headers.get("cache-control")).toBe(first.headers.get("cache-control"));
+    expect(again.headers.get("content-security-policy")).toBeTruthy();
+  }
+  // The page is tagged as it is sent: a new build or a new configuration is new.
+  const tagOf = async (from: ReturnType<typeof site>, path: string) =>
+    (await from.request(path)).headers.get("etag");
+  expect(await tagOf(site({ syncUrl: "wss://two.test" }), "/config.js")).not.toBe(
+    await tagOf(app, "/config.js"),
+  );
+  expect(await tagOf(site(), "/")).not.toBe(await tagOf(app, "/"));
+  expect(await tagOf(site({ index: "<head>2</head>" }), "/")).not.toBe(await tagOf(site(), "/"));
+  // Hashed assets are never asked for again, so they need no tag.
+  expect(await tagOf(app, "/assets/app-abc.js")).toBeNull();
+});
