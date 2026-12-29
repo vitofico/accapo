@@ -487,8 +487,8 @@ describe("fetchGithubSnapshot (GitHub Fetch — Accept-gated candidate)", () => 
   });
 
   it("reports hasCandidate:false when the remote ref is empty/absent", async () => {
-    const fetchImpl: GithubFetch = async () => ({
-      status: 404,
+    const fetchImpl: GithubFetch = async (url) => ({
+      status: url.includes("/git/ref/") ? 404 : 200,
       headers: { get: () => null },
       text: () => Promise.resolve(JSON.stringify({ message: "Not Found" })),
     });

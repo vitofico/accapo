@@ -38,6 +38,7 @@ import {
 import { searchPanelExtension } from "./search-extension.js";
 import { editorPrefsExtensions } from "../editor-prefs-extensions.js";
 import { loadPrefs } from "../editor-prefs.js";
+import { convertLineEndings, sharedTextOffsets } from "../editor-line-endings.js";
 import { EditorSessions, relativePosition, resolvePosition } from "../editor-session.js";
 
 /** Match the preview map: 1-based line and 0-based UTF-16 column. */
@@ -47,12 +48,15 @@ function cursorPosFromState(state: EditorState): SourceLineCol {
   return { line: line.number, column: head - line.from };
 }
 
+const NO_DIAGNOSTICS: readonly Diagnostic[] = [];
+
 export function ProjectEditor({
   ytext,
   fileId,
   awareness,
   project,
-  diagnostics,
+  diagnostics = NO_DIAGNOSTICS,
+  lint = NO_DIAGNOSTICS,
   onView,
   onOpenThread,
   onComment,
@@ -82,7 +86,10 @@ export function ProjectEditor({
   awareness: Awareness;
   /** Optional attribution host: paint author spans for this file when provided. */
   project?: CollabProject;
-  diagnostics?: Diagnostic[];
+  /** The compile result: its marks follow later edits until this array changes. */
+  diagnostics?: readonly Diagnostic[];
+  /** Live warnings computed from the current text, new on each edit. */
+  lint?: readonly Diagnostic[];
   /** Optional: receive the live EditorView (and null on teardown) for jump-to. */
   onView?: (view: EditorView | null) => void;
   /**
@@ -170,6 +177,7 @@ export function ProjectEditor({
 
   useEffect(() => {
     if (!host.current) return;
+    if (!readOnly) convertLineEndings(ytext);
     const fileSession = sessions?.get(ytext);
     const undoManager = fileSession?.undo ?? new UndoManager(ytext);
     const saved = fileSession?.position;
@@ -182,6 +190,7 @@ export function ProjectEditor({
         ...(anchor !== null && head !== null ? { selection: { anchor, head } } : {}),
         extensions: [
           basicSetup,
+          sharedTextOffsets,
           EditorView.contentAttributes.of({ "aria-label": filePath ? `Source editor for ${filePath}` : "Source editor" }),
           // The workspace header and adjacent panes cover tooltips outside the editor.
           tooltips({ tooltipSpace: view => view.dom.getBoundingClientRect() }),
@@ -345,11 +354,15 @@ export function ProjectEditor({
     ) });
   }, [showAuthorship, project, ytext, fileId, awareness, readOnly, sessions, filePath]);
 
-  // Push diagnostics into the existing view (no remount). Undefined → cleared.
+  // Push diagnostics into the existing view (no remount). The two sources stay apart:
+  // sending the compile result again after an edit would restore its old positions.
   // The remaining dependencies replace the view, which then starts unmarked.
   useEffect(() => {
-    if (viewRef.current) setDiagnostics(viewRef.current, diagnostics);
+    if (viewRef.current) setDiagnostics(viewRef.current, "compiler", diagnostics);
   }, [diagnostics, ytext, fileId, awareness, project, readOnly, sessions, filePath]);
+  useEffect(() => {
+    if (viewRef.current) setDiagnostics(viewRef.current, "lint", lint);
+  }, [lint, ytext, fileId, awareness, project, readOnly, sessions, filePath]);
 
   return <div ref={host} className="project-editor-host" />;
 }

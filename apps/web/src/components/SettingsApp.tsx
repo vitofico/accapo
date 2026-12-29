@@ -134,7 +134,7 @@ function GithubConnectSettings() {
     setBusy("validate");
     setNote(null);
     try {
-      const { login } = await validateToken(draft);
+      const { login, warning } = await validateToken(draft);
       setTokenDraft(""); // write-only: the secret never lingers in component state
       if (!saveGithubConnection({ token: draft, login },undefined,remember)) {
         setNote({
@@ -144,7 +144,7 @@ function GithubConnectSettings() {
         return;
       }
       setView(loadRedactedGithubConnection());
-      setNote({ ok: true, text: `Connected as ${login}.` });
+      setNote(warning ? { ok: false, text: warning } : { ok: true, text: `Connected as ${login}.` });
     } catch (err) {
       setTokenDraft(""); // clear on failure too — no secret left in the DOM
       setNote({ ok: false, text: errorText(err) });

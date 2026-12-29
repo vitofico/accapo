@@ -145,8 +145,9 @@ export function GithubDestination({
     return (
       <div className="git-dest-form" data-testid="git-dest-github-form">
         <InlineGithubConnect
-          onConnected={(v) => {
+          onConnected={(v, warning) => {
             setGithub(v);
+            setStatus(warning ? { ok: false, text: warning } : null);
             setJustConnected(true);
             // Seed the owner from the just-resolved login (the mount-time effect
             // ran when there was no connection, so it left owner empty) — without

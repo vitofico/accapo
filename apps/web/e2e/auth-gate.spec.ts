@@ -221,3 +221,23 @@ test("offline sign-out reports failure, preserves device data and can be retried
     await page.evaluate(() => localStorage.getItem("e2e-kept-draft")),
   ).toBe("unsynced");
 });
+
+test("a refused share says why, gives no link and can be started again", async ({ page }) => {
+  await enableAuth(page);
+  await page.route("**/auth/me", (route) => route.fulfill({ json: ME }));
+  let registrations = 0;
+  await page.route("**/auth/capability-rooms", (route) => {
+    registrations += 1;
+    return route.fulfill({ status: 401, json: { ok: false, code: "unauthenticated" } });
+  });
+  await gotoEditor(page, { id: "refused-share" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await page.getByTestId("share-button").click();
+  for (const attempt of [1, 2]) {
+    await page.getByTestId("start-share").click();
+    await expect.poll(() => registrations).toBe(attempt);
+    await expect(page.getByTestId("share-error")).toContainText("You're not signed in");
+    await expect(page.getByTestId("start-share")).toBeEnabled();
+  }
+  await expect(page.getByTestId("share-link")).toHaveCount(0);
+});

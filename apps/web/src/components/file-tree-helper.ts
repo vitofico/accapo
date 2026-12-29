@@ -202,6 +202,15 @@ export function planFolderCreate(
   return { prefix, starterPath };
 }
 
+/**
+ * The LIVE files under a folder at any depth. The boundary is exact: `/ch` never
+ * matches `/chapters/x` nor the file `/ch.typ`; only paths under `/ch/` do.
+ */
+export function filesUnderFolder<T extends FileTreeInput>(files: readonly T[], folder: string): T[] {
+  const boundary = `${canonicalize(folder)}/`;
+  return files.filter((file) => !file.deleted && canonicalize(file.path).startsWith(boundary));
+}
+
 /** The per-file re-path a folder rename expands to. */
 export interface FolderRenameStep {
   fileId: string;
@@ -209,11 +218,9 @@ export interface FolderRenameStep {
 }
 
 /**
- * Plan a folder rename: every LIVE file whose path sits strictly under
- * `oldPrefix` (i.e. starts with `oldPrefix + "/"`) is re-pathed by swapping that
- * prefix for `newPrefix`. The boundary is exact — `/ch` never matches
- * `/chapters/x` nor the file `/ch.typ`; only paths under `/ch/` do. Returns []
- * for an unchanged prefix (no-op). Both prefixes are canonicalized first.
+ * Plan a folder rename: every file from {@link filesUnderFolder} is re-pathed by
+ * swapping `oldPrefix` for `newPrefix`. Returns [] for an unchanged prefix
+ * (no-op). Both prefixes are canonicalized first.
  *
  * Duplicate/collision awareness is intentionally NOT reimplemented here: the
  * host already surfaces colliding paths via the core's `duplicatePaths()` after
@@ -229,13 +236,8 @@ export function planFolderRename(
   const to = canonicalize(newPrefix);
   if (from === to) return [];
 
-  const boundary = `${from}/`;
-  const steps: FolderRenameStep[] = [];
-  for (const file of files) {
-    if (file.deleted) continue;
-    const path = canonicalize(file.path);
-    if (!path.startsWith(boundary)) continue;
-    steps.push({ fileId: file.fileId, newPath: to + path.slice(from.length) });
-  }
-  return steps;
+  return filesUnderFolder(files, from).map((file) => ({
+    fileId: file.fileId,
+    newPath: to + canonicalize(file.path).slice(from.length),
+  }));
 }

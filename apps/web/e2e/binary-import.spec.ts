@@ -271,3 +271,29 @@ test("a backup of two projects can be read back one project at a time", async ({
   await page.getByTestId("import-project-accept").click();
   await expect(page.getByTestId("project-name")).toHaveText("Optics", { timeout: 30_000 });
 });
+
+test("a file with Windows line endings is edited where the writer types", async ({ page }) => {
+  await suppressCoachOverlay(page);
+  await page.goto("/library");
+  await page.getByTestId("library-import-project").click();
+  await page.getByTestId("import-project-file").setInputFiles({
+    name: "Windows.zip",
+    mimeType: "application/zip",
+    buffer: buildStoredZip([
+      { name: "main.typ", data: new TextEncoder().encode("= One\r\n\r\nTwo\r\n\r\nLast line") },
+    ]),
+  });
+  await page.getByTestId("import-project-accept").click();
+  await expect(page).toHaveURL(/\/p\//, { timeout: 30_000 });
+  const editor = page.locator('[data-testid="editor"] .cm-content');
+  await expect(editor).toContainText("Last line");
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("!");
+  await expect(editor).toContainText("Last line!");
+  await expect(page.getByTestId("save-state")).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
+  // The editor shows what it typed. A reload shows what was stored.
+  await page.reload();
+  await expect(editor).toContainText("Last line", { timeout: 60_000 });
+  await expect(page.locator(".cm-line").last()).toHaveText("Last line!");
+});

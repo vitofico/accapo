@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { diagnosticsToRanges, diagnosticToPos } from "./diagnostics-extension.js";
+import { EditorState } from "@codemirror/state";
+import {
+  diagnosticsExtension,
+  diagnosticsIn,
+  diagnosticsToRanges,
+  diagnosticToPos,
+  setDiagnostics,
+} from "./diagnostics-extension.js";
 import type { Diagnostic } from "@galley/shared";
 
 /**
@@ -129,5 +136,44 @@ describe("diagnosticToPos (jump target)", () => {
     expect(pos).not.toBeNull();
     expect(pos!).toBeGreaterThanOrEqual(0);
     expect(pos!).toBeLessThanOrEqual(DOC.length);
+  });
+});
+
+describe("marks while the writer edits", () => {
+  function editor(doc: string) {
+    let state = EditorState.create({ doc, extensions: diagnosticsExtension() });
+    const view = {
+      dispatch: (spec: Parameters<EditorState["update"]>[0]) => {
+        state = state.update(spec).state;
+      },
+    } as Parameters<typeof setDiagnostics>[0];
+    return {
+      view,
+      marked: () =>
+        diagnosticsIn(state, 0, state.doc.length).map(({ from, to, diagnostic }) => [
+          diagnostic.severity, state.doc.lineAt(from).number, state.sliceDoc(from, to),
+        ]),
+      edit: (from: number, to: number, insert: string) => view.dispatch({ changes: { from, to, insert } }),
+    };
+  }
+
+  it("keeps a compile error on its words, whatever the lint reports meanwhile", () => {
+    const { view, marked, edit } = editor(DOC);
+    setDiagnostics(view, "compiler", [diag("error", [3, 1], [3, 6])]);
+    edit(0, 0, "\n");
+    expect(marked()).toEqual([["error", 4, "third"]]);
+    edit(DOC.length + 1 - 5, DOC.length + 1 - 5, "the ");
+    setDiagnostics(view, "lint", [diag("warning", [2, 1], [2, 6])]);
+    expect(marked()).toEqual([["error", 4, "third"], ["warning", 2, "hello"]]);
+    // A new compile result replaces the moved marks.
+    setDiagnostics(view, "compiler", [diag("error", [3, 1], [3, 7])]);
+    expect(marked()).toEqual([["error", 3, "second"], ["warning", 2, "hello"]]);
+  });
+
+  it("drops the mark when its words are deleted", () => {
+    const { view, marked, edit } = editor(DOC);
+    setDiagnostics(view, "compiler", [diag("error", [2, 1], [2, 7])]);
+    edit(12, 18, "");
+    expect(marked()).toEqual([]);
   });
 });

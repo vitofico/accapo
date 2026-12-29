@@ -37,6 +37,17 @@ test("L4: a compile error surfaces a stale-render banner over the retained good 
   await expect(banner).toContainText(/last good render/i);
   await expect(banner).toContainText(/error/i);
   await expect(page.locator('[data-testid="preview"] svg').first()).toBeVisible();
+
+  // It leaves the page navigation free and shows its whole message.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width === 390) await page.getByRole("tab", { name: "Page" }).click();
+    await expect(banner).toBeVisible();
+    const nav = (await page.locator(".preview-page-nav").boundingBox())!;
+    const notice = (await banner.boundingBox())!;
+    expect(notice.y, `at ${width}px`).toBeGreaterThanOrEqual(nav.y + nav.height);
+    expect(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
 });
 
 test("typing does not move the preview or take its controls away", async ({ page }) => {

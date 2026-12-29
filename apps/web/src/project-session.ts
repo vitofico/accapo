@@ -415,7 +415,11 @@ export function connectProjectSession(
   session: ProjectSession,
   syncUrl: string,
   room: string,
-  deps: CollabDeps & { projectId?: string } = {},
+  deps: CollabDeps & {
+    projectId?: string;
+    /** The server refused the room or could not be asked; this connection never opens. */
+    onRegistrationFailed?: (error: string) => void;
+  } = {},
   /**
    * The access level THIS peer is sharing/joining at (B19-sharing-roles). Carried
    * on presence so the room roster can show viewer vs editor. Optional + additive
@@ -465,8 +469,7 @@ export function connectProjectSession(
     // so the freshly minted room must be registered (a cookie-authenticated
     // POST by this signed-in host) before the socket ever opens. On failure
     // the connection is simply never connected — no doc bytes leave this tab,
-    // and the Share popover (watching the same tracker) holds the link back
-    // and surfaces the error instead. With auth OFF this branch is never
+    // and the caller learns why. With auth OFF this branch is never
     // taken: connect() runs synchronously exactly as before.
     void ensureShareRoomRegistered(
       room,
@@ -474,7 +477,9 @@ export function connectProjectSession(
     ).then((result) => {
       // The user may have hit "Stop sharing" while registration was in
       // flight — never connect a detached connection.
-      if (result.ok && session.connection === connection) connection.connect();
+      if (session.connection !== connection) return;
+      if (result.ok) connection.connect();
+      else deps.onRegistrationFailed?.(result.error);
     });
   } else {
     connection.connect();

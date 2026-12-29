@@ -12,7 +12,7 @@
 
 import type { AgentEvent, AgentRunOutcome } from "@galley/shared";
 import { ANSWER_CUT_NOTE } from "@galley/agent";
-import { ui } from "../ui-locale.js";
+import { plural, statusCount, ui } from "../ui-locale.js";
 
 /** A non-text agent event — everything except the streamed `assistant_text`. */
 export type StepEvent = Exclude<AgentEvent, { type: "assistant_text" }>;
@@ -172,12 +172,12 @@ export function describe(event: StepEvent): string {
       return `↻ iteration ${event.index}/${event.max}`;
     case "diagnostics": {
       const errs = event.diagnostics.filter((d) => d.severity === "error").length;
-      return errs > 0 ? `⚠ ${errs} error(s)` : "✓ compiled clean";
+      return errs > 0 ? `⚠ ${statusCount(errs, "error")}` : "✓ compiled clean";
     }
     case "edit_applied":
-      return `✎ applied ${event.blocks.length} edit(s)`;
+      return `✎ ${plural(event.blocks.length, "applied 1 edit", "applied {n} edits")}`;
     case "edit_failed":
-      return `✗ ${event.failures.length} edit failure(s)`;
+      return `✗ ${plural(event.failures.length, "1 edit failed", "{n} edits failed")}`;
     case "usage":
       return `Usage: ${event.totalTokens} reported tokens (${event.inputTokens} in / ${event.outputTokens} out)`;
     case "run_finished":

@@ -15,6 +15,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import type { PreviewSourceMap, PreviewRect, SourceLineCol } from "@galley/shared";
 import { lookupPreviewRegion } from "@galley/compiler";
@@ -71,7 +72,7 @@ export function Preview({
   testId?: string;
   temporary?: boolean;
   svg: string | null;
-  placeholder: string;
+  placeholder: ReactNode;
   /**
    * OPTIONAL L4 edge-banner text. When a rendered page is shown but the latest
    * compile failed, the preview keeps the last GOOD render — this surfaces that
@@ -613,12 +614,14 @@ export function Preview({
       </form>}
       {thumbnails && safeSvg && <PageThumbnails svg={safeSvg} currentPage={currentPage} onClose={closeThumbnails} onPage={page => { closeThumbnails(); requestAnimationFrame(() => jumpToPage(page)); }} />}
       {svg && staleNotice && (
-        <div
-          className="preview-stale-notice"
-          data-testid="preview-stale-notice"
-          role="status"
-        >
-          {staleNotice}
+        <div className="preview-stale-anchor">
+          <div
+            className="preview-stale-notice"
+            data-testid="preview-stale-notice"
+            role="status"
+          >
+            {staleNotice}
+          </div>
         </div>
       )}
       <div

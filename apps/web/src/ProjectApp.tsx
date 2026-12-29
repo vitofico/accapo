@@ -97,7 +97,7 @@ import { captureReplaceUndo, type ReplaceUndo } from "./replace-undo.js";
 import { applyReplaceChanges, type ReplaceChange } from "./project-replace.js";
 import { exportFailureNotice } from "./export-notice.js";
 import { versionErrorNotice } from "./version-error-notice.js";
-import { ui, plural, statusCount } from "./ui-locale.js";
+import { ui, uiFill, plural, statusCount } from "./ui-locale.js";
 import { useDocumentTitle } from "./use-document-title.js";
 import { useEditorPrefs } from "./use-editor-prefs.js";
 import { detectMac, formatKeys } from "./use-shortcuts.js";
@@ -427,6 +427,7 @@ import {
   buildFileTree,
   planFolderCreate,
   planFolderRename,
+  filesUnderFolder,
   type TreeNode,
 } from "./components/file-tree-helper.js";
 import {
@@ -2839,6 +2840,16 @@ export function ProjectApp({
     return saved;
   };
 
+  /** Back to local editing: closes the shared connection and forgets its room. */
+  const detachShare = useCallback(() => {
+    disconnectProjectSession(session);
+    setConnection(undefined);
+    reattachReevaluated.current = false;
+    setActiveAwareness(session.awareness);
+    setPeers([]);
+    setActiveShareRoom(null);
+  }, [session, setActiveShareRoom]);
+
   const attachHumanShare = useCallback((room: string) => {
     if (session.connection) {
       if (activeShareRoomRef.current !== room) {
@@ -2859,7 +2870,19 @@ export function ProjectApp({
       session,
       syncUrl,
       room,
-      { projectId },
+      {
+        projectId,
+        // Leave nothing attached, so that Share (or Check links) starts over.
+        onRegistrationFailed: (error) => {
+          if (!shareMounted.current) return;
+          detachShare();
+          if (managedSharing) {
+            setHumanShare(null);
+            setShareCheckFailed(true);
+          }
+          setShareError(error);
+        },
+      },
       "editor",
       blobStore
         ? {
@@ -2872,7 +2895,7 @@ export function ProjectApp({
     setConnection(conn);
     setActiveAwareness(conn.awareness);
     setActiveShareRoom(room);
-  }, [blobStore, onInboundStored, project, projectId, session, setActiveShareRoom]);
+  }, [blobStore, detachShare, managedSharing, onInboundStored, project, projectId, session, setActiveShareRoom]);
 
   useEffect(() => {
     shareMounted.current = true;
@@ -2984,14 +3007,7 @@ export function ProjectApp({
           forgetHostedRunTarget(projectId, hosted.apiPath);
       }
       if (!shareMounted.current) return true;
-      if (activeShareRoomRef.current && revokedRooms.has(activeShareRoomRef.current)) {
-        disconnectProjectSession(session);
-        setConnection(undefined);
-        reattachReevaluated.current = false;
-        setActiveAwareness(session.awareness);
-        setPeers([]);
-        setActiveShareRoom(null);
-      }
+      if (activeShareRoomRef.current && revokedRooms.has(activeShareRoomRef.current)) detachShare();
       setHumanShare(null);
       setShareCopied(false);
       setShareRole(managedSharing ? "viewer" : DEFAULT_SHARE_ROLE);
@@ -3794,28 +3810,49 @@ export function ProjectApp({
     if (edit && !isViewer && edit.value.trim()) proposeMove([{fileId:edit.target,newPath:edit.value.trim()}]);
   };
 
-  // Deleting asks nothing first on a desktop, so it always leaves a way back.
-  const offerUndoDelete = (path: string, restore: () => void) => setNotice({
-    ...infoNotice(ui("Deleted {path}").replace("{path}", () => path)),
-    action: {
-      label: ui("Undo"),
-      testId: "undo-delete",
-      onClick: () => { setNotice(null); if (canMutateRef.current) restore(); },
-    },
-  });
-  const deleteFile = (fileId: string) => {
-    const file = project.getFile(fileId);
-    if (isViewer || !file) return;
-    const wasActive = activeFileId === fileId;
-    project.delete(fileId, HUMAN);
-    if (wasActive) setActiveFileId(project.mainFileId());
-    offerUndoDelete(file.path, () => {
+  // Deleting one row asks nothing first on a desktop, so it always leaves a way back.
+  // Tombstones only: blob bytes are RETAINED (restore + orphan-audit invariants).
+  const deletePaths = (path: string, fileIds: readonly string[], assetIds: readonly string[]) => {
+    const active = fileIds.find((id) => id === activeFileId);
+    project.doc.transact(() => {
+      for (const id of fileIds) project.delete(id, HUMAN);
+      for (const id of assetIds) project.deleteBinary(id, HUMAN);
+    }, authorOrigin(HUMAN));
+    if (active) setActiveFileId(project.mainFileId());
+    if (binaryPreviewId && assetIds.includes(binaryPreviewId)) setBinaryPreviewId(null);
+    const restore = () => {
       // Main still points at a deleted main file, so restoring it is enough,
       // and a main file chosen since then stays.
-      project.restore(fileId, HUMAN);
+      project.doc.transact(() => {
+        for (const id of fileIds) project.restore(id, HUMAN);
+        for (const id of assetIds) project.restoreBinary(id, HUMAN);
+      }, authorOrigin(HUMAN));
       // Reopening would stop an agent run that started in another file.
-      if (wasActive && !agentSwitchGuard.current) setActiveFileId(fileId);
+      if (active && !agentSwitchGuard.current) setActiveFileId(active);
+    };
+    setNotice({
+      ...infoNotice(ui("Deleted {path}").replace("{path}", () => path)),
+      action: {
+        label: ui("Undo"),
+        testId: "undo-delete",
+        onClick: () => { setNotice(null); if (canMutateRef.current) restore(); },
+      },
     });
+  };
+  const deleteFile = (fileId: string) => {
+    const file = project.getFile(fileId);
+    if (!isViewer && file) deletePaths(file.path, [fileId], []);
+  };
+  const deleteFolder = (path: string) => {
+    const files = filesUnderFolder(liveFiles, path);
+    const assets = filesUnderFolder(liveBinaryFiles, path);
+    if (isViewer || files.length + assets.length === 0) return;
+    const contents = [
+      files.length > 0 && statusCount(files.length, "file"),
+      assets.length > 0 && plural(assets.length, "1 image or other asset", "{n} images and other assets"),
+    ].filter(Boolean).join(", ");
+    if (!window.confirm(uiFill("Delete “{path}” and everything in it ({contents})?", { path, contents }))) return;
+    deletePaths(path, files.map((f) => f.fileId), assets.map((f) => f.fileId));
   };
 
   const setMain = (fileId: string) => {
@@ -4127,12 +4164,7 @@ export function ProjectApp({
   };
   const deleteBinary = (fileId: string) => {
     const asset = project.getBinary(fileId);
-    if (isViewer || !asset) return;
-    // Tombstone only — the blob bytes are RETAINED (restore + orphan-audit
-    // invariants); a UI delete NEVER purges blob bytes.
-    project.deleteBinary(fileId, HUMAN);
-    if (binaryPreviewId === fileId) setBinaryPreviewId(null);
-    offerUndoDelete(asset.path, () => project.restoreBinary(fileId, HUMAN));
+    if (!isViewer && asset) deletePaths(asset.path, [], [fileId]);
   };
   // Cache-first byte resolver for download + preview (the store verifies on read).
   const loadBinaryBytes = useCallback(
@@ -4289,6 +4321,7 @@ export function ProjectApp({
       if (id === "new-file-in-folder") newFileInFolder(target.path);
       else if (id === "new-subfolder") newSubfolder(target.path);
       else if (id === "rename-folder") beginFolderRename(target.path);
+      else if (id === "delete-folder") deleteFolder(target.path);
     }
   };
 
@@ -5487,6 +5520,8 @@ export function ProjectApp({
   );
   const {
     ready,
+    initFailed,
+    retryInit,
     busy,
     retryingServer,
     svg,
@@ -5647,6 +5682,7 @@ export function ProjectApp({
 
   // Per-file diagnostics: those tagged with the active file's path, plus any
   // untagged (project-level) ones.
+  // Stable arrays, like the lint below: ProjectEditor repaints its markers when they change.
   const activeDiagnostics = useMemo(
     () =>
       diagnostics.filter(
@@ -5674,8 +5710,6 @@ export function ProjectApp({
     ),
     [projectFiles, bibText, activeFile?.text, activeFile?.path],
   );
-  // A stable array: ProjectEditor repaints its markers whenever this changes.
-  const shownDiagnostics = useMemo(() => [...activeDiagnostics, ...refLint], [activeDiagnostics, refLint]);
 
   // #13 follow-up: the project-wide `<label>` union driving the "Insert
   // reference…" picker, so the author can reference a label defined in ANY file
@@ -5719,7 +5753,9 @@ export function ProjectApp({
     };
   };
 
-  const status = !ready
+  const status = initFailed
+    ? "Compiler unavailable"
+    : !ready
     ? "Loading compiler…"
     : projectInput === null
       ? snapshot.duplicatePaths.length > 0
@@ -6891,7 +6927,8 @@ export function ProjectApp({
       {...(activeFileId ? { fileId: activeFileId } : {})}
       awareness={activeAwareness}
       project={project}
-      diagnostics={shownDiagnostics}
+      diagnostics={activeDiagnostics}
+      lint={refLint}
       onView={(view) => {
         editorViewRef.current = view;
         if (view && focusNewDraft.current) {
@@ -6944,7 +6981,10 @@ export function ProjectApp({
       )}
       <Preview
         svg={svg}
-        placeholder={previewPlaceholder({
+        placeholder={initFailed ? <>
+          <p role="alert">{previewPlaceholder({ ready, initFailed, errorCount: 0, busy, pageCount })}</p>
+          <button type="button" className="authoring-secondary" onClick={retryInit}>{ui("Try again")}</button>
+        </> : previewPlaceholder({
           ready,
           errorCount: errors.length,
           busy,
@@ -7937,6 +7977,7 @@ export function ProjectApp({
               transient={persistState === "transient"}
               glyphInputs={{
                 ready,
+                initFailed,
                 busy,
                 hasInput: projectInput !== null,
                 errorCount: errors.length,
@@ -7945,6 +7986,10 @@ export function ProjectApp({
                 serverActive,
               }}
             >
+              {initFailed && <>
+                <p role="status">{previewPlaceholder({ ready, initFailed, errorCount: 0, busy, pageCount })}</p>
+                <button type="button" className="authoring-secondary" onClick={retryInit}>{ui("Try again")}</button>
+              </>}
               {packagesUnavailable && (
                 <span
                   className="compile-notice compile-notice--blocked"

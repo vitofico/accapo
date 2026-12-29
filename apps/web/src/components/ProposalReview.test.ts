@@ -143,6 +143,13 @@ describe("ProposalReview frozen preview lifetime", () => {
       '<div class="diag-hint">Hint · Add the package</div></li>');
     expect(input.onAccept).not.toHaveBeenCalled();
   });
+  it.each([[1, "1 page · 1 warning"], [2, "2 pages · 2 warnings"]])("counts %i page(s) and warning(s) in words", async (n, summary) => {
+    const counted = { ...rendered, pageCount: n, diagnostics: Array.from({ length: n }, () => ({ severity: "warning", message: "w" })) };
+    hooks.init.mockResolvedValue({ render: vi.fn().mockResolvedValue(counted), dispose: vi.fn() });
+    const input = props();
+    render(input); await settle(); await settle();
+    expect(renderToStaticMarkup(render(input).diff.renderBody!(null) as ReactElement)).toContain(summary);
+  });
   it("stages one independent edit into a new candidate without applying it", async () => {
     const before = "First old\nunchanged\nSecond old";
     const after = "First new\nunchanged\nSecond new";

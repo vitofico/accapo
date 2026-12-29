@@ -26,12 +26,13 @@ describe("treeMenuItems (the pure context-menu item core)", () => {
     expect(items.map((i) => i.id)).toEqual(["rename-file", "delete-file"]);
   });
 
-  it("a folder gets new-file-in-folder, new-subfolder and rename-folder — in that order", () => {
+  it("a folder gets new-file-in-folder, new-subfolder, rename-folder and delete-folder — in that order", () => {
     const items = treeMenuItems({ kind: "folder", path: "/chapters" });
     expect(items.map((i) => i.id)).toEqual([
       "new-file-in-folder",
       "new-subfolder",
       "rename-folder",
+      "delete-folder",
     ]);
   });
 

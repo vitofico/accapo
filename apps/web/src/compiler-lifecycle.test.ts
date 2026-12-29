@@ -98,6 +98,7 @@ vi.mock("./compiler-assets.js", () => ({
 vi.mock("@galley/agent", () => ({
   runAgent: vi.fn(),
   figureToTypst: vi.fn(),
+  figureFromSketch: vi.fn(),
   cetzScaffold: () => "cetz scaffold",
 }));
 vi.mock("./components/DiffReview.js", () => ({ DiffReview: "diff-review" }));
@@ -111,7 +112,7 @@ import {
 } from "./compiler-assets.js";
 import { useCompiler } from "./useCompiler.js";
 import type { CompileMode } from "./components/compiler-mode.js";
-import { runAgent, figureToTypst } from "@galley/agent";
+import { runAgent, figureFromSketch, figureToTypst } from "@galley/agent";
 import { useAgent } from "./useAgent.js";
 import { FigurePanel } from "./components/FigurePanel.js";
 
@@ -258,6 +259,36 @@ describe("preview scheduling", () => {
     current.resolve({ ok: false, diagnostics: [], durationMs: 401, pages: [] });
     await settle();
     expect(preview("new", "auto").busy).toBe(false);
+  });
+
+  it("reports a compiler that did not start and starts it again on request", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    init.mockRejectedValueOnce(new Error("blocked download"));
+    expect(preview("text", "local").initFailed).toBe(false);
+    await settle();
+    const failed = preview("text", "local");
+    expect([failed.ready, failed.initFailed]).toEqual([false, true]);
+
+    const local = compiler();
+    init.mockResolvedValue(local);
+    failed.retryInit();
+    preview("text", "local");
+    // The new attempt is running: the failure no longer shows.
+    expect(preview("text", "local").initFailed).toBe(false);
+    await settle();
+    expect(preview("text", "local").ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(local.render).toHaveBeenCalledOnce();
+  });
+
+  it("does not report a failed start that the server compiler replaced", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    init.mockRejectedValueOnce(new Error("blocked download"));
+    vi.mocked(createServerCompiler).mockReturnValue(compiler());
+    preview("text", "auto");
+    await settle();
+    const replaced = preview("text", "auto");
+    expect([replaced.ready, replaced.initFailed, replaced.fallbackActive]).toEqual([true, false, true]);
   });
 
   it.each(["server", "package", "legacy", "fallback"])(
@@ -446,6 +477,42 @@ describe("figure draft", () => {
     view.render();
     expect(review(view.get("figure-panel")) !== undefined).toBe(kept);
     expect((view.get("figure-description")!.props as { value?: string }).value).toBe(kept ? "diagram" : "");
+  });
+});
+
+describe("sketch import without a compile server", () => {
+  it("drafts for review with the browser compiler, again for the same file, and disposes it", async () => {
+    const { FigureVisionTools } = await vi.importActual<
+      typeof import("./components/figure-vision-tools.js")
+    >("./components/figure-vision-tools.js");
+    const local = worker();
+    init.mockResolvedValue(local as unknown as Compiler);
+    vi.mocked(figureFromSketch).mockImplementation(async ({ compiler }) => {
+      await compiler.check("draft");
+      return { ...figureResult, ok: false };
+    });
+    const render = () =>
+      hooks.render(() =>
+        FigureVisionTools({
+          model,
+          currentSource: "",
+          onInsert: () => true,
+          capabilities: { supportsImageInput: true } as never,
+        }),
+      );
+    const target = { files: [new File(["png"], "sketch.png", { type: "image/png" })], value: "sketch.png" };
+    for (const round of [1, 2]) {
+      find(render(), "figure-vision-sketch-input")!.props.onChange!({ target } as never);
+      await vi.waitFor(() =>
+        expect(find(render(), "figure-vision-sketch-status")?.props).toMatchObject({ "data-ok": "false" }),
+      );
+      expect(target.value).toBe("");
+      expect(figureFromSketch).toHaveBeenCalledTimes(round);
+    }
+    expect(local.check).toHaveBeenCalledTimes(2);
+    expect(init).toHaveBeenCalledOnce();
+    hooks.unmount();
+    expect(local.dispose).toHaveBeenCalledOnce();
   });
 });
 

@@ -107,7 +107,14 @@ suite("describe — one-line step summaries (unchanged contract)", () => {
     );
     expect(describe({ type: "tool_result", tool: "x" as never, summary: "1 page" })).toBe("↳ 1 page");
     expect(describe({ type: "iteration", index: 2, max: 6 })).toBe("↻ iteration 2/6");
-    expect(describe(diagErr() as never)).toBe("⚠ 1 error(s)");
+    expect(describe(diagErr() as never)).toBe("⚠ 1 error");
+    const error = { severity: "error" };
+    expect(describe({ type: "diagnostics", diagnostics: [error, error] } as never)).toBe("⚠ 2 errors");
+    const edits = (n: number) => Array.from({ length: n }, () => ({}));
+    expect([0, 1, 2].map((n) => describe({ type: "edit_applied", blocks: edits(n) } as never)))
+      .toEqual(["✎ applied 0 edits", "✎ applied 1 edit", "✎ applied 2 edits"]);
+    expect([1, 2].map((n) => describe({ type: "edit_failed", failures: edits(n) } as never)))
+      .toEqual(["✗ 1 edit failed", "✗ 2 edits failed"]);
     expect(describe(diagClean() as never)).toBe("✓ compiled clean");
     expect(describe({ type: "error", message: "boom" })).toBe("error: boom");
     expect(describe({ type: "run_finished", runId: "r", outcome: "no_edits" })).toBe("■ finished: no changes proposed");

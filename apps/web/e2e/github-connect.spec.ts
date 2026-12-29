@@ -40,6 +40,13 @@ function fulfillJson(route: Route, status: number, body: unknown) {
   });
 }
 
+/** The repository octocat/paper exists, but nothing was pushed to its branch yet. */
+function fulfillMissingBranch(route: Route) {
+  return new URL(route.request().url()).pathname === "/repos/octocat/paper"
+    ? fulfillJson(route, 200, { name: "paper" })
+    : fulfillJson(route, 404, { message: "No such branch" });
+}
+
 /** True for the CORS preflight; fulfilled empty so the real call proceeds. */
 function handlePreflight(route: Route): boolean {
   if (route.request().method() === "OPTIONS") {
@@ -63,7 +70,7 @@ test("changing the target in another tab discards approval without publishing", 
   await page.route(`${API}/**`, async route => {
     if (handlePreflight(route)) return;
     if (route.request().method() !== "GET") writes.push(route.request().method());
-    return fulfillJson(route,404,{message:"No such branch"});
+    return fulfillMissingBranch(route);
   });
   await gotoEditor(page,{id:"cross-tab-git"});
   await page.evaluate(()=>{
@@ -93,6 +100,21 @@ async function routeUser(page: Page) {
     return fulfillJson(route, 500, { message: `unrouted ${req.method()} ${path}` });
   });
 }
+
+test("settings: a classic token without the repo scope connects with a warning", async ({ page }) => {
+  await page.route(`${API}/user`, (route) =>
+    handlePreflight(route) || route.fulfill({
+      status: 200,
+      headers: { ...CORS, "access-control-expose-headers": "X-OAuth-Scopes", "x-oauth-scopes": "read:user", "content-type": "application/json" },
+      body: JSON.stringify({ login: "octocat" }),
+    }),
+  );
+  await page.goto("/settings");
+  await page.getByTestId("github-token-input").fill(TOKEN);
+  await page.getByTestId("github-validate").click();
+  await expect(page.getByTestId("github-login")).toHaveText("octocat");
+  await expect(page.getByTestId("github-status")).toContainText("no repo scope, so pushes will fail");
+});
 
 test("settings: paste PAT → Validate shows the login; Disconnect clears; no repo selection here", async ({
   page,
@@ -435,7 +457,7 @@ test("the destination cannot change while a review is loading", async ({ page })
   await page.route(`${API}/**`, async (route) => {
     if (handlePreflight(route)) return;
     await held;
-    return fulfillJson(route, 404, { message: "No such branch" });
+    return fulfillMissingBranch(route);
   });
   await gotoEditor(page, { id: "busy-review" });
   await page.evaluate(() => {

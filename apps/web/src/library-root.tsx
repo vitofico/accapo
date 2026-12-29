@@ -56,21 +56,12 @@ import {
   shouldSeedEinsteinDemo,
 } from "./durable-seed.js";
 import { SAMPLE_PROJECT_NAME } from "./project-sample.js";
+import { newId } from "./new-id.js";
 import { getActiveAuthUser } from "./auth-gate.js";
 import {
   managedSharingActive,
   revokeProjectHumanShares,
 } from "./capability-rooms-client.js";
-
-/** A `proj-…` id, minted like the project store's default generator. */
-function mintProjectId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
 
 /**
  * Create the one preexisting Einstein demo project — ONCE per device. Registers
@@ -85,7 +76,7 @@ async function seedEinsteinDemoOnce(
   ownerId: string,
 ): Promise<boolean> {
   if (!shouldSeedEinsteinDemo()) return false;
-  const id = mintProjectId();
+  const id = newId("proj");
   await store.createProject({ id, name: SAMPLE_PROJECT_NAME, ownerId });
   await store.updateProject(id, {
     createdAt: Date.now(),

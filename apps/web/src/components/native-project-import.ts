@@ -1,6 +1,7 @@
 /** Native source bundles share the existing human review/create flow with ZIP imports. */
 import {
   importLatexProject,
+  normalizeNewlines,
   type ImportLatexProjectInput,
   type ImportLatexProjectResult,
   type LatexProjectInputFile,
@@ -352,6 +353,9 @@ export async function readProjectArchive(
   if (portableHistory?.collaboration && !native)
     throw new Error("Collaboration metadata requires a native .tar recovery archive.");
   const result = prepareProjectImport(tree, native);
+  // Archives of an Accapo project keep their exact text.
+  if (!native && !portableHistory)
+    for (const file of result.files) file.text = normalizeNewlines(file.text);
   if (tree.legacyEncoded)
     result.report.warnings.push({
       kind: "legacy-encoding",

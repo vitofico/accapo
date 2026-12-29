@@ -21,13 +21,10 @@ import { setPendingSeed, type SeedKind } from "./pending-seed.js";
 import { randomProjectName } from "./random-project-name.js";
 import { navigate } from "./router.js";
 import { projectSearchKey } from "./ui-locale.js";
-// The `proj-<uuid>` minter + name cap live in the headless library-create helper
-// (create-library-project.ts) so the id format + clamp stay shared without that
-// headless helper depending on this editor-flow module (which pulls in navigate).
-import {
-  mintProjectId,
-  MAX_PROJECT_NAME_LENGTH,
-} from "./create-library-project.js";
+import { newId } from "./new-id.js";
+// The name cap lives in the headless library-create helper so the clamp stays shared
+// without that helper depending on this editor-flow module (which pulls in navigate).
+import { MAX_PROJECT_NAME_LENGTH } from "./create-library-project.js";
 import {
   BLANK_STARTER_FILES,
   BLANK_STARTER_MAIN,
@@ -149,7 +146,7 @@ export async function createProject(
 ): Promise<string> {
   const store = deps.store ?? new IdbProjectStore();
   const ownerId = deps.ownerId ?? loadLocalProfile().userId;
-  const id = (deps.newId ?? mintProjectId)();
+  const id = deps.newId?.() ?? newId("proj");
   const name = seed.name ?? randomProjectName(deps.rng ?? Math.random);
 
   // Register FIRST (the only fallible step) so a failure never leaves a pending

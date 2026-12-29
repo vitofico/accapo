@@ -186,7 +186,8 @@ export function createKeydownHandler(
 ): (event: HandlerEvent) => void {
   return (event: HandlerEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
-    if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"], dialog[open]')) return;
+    // A dialog opened beside the editor, such as Add citation, leaves the shortcuts on.
+    if (typeof document !== "undefined" && document.querySelector('[aria-modal="true"], dialog:modal')) return;
     const hit = matchShortcut(event, shortcuts, isMac);
     if (!hit) return;
     if (!hit.global && isEditableTarget(event.target)) return;

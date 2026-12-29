@@ -17,7 +17,7 @@ import { reviewChangeGroups, stageReviewChanges } from "../review-change-groups.
 import type { ProposalRun } from "../proposal-review.js";
 import type { PageAnchor } from "./preview-orientation.js";
 import { compareLayoutAnchors } from "../layout-migration.js";
-import { ui } from "../ui-locale.js";
+import { plural, statusCount, ui } from "../ui-locale.js";
 
 type RenderState =
   | { status: "pending" }
@@ -38,7 +38,7 @@ function renderSummary(state: RenderState): string {
   const warnings = result.diagnostics.filter(
     (d) => d.severity === "warning",
   ).length;
-  return `${pages} ${pages === 1 ? "page" : "pages"} · ${warnings ? `${warnings} warnings` : "No errors"}`;
+  return `${statusCount(pages, "page")} · ${warnings ? plural(warnings, "1 warning", "{n} warnings") : ui("No errors")}`;
 }
 
 function diagnosticPlace({ path, span }: Diagnostic): string {

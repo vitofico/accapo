@@ -43,7 +43,8 @@ test("#23.5 landmarks: the shell exposes main + nav regions", async ({ page }) =
   await ready(page);
   // The view bar is a labelled nav; the editor/preview area is the main landmark.
   await expect(page.locator('nav[aria-label="Workspace"]')).toBeVisible();
-  await expect(page.locator('[role="main"]')).toBeVisible();
+  await expect(page.getByRole("main")).toHaveCount(1);
+  await expect(page.getByRole("main")).toBeVisible();
 });
 
 test("#23.5 ⌘K palette: focus moves in, arrows navigate, Escape restores focus to the trigger", async ({

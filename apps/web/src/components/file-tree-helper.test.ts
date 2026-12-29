@@ -3,6 +3,7 @@ import {
   buildFileTree,
   fallbackFileId,
   planFolderCreate,
+  filesUnderFolder,
   planFolderRename,
   FOLDER_STARTER_BASENAME,
   type TreeNode,
@@ -162,6 +163,19 @@ describe("buildFileTree", () => {
       { fileId: "g", path: "/gone.png", isBinary: true, deleted: true },
     ]);
     expect(tree.map((n) => n.name)).toEqual(["keep.png"]);
+  });
+});
+
+describe("filesUnderFolder", () => {
+  it("takes live files at any depth and nothing beside the folder", () => {
+    const files = [
+      { fileId: "a", path: "/ch/intro.typ" },
+      { fileId: "b", path: "ch/sub/deep.typ" },
+      { fileId: "gone", path: "/ch/old.typ", deleted: true },
+      { fileId: "c", path: "/ch.typ" },
+      { fileId: "d", path: "/chapters/x.typ" },
+    ];
+    expect(filesUnderFolder(files, "/ch").map((f) => f.fileId)).toEqual(["a", "b"]);
   });
 });
 

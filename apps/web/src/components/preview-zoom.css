@@ -26,14 +26,23 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Starts under the page navigation, so its controls stay usable, and takes no
+   height: an error that comes and goes while typing must not move the proof. */
+.preview-stale-anchor {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  height: 0;
+}
 .preview-stale-notice {
   position: absolute;
-  top: 0.85rem;
+  top: 0.35rem;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 5;
+  box-sizing: border-box;
+  width: max-content;
   max-width: calc(100% - 1.6rem);
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.35rem;
   padding: 0.22rem 0.6rem;
@@ -45,9 +54,7 @@
   font-family: var(--font-ui);
   font-size: 0.78rem;
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   -webkit-backdrop-filter: blur(var(--blur-chrome));
   backdrop-filter: blur(var(--blur-chrome));
 }

@@ -16,6 +16,7 @@ import {
   captureSelectedPages,
   parsePageSelection,
 } from "./preview-image-capture.js";
+import { initCompiler } from "../compiler-assets.js";
 import { splitSvgPages } from "../export-raster.js";
 import { InsertFailed, Notice } from "./Notice.js";
 import { statusCount, ui } from "../ui-locale.js";
@@ -58,9 +59,8 @@ export async function fileToImageBytes(
 }
 
 /**
- * Sketch → CeTZ draft. Builds the verify/generate compiler from the injected
- * factory, runs `figureFromSketch`, and normalizes the snippet exactly like
- * FigurePanel's describe→generate path (fall back to a scaffold when the model
+ * Sketch → CeTZ draft. Runs `figureFromSketch` with the given compiler and
+ * normalizes the snippet exactly like FigurePanel's describe→generate path (fall back to a scaffold when the model
  * didn't return CeTZ). Returns the draft + the raw result for status display.
  * The caller routes the snippet through `onInsert` — this NEVER inserts.
  */
@@ -312,12 +312,9 @@ export function FigureVisionTools({
 
   const acquireCompiler = async (signal: AbortSignal): Promise<VerifyCompiler> => {
     if (compilerRef.current) return compilerRef.current;
-    if (!verifyCompilerFactory) {
-      throw new Error(
-        "No compiler available to verify the figure (server compile required).",
-      );
-    }
-    const compiler = await verifyCompilerFactory();
+    // Without a server the browser compiler checks the draft. It cannot load
+    // CeTZ, so the draft then says that it needs a review.
+    const compiler = await (verifyCompilerFactory ?? initCompiler)();
     if (signal.aborted) {
       compiler.dispose?.();
       signal.throwIfAborted();

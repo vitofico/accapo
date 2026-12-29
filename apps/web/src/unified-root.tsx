@@ -23,6 +23,7 @@ import { isLocalOnly, listServerCopies, registerRestoredProject, restoreServerCo
 import { configuredSyncUrlOverride, resolveSyncUrl } from "./share.js";
 import { takePendingSeed } from "./pending-seed.js";
 import { takeDurableSeed } from "./durable-seed.js";
+import { newId } from "./new-id.js";
 import { randomProjectName } from "./random-project-name.js";
 import {
   BLANK_STARTER_FILES,
@@ -38,17 +39,6 @@ import { LOWRY_FILES, LOWRY_MAIN, LOWRY_NAME } from "./demo/lowry-1951.js";
 // chunk. Re-exported here so existing `unified-root` importers are unchanged.
 export { UNIFIED_PROJECT_KEY, fastProjectId } from "./unified-project-id.js";
 import { UNIFIED_PROJECT_KEY, fastProjectId } from "./unified-project-id.js";
-
-/** A `proj-…` id, minted like the store's default generator. */
-function mintProjectId(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
-
 
 /** Recency key for "most-recent project": last-opened, else updated, else created. */
 function projectRecency(p: {
@@ -196,7 +186,7 @@ function useResolvedProjectId(explicitId: string | undefined): string | null {
         }
       }
       if (cancelled) return;
-      const finalId = id ?? mintProjectId();
+      const finalId = id ?? newId("proj");
       persistUnifiedId(finalId);
       setResolved(finalId);
     })();

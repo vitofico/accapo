@@ -141,7 +141,7 @@ export function SplitPanes({
   controller: UsePanes;
   className?: string;
 }) {
-  const ref = useRef<HTMLElement | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
   const dragging = useRef(false);
   const { vars, isCollapsed, beginResize, dragTo, endResize, reset } = controller;
 
@@ -199,7 +199,7 @@ export function SplitPanes({
   } as React.CSSProperties;
 
   return (
-    <main ref={ref} className={className} style={style}>
+    <div ref={ref} className={className} style={style}>
       {panes.map((p, i) => {
         const left = leftOfSplitter(cols, isCollapsed, i);
         return (
@@ -219,7 +219,7 @@ export function SplitPanes({
           </Fragmented>
         );
       })}
-    </main>
+    </div>
   );
 }
 

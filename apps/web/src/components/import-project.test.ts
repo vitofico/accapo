@@ -248,6 +248,12 @@ describe("readProjectZip — valid archives", () => {
     expect(notes[0]!.message).not.toContain("new.tex");
   });
 
+  it("turns Windows and old Mac line endings into plain ones", async () => {
+    const zip = await buildZip([{ name: "main.typ", data: bytes("= One\r\n\r\nTwo\rThree\n") }]);
+    const { files } = await readProjectArchive(zip, "windows.zip");
+    expect(files.map((f) => f.text)).toEqual(["= One\n\nTwo\nThree\n"]);
+  });
+
   it("round-trips an empty-content deflate entry", async () => {
     const zip = await buildZip([{ name: "main.tex", data: bytes(""), method: 8 }]);
     const input = await readProjectZip(zip);

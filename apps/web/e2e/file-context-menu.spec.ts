@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { gotoEditor } from "./app-helpers.js";
 import { openFilesDock } from "./files-dock.js";
 
 /**
@@ -22,7 +23,7 @@ async function openContextMenu(page: Page, target: Locator): Promise<void> {
  * browser flows: right-click → rename re-paths the file through the existing
  * inline-rename affordance; keyboard invocation (Shift+F10) with arrow
  * navigation, Escape close and focus return to the row; and the folder menu's
- * delete-free item set.
+ * own item set, with a confirmed and undoable delete.
  */
 
 test("right-click a file row → context menu → Rename drives the existing rename flow", async ({
@@ -123,4 +124,47 @@ test("folder rows get their own menu (new file / rename), and outside click clos
   await openContextMenu(page, folder);
   await page.getByTestId("status-chip").click();
   await expect(menu).toHaveCount(0);
+});
+
+test("a folder is deleted with everything in it after a confirmation, and Undo brings it back", async ({ page }) => {
+  await gotoEditor(page, { id: "delete-folder" });
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 60_000 });
+  await openFilesDock(page);
+  for (const path of ["/chapters/intro.typ", "/chapters/deep/method.typ", "/chapters.typ"]) {
+    await page.getByTestId("new-file-path").fill(path);
+    await page.getByTestId("add-file").click();
+    await expect(page.locator(`[data-testid="project-file"][data-path="${path}"]`)).toBeVisible();
+  }
+  await page.getByTestId("upload-binary-input").setInputFiles({
+    name: "logo.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+  });
+  await expect(page.locator('[data-testid="project-binary-file"][data-path="/logo.png"]')).toBeVisible();
+  await page.locator('[data-testid="rename-binary"][data-path="/logo.png"]').click();
+  await page.getByTestId("rename-input").fill("/chapters/logo.png");
+  await page.getByTestId("rename-input").press("Enter");
+  const asset = page.locator('[data-testid="project-binary-file"][data-path="/chapters/logo.png"]');
+  await expect(asset).toBeVisible();
+  await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, { timeout: 30_000 });
+
+  const folder = page.locator('[data-testid="project-folder"][data-path="/chapters"]');
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await openContextMenu(page, folder);
+  await page.getByTestId("menu-delete-folder").click();
+  await expect(folder).toBeVisible();
+
+  let question = "";
+  page.once("dialog", (dialog) => { question = dialog.message(); void dialog.accept(); });
+  await openContextMenu(page, folder);
+  await page.getByTestId("menu-delete-folder").click();
+  await expect(folder).toHaveCount(0);
+  expect(question).toBe("Delete “/chapters” and everything in it (2 files, 1 image or other asset)?");
+  await expect(asset).toHaveCount(0);
+  await expect(page.locator('[data-testid="project-file"][data-path="/chapters.typ"]')).toBeVisible();
+
+  await page.getByTestId("undo-delete").click();
+  await expect(page.locator('[data-testid="project-file"][data-path="/chapters/deep/method.typ"]')).toBeVisible();
+  await expect(page.locator('[data-testid="project-file"][data-path="/chapters/intro.typ"]')).toBeVisible();
+  await expect(asset).toBeVisible();
 });

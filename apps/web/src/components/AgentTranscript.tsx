@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEvent } from "@galley/shared";
-import { ui } from "../ui-locale.js";
+import { plural, ui } from "../ui-locale.js";
 import {
   coalesce,
   currentStep,
@@ -98,7 +98,7 @@ export function AgentTranscript({ messages, live, diff }: AgentTranscriptProps):
             {status && <span className="agent-turn-status" aria-hidden="true">{status.glyph}</span>}
             <span className="agent-turn-text">{msg.text}</span>
             {!!msg.stepCount && (
-              <span className="agent-turn-steps">{msg.stepCount} steps</span>
+              <span className="agent-turn-steps">{plural(msg.stepCount, "1 step", "{n} steps")}</span>
             )}
           </div>
         );

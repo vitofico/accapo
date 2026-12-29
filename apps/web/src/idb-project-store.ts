@@ -27,6 +27,7 @@ import type {
   ProjectStore,
   UserId,
 } from "@galley/shared";
+import { newId } from "./new-id.js";
 import { applyProjectPatch } from "@galley/persistence/project-patch";
 import {
   CURRENT_PROJECT_SCHEMA_VERSION,
@@ -405,19 +406,6 @@ function stripProject(row: ProjectRow): Project {
   return project as Project;
 }
 
-/** Default id generator: a `proj-${uuid}` minted like the local profile token. */
-function defaultNewId(): string {
-  const c: { randomUUID?: () => string } | undefined =
-    typeof globalThis !== "undefined"
-      ? (globalThis.crypto as { randomUUID?: () => string } | undefined)
-      : undefined;
-  const token =
-    c && typeof c.randomUUID === "function"
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `proj-${token}`;
-}
-
 export interface IdbProjectStoreOptions {
   /** Storage backend (default: IndexedDB over the registry db). */
   backend?: KeyValueBackend;
@@ -435,7 +423,7 @@ export class IdbProjectStore implements ProjectStore {
 
   constructor(options: IdbProjectStoreOptions = {}) {
     this.backend = options.backend ?? new IndexeddbKeyValueBackend();
-    this.newId = options.newId ?? defaultNewId;
+    this.newId = options.newId ?? (() => newId("proj"));
   }
 
   async createProject(input: {

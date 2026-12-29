@@ -22,7 +22,7 @@ import {
 import { adviceOnlyModel } from "./explain-error.js";
 import { coalesce, currentStep, outcomeLabel } from "./agent-trace.js";
 import { DiffBody } from "./DiffBody.js";
-import { ui } from "../ui-locale.js";
+import { plural, ui } from "../ui-locale.js";
 import {
   addToast,
   assistantText,
@@ -1152,7 +1152,7 @@ export function AgentPanel({
       />
 
       {draft?.ops.length && publishProjectProposal ? <div>
-        <p>Project draft: {draft.ops.length} file changes. Nothing has been applied.</p>
+        <p>{plural(draft.ops.length, "Project draft: 1 file change. Nothing has been applied.", "Project draft: {n} file changes. Nothing has been applied.")}</p>
         <button disabled={projectPublishPending} onClick={async () => {
           const ops = draft.ops;
           if (!ops) return;

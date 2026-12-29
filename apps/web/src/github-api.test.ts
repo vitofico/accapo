@@ -11,7 +11,7 @@
  *     URL-encoded, not base64'd, not as the `Bearer …` wire form — even when
  *     the transport echoes the whole request back in its failure.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { base64Utf8 } from "@galley/persistence/browser";
 import {
   GithubApiError,
@@ -128,6 +128,39 @@ describe("validateToken", () => {
     expect((await kindOf(validateToken(TOKEN, { fetchImpl }))).kind).toBe("rate-limited");
   });
 
+  it("says when requests are accepted again, if GitHub tells", async () => {
+    const reset = Math.floor(new Date(2030, 0, 1, 14, 32).getTime() / 1000);
+    const clock = new Date(reset * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const messageFor = async (status: number, headers: Record<string, string>) => {
+      const { fetchImpl } = fakeFetch({ "GET /user": () => jsonResponse(status, { message: "rate limit" }, headers) });
+      return (await kindOf(validateToken(TOKEN, { fetchImpl }))).message;
+    };
+    expect(await messageFor(403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) }))
+      .toBe(`GitHub rate limit hit (HTTP 403) — rate limit. Try again after ${clock}.`);
+    expect(await messageFor(403, { "x-ratelimit-remaining": "0" })).toBe("GitHub rate limit hit (HTTP 403) — rate limit");
+    // The hourly quota is not used up: its reset says nothing about this block.
+    expect(await messageFor(429, { "x-ratelimit-remaining": "9", "x-ratelimit-reset": String(reset) }))
+      .toBe("GitHub rate limit hit (HTTP 429) — rate limit");
+    vi.useFakeTimers({ now: (reset - 90) * 1000, toFake: ["Date"] });
+    try {
+      expect(await messageFor(429, { "retry-after": "90" })).toContain(`Try again after ${clock}.`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns about a classic token that cannot push, and only then", async () => {
+    const warningFor = async (headers: Record<string, string>) => {
+      const { fetchImpl } = fakeFetch({ "GET /user": () => jsonResponse(200, { login: "octocat" }, headers) });
+      return (await validateToken(TOKEN, { fetchImpl })).warning;
+    };
+    for (const scopes of ["", "read:user", "gist, repo:status"])
+      expect(await warningFor({ "x-oauth-scopes": scopes })).toContain("no repo scope");
+    for (const scopes of ["repo", "gist, public_repo", "gist,repo, user"])
+      expect(await warningFor({ "x-oauth-scopes": scopes })).toBeUndefined();
+    expect(await warningFor({})).toBeUndefined();
+  });
+
   it("maps 429 to rate-limited", async () => {
     const { fetchImpl } = fakeFetch({
       "GET /user": () => jsonResponse(429, { message: "slow down" }),
@@ -164,6 +197,28 @@ describe("validateToken", () => {
       }),
     });
     expect((await kindOf(validateToken(TOKEN, { fetchImpl }))).kind).toBe("network");
+  });
+});
+
+describe("requests without an answer", () => {
+  it("stop after 15 seconds, and creation warns that it may have worked", async () => {
+    const stalled: GithubFetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const fail = () => reject(new Error(`aborted ${TOKEN}`));
+        if (init.signal?.aborted) fail();
+        else init.signal?.addEventListener("abort", fail);
+      });
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort());
+    try {
+      expect(await kindOf(validateToken(TOKEN, { fetchImpl: stalled }))).toEqual({
+        kind: "network", message: "GitHub did not answer in time. Try again.",
+      });
+      expect((await kindOf(createRepo(TOKEN, { name: "paper" }, { fetchImpl: stalled }))).message)
+        .toContain("may have been created");
+      expect(timeout.mock.calls).toEqual([[15_000], [15_000]]);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
 
@@ -509,12 +564,25 @@ describe("fetchSnapshot", () => {
     expect(calls.filter((c) => c.url.includes("/git/blobs/")).length).toBe(2);
   });
 
-  it("returns null when the branch ref is absent (404 — nothing to import)", async () => {
+  it("returns null when the repository exists but the branch does not", async () => {
     const { fetchImpl } = fakeFetch({
       "GET /repos/octocat/paper/git/ref/heads/main": () =>
         jsonResponse(404, { message: "Not Found" }),
+      "GET /repos/octocat/paper": () => jsonResponse(200, { name: "paper" }),
     });
     expect(await fetchSnapshot(TOKEN, TARGET, { fetchImpl })).toBeNull();
+  });
+
+  it("names a repository that is missing or closed to this token", async () => {
+    const { fetchImpl } = fakeFetch({
+      "GET /repos/octocat/paper/git/ref/heads/main": () =>
+        jsonResponse(404, { message: "Not Found" }),
+      "GET /repos/octocat/paper": () => jsonResponse(404, { message: "Not Found" }),
+    });
+    expect(await kindOf(fetchSnapshot(TOKEN, TARGET, { fetchImpl }))).toEqual({
+      kind: "not-found",
+      message: "Repository octocat/paper was not found, or this token cannot access it.",
+    });
   });
 
   it("returns null when the repo is wholly empty (409 — nothing to import)", async () => {

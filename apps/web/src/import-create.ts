@@ -4,7 +4,7 @@ import { restoreCollaboration } from "./portable-collaboration.js";
 import type { PortableHistory } from "./project-backup.js";
 import { authorOrigin, CollabProject, PORTABLE_WORKBENCH_PATH, registerAuthor } from "@galley/collab";
 import { createIndexeddbDraftStore, type DraftStoreFactory } from "./collab-session.js";
-import { mintProjectId } from "./create-library-project.js";
+import { newId } from "./new-id.js";
 import { localProjectDbName } from "./project-db-name.js";
 import { deleteProjectDatabase } from "./project-deletion.js";
 import { navigate } from "./router.js";
@@ -144,7 +144,7 @@ export async function createProjectWithBinaries(
   prepare?: (id:string)=>void,
   beforeRegister?: () => void,
 ): Promise<void> {
-  const id = mintProjectId();
+  const id = newId("proj");
   prepare?.(id);
   const backend = new IndexeddbBlobBackend(blobDbName(id));
   let registered = false;

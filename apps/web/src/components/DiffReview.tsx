@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { meaningChanges } from "../meaning-changes.js";
+import { plural } from "../ui-locale.js";
 import { DiffBody } from "./DiffBody.js";
 import { outcomeLabel } from "./agent-trace.js";
 
@@ -79,7 +80,7 @@ export function DiffReview({
     <>
       {(changes.length > 0 || !renderBody) && <details data-testid="meaning-changes">
         <summary>
-          Meaning changes to check ({changes.length} categories)
+          {plural(changes.length, "Meaning changes to check (1 category)", "Meaning changes to check ({n} categories)")}
         </summary>
         <p>
           Deterministic token changes only; verify context in the diff. This
