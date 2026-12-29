@@ -1047,6 +1047,10 @@ const TYPST_SPECIAL = new Set([
   "]",
 ]);
 
+/** Text that Typst reads as a heading, a list or a term where a line starts. */
+export const LINE_START_MARKER = /(?:=+|[-+/]|\d+\.)(?=\s|$)/;
+const LINE_START_RE = new RegExp(`([ \\t]*)(${LINE_START_MARKER.source})`, "y");
+
 /**
  * Maximum inline-markup recursion depth (#22.2 hardening). `renderCommand`
  * recurses into `convertInline` for each nested wrapping command (\textbf{…},
@@ -1101,6 +1105,15 @@ function convertInline(
       lineAt(offset + start + at);
 
   while (i < n) {
+    if (i === 0 || input[i - 1] === "\n") {
+      LINE_START_RE.lastIndex = i;
+      const marker = LINE_START_RE.exec(input);
+      if (marker) {
+        out += `${marker[1]}${marker[2]!.slice(0, -1)}\\${marker[2]!.at(-1)}`;
+        i = LINE_START_RE.lastIndex;
+        continue;
+      }
+    }
     const ch = input[i]!;
 
     // LaTeX comment: drop the remainder of the line (a real `%` is `\%`).
@@ -1623,9 +1636,11 @@ function escapeChar(ch: string): string {
 
 /**
  * Escape the character at `i` of a plain string. Two slashes outside a web address
- * would start a Typst comment and hide the rest of the line.
+ * would start a Typst comment and hide the rest of the line, and so would a slash
+ * before a command that gives bold text.
  */
 function escapeCharAt(s: string, i: number): string {
+  if (s[i] === "/" && s[i + 1] === "\\") return "\\/";
   if (
     s[i] === "/" &&
     s[i + 1] === "/" &&

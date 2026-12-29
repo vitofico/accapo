@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { runAgent } from "./run-agent.js";
+import { createProjectDraft } from "./project-draft.js";
+import { ANSWER_CUT_NOTE, runAgent } from "./run-agent.js";
 import { formatCheckForModel } from "./tool-registry.js";
 import { renderRetrievalRead } from "./context-view.js";
 import {
@@ -20,6 +21,10 @@ const compiler = () =>
   new FakeCompiler((source) =>
     source.includes("BROKEN") ? [errorAt("broken", 1, 1)] : [],
   );
+
+/** The first tool result that went back to the model. */
+const toolReply = (model: FakeModel) =>
+  model.seen[0]!.messages.find((message) => message.role === "tool")!.content;
 
 describe("agent loop corrected contracts", () => {
   it("does not latch a clean result across a later broken edit in the same turn", async () => {
@@ -177,6 +182,77 @@ it("keeps selected-passage context and edits inside the approved range", async (
     ),
   ).toBe(false);
   expect(result.finalSource).toBe("secret visible secret");
+});
+
+it("edits the selected copy of a repeated word once its context is unique", async () => {
+  const model = new FakeModel([
+    proposeEdit([{ search: "hello", replace: "bye" }]),
+    proposeEdit([{ search: "big hello", replace: "big bye" }]),
+    finalAnswer("done"),
+  ]);
+  const result = await finish({
+    userRequest: "change it",
+    baseSource: "hello world, big hello",
+    baseRevision: 0,
+    compiler: compiler(),
+    model,
+    selection: { from: 13, to: 22 },
+    requireCompletion: true,
+  });
+  const refusal = toolReply(model);
+  expect(refusal).toContain("multiple_matches");
+  expect(refusal).toContain("from within the selected passage");
+  expect(result.finalSource).toBe("hello world, big bye");
+});
+
+it("says which edit of a batch failed", async () => {
+  const model = new FakeModel([
+    proposeEdit([
+      { search: "one", replace: "1" },
+      { search: "missing\ntext", replace: "2" },
+    ]),
+    finalAnswer("done"),
+  ]);
+  await finish({ userRequest: "edit", baseSource: "one two", baseRevision: 0, compiler: compiler(), model });
+  const reply = toolReply(model);
+  expect(reply).toContain('edit 2 ("missing\\ntext"): no_match');
+  expect(reply).not.toContain("edit 1");
+});
+
+it("edits project files under any name, and creates files in any script", async () => {
+  const draft = createProjectDraft({
+    files: [
+      { path: "/main.typ", text: "main" },
+      { path: "/capitolo-è [1].typ", text: "old" },
+    ],
+    activePath: "/main.typ",
+    allowedPaths: ["/main.typ", "/capitolo-è [1].typ"],
+    check: async () => ({ ok: true, diagnostics: [], pageCount: 1, durationMs: 1 }),
+  });
+  const edit = (search: string) =>
+    draft.propose({ ops: [{ kind: "edit", path: "/capitolo-è [1].typ", edits: [{ search, replace: "new" }] }] });
+  const create = (path: string) => draft.propose({ ops: [{ kind: "create", path, text: "x" }] });
+  expect(await edit("nope")).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(/^\/capitolo-è \[1\]\.typ: [^]*edit 1 \("nope"\): no_match/),
+  });
+  expect((await edit("old")).ok).toBe(true);
+  expect((await create("/第一章/Part (2).typ")).ok).toBe(true);
+  for (const path of ["/../x.typ", "/.galley/x", "/a/.galley/x", "/a\nb.typ", "//x.typ", "/a\\b"])
+    expect((await create(path)).ok, path).toBe(false);
+});
+
+it("tells the model and the reader that a reply was cut at the output limit", async () => {
+  const cut = { text: "", toolCalls: [{ id: "c", name: "propose_edit" as const, args: '{"edits":[{"sea' }], truncated: true as const };
+  const model = new FakeModel([cut, { text: "Half an ans", toolCalls: [], truncated: true }]);
+  let text = "";
+  const run = runAgent({ userRequest: "edit", baseSource: "old", baseRevision: 0, compiler: compiler(), model });
+  let next = await run.next();
+  for (; !next.done; next = await run.next())
+    if (next.value.type === "assistant_text") text += next.value.text;
+  expect(toolReply(model)).toContain("Send fewer or smaller edits");
+  expect(text).toBe(`Half an ans\n\n${ANSWER_CUT_NOTE}`);
+  expect(next.value.finalSource).toBe("old");
 });
 
 it("builds one isolated project proposal for a chapter extraction", async () => {

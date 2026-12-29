@@ -33,7 +33,7 @@ core trio:
 | Tool | Signature | Effect |
 | --- | --- | --- |
 | `list_files` | `() → string` | List the project's file paths. |
-| `read_file` | `(path) → string` | Read one project file by path (line-numbered, size-capped). |
+| `read_file` | `(path, startLine?, endLine?) → string` | Read one project file by path (line-numbered, size-capped). A cut result names the line to continue from. |
 | `search_project` | `(query) → string` | Literal, case-insensitive substring search across every file. |
 | `list_bibliography` | `() → string` | Compact, de-duplicated, globally-uniquely-keyed list of every `.bib` entry (`key — authors (year). title. doi/url`). **Prefer it over `read_file` for a bibliography** — a large `.bib` usually exceeds `read_file`'s cap and is silently truncated, whereas this returns one bounded line per entry. Only BibTeX `.bib` is covered, **not** Hayagriva `.yml`. |
 

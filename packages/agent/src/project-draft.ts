@@ -1,6 +1,10 @@
 import type { CheckResult, EditBlock } from "@galley/shared";
 import { applyEdits } from "./apply-edits.js";
-import type { ProjectToolsSeam } from "./tool-registry.js";
+import {
+  formatFailuresForModel,
+  sanitizeEcho,
+  type ProjectToolsSeam,
+} from "./tool-registry.js";
 
 export interface AgentProjectOp {
   kind: "edit" | "create";
@@ -15,6 +19,9 @@ export interface ProjectDraftOptions {
   allowedPaths: string[];
   check(files: { path: string; text: string }[]): Promise<CheckResult>;
 }
+
+/** What a new file may be called, in any script. An existing file keeps the name it has. */
+const NEW_PATH_RE = /^(?:\/[\p{L}\p{M}\p{N}_ .()',&+-]+)+$/u;
 
 /** Isolated text project. Only final net operations leave it for atomic review. */
 export function createProjectDraft(options: ProjectDraftOptions) {
@@ -96,7 +103,7 @@ export function createProjectDraft(options: ProjectDraftOptions) {
         if (
           typeof path !== "string" ||
           path.length > 300 ||
-          !/^\/(?:[\w .-]+\/)*[\w .-]+$/.test(path) ||
+          !(allowed.has(path) || NEW_PATH_RE.test(path)) ||
           path
             .split("/")
             .some(
@@ -142,14 +149,12 @@ export function createProjectDraft(options: ProjectDraftOptions) {
               error:
                 "Edit requires an approved existing file and bounded search/replace blocks.",
             };
-          const applied = applyEdits(
-            staged.get(path)!,
-            op.edits as EditBlock[],
-          );
+          const edits = op.edits as EditBlock[];
+          const applied = applyEdits(staged.get(path)!, edits);
           if (!applied.ok)
             return {
               ok: false,
-              error: `No project edits applied: ${applied.failures.map((failure) => failure.reason).join(", ")}.`,
+              error: `${sanitizeEcho(path, 300)}: ${formatFailuresForModel(applied.failures, edits)}`,
             };
           staged.set(path, applied.source);
         } else

@@ -11,6 +11,7 @@
  */
 
 import type { AgentEvent } from "@galley/shared";
+import { ANSWER_CUT_NOTE } from "@galley/agent";
 import { ui } from "../ui-locale.js";
 
 /** A non-text agent event — everything except the streamed `assistant_text`. */
@@ -39,8 +40,9 @@ export function coalesce(events: readonly AgentEvent[]): TraceRow[] {
   for (const event of events) {
     if (event.type === "assistant_text") {
       const last = rows[rows.length - 1];
-      if (last && last.kind === "text") last.text += event.text;
-      else rows.push({ kind: "text", text: event.text });
+      const text = event.text === ANSWER_CUT_NOTE ? ui(ANSWER_CUT_NOTE) : event.text;
+      if (last && last.kind === "text") last.text += text;
+      else rows.push({ kind: "text", text });
     } else {
       rows.push({ kind: "event", event });
     }

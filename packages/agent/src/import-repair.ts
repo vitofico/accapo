@@ -56,6 +56,8 @@ export interface ImportRepairDeps {
   compiler: AgentCompiler;
   /** Cap on self-correction rounds. Defaults to 3. */
   maxAttempts?: number;
+  /** Stops the model call and any further round; the promise then rejects. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -103,6 +105,7 @@ export async function repairImportedTypst(
     extract: unwrapTypst,
     fallback: draft,
     retry: buildRetryPrompt,
+    ...(deps.signal ? { signal: deps.signal } : {}),
   });
 }
 

@@ -103,6 +103,11 @@ export function stripTypstComments(
       continue;
     }
 
+    if (ch === "\\") {
+      i += 2; // an escaped character opens nothing
+      continue;
+    }
+
     if (ch === '"') {
       if (stripStrings) blank(i);
       inString = true;

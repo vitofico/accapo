@@ -770,3 +770,14 @@ describe("latexToTypst — headings of longer documents", () => {
     );
   });
 });
+
+describe("latexToTypst — start of a line", () => {
+  it("escapes text that Typst would read as a heading, a term or a list", () => {
+    const body = "= a\n/ b\n- c\n+ d\n1. e = f - g\n\n\\begin{itemize}\n\\item - x\n\\end{itemize}";
+    expect(latexToTypst(body).typst).toBe("\\= a\n\\/ b\n\\- c\n\\+ d\n1\\. e = f - g\n\n- \\- x");
+  });
+
+  it("does not let a slash and bold text open a comment", () => {
+    expect(latexToTypst("and/\\textbf{or} x").typst).toBe("and\\/*or* x");
+  });
+});

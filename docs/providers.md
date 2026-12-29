@@ -341,10 +341,17 @@ after its explicit sample-image test succeeds. No project content enters probes.
 
 Model calls have configurable total and post-token idle deadlines (defaults:
 300 seconds total and 60 seconds idle). Connection tests cap total time at 30
-seconds. User Stop composes with both. Deadline errors identify total versus idle
-timeout. The adapter disables SDK retries so potentially billed generation is
+seconds. User Stop composes with both. The idle clock starts with the first piece
+of output, and every later part of the stream resets it, tool arguments included.
+Deadline errors identify total versus idle timeout. The adapter disables SDK retries so potentially billed generation is
 never repeated invisibly. A timed-out draft may be reviewed or a new request
 started explicitly.
+
+An error inside a stream ends the turn with the provider's message and HTTP
+status. A reply that stops at the output limit is marked `truncated` in
+`ModelStep`: the loop refuses its last tool call and asks for a smaller one, or
+ends the answer with a note. Anthropic models get a limit of 32,000 output tokens,
+except Claude 3, which keeps the SDK default.
 
 Provider-reported input/output/total usage is retained in `ModelStep` and emitted
 as `usage` events. The UI labels reported accounting separately from text-based

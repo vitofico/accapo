@@ -68,7 +68,7 @@ export type {
 } from "./tool-registry.js";
 
 // The iterate-until-clean loop and its injected-compiler contract.
-export { runAgent } from "./run-agent.js";
+export { ANSWER_CUT_NOTE, runAgent } from "./run-agent.js";
 export type { AgentCompiler, AgentRunResult, RunAgentOptions } from "./run-agent.js";
 
 // `.galley/instructions` steering + deterministic constraints (roadmap 14-D).

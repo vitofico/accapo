@@ -61,6 +61,9 @@ export interface AgentCompiler {
   check(source: string): Promise<CheckResult>;
 }
 
+/** Ends an answer that the model could not finish. The interface translates it. */
+export const ANSWER_CUT_NOTE = "The answer stopped at the model's output limit.";
+
 export interface RunAgentOptions {
   userRequest: string;
   /** The document source at the start of the run (the scratch base). */
@@ -339,7 +342,14 @@ export async function* runAgent(
       ...(step.toolCalls.length ? { toolCalls: step.toolCalls } : {}),
     });
 
+    // The last call of a cut reply is incomplete, whatever its arguments look like.
+    const cutCall = step.truncated ? step.toolCalls.at(-1) : undefined;
+
     if (step.toolCalls.length === 0) {
+      if (step.truncated) {
+        if (step.text) yield { type: "assistant_text", text: "\n\n" };
+        yield { type: "assistant_text", text: ANSWER_CUT_NOTE };
+      }
       // Terminal classification (the AgentRunOutcome enum is the fixed contract,
       // docs/agent-loop.md): no edits => a question/answer; clean => converged;
       // otherwise the model stopped with unresolved errors. The last bucket is
@@ -379,7 +389,11 @@ export async function* runAgent(
       // hallucinated name, so an un-offered tool can never run. `yield*`
       // forwards the run's events with their original order and timing.
       const entry = offeredEntry(call.name, hasProjectTools, !!projectDraft);
-      if (entry) {
+      if (call === cutCall) {
+        if (call.name === "propose_edit" || call.name === "propose_files") state.failedConsecutive++;
+        resultText = "Your reply hit the output limit. Send fewer or smaller edits.";
+        summary = "reply cut at the output limit";
+      } else if (entry) {
         let ran;
         try {
           ran = yield* entry.run(seams, call.args);
@@ -408,7 +422,7 @@ export async function* runAgent(
         // tool-result error (so it can correct on the next turn) instead of
         // silently routing it into propose_edit/parseEdits, and don't crash the loop.
         if (call.name === "propose_files") refusedEdit = true;
-        resultText = `Unknown tool "${call.name}". Available tools: ${availableToolsLine(hasProjectTools)}.`;
+        resultText = `Unknown tool "${call.name}". Available tools: ${availableToolsLine(hasProjectTools, !!projectDraft)}.`;
         summary = `unknown tool: ${call.name}`;
       }
 

@@ -106,6 +106,8 @@ const italian: Readonly<Record<string, string>> = {
   Stop: "Interrompi",
   "Stop that run": "Interrompi quell’esecuzione",
   "The provider rejected the API key.": "Il provider ha rifiutato la chiave API.",
+  "The answer stopped at the model's output limit.":
+    "La risposta si è fermata al limite di output del modello.",
   Conversation: "Conversazione",
   "You:": "Tu:",
   "Agent:": "Agente:",

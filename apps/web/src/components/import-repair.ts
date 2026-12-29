@@ -72,7 +72,7 @@ export function buildRepairNotes(report: readonly RepairNoteItem[]): string | un
  */
 export function runImportRepair(
   args: { typst: string; sourceKind: "markdown" | "latex"; report: readonly RepairNoteItem[] },
-  deps: { model: LanguageModelClient; compiler: AgentCompiler; maxAttempts?: number },
+  deps: { model: LanguageModelClient; compiler: AgentCompiler; maxAttempts?: number; signal?: AbortSignal },
 ): Promise<ImportRepairResult> {
   // Omit optionals when absent (exactOptionalPropertyTypes: targets are `?`, not `| undefined`).
   const notes = buildRepairNotes(args.report);
@@ -82,6 +82,7 @@ export function runImportRepair(
       model: deps.model,
       compiler: deps.compiler,
       ...(deps.maxAttempts !== undefined ? { maxAttempts: deps.maxAttempts } : {}),
+      ...(deps.signal ? { signal: deps.signal } : {}),
     },
   );
 }

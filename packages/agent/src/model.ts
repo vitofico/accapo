@@ -78,6 +78,8 @@ export interface ModelStep {
   text: string;
   /** Tool calls to execute; an empty array means this is the final turn. */
   toolCalls: ModelToolCall[];
+  /** The reply stopped at the output limit, so its last part is incomplete. */
+  truncated?: true;
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number };
 }
 

@@ -1,5 +1,7 @@
 import { describe as suite, it, expect } from "vitest";
+import { ANSWER_CUT_NOTE } from "@galley/agent";
 import type { AgentEvent } from "@galley/shared";
+import { ui } from "../ui-locale.js";
 import {
   coalesce,
   describe,
@@ -42,6 +44,10 @@ suite("coalesce — interleaves text and steps chronologically", () => {
   it("merges only CONSECUTIVE text chunks into one growing row", () => {
     const rows = coalesce([txt("Let "), txt("me "), txt("read.")]);
     expect(rows).toEqual([{ kind: "text", text: "Let me read." }]);
+  });
+
+  it("has a translation for the note that ends a cut answer", () => {
+    expect(ui(ANSWER_CUT_NOTE, "it")).not.toBe(ANSWER_CUT_NOTE);
   });
 
   it("keeps step rows BETWEEN text turns in arrival order (no pooling)", () => {

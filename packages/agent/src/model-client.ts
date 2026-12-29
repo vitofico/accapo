@@ -10,7 +10,7 @@
  * gateway (docs/providers.md).
  */
 
-import type { generateText, ModelMessage as AiSdkMessage, Tool } from "ai";
+import type { generateText, ModelMessage as AiSdkMessage, TextStreamPart, Tool, ToolSet } from "ai";
 type Sdk = typeof import("./model-sdk.js");
 import type {
   AgentToolName,
@@ -73,7 +73,8 @@ function toAiMessages(messages: ModelMessage[]): AiSdkMessage[] {
             type: "tool-call",
             toolCallId: tc.id,
             toolName: tc.name,
-            input: tc.args,
+            // Arguments that were cut off are plain text, which providers refuse.
+            input: tc.args && typeof tc.args === "object" ? tc.args : {},
           });
         }
         return { role: "assistant", content: parts as never };
@@ -111,6 +112,31 @@ function usageCounts(usage: { inputTokens?: number | undefined; outputTokens?: n
   return { inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, totalTokens: usage.totalTokens ?? ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)) };
 }
 
+/** A provider's own words for a failure. A stream can report one as an object or a string. */
+function providerError(error: unknown): Error {
+  const { message, statusCode } = (typeof error === "object" && error ? error : { message: error }) as { message?: unknown; statusCode?: number };
+  const text = typeof message === "string" && message ? message : "The model provider reported an error.";
+  return new Error(statusCode ? `${text} (HTTP ${statusCode})` : text);
+}
+
+/**
+ * The text of a streamed answer. `textStream` drops an error part, so a refused
+ * request would read as an empty answer and an interrupted one as a finished answer.
+ */
+async function* streamedText<TOOLS extends ToolSet>(parts: AsyncIterable<TextStreamPart<TOOLS>>, deadline: ReturnType<typeof modelDeadline>) {
+  // A model may think before its first piece of output; from then on every part is activity.
+  let started = false;
+  for await (const part of parts) {
+    if (part.type === "error") throw providerError(part.error);
+    started ||= part.type === "text-delta" || part.type === "reasoning-delta" || part.type === "tool-input-delta";
+    if (started) deadline.activity();
+    if (part.type === "text-delta" && part.text) yield part.text;
+  }
+}
+
+/** `streamedText` throws the error. The SDK default prints it with the whole request. */
+const onError = () => {};
+
 class AiSdkClient implements LanguageModelClient {
   private model?: LanguageModelV2;
 
@@ -142,16 +168,26 @@ class AiSdkClient implements LanguageModelClient {
       : {};
   }
 
+  /**
+   * The SDK allows a Claude model it does not know only 4096 tokens. It lowers this
+   * value for the models it knows; the old ones it does not know refuse more.
+   */
+  private get outputLimit() {
+    return this.config.kind === "anthropic" && !this.config.model.includes("claude-3")
+      ? { maxOutputTokens: 32_000 }
+      : {};
+  }
+
   async step(input: ModelTurnInput): Promise<ModelStep> {
     const deadline = modelDeadline(input.signal, this.config.modelTimeoutMs, this.config.modelIdleTimeoutMs);
     try {
       const { sdk, model } = await this.load(deadline.signal);
       const result = await sdk.generateText({ model, providerOptions: this.providerOptions,
         system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
-        abortSignal: deadline.signal, maxRetries: 0 });
+        ...this.outputLimit, abortSignal: deadline.signal, maxRetries: 0 });
       deadline.check();
       return { text: result.text ?? "", toolCalls: result.toolCalls.map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })),
-        usage: usageCounts(result.usage) };
+        ...(result.finishReason === "length" ? { truncated: true } : {}), usage: usageCounts(result.usage) };
     } catch (error) { deadline.check(); throw error; }
     finally { deadline.dispose(); }
   }
@@ -162,14 +198,12 @@ class AiSdkClient implements LanguageModelClient {
       const { sdk, model } = await this.load(deadline.signal);
       const result = sdk.streamText({ model, providerOptions: this.providerOptions,
         system: input.system, messages: toAiMessages(input.messages), tools: toAiTools(input.tools, sdk),
-        abortSignal: deadline.signal, maxRetries: 0 });
-      for await (const delta of result.textStream) {
-        deadline.activity();
-        if (delta) yield { type: "text-delta", text: delta };
-      }
-      const [text, toolCalls, usage] = await Promise.all([result.text, result.toolCalls, result.usage]);
+        ...this.outputLimit, abortSignal: deadline.signal, maxRetries: 0, onError });
+      for await (const text of streamedText(result.fullStream, deadline)) yield { type: "text-delta", text };
+      const [text, toolCalls, usage, finishReason] = await Promise.all([result.text, result.toolCalls, result.usage, result.finishReason]);
       deadline.check();
-      return { text: text ?? "", toolCalls: (toolCalls ?? []).map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })), usage: usageCounts(usage) };
+      return { text: text ?? "", toolCalls: (toolCalls ?? []).map(tc => ({ id: tc.toolCallId, name: tc.toolName as AgentToolName, args: tc.input })),
+        ...(finishReason === "length" ? { truncated: true } : {}), usage: usageCounts(usage) };
     } catch (error) { deadline.check(); throw error; }
     finally { deadline.dispose(); }
   }
@@ -186,10 +220,9 @@ class AiSdkClient implements LanguageModelClient {
         await this.load(deadline.signal);
       let passed = true;
       if (capability === "streaming") {
-        const result = streamText({ model, providerOptions: this.providerOptions, messages: [{ role: "user", content: "Reply exactly OK" }], maxOutputTokens: 32, maxRetries: 0, abortSignal: deadline.signal });
-        let received = false;
-        for await (const text of result.textStream) { deadline.activity(); if (text) received = true; }
-        passed = received;
+        const result = streamText({ model, providerOptions: this.providerOptions, messages: [{ role: "user", content: "Reply exactly OK" }], maxOutputTokens: 32, maxRetries: 0, abortSignal: deadline.signal, onError });
+        passed = false;
+        for await (const text of streamedText(result.fullStream, deadline)) passed ||= text !== "";
       } else {
         const result = await generateText({ model, providerOptions: this.providerOptions,
           messages: capability === "vision"
@@ -225,7 +258,8 @@ export function classifyProbeError(err: unknown): ProviderCapabilities {
   const message = err instanceof Error ? err.message : String(err);
   const lower = message.toLowerCase();
   let hint = message;
-  if (lower.includes("cors") || lower.includes("failed to fetch")) {
+  // Chrome, Safari and Firefox each word a failed request in their own way.
+  if (/cors|failed to fetch|load failed|networkerror/.test(lower)) {
     hint =
       "Your browser could not reach the model endpoint. Check the URL or ask your administrator for connection details.";
   } else if (

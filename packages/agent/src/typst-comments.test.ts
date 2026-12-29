@@ -59,6 +59,13 @@ describe("stripTypstComments", () => {
     expect(out).toContain("@real");
   });
 
+  it("an escaped backtick, quote or slash opens nothing", () => {
+    const src = 'a \\` b \\" c \\/\\/ d <x> @x\n@y `raw`';
+    expect(stripTypstComments(src)).toBe(
+      'a \\` b \\" c \\/\\/ d <x> @x\n@y `   `',
+    );
+  });
+
   it("leaves plain markup (and real refs/labels) untouched", () => {
     const src = "Intro <intro> see @intro and @missing here";
     expect(stripTypstComments(src)).toBe(src);

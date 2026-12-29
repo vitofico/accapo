@@ -143,6 +143,21 @@ describe("repairStatusLabel (#15.1)", () => {
 });
 
 describe("runImportRepair — the panel's repair orchestration (#15.1)", () => {
+  it("asks for no further round once the panel closed", async () => {
+    const run = new AbortController();
+    const model = new FakeModel([BROKEN, CLEAN]);
+    const compiler = new FakeCompiler((source) => {
+      run.abort();
+      return brokenDiagnose(source);
+    });
+    const report = [{ kind: "macro", line: 7, snippet: "x" }];
+    await expect(
+      runImportRepair({ typst: BROKEN, sourceKind: "latex", report }, { model, compiler, signal: run.signal }),
+    ).rejects.toThrow(/abort/i);
+    expect(model.seen).toHaveLength(1);
+    expect(model.seen[0]!.signal).toBe(run.signal);
+  });
+
   it("drives the core with the converter notes and returns the repaired draft", async () => {
     // Model echoes a broken draft (attempt 1) then a clean one (attempt 2).
     const model = new FakeModel([BROKEN, CLEAN]);
