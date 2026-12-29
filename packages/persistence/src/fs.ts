@@ -266,6 +266,12 @@ export class FsProjectStore implements ProjectStore {
 
 export class FsCrdtStore implements CrdtStore {
   private readonly lock = new KeyedMutex();
+  /**
+   * The next log number of each room this instance appended to, read and changed
+   * only under the room's lock. An entry is dropped before anything that could
+   * leave the folder in another state, so the next append reads the folder again.
+   */
+  private readonly nextSeq = new Map<ProjectId, number>();
   constructor(private readonly root: string) {}
   private async assertLive(id: ProjectId): Promise<void> {
     assertSafeId(id);
@@ -275,6 +281,7 @@ export class FsCrdtStore implements CrdtStore {
   retire(projectId: ProjectId): Promise<void> {
     assertSafeId(projectId);
     return this.lock.run(projectId, async () => {
+      this.nextSeq.delete(projectId);
       await mkdir(join(this.root, "retired-rooms"), {
         recursive: true,
         mode: 0o700,
@@ -360,14 +367,13 @@ export class FsCrdtStore implements CrdtStore {
       if (previouslyFlushed) return;
       const dir = this.dir(projectId);
       await mkdir(dir, { recursive: true });
+      const updatesDir = this.updatesDir(projectId);
+      const seqs = await this.seqs(projectId);
       // Include logs written by older adapters before this stronger barrier existed.
       const paths = [
         join(dir, "snapshot.bin"),
-        ...(await this.seqs(projectId)).map((seq) =>
-          join(
-            this.updatesDir(projectId),
-            `${String(seq).padStart(12, "0")}.bin`,
-          ),
+        ...seqs.map((seq) =>
+          join(updatesDir, `${String(seq).padStart(12, "0")}.bin`),
         ),
       ];
       for (const path of paths) {
@@ -383,9 +389,11 @@ export class FsCrdtStore implements CrdtStore {
         } finally {
           await file.close();
         }
-        await this.syncParents(path);
       }
-      await this.syncParents(join(dir, "barrier"));
+      // All these files share their folders, so one pass over the folders is enough.
+      await this.syncParents(
+        join(seqs.length > 0 ? updatesDir : dir, "barrier"),
+      );
     });
   }
 
@@ -414,11 +422,15 @@ export class FsCrdtStore implements CrdtStore {
       await this.assertLive(projectId);
       const dir = this.updatesDir(projectId);
       await mkdir(dir, { recursive: true });
-      const seqs = await this.seqs(projectId);
-      const next = (seqs.length === 0 ? -1 : seqs[seqs.length - 1]!) + 1;
+      const next =
+        this.nextSeq.get(projectId) ??
+        ((await this.seqs(projectId)).at(-1) ?? -1) + 1;
+      // A write that fails may or may not have left its file: look again then.
+      this.nextSeq.delete(projectId);
       // Zero-pad for tidy listings; parsing is numeric so width is cosmetic.
       const name = `${String(next).padStart(12, "0")}.bin`;
       await this.atomicBytes(join(dir, name), bytes);
+      this.nextSeq.set(projectId, next + 1);
     });
   }
 
@@ -431,6 +443,7 @@ export class FsCrdtStore implements CrdtStore {
 
   compact(projectId: ProjectId): Promise<void> {
     return this.lock.run(projectId, async () => {
+      this.nextSeq.delete(projectId);
       await this.assertLive(projectId);
       const all = await this.loadUpdatesUnlocked(projectId);
       if (all.length === 0) return;
