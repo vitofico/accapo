@@ -40,7 +40,8 @@ test("phone review stays reachable as the available height changes", async ({
 
 test("closing a panel, sharing and Settings give a finger enough room", async ({ page }) => {
   const roomy = async (target: Locator, side: "width" | "height" = "height") =>
-    expect((await target.boundingBox())![side]).toBeGreaterThanOrEqual(44);
+    // Firefox reports 43.999998 for a height of 44px.
+    expect((await target.boundingBox())![side]).toBeGreaterThan(43.99);
   await gotoEditor(page);
   await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
     timeout: 60_000,
@@ -62,7 +63,8 @@ test("closing a panel, sharing and Settings give a finger enough room", async ({
 
 test.describe("tablet", () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true });
-  test("a divider follows a drag that starts beside its line", async ({ page }) => {
+  test("a divider follows a drag that starts beside its line", async ({ page, browserName }) => {
+    test.skip(browserName === "firefox", "with touch emulated, Firefox sends no pointer events for the mouse");
     await gotoEditor(page);
     await expect(page.getByTestId("status")).toHaveText(/page\(s\)/, {
       timeout: 60_000,

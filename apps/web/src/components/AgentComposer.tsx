@@ -1,4 +1,4 @@
-import { useId, useRef, useState, useEffect, type MouseEvent, type RefObject } from "react";
+import { useId, useState, useEffect, type MouseEvent, type RefObject } from "react";
 import "./composer-tools.css";
 import { completionKey } from "./completion-key.js";
 import type { ProviderConfig } from "@galley/shared";
@@ -68,7 +68,6 @@ export function AgentComposer(props: {
   const [expanded, setExpanded] = useState(false);
   const destinationId = useId();
   const suggestionsId = useId();
-  const selectOnClick = useRef(false);
   const touch = touchFirst();
   // These buttons disable or disappear once used, which would drop the keyboard
   // position to the top of the page. A tap has none, and focusing the box there
@@ -157,15 +156,13 @@ export function AgentComposer(props: {
           onChange={(e) => { setCaretAtEnd(e.target.selectionStart === e.target.value.length); onRequestChange(e.target.value); }}
           onSelect={(e) => setCaretAtEnd(e.currentTarget.selectionStart === request.length)}
           onFocus={(e) => {
-            if (!selectOnFocus) return;
-            e.currentTarget.select();
-            selectOnClick.current = true;
+            if (selectOnFocus) e.currentTarget.select();
           }}
-          onClick={(e) => {
-            // The click that focused the box also placed a caret: select again.
-            const box = e.currentTarget;
-            if (selectOnClick.current && selectOnFocus && box.selectionStart === box.selectionEnd) box.select();
-            selectOnClick.current = false;
+          onMouseDown={(e) => {
+            // The press that focuses the box would also place a caret and drop the selection.
+            if (!selectOnFocus || document.activeElement === e.currentTarget) return;
+            e.preventDefault();
+            e.currentTarget.focus();
           }}
           enterKeyHint={touch ? "enter" : "send"}
           // Enter sends; Shift+Enter inserts a newline. On touch keyboards Enter

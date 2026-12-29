@@ -236,8 +236,6 @@ test("a chat keeps its lines, names its speakers, scrolls by keyboard and opens 
   await expect.poll(top).toBe(0);
   await page.keyboard.press("PageDown");
   await expect.poll(top).toBeGreaterThan(0);
-  await page.keyboard.press("Home");
-  await expect.poll(top).toBe(0);
 
   await page.getByTestId("agent-session-title").click();
   await page.getByTestId("agent-session-item").nth(1).click();

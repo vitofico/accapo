@@ -1075,6 +1075,11 @@ function convertInline(
   offset = 0,
 ): string {
   let out = "";
+  // Text before the last command. It is only ever appended to: looking back into
+  // it would rebuild the whole string for every command in a long document.
+  let done = "";
+  let lastTwo = "";
+  let blankLine = true;
   let i = 0;
   const n = input.length;
   // #22.2 watermark: once a `\)` probe comes up empty, every LATER opener probes
@@ -1188,6 +1193,11 @@ function convertInline(
       // argument would be scanned again at each level up to the depth cap.
       if (!braces && input.length > 4096) braces = bracePairs(input);
       const cmd = parseCommand(input, i, braces, offset);
+      const lineEnd = out.lastIndexOf("\n");
+      blankLine = (lineEnd >= 0 || blankLine) && !out.slice(lineEnd + 1).trim();
+      lastTwo = (lastTwo + out).slice(-2);
+      done += out;
+      out = "";
       if (cmd && Object.hasOwn(TEXT_COMMANDS, cmd.name)) {
         // These take no argument, so only an empty group belongs to them.
         i += cmd.name.length + 1;
@@ -1196,13 +1206,13 @@ function convertInline(
         out += text.startsWith("#") ? inlineCall(text, input, i) : text;
         if (cmd.name === "noindent" || cmd.name === "centering")
           while (i < n && /\s/.test(input[i]!)) i++;
-        if (!text && !out.slice(out.lastIndexOf("\n") + 1).trim()) lineStart = i;
+        if (!text && blankLine) lineStart = i;
         continue;
       }
       if (cmd) {
         const runIn = cmd.name === "paragraph";
         const inWord =
-          /[\p{L}\p{N}]$/u.test(out.slice(-2)) ||
+          /[\p{L}\p{N}]$/u.test(lastTwo) ||
           (!runIn &&
             (/^(?:[\p{L}\p{N}]|\\(?:La)?TeX(?![a-zA-Z]))/u.test(input.slice(cmd.end, cmd.end + 7)) ||
               readLetter(input, cmd.end) !== null ||
@@ -1245,7 +1255,7 @@ function convertInline(
     i++;
   }
 
-  return out;
+  return done + out;
 }
 
 /** The accented or special letter at `at`, alone or in braces of its own. */
