@@ -3,12 +3,10 @@
  * framework-free composition core for multi-file projects.
  *
  * Typst resolves a `@ref` against any `<label>` visible in the COMPILED PROJECT,
- * not just the file the ref appears in. The single-file `refDiagnostics`
- * (`./ref-check.js`) only sees one file's labels, so in a multi-file project it
- * would FALSELY flag a `@ref` that resolves to a `<label>` defined in a SIBLING
- * file. This module fixes that by composing the label union across ALL project
- * files, then scanning each file's refs against that union (plus the caller's
- * citation keys).
+ * not just the file the ref appears in, so this module composes the label union
+ * across ALL project files, then scans each file's refs against that union.
+ * `@` also marks a citation, so names among the caller's citation keys resolve
+ * too.
  *
  * Findings are PATH-QUALIFIED: every emitted `Diagnostic` carries the `path` of
  * the file it belongs to, and its `span` offsets index into THAT file's text
@@ -16,12 +14,10 @@
  * right editor buffer.
  *
  * No React, no DOM, no CodeMirror, no I/O — deterministic functions over text.
- * Only dependencies are `./labels.js` and the `Diagnostic` TYPE from
- * `@galley/shared`.
  */
-import { spanAt } from "./ref-check.js";
-import type { Diagnostic } from "@galley/shared";
+import type { Diagnostic, SourcePosition } from "@galley/shared";
 import { buildLabelIndex, findBrokenRefs, labelNames } from "./labels.js";
+import { lineCursor } from "./line-cursor.js";
 import { stripTypstComments } from "./typst-comments.js";
 
 /** One in-project text file: its project path and its full source text. */
@@ -83,18 +79,28 @@ export function crossFileRefDiagnostics(
 
   const diagnostics: Diagnostic[] = [];
   for (const { file, index } of projectFiles) {
+    // Refs come in document order, so one pass over the file locates them all.
+    const locate = lineCursor(file.text);
+    const position = (offset: number): SourcePosition => {
+      const { number, start } = locate(offset);
+      return { line: number, column: offset - start + 1 };
+    };
     // Start from the file-local broken refs, then resolve each against the
     // cross-file union and the cite keys (the local index already excluded refs
     // that match a same-file label, so we only need the extra resolution here).
     for (const ref of findBrokenRefs(index)) {
       if (labelUnion.has(ref.name)) continue; // resolves to a label in some file
       if (cites.has(ref.name)) continue; // a citation, not a broken cross-reference
-      // Bound the offset-to-line scans for callers returning a short report.
       if (diagnostics.length >= limit) return diagnostics;
       diagnostics.push({
         severity: "warning",
         message: `unknown reference @${ref.name}`,
-        span: spanAt(file.text, ref.start, ref.end),
+        span: {
+          offset: ref.start,
+          endOffset: ref.end,
+          start: position(ref.start),
+          end: position(ref.end),
+        },
         hints: [
           `define a label <${ref.name}> somewhere in this project, or add "${ref.name}" to the bibliography`,
         ],

@@ -1,6 +1,6 @@
 /**
  * First-boot lint fix (#20.2) — a small, PURE Typst comment/raw stripper local
- * to the broken-ref lint (`./ref-check.js`, `./cross-file-labels.js`).
+ * to the broken-ref lint (`./cross-file-labels.js`).
  *
  * The label core (`./labels.js`) is a deliberately lexical scan: it reads
  * `@name` / `<name>` anywhere in the raw source, including inside comments —

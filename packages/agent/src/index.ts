@@ -162,10 +162,6 @@ export type {
   DeduplicateSourceResult,
 } from "./citation-dedup.js";
 
-// Broken-reference diagnostics (roadmap #13.3): compose the label index with
-// known citation keys so `@cite` keys aren't falsely flagged as broken `@refs`.
-export { refDiagnostics } from "./ref-check.js";
-
 // Figure/sketch → Typst (CeTZ) core (roadmap #8): describe → compilable snippet.
 export { figureToTypst, cetzScaffold } from "./figure-to-typst.js";
 export type { FigureRequest, FigureResult, FigureDeps } from "./figure-to-typst.js";
