@@ -5,7 +5,7 @@
  * malformed JSON → []). Offline — a fake fetch supplies every byte.
  */
 import { describe, it, expect } from "vitest";
-import { searchLiterature, searchLiteratureDetailed, buildSearchUrl } from "./literature-search.js";
+import { searchLiteratureDetailed, buildSearchUrl } from "./literature-search.js";
 import { toHayagriva } from "./citation.js";
 
 function fetchReturning(body: unknown, init?: { ok?: boolean; status?: number }): typeof fetch {
@@ -52,7 +52,14 @@ describe("buildSearchUrl", () => {
   });
 });
 
-describe("searchLiterature (injected fetch, fail-closed)", () => {
+/** The entries of a search that must succeed. */
+async function found(outcome: ReturnType<typeof searchLiteratureDetailed>) {
+  const result = await outcome;
+  if (!result.ok) throw new Error(result.reason);
+  return result.entries;
+}
+
+describe("searchLiteratureDetailed (injected fetch)", () => {
   it("maps Crossref search items to keyed CitationEntry[]", async () => {
     let calledUrl = "";
     const fakeFetch = (async (url: string | URL | Request) => {
@@ -60,7 +67,7 @@ describe("searchLiterature (injected fetch, fail-closed)", () => {
       return { ok: true, status: 200, json: async () => TWO_ITEMS } as unknown as Response;
     }) as typeof fetch;
 
-    const entries = await searchLiterature("nature", { fetch: fakeFetch, rows: 2 });
+    const entries = await found(searchLiteratureDetailed("nature", { fetch: fakeFetch, rows: 2 }));
     expect(calledUrl).toContain("api.crossref.org/works?");
     expect(entries).toHaveLength(2);
     expect(entries[0]!.title).toBe("Alpha Paper");
@@ -82,52 +89,9 @@ describe("searchLiterature (injected fetch, fail-closed)", () => {
         ],
       },
     };
-    const entries = await searchLiterature("x", { fetch: fetchReturning(dup) });
+    const entries = await found(searchLiteratureDetailed("x", { fetch: fetchReturning(dup) }));
     expect(entries).toHaveLength(2);
     expect(entries.map((e) => e.title)).toEqual(["First", "Other"]);
-  });
-
-  it("returns [] for an empty/whitespace query without fetching", async () => {
-    let called = false;
-    const fakeFetch = (async () => {
-      called = true;
-      return {} as unknown as Response;
-    }) as typeof fetch;
-    expect(await searchLiterature("", { fetch: fakeFetch })).toEqual([]);
-    expect(await searchLiterature("   ", { fetch: fakeFetch })).toEqual([]);
-    expect(called).toBe(false);
-  });
-
-  it("fails closed (→ []) on a non-OK HTTP response", async () => {
-    const entries = await searchLiterature("x", {
-      fetch: fetchReturning({}, { ok: false, status: 503 }),
-    });
-    expect(entries).toEqual([]);
-  });
-
-  it("fails closed (→ []) on a thrown network error", async () => {
-    const fakeFetch = (async () => {
-      throw new Error("offline");
-    }) as typeof fetch;
-    expect(await searchLiterature("x", { fetch: fakeFetch })).toEqual([]);
-  });
-
-  it("fails closed (→ []) on malformed JSON", async () => {
-    const fakeFetch = (async () =>
-      ({
-        ok: true,
-        status: 200,
-        json: async () => {
-          throw new Error("bad json");
-        },
-      }) as unknown as Response) as typeof fetch;
-    expect(await searchLiterature("x", { fetch: fakeFetch })).toEqual([]);
-  });
-
-  it("fails closed (→ []) on a non-object / missing-items body", async () => {
-    expect(await searchLiterature("x", { fetch: fetchReturning(null) })).toEqual([]);
-    expect(await searchLiterature("x", { fetch: fetchReturning("nope") })).toEqual([]);
-    expect(await searchLiterature("x", { fetch: fetchReturning({ message: {} }) })).toEqual([]);
   });
 
   it("skips items with no usable metadata (no title and no authors)", async () => {
@@ -139,7 +103,7 @@ describe("searchLiterature (injected fetch, fail-closed)", () => {
         ],
       },
     };
-    const entries = await searchLiterature("x", { fetch: fetchReturning(mixed) });
+    const entries = await found(searchLiteratureDetailed("x", { fetch: fetchReturning(mixed) }));
     expect(entries).toHaveLength(1);
     expect(entries[0]!.title).toBe("Has Title");
   });
@@ -204,10 +168,11 @@ describe("searchLiteratureDetailed (failure vs. empty)", () => {
       ok: false,
       reason: "malformed",
     });
-    expect(await searchLiteratureDetailed("x", { fetch: fetchReturning(null) })).toEqual({
-      ok: false,
-      reason: "malformed",
-    });
+    for (const body of [null, "nope"])
+      expect(await searchLiteratureDetailed("x", { fetch: fetchReturning(body) })).toEqual({
+        ok: false,
+        reason: "malformed",
+      });
     expect(await searchLiteratureDetailed("x", { fetch: fetchReturning({ message: {} }) })).toEqual({
       ok: false,
       reason: "malformed",

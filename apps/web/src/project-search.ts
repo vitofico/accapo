@@ -1,6 +1,6 @@
 // The editor, replacement planner and MCP use the same Unicode offsets.
 export {
-  searchProjectFiles, foldedMatchEnd,
+  searchProjectFiles,
   type SearchFileResult, type SearchInputFile, type SearchMatch, type SearchOptions, type SearchResult,
 } from "@galley/agent";
 

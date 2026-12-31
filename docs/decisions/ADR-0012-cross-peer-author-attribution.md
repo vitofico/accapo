@@ -27,12 +27,13 @@ by the Code-Reviewer expert — the item-walk was confirmed correct for plain-te
   `String(clientID) → Author`. Each peer calls `registerAuthor(doc, author)` to
   record **its own** clientID. The map is a CRDT, so entries merge across peers and
   persist (y-indexeddb / the sync server) — unlike ephemeral awareness presence.
-- **Span derivation:** `attributedRanges(doc)` walks the visible `Y.Text` items
+- **Span derivation:** `textAttributedRanges(host, text)` walks the visible `Y.Text` items
   (`Y.getTypeChildren`), skips tombstones / non-countable / non-`ContentString`
   content, and partitions the source into contiguous spans keyed by
   `item.id.client`, coalescing adjacent same-client spans. Offsets are UTF-16 and
-  reproduce `getSource()` exactly (astral chars = 2 units). Also `attributionAt`,
-  `authorForClientID`, and `observeAttribution`.
+  reproduce the text exactly (astral chars = 2 units). `observeAuthors` reports
+  new registrations. (The single-document helpers were removed once every editor
+  worked on multi-file projects.)
 - **Write-once identity (review):** a clientID identifies exactly one author for
   life. `registerAuthor` is idempotent for the same identity and **throws** on a
   conflicting re-bind (which would silently reattribute every span that client

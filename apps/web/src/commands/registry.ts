@@ -1,16 +1,14 @@
 /**
- * Command registry (#19.1, Rail & Islands stage 1) — the single source of
- * action truth behind the ⌘K palette.
+ * Commands (#19.1, Rail & Islands stage 1) — what the ⌘K palette lists and runs.
  *
- * A plain, dependency-free TS module: a registry (register / list / lookup /
- * gated run), a hand-rolled fuzzy matcher (subsequence + simple scoring — NO
- * fuzzy-search dep), and the pure helpers the palette composes (filter, group,
- * and the "Open <path>" file-entry builder). Everything here is PURE so it
+ * A plain, dependency-free TS module: the command shape, a hand-rolled fuzzy
+ * matcher (subsequence + simple scoring — NO fuzzy-search dep), and the pure
+ * helpers the palette composes (filter, group, and the "Open <path>" file-entry
+ * builder). Everything here is PURE so it
  * unit-tests in the node gate without a DOM; the React surface lives in
  * `components/CommandPalette.tsx`.
  *
- * Conduct rule (spec): a command whose `available()` returns false is neither
- * listed nor runnable — the registry enforces it, not just the UI.
+ * Conduct rule (spec): a command whose `available()` returns false never runs.
  */
 
 /** A single palette-invokable action. */
@@ -39,51 +37,6 @@ export interface Command {
 /** True when the command may be listed/run right now. */
 export function isAvailable(command: Command): boolean {
   return command.available ? command.available() !== false : true;
-}
-
-export interface CommandRegistry {
-  /** Add a command. Re-registering an id replaces it IN PLACE (stable order). */
-  register(command: Command): void;
-  /** Lookup by id (registered, regardless of availability). */
-  get(id: string): Command | undefined;
-  /** Available commands, in registration order (availability re-evaluated live). */
-  list(): Command[];
-  /** Every registered command, in registration order, ignoring availability. */
-  listAll(): Command[];
-  /**
-   * Run a command by id THROUGH the availability gate: returns true and runs it
-   * only when it exists and `available()` doesn't veto; false otherwise.
-   */
-  run(id: string): boolean;
-}
-
-/** Create a registry, optionally seeded with `initial` commands in order. */
-export function createCommandRegistry(initial?: readonly Command[]): CommandRegistry {
-  // A Map preserves insertion order; `set` on an existing key keeps the
-  // original position — exactly the replace-in-place semantics we document.
-  const commands = new Map<string, Command>();
-  for (const c of initial ?? []) commands.set(c.id, c);
-
-  return {
-    register(command: Command): void {
-      commands.set(command.id, command);
-    },
-    get(id: string): Command | undefined {
-      return commands.get(id);
-    },
-    list(): Command[] {
-      return [...commands.values()].filter(isAvailable);
-    },
-    listAll(): Command[] {
-      return [...commands.values()];
-    },
-    run(id: string): boolean {
-      const command = commands.get(id);
-      if (!command || !isAvailable(command)) return false;
-      command.run();
-      return true;
-    },
-  };
 }
 
 // --- Fuzzy matching (hand-rolled; subsequence + simple scoring) ---

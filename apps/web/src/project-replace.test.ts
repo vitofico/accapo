@@ -4,18 +4,27 @@ import type { Author } from "@galley/shared";
 import {
   applyReplaceChanges,
   applySpans,
-  planReplacements,
-  planSingleReplacement,
+  planSearchResults,
   replaceAllLabel,
   type ReplaceChange,
   type ReplaceDocAccess,
 } from "./project-replace.js";
 import { applyMinimalDiff } from "@galley/agent-apply";
-import { searchProjectFiles, type SearchInputFile } from "./project-search.js";
+import { searchProjectFiles, type SearchInputFile, type SearchOptions } from "./project-search.js";
 
 /** Tiny helper to build the {fileId, path, text} input rows tersely. */
 function file(fileId: string, path: string, text: string): SearchInputFile {
   return { fileId, path, text };
+}
+
+/** Search, then plan replacing everything the search shows, like the panel. */
+function planReplacements(
+  files: SearchInputFile[],
+  query: string,
+  replacement: string,
+  opts?: SearchOptions,
+) {
+  return planSearchResults(files, searchProjectFiles(files, query, opts), replacement);
 }
 
 /** Caps high enough that no property/parity test ever truncates. */
@@ -51,7 +60,7 @@ describe("applySpans", () => {
   });
 });
 
-describe("planReplacements — basics", () => {
+describe("planSearchResults — basics", () => {
   it("an empty / whitespace-only query plans nothing", () => {
     const files = [file("a", "/main.typ", "hello")];
     expect(planReplacements(files, "", "x").files).toEqual([]);
@@ -151,8 +160,6 @@ describe("planReplacements — basics", () => {
   it("replaces each original width without consuming adjacent characters", () => {
     const files = [file("a", "/f.typ", "İ İstanbul! i\u0307stanbul?")];
     expect(planReplacements(files, "İstanbul", "X").files[0]!.nextText).toBe("İ X! X?");
-    expect(planSingleReplacement(files, "a", 2, "İstanbul", "X")?.nextText).toBe("İ X! i\u0307stanbul?");
-    expect(planSingleReplacement(files, "a", 0, "i", "X")).toBeNull();
   });
 
   it("Unicode: an expanding character ('İ') before a match never skews the replace", () => {
@@ -178,32 +185,6 @@ describe("planReplacements — basics", () => {
     const r = planReplacements([file("a", "/f.typ", "GROẞ groß")], "ß", "ss");
     expect(r.totalReplacements).toBe(2);
     expect(r.files[0]!.nextText).toBe("GROss gross");
-  });
-});
-
-describe("planSingleReplacement", () => {
-  const files = [file("a", "/f.typ", "the cat sat on the cat mat")];
-
-  it("replaces exactly the one match at the given offset", () => {
-    const p = planSingleReplacement(files, "a", 19, "cat", "dog");
-    expect(p).not.toBeNull();
-    expect(p!.nextText).toBe("the cat sat on the dog mat");
-    expect(p!.spans).toEqual([{ from: 19, to: 22 }]);
-  });
-
-  it("validates the span still holds the query (case-insensitively)", () => {
-    expect(planSingleReplacement([file("a", "/f.typ", "the CAT sat")], "a", 4, "cat", "dog")!.nextText).toBe(
-      "the dog sat",
-    );
-  });
-
-  it("returns null when the text changed under the match (stale offset)", () => {
-    expect(planSingleReplacement(files, "a", 5, "cat", "dog")).toBeNull();
-  });
-
-  it("returns null for an unknown file or an empty query", () => {
-    expect(planSingleReplacement(files, "nope", 4, "cat", "dog")).toBeNull();
-    expect(planSingleReplacement(files, "a", 4, "  ", "dog")).toBeNull();
   });
 });
 
@@ -244,7 +225,7 @@ function countOccurrences(text: string, query: string): number {
   return n;
 }
 
-describe("planReplacements — properties (seeded)", () => {
+describe("planSearchResults — properties (seeded)", () => {
   // Lowercase-only text+query make our case-insensitive scan coincide with
   // String#replaceAll, an independent same-semantics oracle (literal pattern,
   // left-to-right, non-overlapping, single pass). The replacement alphabet

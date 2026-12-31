@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import * as Y from "yjs";
 import type { Author } from "@galley/shared";
 import {
@@ -14,6 +14,10 @@ import {
   PROPOSAL_LIMITS,
   publishFileProposal,
   getFileProposal,
+  getPendingFileProposals,
+  BlobTransport,
+  createThread,
+  publishControlRequest,
   fileProposalSizeViolation,
   FILE_PROPOSAL_LIMITS,
   getPendingRunGroups,
@@ -833,4 +837,54 @@ describe("create-binary ops (A2) — binary pointer in a multi-file proposal", (
     const rec = getFileProposal(a, id)!;
     expect(rec.ops[0]!.binaryAsset).toBeUndefined();
   });
+});
+
+it("reads only the status of decided proposals when listing the pending ones", async () => {
+  const project = new CollabProject();
+  const op = { kind: "create" as const, path: "/a.typ", baseText: "", proposedText: "a", blocks: [] };
+  const files = { request: "Add a file", ops: [op] };
+  for (let i = 0; i < 3; i++) {
+    await publishProposal(project, PROPOSAL, MCP, undefined, "accepted");
+    await publishFileProposal(project, files, MCP, undefined, "accepted");
+  }
+  const reads: string[] = [];
+  for (const key of ["mcpProposals", "mcpFileProposals"]) {
+    const records = [...project.doc.getMap<Y.Map<unknown>>(key).values()];
+    expect(records).toHaveLength(3);
+    for (const record of records) {
+      const get = record.get.bind(record);
+      vi.spyOn(record, "get").mockImplementation((field) => {
+        reads.push(field);
+        return get(field);
+      });
+    }
+  }
+  const pending = [
+    await publishProposal(project, PROPOSAL, MCP),
+    await publishFileProposal(project, files, MCP),
+  ];
+  expect(
+    [...getPendingProposals(project), ...getPendingFileProposals(project)].map((p) => p.id),
+  ).toEqual(pending);
+  expect(reads).toEqual(Array.from({ length: 6 }, () => "status"));
+  expect(getProposals(project)).toHaveLength(4);
+});
+
+it("mints no id at all without a secure random source", async () => {
+  const project = new CollabProject();
+  const file = project.create("/main.typ", "text", HUMAN);
+  const thread = { fileId: file, ytext: project.fileText(file)!, from: 0, to: 4, anchorText: "text", body: "x" };
+  const transport = new BlobTransport(() => {
+    throw new Error("not connected");
+  });
+  vi.stubGlobal("crypto", {});
+  try {
+    const refused = "a secure random source (crypto) is required";
+    await expect(publishProposal(project, PROPOSAL, MCP)).rejects.toThrow(refused);
+    expect(() => createThread(project, thread, HUMAN)).toThrow(refused);
+    expect(() => publishControlRequest(project, { op: "list_projects", params: {} }, MCP)).toThrow(refused);
+    expect(() => transport.request("a".repeat(64), 1)).toThrow(refused);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

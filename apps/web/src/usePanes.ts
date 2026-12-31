@@ -15,34 +15,24 @@ import { useCallback, useMemo, useRef, useState } from "react";
 export const PANES_VERSION = 1;
 export const PANES_KEY = `galley.panes.v${PANES_VERSION}`;
 
-/** Logical columns, in DOM order, per layout. */
-export const SINGLE_COLS = ["editor", "center", "sidebar"] as const;
-export const PROJECT_COLS = ["files", "editor", "center", "sidebar"] as const;
-export type Layout = "single" | "project" | "rail";
-export type ColName = (typeof PROJECT_COLS)[number];
+/** The grid columns, in DOM order. */
+const COLS = ["editor", "center", "sidebar"] as const;
+/** "files" is no grid column: the file list is docked beside the grid (#19.2), and
+ * only its open/closed choice is kept here. */
+export type ColName = (typeof COLS)[number] | "files";
 
-/** Default `fr` weights — byte-for-byte the pre-#11.1 CSS grid templates. */
-export const DEFAULTS: Record<Layout, Record<string, number>> = {
-  single: { editor: 1, center: 1.12, sidebar: 0.92 },
-  project: { files: 0.5, editor: 1, center: 1.12, sidebar: 0.92 },
-  // Rail & Islands (#19.2): the file list left the grid for the docked rail
-  // panel, so the tiled columns match the single layout. "files" survives as a
-  // COLLAPSIBLE flag only — it persists the dock's open/closed choice.
-  // The preview (`center`) is weighted wider than the editor by default: a page
-  // is only legible with enough width, and an editor-heavy split shrank an A5
-  // page (and its text) into a cramped pane (the reported "text is super small").
-  // The extra width is taken from the EDITOR only — the agent/diff `sidebar`
-  // keeps its original 0.92/3.04 share so its proposal-review layout is unchanged.
-  rail: { editor: 0.88, center: 1.24, sidebar: 0.92 },
-};
+/**
+ * Default `fr` weights. The preview (`center`) is weighted wider than the editor: a
+ * page is only legible with enough width, and an editor-heavy split shrank an A5
+ * page (and its text) into a cramped pane.
+ */
+export const DEFAULTS: Record<string, number> = { editor: 0.88, center: 1.24, sidebar: 0.92 };
 
-/** Which columns can be collapsed (a focused-writing view), per layout. */
-export const COLLAPSIBLE: Record<Layout, ColName[]> = {
-  single: ["sidebar"],
-  project: ["sidebar", "files"],
-  rail: ["sidebar", "files"],
-};
+/** Which columns can be collapsed (a focused-writing view). */
+const COLLAPSIBLE: readonly ColName[] = ["sidebar", "files"];
 
+/** The layout's name in storage, where saved widths live under it. */
+const STORED_AS = "rail";
 
 /** Minimum `fr` weight a column may be dragged to (keeps a pane usable). */
 export const MIN_FR = 0.18;
@@ -52,26 +42,22 @@ export type PanesState = {
   collapsed: Record<string, boolean>;
 };
 
-export const colsFor = (layout: Layout): readonly ColName[] =>
-  layout === "project" ? PROJECT_COLS : SINGLE_COLS;
-
-/** The pristine state for a layout: default weights, nothing collapsed. */
-export function defaultState(layout: Layout): PanesState {
-  return { sizes: { ...DEFAULTS[layout] }, collapsed: {} };
+/** The pristine state: default weights, nothing collapsed. */
+export function defaultState(): PanesState {
+  return { sizes: { ...DEFAULTS }, collapsed: {} };
 }
 
 /**
- * Coerce arbitrary parsed JSON into a valid state for `layout`, dropping unknown
+ * Coerce arbitrary parsed JSON into a valid state, dropping unknown
  * keys and clamping sizes. Returns the default state for anything unusable so a
  * corrupt/old payload can never break the shell.
  */
-export function sanitize(layout: Layout, raw: unknown): PanesState {
-  const base = defaultState(layout);
+export function sanitize(raw: unknown): PanesState {
+  const base = defaultState();
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Partial<PanesState>;
-  const cols = colsFor(layout);
   if (r.sizes && typeof r.sizes === "object") {
-    for (const c of cols) {
+    for (const c of COLS) {
       const v = (r.sizes as Record<string, unknown>)[c];
       if (typeof v === "number" && Number.isFinite(v) && v > 0) {
         base.sizes[c] = Math.max(MIN_FR, v);
@@ -79,7 +65,7 @@ export function sanitize(layout: Layout, raw: unknown): PanesState {
     }
   }
   if (r.collapsed && typeof r.collapsed === "object") {
-    for (const c of COLLAPSIBLE[layout]) {
+    for (const c of COLLAPSIBLE) {
       if ((r.collapsed as Record<string, unknown>)[c] === true) base.collapsed[c] = true;
     }
   }
@@ -87,33 +73,25 @@ export function sanitize(layout: Layout, raw: unknown): PanesState {
 }
 
 /** Read + sanitize persisted state (try/catch like the `galley.provider` usage). */
-export function loadState(layout: Layout, initiallyCollapsed: readonly ColName[] = []): PanesState {
-  const fallback = defaultState(layout);
+export function loadState(initiallyCollapsed: readonly ColName[] = []): PanesState {
+  const fallback = defaultState();
   for (const col of initiallyCollapsed) {
-    if (COLLAPSIBLE[layout].includes(col)) fallback.collapsed[col] = true;
+    if (COLLAPSIBLE.includes(col)) fallback.collapsed[col] = true;
   }
   try {
     const raw = localStorage.getItem(PANES_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || !parsed[layout]) return fallback;
-    return sanitize(layout, parsed[layout]);
+    if (!parsed || typeof parsed !== "object" || !parsed[STORED_AS]) return fallback;
+    return sanitize(parsed[STORED_AS]);
   } catch {
     return fallback;
   }
 }
 
-/** Persist this layout's state, merged with any sibling layout already stored. */
-export function saveState(layout: Layout, state: PanesState): void {
+export function saveState(state: PanesState): void {
   try {
-    let store: Record<string, unknown> = {};
-    const raw = localStorage.getItem(PANES_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === "object") store = parsed as Record<string, unknown>;
-    }
-    store[layout] = state;
-    localStorage.setItem(PANES_KEY, JSON.stringify(store));
+    localStorage.setItem(PANES_KEY, JSON.stringify({ [STORED_AS]: state }));
   } catch {
     /* ignore quota/availability errors */
   }
@@ -160,13 +138,11 @@ export function pxToFr(
  * display in the component), so its splitter and width vanish.
  */
 export function gridVars(
-  layout: Layout,
   sizes: Record<string, number>,
   collapsed: Record<string, boolean>,
 ): Record<string, string> {
-  const cols = colsFor(layout);
   const out: Record<string, string> = {};
-  for (const c of cols) {
+  for (const c of COLS) {
     out[`--col-${c}`] = collapsed[c] ? "0fr" : `${sizes[c] ?? 0}fr`;
   }
   return out;
@@ -193,8 +169,8 @@ export type UsePanes = {
   reset: () => void;
 };
 
-export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] = []): UsePanes {
-  const [state, setState] = useState<PanesState>(() => loadState(layout, initiallyCollapsed));
+export function usePanes(initiallyCollapsed: readonly ColName[] = []): UsePanes {
+  const [state, setState] = useState<PanesState>(() => loadState(initiallyCollapsed));
   const drag = useRef<(ResizeStart & { sizes: Record<string, number> }) | null>(null);
 
   const beginResize = useCallback(
@@ -221,10 +197,10 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
     drag.current = null;
     // Persist the settled sizes.
     setState((s) => {
-      saveState(layout, s);
+      saveState(s);
       return s;
     });
-  }, [layout]);
+  }, []);
 
   const toggleCollapse = useCallback(
     (col: ColName) => {
@@ -232,26 +208,26 @@ export function usePanes(layout: Layout, initiallyCollapsed: readonly ColName[] 
         const next = { ...s, collapsed: { ...s.collapsed } };
         if (next.collapsed[col]) delete next.collapsed[col];
         else next.collapsed[col] = true;
-        saveState(layout, next);
+        saveState(next);
         return next;
       });
     },
-    [layout],
+    [],
   );
 
   const reset = useCallback(() => {
     setState((s) => {
-      const next = { ...s, sizes: { ...DEFAULTS[layout] } };
-      saveState(layout, next);
+      const next = { ...s, sizes: { ...DEFAULTS } };
+      saveState(next);
       return next;
     });
-  }, [layout]);
+  }, []);
 
   const isCollapsed = useCallback((col: ColName) => state.collapsed[col] === true, [state.collapsed]);
 
   const vars = useMemo(
-    () => gridVars(layout, state.sizes, state.collapsed),
-    [layout, state.sizes, state.collapsed],
+    () => gridVars(state.sizes, state.collapsed),
+    [state.sizes, state.collapsed],
   );
 
   return { state, vars, isCollapsed, toggleCollapse, beginResize, dragTo, endResize, reset };

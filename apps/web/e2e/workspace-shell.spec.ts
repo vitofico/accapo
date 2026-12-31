@@ -54,8 +54,9 @@ test("workspace: pinned Contents and document-tool drafts survive navigation", a
 }) => {
   await gotoEditor(page);
   await ready(page);
-  await chooseWorkspaceAction(page, "document-tools");
   const tools = page.getByTestId("document-workbench");
+  await expect(tools).toHaveCount(0);
+  await chooseWorkspaceAction(page, "document-tools");
   await tools.locator("summary").first().click();
   const draft = tools.locator('input[name="name"]').first();
   await draft.fill("A retained draft");

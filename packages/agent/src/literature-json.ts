@@ -1,6 +1,15 @@
 import { type CitationEntry, dedupeEntries, makeCiteKey } from "./citation.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
+const DEFAULT_ROWS = 10;
+const MAX_ROWS = 100;
+
+/** The number of results to ask a source for, from 1 to 100. */
+export function clampRows(rows: number | undefined): number {
+  const n = typeof rows === "number" && Number.isFinite(rows) ? Math.floor(rows) : DEFAULT_ROWS;
+  return Math.min(MAX_ROWS, Math.max(1, n));
+}
+
 export async function fetchSearchJson(
   fetcher: typeof fetch,
   url: string,

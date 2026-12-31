@@ -79,7 +79,7 @@ const HTTP_URL_RE = /^https?:\/\/\S+$/i;
 const BIBTEX_OPEN_RE = /@[a-zA-Z]+\s*\{/;
 
 /** Strip a `doi:`/`https://doi.org/` wrapper, returning the bare DOI core. */
-function bareDoi(input: string): string {
+export function bareDoi(input: string): string {
   return input.trim().replace(DOI_PREFIX_RE, "");
 }
 

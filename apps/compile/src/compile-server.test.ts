@@ -5,7 +5,7 @@
  * speaks.
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { base64ToBytes } from "@galley/compiler";
+import { base64ToBytes, bytesToBase64 } from "@galley/compiler";
 import type { CheckResult, ExportResultWire, ProjectInput, RenderResult } from "@galley/shared";
 import { createCachedReadiness, createCompileApp, parseMaxConcurrentCompiles } from "./index.js";
 import { createNodeEngine } from "./engine.js";
@@ -77,6 +77,30 @@ describe("apps/compile service", () => {
     const pdf = base64ToBytes(body.pdfBase64!);
     // "%PDF-" magic.
     expect(Array.from(pdf.slice(0, 5))).toEqual([0x25, 0x50, 0x44, 0x46, 0x2d]);
+  });
+
+  it("sends exactly the PDF's own bytes, whatever its length and position in memory", async () => {
+    const memory = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 31) % 256);
+    for (const length of [0, 1, 2, 3, 65_537]) {
+      const pdf = memory.subarray(5, 5 + length);
+      const unused = async (): Promise<never> => {
+        throw new Error("only exports are asked for");
+      };
+      const app = createCompileApp({
+        backend: {
+          check: unused,
+          render: unused,
+          export: async () => ({ ok: true, diagnostics: [], pdf }),
+        },
+      });
+      const res = await app.request("/compile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "export", input: "x" }),
+      });
+      const { pdfBase64 } = (await res.json()) as ExportResultWire;
+      expect(pdfBase64).toBe(bytesToBase64(pdf));
+    }
   });
 
   it("compiles a multi-file project (virtual #import resolves)", async () => {

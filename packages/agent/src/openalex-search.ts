@@ -16,22 +16,13 @@
  * surface — `res.json()` bounds the parse. We still cap the number of mapped works
  * (`MAX_RESULTS`) so a surprising/hostile body can't make the map walk unbounded.
  */
-import { fetchSearchJson, searchEntries } from "./literature-json.js";
-import { type CitationEntry, plainMetadataText } from "./citation.js";
+import { clampRows, fetchSearchJson, searchEntries } from "./literature-json.js";
+import { type CitationEntry, bareDoi, plainMetadataText } from "./citation.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
 const OPENALEX_WORKS_HOST = "https://api.openalex.org/works";
-const DEFAULT_ROWS = 10;
-const MIN_ROWS = 1;
-const MAX_ROWS = 100;
 /** Hard ceiling on works mapped from one response, independent of `per_page`. */
 const MAX_RESULTS = 200;
-
-/** Clamp a requested result count into OpenAlex's practical [1, 100] window. */
-function clampRows(rows: number | undefined): number {
-  const n = typeof rows === "number" && Number.isFinite(rows) ? Math.floor(rows) : DEFAULT_ROWS;
-  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, n));
-}
 
 /**
  * Build the fixed-host OpenAlex works-search URL for a query. No credentials, no
@@ -84,14 +75,6 @@ const OPENALEX_TYPE_MAP: Record<string, string> = {
   report: "techreport",
   dataset: "misc",
 };
-
-const DOI_PREFIX_RE = /^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)/i;
-
-/** Strip a `doi:`/`https://doi.org/` wrapper to the bare DOI core (downstream
- *  `normDoi` lowercases on compare/render). */
-function bareDoi(input: string): string {
-  return input.trim().replace(DOI_PREFIX_RE, "");
-}
 
 /** Join OpenAlex `biblio.first_page`/`last_page` into a BibTeX-style page range. */
 function pageRange(first?: string | null, last?: string | null): string | undefined {
@@ -179,18 +162,4 @@ export async function searchOpenAlexDetailed(
   }
 
   return searchEntries(mapped);
-}
-
-/**
- * Back-compat FAIL-CLOSED wrapper over {@link searchOpenAlexDetailed}: returns
- * ordered, de-duplicated, stably-keyed `CitationEntry[]`, flattening any failure to
- * `[]`. Prefer the detailed form when a failed request must read differently from
- * an empty result set.
- */
-export async function searchOpenAlex(
-  query: string,
-  opts: { fetch: typeof fetch; rows?: number },
-): Promise<CitationEntry[]> {
-  const outcome = await searchOpenAlexDetailed(query, opts);
-  return outcome.ok ? outcome.entries : [];
 }

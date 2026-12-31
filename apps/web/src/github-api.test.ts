@@ -3,7 +3,7 @@
  *
  * Everything here runs offline against a recording fake fetch. The headline
  * invariants:
- *   - the Git Data API call SEQUENCE (ref probe → blobs → tree → commit → ref
+ *   - the Git Data API call SEQUENCE (ref probe → tree → commit → ref
  *     move/create), including the empty-repo first-commit case;
  *   - typed error mapping (bad-token / not-found / rate-limited / conflict /
  *     network / invalid / too-large);
@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 import { base64Utf8 } from "@galley/persistence/browser";
 import {
   GithubApiError,
+  MAX_INLINE_TREE_BYTES,
   MAX_SNAPSHOT_BYTES,
   MAX_SNAPSHOT_FILES,
   createRepo,
@@ -294,7 +295,7 @@ describe("pushSnapshot", () => {
     expect(calls.filter(c=>c.method==="PATCH").map(c=>c.body)).toEqual([{sha:"commit-sha",force:false}]);
   });
 
-  it("walks ref → blobs → tree → commit → ref-update, in order, on an existing branch", async () => {
+  it("walks ref → tree → commit → ref-update, in order, on an existing branch", async () => {
     const { fetchImpl, calls } = pushRoutes();
     const res = await pushSnapshot(TOKEN, REQ, { fetchImpl });
     expect(res).toEqual({
@@ -305,21 +306,51 @@ describe("pushSnapshot", () => {
     });
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
       "GET /repos/octocat/paper/git/ref/heads/main",
-      "POST /repos/octocat/paper/git/blobs",
-      "POST /repos/octocat/paper/git/blobs",
       "POST /repos/octocat/paper/git/trees",
       "POST /repos/octocat/paper/git/commits",
       "PATCH /repos/octocat/paper/git/refs/heads/main",
     ]);
-    // The tree pairs each path with its blob sha; the commit parents on base.
-    const tree = calls[3]!.body as { tree: Array<Record<string, unknown>> };
+    // The tree pairs each path with its text; the commit parents on base.
+    const tree = calls[1]!.body as { tree: Array<Record<string, unknown>> };
     expect(tree.tree).toEqual([
-      { path: "main.typ", mode: "100644", type: "blob", sha: "blob-0" },
-      { path: "chapters/intro.typ", mode: "100644", type: "blob", sha: "blob-1" },
+      { path: "main.typ", mode: "100644", type: "blob", content: "= Hello" },
+      { path: "chapters/intro.typ", mode: "100644", type: "blob", content: "Intro." },
     ]);
-    expect(calls[4]!.body).toMatchObject({ tree: "tree-sha", parents: ["base-sha"] });
+    expect(calls[2]!.body).toMatchObject({ tree: "tree-sha", parents: ["base-sha"] });
     // The ref move is fast-forward only.
-    expect(calls[5]!.body).toMatchObject({ sha: "commit-sha", force: false });
+    expect(calls[3]!.body).toMatchObject({ sha: "commit-sha", force: false });
+  });
+
+  it("sends 200 small files in the one tree request", async () => {
+    const { fetchImpl, calls } = pushRoutes();
+    const files = Array.from({ length: 200 }, (_, i) => ({ path: `c/${i}.typ`, text: `Chapter ${i}` }));
+    await pushSnapshot(TOKEN, { ...REQ, files }, { fetchImpl });
+    expect(calls).toHaveLength(4);
+    expect((calls[1]!.body as { tree: unknown[] }).tree).toEqual(
+      files.map(({ path, text }) => ({ path, mode: "100644", type: "blob", content: text })),
+    );
+  });
+
+  it("uploads empty files and what does not fit in the tree request, keeping every file in order", async () => {
+    const { fetchImpl, calls } = pushRoutes();
+    const large = "é".repeat(MAX_INLINE_TREE_BYTES / 2); // fills the request by itself
+    const files = [
+      { path: "a.typ", text: "first" },
+      { path: "b.typ", text: large },
+      { path: "c.typ", text: "" },
+      { path: "d.typ", text: "last" },
+    ];
+    await pushSnapshot(TOKEN, { ...REQ, files }, { fetchImpl });
+    const uploads = calls.filter((c) => c.url.endsWith("/git/blobs")).map((c) => c.body);
+    expect(uploads).toEqual([large, ""].map((content) => ({ content, encoding: "utf-8" })));
+    const tree = calls.find((c) => c.url.endsWith("/git/trees"))!.body as { tree: unknown[] };
+    const entry = { mode: "100644", type: "blob" };
+    expect(tree.tree).toEqual([
+      { ...entry, path: "a.typ", content: "first" },
+      { ...entry, path: "b.typ", sha: "blob-0" },
+      { ...entry, path: "c.typ", sha: "blob-1" },
+      { ...entry, path: "d.typ", content: "last" },
+    ]);
   });
 
   it("sends EXACTLY {message, tree, parents} — never an author or committer (#12)", async () => {
@@ -343,8 +374,6 @@ describe("pushSnapshot", () => {
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
       "GET /repos/octocat/paper/git/ref/heads/main", // 409: repo is empty
       "PUT /repos/octocat/paper/contents/.galley-init", // bootstrap the first commit
-      "POST /repos/octocat/paper/git/blobs",
-      "POST /repos/octocat/paper/git/blobs",
       "POST /repos/octocat/paper/git/trees",
       "POST /repos/octocat/paper/git/commits",
       "PATCH /repos/octocat/paper/git/refs/heads/main", // advance past the placeholder
@@ -367,11 +396,11 @@ describe("pushSnapshot", () => {
     expect(res.createdBranch).toBe(true);
   });
 
-  it("propagates a blob-step 404 (repo truly missing) as not-found", async () => {
+  it("propagates a tree-step 404 (repo truly missing) as not-found", async () => {
     const { fetchImpl } = fakeFetch({
       "GET /repos/octocat/paper/git/ref/heads/main": () =>
         jsonResponse(404, { message: "Not Found" }),
-      "POST /repos/octocat/paper/git/blobs": () => jsonResponse(404, { message: "Not Found" }),
+      "POST /repos/octocat/paper/git/trees": () => jsonResponse(404, { message: "Not Found" }),
     });
     expect((await kindOf(pushSnapshot(TOKEN, REQ, { fetchImpl }))).kind).toBe("not-found");
   });
@@ -428,7 +457,7 @@ describe("pushSnapshot", () => {
     const { fetchImpl } = fakeFetch({
       "GET /repos/octocat/paper/git/ref/heads/main": () =>
         jsonResponse(200, { object: { sha: "base-sha" } }),
-      "POST /repos/octocat/paper/git/blobs": () => {
+      "POST /repos/octocat/paper/git/trees": () => {
         throw new Error(
           `proxy echoed request: authorization: Bearer ${TOKEN}; raw=${TOKEN}; b64=${base64Utf8(TOKEN)}`,
         );

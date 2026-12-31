@@ -50,7 +50,6 @@ export type {
 } from "./service-token.js";
 export {
   authorizeSyncUpgrade,
-  authorizeCapabilityRoomUpgrade,
   parseCookie,
 } from "./upgrade.js";
 export type { AuthorizeSyncUpgradeOptions } from "./upgrade.js";
@@ -61,9 +60,10 @@ export {
   listHumanShares,
   isShareProjectId,
   isLiveViewerParent,
+  isConnectedProject,
   listConnectedProjects,
   setConnectorReviewMode,
-  listProjectReplicas,
+  projectReplicas,
   setProjectReplicaKind,
   setProjectCopyPreference,
   setProjectReplicaName,

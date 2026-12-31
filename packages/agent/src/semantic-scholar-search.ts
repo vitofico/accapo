@@ -18,26 +18,15 @@
  * — `res.json()` bounds the parse. We still cap the number of mapped papers
  * (`MAX_RESULTS`) so a surprising/hostile body can't make the map walk unbounded.
  */
-import { fetchSearchJson, searchEntries } from "./literature-json.js";
-import {
-  type CitationEntry,
-} from "./citation.js";
+import { clampRows, fetchSearchJson, searchEntries } from "./literature-json.js";
+import { type CitationEntry, bareDoi } from "./citation.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
 const S2_SEARCH_HOST = "https://api.semanticscholar.org/graph/v1/paper/search";
 /** The metadata fields we ask the Graph API to return (minimises payload). */
 const S2_FIELDS = "title,year,authors,externalIds,venue,journal,url";
-const DEFAULT_ROWS = 10;
-const MIN_ROWS = 1;
-const MAX_ROWS = 100;
 /** Hard ceiling on papers mapped from one response, independent of `limit`. */
 const MAX_RESULTS = 200;
-
-/** Clamp a requested result count into Semantic Scholar's practical [1, 100] window. */
-function clampRows(rows: number | undefined): number {
-  const n = typeof rows === "number" && Number.isFinite(rows) ? Math.floor(rows) : DEFAULT_ROWS;
-  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, n));
-}
 
 /**
  * Build the fixed-host Semantic Scholar search URL for a query. No credentials —
@@ -70,17 +59,10 @@ interface S2Envelope {
   data?: S2Paper[];
 }
 
-const DOI_PREFIX_RE = /^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)/i;
-
 /** Accept only an `https://…semanticscholar.org/…` landing page as the entry URL
  *  (host + scheme allowlist — defense in depth, matching the arXiv/OpenAlex cores
  *  so a hostile response can't plant an arbitrary https link in the bibliography). */
 const S2_URL_RE = /^https:\/\/(?:[a-z0-9-]+\.)*semanticscholar\.org\/\S+$/i;
-
-/** Strip a `doi:`/`https://doi.org/` wrapper to the bare DOI core. */
-function bareDoi(input: string): string {
-  return input.trim().replace(DOI_PREFIX_RE, "");
-}
 
 /**
  * Map ONE Semantic Scholar paper to a CitationEntry (key left for the caller to
@@ -156,18 +138,4 @@ export async function searchSemanticScholarDetailed(
   }
 
   return searchEntries(mapped);
-}
-
-/**
- * Back-compat FAIL-CLOSED wrapper over {@link searchSemanticScholarDetailed}:
- * returns ordered, de-duplicated, stably-keyed `CitationEntry[]`, flattening any
- * failure to `[]`. Prefer the detailed form when a failed request must read
- * differently from an empty result set.
- */
-export async function searchSemanticScholar(
-  query: string,
-  opts: { fetch: typeof fetch; rows?: number },
-): Promise<CitationEntry[]> {
-  const outcome = await searchSemanticScholarDetailed(query, opts);
-  return outcome.ok ? outcome.entries : [];
 }

@@ -33,6 +33,11 @@ import { createInternalMembershipRouter } from "./internal-membership-router.js"
  */
 export interface StaticFiles {
   read(relPath: string): Promise<Uint8Array | null>;
+  /**
+   * A token that changes whenever the file's bytes may have, or null if the file
+   * is absent. Without it every request reads the file to compute its ETag.
+   */
+  version?(relPath: string): Promise<string | null>;
 }
 
 export interface WebServerAppOptions {
@@ -424,27 +429,53 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
   // no-cache to match the index.html revalidation posture: a redeploy with a
   // new URL must take effect on reload.
   if (runtimeConfig !== null) {
-    const configBody = renderRuntimeConfigScript(runtimeConfig);
+    const taggedConfig = (config: RuntimeConfigValues) => {
+      const body = renderRuntimeConfigScript(config);
+      return { body, etag: etagOf(body) };
+    };
+    const configBody = taggedConfig(runtimeConfig);
     const alias = options.publicAlias;
     const alternateConfigBody = alias
-      ? renderRuntimeConfigScript({
+      ? taggedConfig({
           ...runtimeConfig,
           ...(compileUrl ? { compileUrl: retargetPublicUrl(compileUrl, alias) } : {}),
           ...(syncUrl ? { syncUrl: retargetPublicUrl(syncUrl, alias) } : {}),
         })
       : null;
     app.on(["GET", "HEAD"], RUNTIME_CONFIG_PATH, (c) => {
+      const { body, etag } = alias && alternateConfigBody && new URL(c.req.url).host === alias.alternate.host
+        ? alternateConfigBody
+        : configBody;
       const headers: Record<string, string> = {
         "content-type": "application/javascript; charset=utf-8",
         "x-content-type-options": "nosniff",
         "cache-control": "no-cache",
+        etag,
       };
-      if (c.req.method === "HEAD") return c.body(null, 200, headers);
-      const body = alias && alternateConfigBody && new URL(c.req.url).host === alias.alternate.host
-        ? alternateConfigBody
-        : configBody;
-      return c.body(body, 200, headers);
+      if (hasCurrentCopy(c, etag)) return c.body(null, 304, headers);
+      return c.req.method === "HEAD" ? c.body(null, 200, headers) : c.body(body, 200, headers);
     });
+  }
+
+  const tags = new Map<string, { version: string; etag: string; size: number }>();
+
+  /**
+   * A file and its ETag, or null if absent. While the file's version stays the
+   * same the ETag is remembered, and the caller reads the bytes only to send them.
+   */
+  async function findTagged(
+    path: string,
+  ): Promise<{ etag: string; size: number; bytes?: Uint8Array } | null> {
+    const version = await files.version?.(path);
+    if (version === null) return null;
+    const known = tags.get(path);
+    if (known && known.version === version)
+      return { etag: known.etag, size: known.size };
+    const bytes = await files.read(path);
+    if (bytes === null) return null;
+    const found = { etag: etagOf(bytes), size: bytes.byteLength };
+    if (version !== undefined) tags.set(path, { version, ...found });
+    return { ...found, bytes };
   }
 
   // Serve a resolved file with the right headers, or null if absent. The caching
@@ -454,49 +485,56 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
     relPath: string,
     head: boolean,
   ): Promise<Response | null> {
-    const wasm = /^typst_ts_(?:web_compiler|renderer)_bg\.wasm$/.test(relPath);
     const encodings = (c.req.header("accept-encoding") ?? "").toLowerCase().split(",").map(token => token.trim().split(/\s*;\s*q\s*=\s*/));
     const gzip = encodings.find(([name]) => name === "gzip") ?? encodings.find(([name]) => name === "*");
     // The build writes these copies; a file without one is sent as it is.
-    const compressible = wasm || (relPath !== INDEX && /\.(?:js|css|html|svg|json|ttf|otf)$/.test(relPath));
-    const compressed = compressible && gzip && Number(gzip[1] ?? 1) > 0 ? await files.read(relPath + ".gz") : null;
-    let bytes = compressed ?? await files.read(relPath);
-    if (bytes === null) return null;
-    // Runtime config injection (slice 5 + 14-E): ONLY the SPA shell (index.html
-    // — root, explicit, or SPA fallback) and ONLY when configured. Other files
-    // (assets, any other .html) are never rewritten; unconfigured, the shell
-    // bytes are byte-for-byte the build output.
-    if (runtimeConfig !== null && relPath === INDEX) {
-      bytes = new TextEncoder().encode(
-        injectRuntimeConfigTag(new TextDecoder().decode(bytes)),
-      );
-    }
+    const compressible = relPath !== INDEX &&
+      /^typst_ts_(?:web_compiler|renderer)_bg\.wasm$|\.(?:js|css|html|svg|json|ttf|otf)$/.test(relPath);
+    const wantsGzip = compressible && gzip && Number(gzip[1] ?? 1) > 0;
     const headers: Record<string, string> = {
       "content-type": contentTypeFor(relPath),
       "x-content-type-options": "nosniff",
       "cache-control": cacheControlFor(relPath),
     };
     if (compressible) headers.vary = "Accept-Encoding";
-    if (compressed) headers["content-encoding"] = "gzip";
-    if (wasm) {
-      headers.etag = '"' + createHash("sha256").update(bytes).digest("hex") + '"';
-      const tags = c.req.header("if-none-match")?.split(",").map(t => t.trim().replace(/^W\//, ""));
-      if (tags?.includes(headers.etag) || tags?.includes("*"))
-        return c.body(null, 304, headers);
+    let bytes: Uint8Array | null | undefined;
+    if (relPath === INDEX || relPath.startsWith(IMMUTABLE)) {
+      const compressed = wantsGzip ? await files.read(relPath + ".gz") : null;
+      bytes = compressed ?? (await files.read(relPath));
+      if (bytes === null) return null;
+      if (compressed) headers["content-encoding"] = "gzip";
+    } else {
+      // The browser keeps these for an hour and then asks whether they changed.
+      const compressed = wantsGzip ? await findTagged(relPath + ".gz") : null;
+      const file = compressed ?? (await findTagged(relPath));
+      if (file === null) return null;
+      if (compressed) headers["content-encoding"] = "gzip";
+      headers.etag = file.etag;
+      if (hasCurrentCopy(c, file.etag)) return c.body(null, 304, headers);
+      if (head)
+        return c.body(null, 200, { ...headers, "content-length": String(file.size) });
+      bytes = file.bytes ?? (await files.read(compressed ? relPath + ".gz" : relPath));
+      if (bytes === null) return null; // removed since its tag was read
       headers["content-length"] = String(bytes.byteLength);
     }
-    if (head) {
-      return c.body(null, 200, headers);
+    if (relPath === INDEX) {
+      // Runtime config injection (slice 5 + 14-E): ONLY the SPA shell (index.html
+      // — root, explicit, or SPA fallback) and ONLY when configured. Other files
+      // (assets, any other .html) are never rewritten; unconfigured, the shell
+      // bytes are byte-for-byte the build output.
+      if (runtimeConfig !== null)
+        bytes = new TextEncoder().encode(
+          injectRuntimeConfigTag(new TextDecoder().decode(bytes)),
+        );
+      // The tag is of the page as it is sent, so a new configuration changes it.
+      headers.etag = etagOf(bytes);
+      if (hasCurrentCopy(c, headers.etag)) return c.body(null, 304, headers);
     }
-    // Send EXACTLY the logical bytes. `readFile` returns a Node Buffer whose
-    // `.buffer` is a shared pool (often 8 KiB) at a non-zero `byteOffset`, so
-    // `bytes.slice().buffer` would ship the whole pool — corrupting small files
-    // and leaking adjacent memory. `.set` copies just this view's range into a
-    // fresh, exactly-sized ArrayBuffer (and dodges Buffer.slice's view semantics
-    // + the `ArrayBufferLike`/SharedArrayBuffer typing of `bytes.buffer`).
-    const body = new Uint8Array(bytes.byteLength);
-    body.set(bytes);
-    return c.body(body.buffer, 200, headers);
+    if (head) return c.body(null, 200, headers);
+    // A view is sent as exactly its own bytes. Never pass `bytes.buffer`: a small
+    // file read by Node is a view into a shared pool, and that would ship the
+    // pool — corrupting the file and leaking adjacent memory.
+    return c.body(bytes as Uint8Array<ArrayBuffer>, 200, headers);
   }
 
   const handler = async (c: Context) => {
@@ -530,10 +568,20 @@ export function createWebServerApp(options: WebServerAppOptions): Hono {
   return app;
 }
 
-/** Hashed Vite assets (under assets/) are content-addressed → cache forever. */
+const etagOf = (body: string | Uint8Array): string =>
+  `"${createHash("sha256").update(body).digest("hex")}"`;
+
+/** Whether the browser already holds the body with this ETag. */
+function hasCurrentCopy(c: Context, etag: string): boolean {
+  const held = c.req.header("if-none-match")?.split(",").map((t) => t.trim().replace(/^W\//, ""));
+  return held !== undefined && (held.includes(etag) || held.includes("*"));
+}
+
+/** Hashed Vite assets are content-addressed → cache forever. */
+const IMMUTABLE = "assets/";
 function cacheControlFor(relPath: string): string {
   if (relPath === INDEX) return "no-cache";
-  if (relPath.startsWith("assets/"))
+  if (relPath.startsWith(IMMUTABLE))
     return "public, max-age=31536000, immutable";
   return "public, max-age=3600";
 }

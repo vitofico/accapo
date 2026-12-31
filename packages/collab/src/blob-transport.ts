@@ -58,6 +58,7 @@ import {
   BLOB_MAX_TRANSFER_BYTES,
   BLOB_IDLE_TRANSFER_MS,
 } from "./blob-protocol.js";
+import { mintSecureId } from "./secure-id.js";
 
 const OPEN = 1; // WebSocket.OPEN
 
@@ -265,18 +266,6 @@ function asBytes(data: unknown): Uint8Array | undefined {
   return undefined;
 }
 
-function randomToken(): string {
-  const g = globalThis.crypto;
-  if (g?.getRandomValues) {
-    const a = new Uint8Array(16);
-    g.getRandomValues(a);
-    let s = "";
-    for (const b of a) s += b.toString(16).padStart(2, "0");
-    return s;
-  }
-  return Math.random().toString(36).slice(2) + Date.now().toString(36);
-}
-
 /** Inbound reassembly state for one transfer. Bounded by the header's caps. */
 interface Inbound {
   header: HeaderFrame;
@@ -394,7 +383,7 @@ export class BlobTransport {
     this.scheduler = options.scheduler ?? defaultScheduler;
     this.random = options.random ?? Math.random;
     this.now = options.now ?? Date.now;
-    this.mintTransferId = options.mintTransferId ?? randomToken;
+    this.mintTransferId = options.mintTransferId ?? (() => mintSecureId("blob-transport"));
     this.onBlob = options.onBlob;
     this.onReceiveSettled = options.onReceiveSettled;
     this.onRequest = options.onRequest;

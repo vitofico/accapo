@@ -9,15 +9,10 @@
  * citation.ts's `crossrefToEntry`, then `dedupeEntries` and assign stable keys
  * via `makeCiteKey`; the output is ready for `toHayagriva`.
  *
- * FAIL-CLOSED CHOICE: search is a best-effort, list-shaped capability feeding an
- * autocomplete, so on ANY failure — thrown network error, non-OK status,
- * malformed/Non-JSON body, or a body missing `message.items` — we return `[]`
- * rather than throw. (citation.ts's single-DOI resolver throws a typed error
- * because a failed resolve of a specific DOI is a hard error the user asked for;
- * a search that finds nothing degrades gracefully to "no results".) The seam
- * stays auditable and offline-testable with a fake fetch.
+ * A failed request is a typed outcome, never a throw and never an empty list, so
+ * "couldn't reach Crossref" cannot read as "no matches".
  */
-import { fetchSearchJson, searchEntries } from "./literature-json.js";
+import { clampRows, fetchSearchJson, searchEntries } from "./literature-json.js";
 import {
   type CitationEntry,
   type CrossrefMessage,
@@ -25,15 +20,6 @@ import {
 } from "./citation.js";
 
 const CROSSREF_WORKS_HOST = "https://api.crossref.org/works";
-const DEFAULT_ROWS = 10;
-const MIN_ROWS = 1;
-const MAX_ROWS = 100;
-
-/** Clamp a requested row count into Crossref's practical [1, 100] window. */
-function clampRows(rows: number | undefined): number {
-  const n = typeof rows === "number" && Number.isFinite(rows) ? Math.floor(rows) : DEFAULT_ROWS;
-  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, n));
-}
 
 /**
  * Build the fixed-host Crossref works-search URL for a query. No credentials, no
@@ -59,9 +45,8 @@ interface CrossrefSearchEnvelope {
  *   - `network`   — the fetch threw (offline, DNS, CORS/CSP block, aborted).
  *   - `server`    — Crossref answered non-2xx (rate-limited 429, 5xx, …).
  *   - `malformed` — the body wasn't the expected `{ message: { items: [] } }`.
- * The legacy {@link searchLiterature} flattens this to `[]`, but the UI uses the
- * detailed form so "couldn't reach Crossref" reads differently from "no matches"
- * — otherwise a blocked request looks identical to a query that found nothing.
+ * Without the distinction a blocked request looks identical to a query that found
+ * nothing.
  */
 export type LiteratureSearchOutcome =
   | { ok: true; entries: CitationEntry[] }
@@ -100,18 +85,4 @@ export async function searchLiteratureDetailed(
   }
 
   return searchEntries(mapped);
-}
-
-/**
- * Back-compat thin wrapper over {@link searchLiteratureDetailed}: returns ordered,
- * de-duplicated, stably-keyed `CitationEntry[]`, FAILING CLOSED to `[]` on any
- * network/parse error or a body without usable items. Prefer the detailed form
- * when you need to tell a failed request apart from an empty result set.
- */
-export async function searchLiterature(
-  query: string,
-  opts: { fetch: typeof fetch; rows?: number },
-): Promise<CitationEntry[]> {
-  const outcome = await searchLiteratureDetailed(query, opts);
-  return outcome.ok ? outcome.entries : [];
 }

@@ -4,7 +4,7 @@
  * PURE, dependency-free helpers that turn a search query + replacement string
  * into per-file replacement PLANS: the ordered match spans and the computed
  * next text for every affected file. Matching is delegated to
- * {@link searchProjectFiles} — the SAME literal, case-insensitive,
+ * `searchProjectFiles` — the SAME literal, case-insensitive,
  * left-to-right non-overlapping scan (and the same display caps) — so what the
  * search panel SHOWS is exactly what a replace CHANGES, span for span. The
  * search scan guarantees its offsets index the ORIGINAL text (Unicode
@@ -21,13 +21,7 @@
  * (a concurrent local or remote edit), the whole transaction applies nothing
  * — a stale plan can never clobber a collaborator's edit.
  */
-import {
-  searchProjectFiles,
-  foldedMatchEnd,
-  type SearchInputFile,
-  type SearchOptions,
-  type SearchResult,
-} from "./project-search.js";
+import type { SearchInputFile, SearchResult } from "./project-search.js";
 
 /** One half-open [from, to) span to replace, in UTF-16 code-unit offsets. */
 export interface ReplaceSpan {
@@ -132,22 +126,11 @@ export function applySpans(
 }
 
 /**
- * PURE: plan a replace-all of `query` → `replacement` across `files`, reusing
- * {@link searchProjectFiles} (literal, case-insensitive, trimmed query,
- * left-to-right non-overlapping, default display caps) so the plan covers
- * exactly the matches the search panel shows. Returns the affected files with
- * their spans + computed next text, the shown/true totals, and the truncation
- * flag. Use the original width of each displayed match.
+ * PURE: plan replacing every match in `found`, the search result the panel shows,
+ * except the `excluded` ones. Returns the affected files with their spans +
+ * computed next text, the shown/true totals, and the truncation flag. Use the
+ * original width of each displayed match.
  */
-export function planReplacements(
-  files: readonly SearchInputFile[],
-  query: string,
-  replacement: string,
-  opts?: SearchOptions,
-): ReplacePlan {
-  return planSearchResults(files,searchProjectFiles(files,query,opts),replacement);
-}
-
 export function planSearchResults(
   files:readonly SearchInputFile[],
   found:SearchResult,
@@ -177,36 +160,6 @@ export function planSearchResults(
     totalReplacements: planned.reduce((count,file)=>count+file.spans.length,0),
     totalMatchesAll: found.totalMatchesAll,
     truncated: found.truncated,
-  };
-}
-
-/**
- * PURE: plan replacing the SINGLE match at `from` in file `fileId` (the
- * per-result "Replace" button). Validates that the trimmed query still sits at
- * that offset (case-insensitively, length-preserving — the same invariant the
- * search scan guarantees) so a stale row — the text changed under the panel —
- * yields null instead of corrupting unrelated text.
- */
-export function planSingleReplacement(
-  files: readonly SearchInputFile[],
-  fileId: string,
-  from: number,
-  query: string,
-  replacement: string,
-): FileReplacePlan | null {
-  const needle = query.trim().toLowerCase();
-  if (needle.length === 0) return null;
-  const src = files.find((f) => f.fileId === fileId);
-  if (!src) return null;
-  const to = foldedMatchEnd(src.text, from, needle);
-  if (to === null) return null;
-  const spans = [{ from, to }];
-  return {
-    fileId,
-    path: src.path,
-    spans,
-    prevText: src.text,
-    nextText: applySpans(src.text, spans, replacement),
   };
 }
 

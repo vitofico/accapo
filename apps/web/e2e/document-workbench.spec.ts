@@ -56,7 +56,7 @@ test("living numbers imports, flags stale dependencies and accepts a compiled re
     .locator('[data-testid="project-file"][data-path="/main.typ"]')
     .click();
   await openDocumentTools(page);
-  await panel.locator(":scope > summary").click();
+  // The workbench is as it was left, and up to date with the file edited meanwhile.
   await expect(numbers).toContainText("Source changed");
   await numbers
     .getByRole("button", { name: "Preview reviewed refresh" })

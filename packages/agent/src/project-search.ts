@@ -193,11 +193,3 @@ function foldedOffsets(text: string, folded: string) {
   }
   return { start, original };
 }
-
-/** Return a complete source span only, never half of a casing expansion. */
-export function foldedMatchEnd(text: string, from: number, needle: string): number | null {
-  if (from < 0 || !needle || !Number.isInteger(from)) return null;
-  let to = from, width = 0;
-  while (to < text.length && width < needle.length) width += text[to++]!.toLowerCase().length;
-  return width === needle.length && text.slice(from, to).toLowerCase() === needle ? to : null;
-}

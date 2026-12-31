@@ -82,7 +82,7 @@
  */
 import { drainOnSignal } from "../../../scripts/drain.mjs";
 import { Server as HttpServer } from "node:http";
-import { readFile, access, mkdir } from "node:fs/promises";
+import { readFile, stat, access, mkdir } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -149,16 +149,25 @@ const root = resolve(process.env.WEB_ROOT ?? defaultRoot);
  * any read error resolves to null → a clean 404, never a thrown 500.
  */
 const files: StaticFiles = {
-  read: async (relPath) => {
-    const abs = resolve(root, relPath);
-    if (abs !== root && !abs.startsWith(root + sep)) return null; // escaped root
-    try {
-      return await readFile(abs);
-    } catch {
-      return null;
-    }
-  },
+  read: (relPath) => readInRoot(relPath, (abs) => readFile(abs)),
+  version: (relPath) =>
+    readInRoot(relPath, async (abs) => {
+      const s = await stat(abs);
+      return s.isFile() ? `${s.mtimeMs}-${s.ctimeMs}-${s.size}` : null;
+    }),
 };
+async function readInRoot<T>(
+  relPath: string,
+  use: (abs: string) => Promise<T>,
+): Promise<T | null> {
+  const abs = resolve(root, relPath);
+  if (abs !== root && !abs.startsWith(root + sep)) return null; // escaped root
+  try {
+    return await use(abs);
+  } catch {
+    return null;
+  }
+}
 
 const cspEnv = process.env.CSP?.trim();
 const csp =

@@ -24,6 +24,7 @@ export function BeforeSend({
   onSaveProfile,
   onExportBytes,
   inputRevision = "",
+  liveInputRevision,
   canMutate = true,
 }: {
   projectInput?: import("@galley/shared").ProjectInput | null;
@@ -41,6 +42,8 @@ export function BeforeSend({
   onSaveProfile?: (next: string, expected: string) => boolean;
   onExportBytes?: () => Promise<Uint8Array | null>;
   inputRevision?: string;
+  /** The revision now, also while these tools are closed and not updated. */
+  liveInputRevision?: () => string;
   canMutate?: boolean;
 }) {
   const stored = useMemo(() => {
@@ -100,7 +103,7 @@ export function BeforeSend({
       const bytes = await onExportBytes();
       if (!bytes) throw Error("No current PDF is available to inspect.");
       const result = await inspectPdfInWorker(bytes, profile,anonymous);
-      if (latest.current !== key)
+      if (latest.current !== key || (liveInputRevision?.() ?? inputRevision) !== inputRevision)
         throw Error(
           "The document or profile changed during inspection. Export again to check the current revision.",
         );

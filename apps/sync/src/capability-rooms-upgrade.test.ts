@@ -2,9 +2,9 @@
  * Capability-room relay authorization (#1 slice 2) over REAL ws sockets,
  * end-to-end through the REAL durable registry: records are written the way
  * the web-server writes them (`registerCapabilityRoom` from @galley/auth into
- * an `FsCapabilityRoomRegistry`) and read by the relay's gate from a SEPARATE
- * registry instance at the same dir (the shared-volume cross-container
- * property). Pins the frozen upgrade order:
+ * an `FsCapabilityRoomRegistry`) and read by the relay's own gate
+ * (`buildSyncOptions`) from a SEPARATE registry instance at the same dir (the
+ * shared-volume cross-container property). Pins the frozen upgrade order:
  *
  *   (b) Origin policy — non-empty allowlist: present Origin must exact-match
  *       for EVERY room; an ABSENT Origin proceeds only for a capability room
@@ -23,7 +23,6 @@ import { FsCapabilityRoomRegistry } from "@galley/persistence";
 import {
   registerCapabilityRoom,
   revokeCapabilityRoom,
-  authorizeCapabilityRoomUpgrade,
 } from "@galley/auth";
 import { isCapabilityRoomId } from "@galley/shared";
 import {
@@ -76,13 +75,11 @@ function connectOutcome(
 
 let dataDir: string;
 let webRegistry: FsCapabilityRoomRegistry; // the "web container" writer
-let relayRegistry: FsCapabilityRoomRegistry; // the "sync container" reader
 let server: SyncServerHandle | undefined;
 
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "galley-caproom-sync-"));
   webRegistry = new FsCapabilityRoomRegistry(dataDir);
-  relayRegistry = new FsCapabilityRoomRegistry(dataDir);
 });
 afterEach(async () => {
   await server?.close();
@@ -93,10 +90,10 @@ afterEach(async () => {
 /** Register a room exactly the way the web-server route does. */
 async function registerAsWeb(
   roomId: string,
-  kind: "share" | "control" = "share",
+  projectId: string | null = "test-project",
 ): Promise<void> {
   const res = await registerCapabilityRoom(webRegistry, {
-    body: { roomId, kind },
+    body: { roomId, kind: "share", ...(projectId === null ? {} : { projectId }) },
     userId: "alice",
     sessionExpiresAtMs: NOW() + 60_000,
     nowMs: NOW(),
@@ -104,19 +101,14 @@ async function registerAsWeb(
   expect(res.status).toBe(200);
 }
 
-function capabilityOptions(): {
-  isCapabilityRoom: (room: string) => boolean;
-  authorize: (room: string) => Promise<boolean>;
-} {
-  return {
-    isCapabilityRoom: isCapabilityRoomId,
-    authorize: (room) =>
-      authorizeCapabilityRoomUpgrade({
-        room,
-        registry: relayRegistry,
-        nowMs: NOW(),
-      }),
-  };
+/** The gate exactly as the relay container builds it. */
+function capabilityOptions() {
+  return buildSyncOptions({
+    GALLEY_SYNC_AUTH: "required",
+    GALLEY_SESSION_DIR: dataDir,
+    GALLEY_DATA_DIR: dataDir,
+    GALLEY_SYNC_ALLOWED_ORIGINS: "https://app.test",
+  }).capabilityRooms!;
 }
 
 describe("relay upgrade — capability rooms under auth=required", () => {
@@ -278,7 +270,7 @@ describe("buildSyncOptions — capability wiring", () => {
       GALLEY_DATA_DIR: dataDir,
       GALLEY_SYNC_ALLOWED_ORIGINS: "https://app.test", // HIGH-1: required under auth
     });
-    await registerAsWeb(ROOM);
+    await registerAsWeb(ROOM, null);
     expect(await opts.capabilityRooms!.authorize(ROOM)).toBe(false);
     const unscoped = await webRegistry.get(ROOM);
     expect(unscoped).not.toBeNull();

@@ -8,6 +8,10 @@ import {
 } from "@galley/collab";
 import { createKernelBlobSession } from "./blob-session.js";
 
+/** The candidate buffered under `transferId`, left where it is. */
+const held = (kernel: ReturnType<typeof createKernelBlobSession>, transferId: string) =>
+  kernel.awaitMatchingCandidate(transferId, () => true, 0);
+
 /**
  * In-memory paired blob sockets (relay 2-peer semantics) so the kernel session is
  * tested without depending on `@galley/sync` (not an mcp dep). The real relay
@@ -303,13 +307,13 @@ describe("kernel blob-session — concurrent same-hash exports + failure drain (
     await flush();
     await hB.done;
 
-    // BOTH candidates are independently held + peekable, keyed by their own id.
-    expect(kernel.peekBlobByTransfer("t-A")!.hash).toBe(hash);
-    expect(kernel.peekBlobByTransfer("t-B")!.hash).toBe(hash);
+    // BOTH candidates are independently held, keyed by their own id.
+    expect((await held(kernel, "t-A"))!.hash).toBe(hash);
+    expect((await held(kernel, "t-B"))!.hash).toBe(hash);
 
     // Export A FAILS → its cleanup withdraws t-A. This must NOT delete B's artifact.
     kernel.unexpectTransfer("t-A");
-    expect(kernel.peekBlobByTransfer("t-A")).toBeUndefined();
+    expect(await held(kernel, "t-A")).toBeUndefined();
     const blobB = kernel.takeBlobByTransfer("t-B");
     expect(blobB).toBeDefined();
     expect(blobB!.bytes).toEqual(bytes);
@@ -330,11 +334,11 @@ describe("kernel blob-session — concurrent same-hash exports + failure drain (
     await flush();
     await h.done;
     // The candidate is buffered — now a failure cleanup withdraws it.
-    expect(kernel.peekBlobByTransfer("t-x")).toBeDefined();
+    expect(await held(kernel, "t-x")).toBeDefined();
     kernel.unexpectTransfer("t-x");
     // No orphan: the candidate is gone AND a fresh reservation of the full quota
     // succeeds (the bytes were freed).
-    expect(kernel.peekBlobByTransfer("t-x")).toBeUndefined();
+    expect(await held(kernel, "t-x")).toBeUndefined();
     expect(kernel.takeBlobByTransfer("t-x")).toBeUndefined();
     kernel.destroy();
   });
@@ -363,7 +367,7 @@ describe("kernel blob-session — awaitMatchingCandidate (candidate/promote loop
     await flush();
     await hF.done;
     // The reservation is STILL live and the forged candidate was discarded.
-    expect(kernel.peekBlobByTransfer("t-loop")).toBeUndefined();
+    expect(await held(kernel, "t-loop")).toBeUndefined();
     expect(kernel.takeBlobByTransfer("t-loop")).toBeUndefined();
 
     // The REAL candidate arrives → it must resolve the wait.

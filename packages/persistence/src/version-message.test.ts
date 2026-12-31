@@ -2,7 +2,6 @@
 import { describe, it, expect } from "vitest";
 import {
   encodeMessage,
-  decodeMessage,
   sanitizeTrailer,
   coauthorEmail,
   CONTRIBUTOR_TRAILER,
@@ -51,17 +50,18 @@ describe("encodeMessage", () => {
     expect(trailerLines(msg, CONTRIBUTOR_TRAILER)).toEqual(["Galley-Contributor: Bob"]);
   });
 
-  it("round-trips through decodeMessage (contributors are read from #11 lines only)", () => {
+  it("puts the body before the trailers, contributors before co-authors", () => {
     const input = {
       name: "v1",
       message: "body\nwith lines",
       author: { name: "Alice", email: "alice@users.galley.local" },
       contributors: ["Alice", "Bob"],
     };
-    const got = decodeMessage(encodeMessage(input));
-    expect(got.name).toBe("v1");
-    expect(got.message).toBe("body\nwith lines");
-    expect(got.contributors).toEqual(["Alice", "Bob"]);
+    expect(encodeMessage(input)).toBe(
+      "v1\n\nbody\nwith lines\n\n" +
+        "Galley-Contributor: Alice\nGalley-Contributor: Bob\n" +
+        "Co-authored-by: Bob <bob@users.galley.local>",
+    );
   });
 });
 
@@ -114,11 +114,12 @@ describe("encodeMessage trailer injection", () => {
     expect(rest.match(/^(.+) <(.+)>$/)![2]).toBe(rest.match(/^(.+?) <(.+?)>/)![2]);
   });
 
-  it("strips brackets on the #11 contributor line too (local history can't be spoofed)", () => {
+  it("strips brackets on the #11 contributor line too", () => {
     const msg = encodeMessage({ name: "v1", contributors: ["Bob <ceo@company.com>"] });
-    // Galley's own HistoryPanel renders this line, so the identity-shaped
-    // `Name <email>` form must not survive there either.
-    expect(decodeMessage(msg).contributors).toEqual(["Bob ceo@company.com"]);
+    // The identity-shaped `Name <email>` form must not survive there either.
+    expect(trailerLines(msg, CONTRIBUTOR_TRAILER)).toEqual([
+      "Galley-Contributor: Bob ceo@company.com",
+    ]);
   });
 
   it("cannot be made to FORGE an extra trailer line via CR/LF in a contributor label", () => {
@@ -140,26 +141,21 @@ describe("encodeMessage trailer injection", () => {
     }
   });
 
-  it("cannot forge a Galley-Contributor line that decode would read back as a person", () => {
+  it("cannot forge a second Galley-Contributor line", () => {
     const hostile = "Eve\r\nGalley-Contributor: Ghost";
     const msg = encodeMessage({ name: "v1", contributors: [hostile] });
     // One contributor in, ONE contributor out — "Ghost" never becomes its own entry.
-    expect(decodeMessage(msg).contributors).toEqual([
-      "Eve Galley-Contributor: Ghost",
+    expect(trailerLines(msg, CONTRIBUTOR_TRAILER)).toEqual([
+      "Galley-Contributor: Eve Galley-Contributor: Ghost",
     ]);
   });
 
   it("cannot forge a trailer block via CR/LF in the SUBJECT (the version name)", () => {
     // A version NAMED with an embedded blank line opens a second paragraph that
-    // decodeMessage would read as a trailer block — smuggling a contributor that
-    // was never passed. The subject is untrusted too, so CR/LF is folded.
+    // reads as a trailer block — smuggling a contributor that was never passed.
+    // The subject is untrusted too, so CR/LF is folded.
     const hostile = "v1\n\nGalley-Contributor: Ghost";
-    const msg = encodeMessage({ name: hostile });
-    // No contributors were passed → decode must read NONE; "Ghost" cannot ride
-    // in on the subject.
-    expect(decodeMessage(msg).contributors).toBeUndefined();
-    // The folded subject round-trips as a single-line name.
-    expect(decodeMessage(msg).name).toBe("v1 Galley-Contributor: Ghost");
+    expect(encodeMessage({ name: hostile })).toBe("v1 Galley-Contributor: Ghost");
   });
 
   it("bounds the contributor list at MAX_CONTRIBUTORS, however large the peer set", () => {

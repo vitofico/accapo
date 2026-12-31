@@ -96,6 +96,7 @@ import * as Y from "yjs";
 import type { Author } from "@galley/shared";
 import { authorOrigin } from "./collab-document.js";
 import type { DocHost } from "./collab-connection.js";
+import { mintSecureId } from "./secure-id.js";
 
 const REQUESTS_KEY = "mcpControlRequests";
 const RESPONSES_KEY = "mcpControlResponses";
@@ -285,23 +286,7 @@ export function controlResponseViolation(input: ControlResponseInput): string | 
   return null;
 }
 
-/** CSPRNG request id. Fails closed — a guessable correlation token is worse than none. */
-function mintControlId(): string {
-  const c = (
-    globalThis as {
-      crypto?: {
-        randomUUID?: () => string;
-        getRandomValues?: (a: Uint8Array) => Uint8Array;
-      };
-    }
-  ).crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  if (c && typeof c.getRandomValues === "function") {
-    const bytes = c.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  throw new Error("control-mailbox: a secure random source (crypto) is required to mint ids");
-}
+const mintControlId = (): string => mintSecureId("control-mailbox");
 
 /** Same-millisecond tie-break for publishes from THIS process (cross-peer ties fall to id). */
 let seq = 0;

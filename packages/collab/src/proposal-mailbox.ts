@@ -27,6 +27,7 @@ import type { BinaryAsset } from "./binary-assets.js";
 import { isSafeProjectPath } from "@galley/shared";
 import { authorOrigin } from "./collab-document.js";
 import type { DocHost } from "./collab-connection.js";
+import { mintSecureId } from "./secure-id.js";
 import { singleToSignable, fileToSignable, type SignableProposal } from "./proposal-provenance.js";
 
 const MAILBOX_KEY = "mcpProposals";
@@ -201,23 +202,7 @@ function mailbox(host: DocHost): Y.Map<Y.Map<unknown>> {
   return host.doc.getMap<Y.Map<unknown>>(MAILBOX_KEY);
 }
 
-/** CSPRNG proposal id. Fails closed — a guessable id is worse than no proposal. */
-function mintProposalId(): string {
-  const c = (
-    globalThis as {
-      crypto?: {
-        randomUUID?: () => string;
-        getRandomValues?: (a: Uint8Array) => Uint8Array;
-      };
-    }
-  ).crypto;
-  if (c && typeof c.randomUUID === "function") return c.randomUUID();
-  if (c && typeof c.getRandomValues === "function") {
-    const bytes = c.getRandomValues(new Uint8Array(16));
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  throw new Error("proposal-mailbox: a secure random source (crypto) is required to mint ids");
-}
+const mintProposalId = (): string => mintSecureId("proposal-mailbox");
 
 /**
  * CSPRNG run id — the SAME unguessable scheme as {@link mintProposalId} (a run id
@@ -460,11 +445,20 @@ export function readRunOpen(host: DocHost, runId: string): boolean {
   return entry instanceof Y.Map && entry.get("open") === true;
 }
 
-/** All well-formed proposals, oldest first ([createdAt, seq, id] — deterministic). */
-export function getProposals(host: DocHost): ProposalRecord[] {
-  const out: ProposalRecord[] = [];
-  for (const [key, entry] of mailbox(host).entries()) {
-    const rec = readRecord(entry, key);
+/**
+ * The well-formed records of one mailbox, oldest first ([createdAt, seq, id] —
+ * deterministic). Decided records stay in the document with their full text, so
+ * `pendingOnly` skips them before `read` validates and copies that text.
+ */
+function readMailbox<R extends ProposalRecord | FileProposalRecord>(
+  map: Y.Map<Y.Map<unknown>>,
+  read: (entry: unknown, key: string) => R | undefined,
+  pendingOnly = false,
+): R[] {
+  const out: R[] = [];
+  for (const [key, entry] of map.entries()) {
+    if (pendingOnly && entry instanceof Y.Map && entry.get("status") !== "pending") continue;
+    const rec = read(entry, key);
     if (rec) out.push(rec);
   }
   out.sort(
@@ -474,9 +468,14 @@ export function getProposals(host: DocHost): ProposalRecord[] {
   return out;
 }
 
+/** All well-formed proposals, oldest first. */
+export function getProposals(host: DocHost): ProposalRecord[] {
+  return readMailbox(mailbox(host), readRecord);
+}
+
 /** The well-formed proposals still awaiting the browser's Accept/Reject. */
 export function getPendingProposals(host: DocHost): ProposalRecord[] {
-  return getProposals(host).filter((p) => p.status === "pending");
+  return readMailbox(mailbox(host), readRecord, true);
 }
 
 /** One proposal by id, or undefined if absent/malformed. */
@@ -1036,23 +1035,14 @@ function readFileRecord(entry: unknown, key: string): FileProposalRecord | undef
   };
 }
 
-/** All well-formed multi-file proposals, oldest first ([createdAt, seq, id]). */
+/** All well-formed multi-file proposals, oldest first. */
 export function getFileProposals(host: DocHost): FileProposalRecord[] {
-  const out: FileProposalRecord[] = [];
-  for (const [key, entry] of fileMailbox(host).entries()) {
-    const rec = readFileRecord(entry, key);
-    if (rec) out.push(rec);
-  }
-  out.sort(
-    (a, b) =>
-      a.createdAt - b.createdAt || a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
-  return out;
+  return readMailbox(fileMailbox(host), readFileRecord);
 }
 
 /** The well-formed multi-file proposals still awaiting the browser's Accept/Reject. */
 export function getPendingFileProposals(host: DocHost): FileProposalRecord[] {
-  return getFileProposals(host).filter((p) => p.status === "pending");
+  return readMailbox(fileMailbox(host), readFileRecord, true);
 }
 
 /** One multi-file proposal by id, or undefined if absent/malformed. */

@@ -28,6 +28,7 @@ import type {
 } from "@galley/shared";
 import {
   generatePkce,
+  parseCookie,
   randomToken,
   buildAuthorizationUrl,
   parseCallback,
@@ -40,9 +41,10 @@ import {
   revokeProjectHumanShares,
   listHumanShares,
   isShareProjectId,
+  isConnectedProject,
   listConnectedProjects,
   setConnectorReviewMode,
-  listProjectReplicas,
+  projectReplicas,
   setProjectReplicaKind,
   setProjectCopyPreference,
   setProjectReplicaName,
@@ -204,16 +206,6 @@ function displayFromClaims(claims: {
   return undefined;
 }
 
-function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
-  }
-  return null;
-}
-
 export function createAuthRouter(deps: AuthRouterDeps): Hono {
   const { config, sessionStore, loginStateStore, jwks } = deps;
   const fetchImpl = deps.fetch ?? fetch;
@@ -226,7 +218,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
   // The __Host- session prefix also protects this binding from sibling domains.
   const loginCookieCfg = { ...cookieCfg, name: `${cookieCfg.name}.login` };
   const sessionFromCookie = async (cookie: string | undefined) => {
-    const id = readCookie(cookie, cookieCfg.name);
+    const id = parseCookie(cookie, cookieCfg.name);
     return id ? sessionStore.getValid(id, now()) : null;
   };
 
@@ -282,7 +274,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     // PKCE/nonce authenticate the transaction, but do not identify its browser.
     // Check the browser binding BEFORE consuming state or redeeming the code, so
     // a forwarded callback cannot sign another browser into the sender's account.
-    const pending = readCookie(c.req.header("cookie"), loginCookieCfg.name);
+    const pending = parseCookie(c.req.header("cookie"), loginCookieCfg.name);
     if (pending !== parsed.state)
       return (await signedIn())
         ? c.redirect("/")
@@ -383,7 +375,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
 
   // Logout: drop the server session AND clear the cookie.
   app.post("/logout", async (c) => {
-    const id = readCookie(c.req.header("cookie"), cookieCfg.name);
+    const id = parseCookie(c.req.header("cookie"), cookieCfg.name);
     if (id) await sessionStore.delete(id);
     c.header("set-cookie", clearSessionCookie(cookieCfg));
     return c.body(null, 204);
@@ -418,7 +410,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
     const expectedOrigin = new URL(config.redirectUri).origin;
 
     const sessionOf = async (c: Context): Promise<SessionRecord | null> => {
-      const id = readCookie(c.req.header("cookie"), cookieCfg.name);
+      const id = parseCookie(c.req.header("cookie"), cookieCfg.name);
       return id ? sessionStore.getValid(id, now()) : null;
     };
     const constJson = (
@@ -566,12 +558,13 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         if (expectedAccount !== undefined && expectedAccount !== session.userId) {
           return c.json({ ok: false, code: "account_changed" }, 409);
         }
+        const records = await store.list();
         return c.json({
           ok: true,
-          localOnly: (await store.list())
+          localOnly: records
             .filter((r) => r.createdBy === session.userId && r.copyDisabled)
             .map((r) => r.projectId),
-          replicas: await listProjectReplicas(store, session.userId, now()),
+          replicas: projectReplicas(records, session.userId, now()),
         });
       });
       app.post("/project-replicas/preference", async (c) => {
@@ -670,11 +663,9 @@ export function createAuthRouter(deps: AuthRouterDeps): Hono {
         const session = await sessionOf(c);
         if (!session) return c.json({ ok: false, code: "unauthenticated" }, 401);
         const roomId = c.req.param("roomId");
-        const mine = (
-          await listConnectedProjects(store, session.userId, now())
-        ).some((p) => p.roomId === roomId);
-        return mine && roomId !== undefined
-          ? roomId
+        const room = roomId === undefined ? null : await store.get(roomId);
+        return room !== null && isConnectedProject(room, session.userId, now())
+          ? room.roomId
           : c.json({ ok: false, code: "not_found" }, 404);
       };
 

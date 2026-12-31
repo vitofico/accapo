@@ -45,12 +45,12 @@ import {
   decideAutoAcceptSingle,
   decideAutoAcceptFile,
   passesFinalApplyGate,
+  proposedBytes,
   type AutoAcceptCtx,
 } from "./auto-accept.js";
 import { withAutoApplierLock, type LockManagerLike } from "./auto-applier-lock.js";
 import type { AutoAcceptAudit } from "./auto-accept-audit.js";
 
-const utf8 = new TextEncoder();
 
 /** The two records the run core applies, tagged with their mailbox kind. */
 export type ApplyRecord =
@@ -131,18 +131,6 @@ export const PAUSE_TOMBSTONE_NONDURABLE =
 export const PAUSE_CHECKPOINT_FAILED =
   "Auto-accept paused: a pre-apply checkpoint could not be written.";
 
-/** The proposed-byte cost charged to the applied-volume window (mirrors the decision gate). */
-function appliedBytes(rec: ApplyRecord): number {
-  if (rec.kind === "single") return utf8.encode(rec.record.proposedText).length;
-  return rec.record.ops.reduce(
-    (n, o) =>
-      n +
-      utf8.encode(o.proposedText).length +
-      (o.kind === "create-binary" && o.binaryAsset !== undefined ? o.binaryAsset.size : 0),
-    0,
-  );
-}
-
 /**
  * Decide + (if eligible) auto-apply ONE pending proposal — the lifted, pure twin of
  * ProjectApp's `runAutoAccept`. Returns when the record is applied, left pending, or
@@ -176,8 +164,8 @@ export async function runAgentApply(rec: ApplyRecord, deps: AgentApplyDeps): Pro
     const digest = decision.apply.digest;
     const request = rec.record.request;
     const fileCount = rec.kind === "single" ? 1 : rec.record.ops.length;
-    const bytes = appliedBytes(rec);
     const frozen: FrozenApply = decision.apply;
+    const bytes = proposedBytes(frozen.signable);
     const audit = deps.audit;
 
     // `started` BEFORE the checkpoint/apply: a crash mid-apply still leaves a

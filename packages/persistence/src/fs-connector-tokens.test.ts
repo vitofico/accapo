@@ -56,6 +56,18 @@ describe("FsConnectorTokenStore", () => {
     }
   });
 
+  it("lists more records than it opens at once, each one once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "galley-connector-tokens-"));
+    try {
+      const store = new FsConnectorTokenStore(root);
+      const hashes = Array.from({ length: 70 }, (_, i) => i.toString(16).padStart(64, "0"));
+      for (const hash of hashes) await store.put(record(hash));
+      expect((await store.list()).map((r) => r.hash).sort()).toEqual(hashes);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("never builds a path from an invalid hash, and ignores foreign files", async () => {
     const root = await mkdtemp(join(tmpdir(), "galley-connector-tokens-"));
     try {

@@ -41,7 +41,9 @@ export function HostedRunsPanel({
     () => createHostedRunsClient(config),
     [config.apiPath],
   );
-  const [status, setStatus] = useState<HostedRunsStatus | null>(null);
+  const [status, setStatus] = useState<
+    (HostedRunsStatus & { keyName: string }) | null
+  >(null);
   const [updatedAt, setUpdatedAt] = useState(0);
   const [keyName, setKeyName] = useState("default");
   const [secret, setSecret] = useState("");
@@ -72,13 +74,17 @@ export function HostedRunsPanel({
   const acknowledgments = useRef(new Set<string>());
   useFocusTrap(dialog, consent !== null);
   const validName = /^[A-Za-z0-9_-]{1,64}$/.test(keyName);
+  // Runs belong to the account, so a half-typed name must not stop their updates.
+  const checkedName = useRef(keyName);
+  if (validName) checkedName.current = keyName;
+  const askedName = checkedName.current;
   const started = useRef(false);
   const refresh = useCallback(async () => {
     const stamp = ++generation.current;
     try {
-      const value = await client.status(keyName);
+      const value = await client.status(askedName);
       if (mounted.current && stamp === generation.current) {
-        setStatus(value);
+        setStatus({ ...value, keyName: askedName });
         setUpdatedAt(Date.now());
         setConnectionError(null);
         polling.current?.schedule(value.runs.some(run => run.state === "running" || run.state === "queued") ? "active" : "idle");
@@ -93,23 +99,23 @@ export function HostedRunsPanel({
         polling.current?.schedule("failed");
       }
     }
-  }, [client, keyName]);
+  }, [client, askedName]);
   useEffect(() => {
     mounted.current = true;
-    const poll = validName ? hostedPolling(refresh) : null;
+    const poll = hostedPolling(refresh);
     polling.current = poll;
-    setStatus(null);
     // Wait for a pause in typing the key name; the first check runs at once.
-    const start = setTimeout(() => poll?.resume(), started.current ? 400 : 0);
+    const start = setTimeout(() => poll.resume(), started.current ? 400 : 0);
     started.current = true;
     return () => {
       clearTimeout(start);
-      poll?.stop();
+      poll.stop();
       polling.current = null;
       mounted.current = false;
       generation.current++;
     };
-  }, [refresh, validName]);
+  }, [refresh]);
+  useEffect(() => setStatus(null), [client]);
   useEffect(() => {
     if (!consent) return;
     deny.current?.focus();
@@ -147,8 +153,12 @@ export function HostedRunsPanel({
     status?.runs.some(
       (run) => run.state === "queued" || run.state === "running",
     ) ?? false;
+  // Access and runs belong to the account. The key belongs to one name, so what
+  // was found for another name says nothing about the one being typed.
+  const keyConfigured =
+    status?.keyName === keyName ? status.keyConfigured : undefined;
   const ready =
-    status?.access === "enabled" && status.documentRuns && status.keyConfigured;
+    status?.access === "enabled" && status.documentRuns && keyConfigured;
   useEffect(() => {
     for (const run of status?.runs ?? []) {
       if (
@@ -280,7 +290,6 @@ export function HostedRunsPanel({
           value={keyName}
           maxLength={64}
           onChange={(e) => {
-            setStatus(null);
             setKeyName(e.target.value);
             setSecret("");
           }}
@@ -295,9 +304,11 @@ export function HostedRunsPanel({
       )}
       {status && (
         <p data-testid="hosted-key-status">
-          {status.keyConfigured
-            ? "A key is stored under this name. It is never returned to the editor."
-            : "No key is stored under this name."}
+          {keyConfigured === undefined
+            ? "…"
+            : keyConfigured
+              ? "A key is stored under this name. It is never returned to the editor."
+              : "No key is stored under this name."}
         </p>
       )}
       <details>
@@ -331,7 +342,7 @@ export function HostedRunsPanel({
         </button>
         <button
           type="button"
-          disabled={busy || !validName || !status?.keyConfigured}
+          disabled={busy || !validName || !keyConfigured}
           onClick={removeKey}
         >
           Remove stored key

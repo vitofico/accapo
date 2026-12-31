@@ -10,13 +10,14 @@
  */
 import { describe, it, expect } from "vitest";
 import type { CapabilityRoomRecord, CapabilityRoomStore } from "@galley/shared";
+import { isActiveCapabilityRoom } from "@galley/shared";
 import {
   registerCapabilityRoom,
   revokeCapabilityRoom,
   revokeProjectHumanShares,
   listHumanShares,
   listConnectedProjects,
-  listProjectReplicas,
+  projectReplicas,
   setConnectorReviewMode,
   setProjectReplicaKind,
   setProjectCopyPreference,
@@ -27,7 +28,6 @@ import {
   MAX_ACTIVE_CONNECTOR_ROOMS_PER_USER,
   TOMBSTONE_CAP_PER_USER,
 } from "./capability-rooms.js";
-import { authorizeCapabilityRoomUpgrade } from "./upgrade.js";
 import { InMemoryCapabilityRoomStore as MemStore } from "./test-support.js";
 
 const NOW = 1_700_000_000_000;
@@ -606,58 +606,6 @@ describe("revokeCapabilityRoom — tombstone retention cap (verification round)"
   }, 30_000);
 });
 
-describe("authorizeCapabilityRoomUpgrade — the relay's capability gate", () => {
-  it("admits ONLY an active registered capability room; everything else fails closed", async () => {
-    const store = new MemStore();
-    await register(store, { roomId: ROOM, kind: "share" });
-    const gate = (room: string, nowMs = NOW + 1) =>
-      authorizeCapabilityRoomUpgrade({ room, registry: store, nowMs });
-    expect(await gate(ROOM)).toBe(true);
-    expect(await gate("share-unregistered000000000000000000")).toBe(false);
-    expect(await gate("not-a-capability-room")).toBe(false);
-    await revokeCapabilityRoom(store, {
-      roomId: ROOM,
-      userId: "alice",
-      nowMs: NOW + 2,
-    });
-    expect(await gate(ROOM, NOW + 3)).toBe(false); // revoked → future joins denied
-  });
-
-  it("denies an expired control room and fails closed on a registry error", async () => {
-    const store = new MemStore();
-    await register(store, { roomId: ROOM, kind: "control" });
-    expect(
-      await authorizeCapabilityRoomUpgrade({
-        room: ROOM,
-        registry: store,
-        nowMs: NOW + 1,
-      }),
-    ).toBe(true);
-    expect(
-      await authorizeCapabilityRoomUpgrade({
-        room: ROOM,
-        registry: store,
-        nowMs: SESSION_EXP,
-      }),
-    ).toBe(false); // session expiry boundary = expired
-    const broken: CapabilityRoomStore = {
-      get: async () => {
-        throw new Error("disk gone");
-      },
-      put: async () => undefined,
-      list: async () => [],
-      remove: async () => undefined,
-    };
-    expect(
-      await authorizeCapabilityRoomUpgrade({
-        room: ROOM,
-        registry: broken,
-        nowMs: NOW,
-      }),
-    ).toBe(false);
-  });
-});
-
 describe("connector rooms (ADR-0033)", () => {
   const room = (n: number) => `share-connector${String(n).padStart(20, "0")}`;
   const connect = (
@@ -715,9 +663,7 @@ describe("connector rooms (ADR-0033)", () => {
       reviewMode: "ask",
     });
     // The relay admits it like any other active capability room.
-    expect(
-      await authorizeCapabilityRoomUpgrade({ room: ROOM, registry: store, nowMs: NOW }),
-    ).toBe(true);
+    expect(isActiveCapabilityRoom(store.map.get(ROOM)!, NOW)).toBe(true);
   });
 
   it("allows one active room per project, per user", async () => {
@@ -851,10 +797,10 @@ describe("copy rooms (ADR-0035)", () => {
     });
     // The connector reaches connected projects only: a copy is not one.
     expect(await listConnectedProjects(store, "alice", NOW)).toEqual([]);
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([
       { roomId: room(1), projectId: "p1", name: "Thesis", kind: "copy" },
     ]);
-    expect(await listProjectReplicas(store, "bob", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "bob", NOW)).toEqual([]);
   });
 
   it("keeps a concurrently registered or replaced replica during a local-only transition", async () => {
@@ -865,7 +811,7 @@ describe("copy rooms (ADR-0035)", () => {
     await keep(store,{roomId:room(1),projectId:"p"});
     expect((await preference(null)).status).toBe(409);
     expect((await preference(room(3))).status).toBe(409);
-    expect(await listProjectReplicas(store,"alice",NOW)).toHaveLength(1);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toHaveLength(1);
     expect((await preference(room(1))).status).toBe(200);
   });
 
@@ -875,12 +821,12 @@ describe("copy rooms (ADR-0035)", () => {
       body: { roomId: room(2), projectId: "p", localOnly }, nowMs: NOW, userId: "alice",
     });
     await Promise.all([keep(store, {roomId: room(1), projectId: "p"}), preference(true)]);
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([]);
     expect((await keep(store, {roomId: room(3), projectId: "p"})).status).toBe(403);
     expect((await keep(store, {roomId: room(4), projectId: "p"}, "bob")).status).toBe(200);
     expect((await keep(store, {roomId: room(5), projectId: "p", kind: "connector"})).status).toBe(200);
     await setProjectReplicaKind(store, {roomId: room(5), userId: "alice", nowMs: NOW, body: {kind: "copy"}});
-    expect(await listProjectReplicas(store, "alice", NOW)).toEqual([]);
+    expect(projectReplicas(await store.list(), "alice", NOW)).toEqual([]);
     await preference(false);
     expect((await keep(store, {roomId: room(6), projectId: "p"})).status).toBe(200);
   });
@@ -959,7 +905,7 @@ describe("copy rooms (ADR-0035)", () => {
     const rename = (body: unknown, userId = "alice") =>
       setProjectReplicaName(store, { roomId: room(1), body, userId, nowMs: NOW });
     expect((await rename({ name: "Thesis" })).status).toBe(200);
-    expect((await listProjectReplicas(store, "alice", NOW))[0]?.name).toBe("Thesis");
+    expect((projectReplicas(await store.list(), "alice", NOW))[0]?.name).toBe("Thesis");
     expect((await rename({ name: "x".repeat(121) })).status).toBe(400);
     expect(await rename({ name: "Mine now" }, "bob")).toEqual(unknown);
     expect(store.map.get(room(1))?.projectName).toBe("Thesis");

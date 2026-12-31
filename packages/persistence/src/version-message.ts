@@ -26,11 +26,10 @@ export const MAX_CONTRIBUTORS = 32;
  * Commit message = subject (name) + optional body (message) + a trailing trailer
  * block, git-conventionally. The block carries:
  *   - `Galley-Contributor:` lines — one per contributor display label (roadmap
- *     #11); the SOURCE OF TRUTH that `decodeMessage` reads back to drive the
- *     HistoryPanel "by …" line.
+ *     #11).
  *   - `Co-authored-by: <name> <email>` lines (roadmap #12) — one per contributor
  *     who is NOT the primary commit author, with a synthesized stable noreply
- *     email. These are DERIVED output, never read back on decode.
+ *     email.
  *
  * Display labels are UNTRUSTED (they reach here from CRDT peers, and ride out to
  * a PAT-authenticated remote), so every value goes through {@link sanitizeTrailer}
@@ -47,8 +46,8 @@ export const MAX_CONTRIBUTORS = 32;
 export function encodeMessage(input: VersionMessageInput): string {
   // The SUBJECT is untrusted too — a version name can be chosen adversarially (or
   // arrive from a peer). Fold CR/LF to a space so the name cannot open a second
-  // paragraph and smuggle a forged trailer block that decodeMessage would read
-  // back as a contributor. Only the newline fold is load-bearing here; we do NOT
+  // paragraph and smuggle a forged trailer block that a reader of the commit would
+  // take for a contributor. Only the newline fold is load-bearing here; we do NOT
   // run sanitizeTrailer on it, whose <>-strip/trim would over-mangle legit names.
   // NOTE: the BODY (input.message) is the same vector but is legitimately
   // multi-line (users write multi-paragraph messages), so it is left intact —
@@ -105,43 +104,4 @@ export function coauthorEmail(label: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return `${slug || "unknown"}@users.galley.local`;
-}
-
-export function decodeMessage(raw: string): {
-  name: string;
-  message?: string;
-  contributors?: string[];
-} {
-  const trimmed = raw.replace(/\n+$/, "");
-  // Pull the trailing trailer block out of the LAST paragraph. The block is
-  // recognized when every line is EITHER a Galley-Contributor (#11) line OR a
-  // Co-authored-by (#12) line; contributors are read from the Galley-Contributor
-  // lines ONLY (Co-authored-by is derived output, ignored on decode).
-  const blocks = trimmed.split("\n\n");
-  const contribPrefix = `${CONTRIBUTOR_TRAILER}: `;
-  const coauthorPrefix = `${COAUTHOR_TRAILER}: `;
-  let contributors: string[] | undefined;
-  if (blocks.length > 1) {
-    const last = blocks[blocks.length - 1] as string;
-    const lines = last.split("\n");
-    const isTrailerBlock =
-      lines.length > 0 &&
-      lines.every((l) => l.startsWith(contribPrefix) || l.startsWith(coauthorPrefix));
-    if (isTrailerBlock) {
-      const contribs = lines
-        .filter((l) => l.startsWith(contribPrefix))
-        .map((l) => l.slice(contribPrefix.length));
-      if (contribs.length > 0) contributors = contribs;
-      blocks.pop();
-    }
-  }
-  const rest = blocks.join("\n\n");
-  const sep = rest.indexOf("\n\n");
-  const name = sep < 0 ? rest : rest.slice(0, sep);
-  const message = sep < 0 ? undefined : rest.slice(sep + 2);
-  return {
-    name,
-    ...(message !== undefined ? { message } : {}),
-    ...(contributors !== undefined ? { contributors } : {}),
-  };
 }

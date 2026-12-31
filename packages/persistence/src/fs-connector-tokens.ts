@@ -17,6 +17,7 @@ import {
   type ConnectorTokenStore,
 } from "@galley/shared";
 import { writeAtomic } from "./atomic-write.js";
+import { readMany } from "./read-many.js";
 
 const SUBDIR = "connector-tokens";
 
@@ -70,13 +71,11 @@ export class FsConnectorTokenStore implements ConnectorTokenStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw err;
     }
-    const out: ConnectorTokenRecord[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const record = await this.get(name.slice(0, -5)).catch(() => null);
-      if (record !== null) out.push(record);
-    }
-    return out;
+    const records = await readMany(
+      names.filter((name) => name.endsWith(".json")),
+      (name) => this.get(name.slice(0, -5)).catch(() => null),
+    );
+    return records.filter((record) => record !== null);
   }
 
   async remove(hash: string): Promise<void> {

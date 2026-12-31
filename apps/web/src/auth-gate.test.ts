@@ -10,7 +10,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isAuthEnabled,
-  fetchAuthState,
+  checkSession,
   signInUrl,
   signOut,
   verifySignedOut,
@@ -43,7 +43,7 @@ describe("isAuthEnabled (the server-rendered flag, never a probe)", () => {
   });
 });
 
-describe("fetchAuthState (injected fetch)", () => {
+describe("checkSession (injected fetch)", () => {
   it("authenticated: 200 with a userId → the user, display preferred over userId", async () => {
     const fetchImpl: AuthFetch = (input, init) => {
       expect(input).toBe("/auth/me");
@@ -57,14 +57,14 @@ describe("fetchAuthState (injected fetch)", () => {
         display: "Ada Lovelace",
       });
     };
-    expect(await fetchAuthState(fetchImpl)).toEqual({
+    expect(await checkSession(fetchImpl)).toEqual({
       kind: "authenticated",
       user: { userId: "oidc:abc", display: "Ada Lovelace" },
     });
   });
 
   it("authenticated without a display claim → falls back to the userId", async () => {
-    const state = await fetchAuthState(() =>
+    const state = await checkSession(() =>
       jsonResponse(200, { authenticated: true, userId: "oidc:abc" }),
     );
     expect(state).toEqual({
@@ -75,37 +75,37 @@ describe("fetchAuthState (injected fetch)", () => {
 
   it("401 → unauthenticated", async () => {
     expect(
-      await fetchAuthState(() => jsonResponse(401, { authenticated: false })),
+      await checkSession(() => jsonResponse(401, { authenticated: false })),
     ).toEqual({
       kind: "unauthenticated",
     });
   });
 
-  it("fails CLOSED to unauthenticated: network error, malformed JSON, wrong shape", async () => {
+  it("is unavailable, never signed in: network error, malformed JSON, wrong shape", async () => {
     expect(
-      await fetchAuthState(() => Promise.reject(new Error("offline"))),
+      await checkSession(() => Promise.reject(new Error("offline"))),
     ).toEqual({
-      kind: "unauthenticated",
+      kind: "unavailable",
     });
     expect(
-      await fetchAuthState(() =>
+      await checkSession(() =>
         Promise.resolve({
           ok: true,
           status: 200,
           json: () => Promise.reject(new Error("not json")),
         }),
       ),
-    ).toEqual({ kind: "unauthenticated" });
-    // A 200 that is NOT a real /auth/me payload (e.g. some other JSON) → signed out.
+    ).toEqual({ kind: "unavailable" });
+    // A 200 that is NOT a real /auth/me payload (e.g. some other JSON) → no answer.
     expect(
-      await fetchAuthState(() => jsonResponse(200, { hello: "world" })),
+      await checkSession(() => jsonResponse(200, { hello: "world" })),
     ).toEqual({
-      kind: "unauthenticated",
+      kind: "unavailable",
     });
     expect(
-      await fetchAuthState(() => jsonResponse(200, { authenticated: true })),
+      await checkSession(() => jsonResponse(200, { authenticated: true })),
     ).toEqual({
-      kind: "unauthenticated", // no userId → not a valid session
+      kind: "unavailable", // no userId → not a valid session
     });
   });
 });

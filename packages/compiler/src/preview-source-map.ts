@@ -427,26 +427,6 @@ export function buildPreviewSourceMap(
 }
 
 /**
- * Multi-file variant of {@link buildPreviewSourceMap} (B14 — reverse navigation
- * across files). Given the `getAst` dump of EVERY relevant project file (each
- * paired with its in-project path), parse and tag each file's text leaves with
- * its `filePath`, concatenate them in the given order, and zip them positionally
- * against the rendered SVG's text runs (the SVG combines all files into one
- * document, so its runs are not file-tagged — the leaf carries the file origin).
- *
- * The caller orders `sources` so the streams line up as closely as possible
- * (conventionally the main file first, then the rest in a stable order).
- *
- * fix/preview-backlink: when each source carries its `sourceText`, the aligner is
- * text-anchored — it matches each leaf's source substring against the rendered
- * run's visible text and SKIPS generated runs, so drift can no longer accumulate
- * and CROSS FILE BOUNDARIES (the reported bug: clicking one paper's body resolved
- * into another file). Without `sourceText` the older positional alignment stands.
- * Fully fail-soft: an empty input yields an empty map, and `filePath` is simply
- * absent on entries from a source given without a path (preserving the legacy
- * "active file" assumption).
- */
-/**
  * Reorder project files into DOCUMENT reading order by following the `#include`
  * chain from the main file (fix/preview-backref). The anchored aligner pairs the
  * concatenated leaf stream against the document-ordered SVG runs, so the leaves
@@ -509,28 +489,6 @@ export function orderFilesByDocumentOrder<
   return order;
 }
 
-export function buildProjectPreviewSourceMap(
-  sources: {
-    astText: string | undefined | null;
-    filePath?: string;
-    sourceText?: string | null;
-  }[],
-  svg: string | undefined | null,
-  pages: { widthPt: number; heightPt: number }[] = [],
-): PreviewSourceMap {
-  const leaves: AstTextLeaf[] = [];
-  for (const src of sources) {
-    for (const leaf of parseAstTextLeaves(
-      src.astText,
-      src.filePath,
-      src.sourceText,
-    )) {
-      leaves.push(leaf);
-    }
-  }
-  return alignLeavesToRuns(leaves, parseSvgTextRuns(svg), pages);
-}
-
 /**
  * Shortest leaf/run text (normalized chars) eligible to seed an ANCHOR. Below
  * this, text is too common (single glyphs, `:`, `—`, digits) to disambiguate, so
@@ -587,7 +545,7 @@ export function anchorCandidates(
 
 /**
  * Align an ordered list of AST text leaves with an ordered list of SVG text runs
- * into the forward index, shared by the single-file and multi-file builders.
+ * into the forward index, for one file or many.
  *
  * fix/preview-backref — ANCHORED alignment. The earlier two-cursor "resync"
  * derailed catastrophically on real multi-file documents: the `#outline` table of

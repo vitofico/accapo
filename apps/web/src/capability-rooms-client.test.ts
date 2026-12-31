@@ -22,7 +22,6 @@ import {
   __resetCapabilityRoomsClientForTests,
   type CapabilityFetch,
 } from "./capability-rooms-client.js";
-import { roomFromShareLink } from "./share.js";
 
 const ROOM = "share-0123456789abcdef0123456789abcdef";
 const OTHER_ROOM = "share-9876543210abcdef0123456789abcdef";
@@ -368,25 +367,5 @@ describe("registry fetch timeout (verification round, LOW)", () => {
 
   it("revokeCapabilityRoomBestEffort never hangs — the abort is swallowed", async () => {
     await expect(revokeCapabilityRoomBestEffort(ROOM, hangingFetch, 25)).resolves.toBeUndefined();
-  });
-});
-
-describe("roomFromShareLink — the popover's room lookup", () => {
-  it("recovers the room from relative and absolute join links", () => {
-    expect(roomFromShareLink(`/join/${ROOM}`)).toBe(ROOM);
-    expect(roomFromShareLink(`/join/${ROOM}?role=editor`)).toBe(ROOM);
-    expect(
-      roomFromShareLink(
-        `https://galley.example.com/join/${ROOM}?sync=wss%3A%2F%2Fx`,
-      ),
-    ).toBe(ROOM);
-  });
-
-  it("is null for non-join links and malformed encodings", () => {
-    expect(roomFromShareLink(null)).toBeNull();
-    expect(roomFromShareLink(undefined)).toBeNull();
-    expect(roomFromShareLink("")).toBeNull();
-    expect(roomFromShareLink("https://galley.example.com/")).toBeNull();
-    expect(roomFromShareLink("/join/%zz")).toBeNull();
   });
 });

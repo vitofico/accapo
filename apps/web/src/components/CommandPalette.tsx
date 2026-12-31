@@ -12,7 +12,7 @@ import "./command-palette.css";
 
 /**
  * Command palette (#19.1, Rail & Islands stage 1) — the ⌘K fuzzy-search
- * surface over the CommandRegistry. Presentational + INJECTION-ONLY (same
+ * surface over the host's commands. Presentational + INJECTION-ONLY (same
  * discipline as the CommandSheet): the host owns the open/close state, the
  * Mod-K binding, and the command list; the palette renders nowhere by itself
  * and `open={false}` renders NOTHING (the shipped DOM stays byte-identical).

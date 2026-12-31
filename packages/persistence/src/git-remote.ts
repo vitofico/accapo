@@ -38,5 +38,4 @@ export {
   LocalBareRemoteSync,
   nodeGitFs,
   nodeScratchProvider,
-  createNodeHttpRemoteSync,
 } from "./git-remote-node.js";

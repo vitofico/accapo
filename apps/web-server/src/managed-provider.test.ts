@@ -536,6 +536,43 @@ describe("managed embeddings", () => {
     });
   });
 
+  it("reads the catalog once for the batches of one indexing run", async () => {
+    const { embed, fetch, embeddings } = await setup();
+    const now = vi.spyOn(Date, "now");
+    const start = Date.now();
+    const catalogReads = () =>
+      fetch.mock.calls.filter(([url]) => String(url).endsWith("/models")).length;
+    for (let batch = 0; batch < 3; batch++) expect((await embed(query)).status).toBe(200);
+    expect(catalogReads()).toBe(1);
+    // Each batch still asks for the revision it expects and for a local model.
+    const sent = new Headers(fetch.mock.calls.at(-1)![1]!.headers);
+    expect(sent.get("x-svincolo-expect-route-revision")).toBe(revision);
+    expect(sent.get("x-svincolo-require-locality")).toBe("local");
+    // An answer that is not a confirmed one drops the routes at once.
+    const answer = embeddings.response;
+    let reads = 1;
+    for (const refused of [
+      () => Response.json({}, { status: 409 }),
+      () => Response.json({}, { status: 404 }),
+      () =>
+        Response.json({}, { headers: { ...embeddingHeaders, "x-svincolo-locality": "cloud" } }),
+    ]) {
+      embeddings.response = refused;
+      expect((await embed(query)).status).not.toBe(200);
+      expect(catalogReads()).toBe(reads);
+      embeddings.response = answer;
+      expect((await embed(query)).status).toBe(200);
+      expect(catalogReads()).toBe(++reads);
+    }
+    // Steady use does not keep them longer than half a minute.
+    for (const [after, expected] of [[20_000, reads], [31_000, reads + 1]] as const) {
+      now.mockReturnValue(start + after);
+      expect((await embed(query)).status).toBe(200);
+      expect(catalogReads()).toBe(expected);
+    }
+    now.mockRestore();
+  });
+
   it("formats documents for Nomic and falls back only to a local embedding model", async () => {
     const { embed, fetch, embeddings } = await setup();
     const document = { ...query, purpose: "document" };
@@ -547,6 +584,7 @@ describe("managed embeddings", () => {
     embeddings.routes = embeddings.routes.filter(
       (route) => route.id !== "search-embeddings",
     );
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
     expect((await embed(document)).status).toBe(200);
     expect(JSON.parse(String(fetch.mock.calls[3]?.[1]?.body))).toEqual({
       model: "gemma",
@@ -555,8 +593,10 @@ describe("managed embeddings", () => {
     embeddings.routes = embeddings.routes.filter(
       (route) => route.id !== "gemma",
     );
+    now.mockReturnValue(Date.now() + 31_000);
     expect((await embed(document)).status).toBe(503);
     expect(fetch).toHaveBeenCalledTimes(5);
+    now.mockRestore();
   });
 
   it.each([

@@ -1179,7 +1179,6 @@ function fakeBlobSession(): KernelBlobSession & {
       if (b) buffered.delete(transferId);
       return b;
     },
-    peekBlobByTransfer: (transferId: string) => buffered.get(transferId),
     // Faithful mirror of the real candidate/promote loop (rd-A1 §2): a MATCH
     // resolves (left buffered for the caller to take); a MISMATCH is discarded and
     // the wait continues until the deadline; the reservation is NOT touched here.
@@ -1547,7 +1546,6 @@ function fakeHashBlobSession(): KernelBlobSession & {
     expectTransfer: () => true,
     unexpectTransfer: () => {},
     takeBlobByTransfer: () => undefined,
-    peekBlobByTransfer: () => undefined,
     awaitMatchingCandidate: async () => undefined,
     onBlob: () => () => {},
     takeBlob: (hash: string) => {

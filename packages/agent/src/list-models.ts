@@ -225,12 +225,3 @@ export async function listProviderModels(
   if (!Array.isArray(entries)) return { ok: false, reason: "malformed" };
   return modelChoices(entries, config.kind, asRecord(catalog?.svincolo)?.api_version === 1);
 }
-
-/** List the models usable by the document agent. */
-export async function listModels(
-  config: ProviderConfig,
-  fetchImpl: typeof fetch,
-): Promise<ListModelsResult> {
-  const result = await listProviderModels(config, fetchImpl);
-  return result.ok ? { ok: true, models: result.textModels } : result;
-}

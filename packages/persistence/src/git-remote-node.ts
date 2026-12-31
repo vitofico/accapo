@@ -9,9 +9,6 @@
  *   - {@link LocalBareRemoteSync}: identical projection semantics against a second
  *     *local bare repo* on `node:fs`, so the logic is fully tested OFFLINE.
  *   - {@link nodeScratchProvider}: a `mkdtemp(tmpdir())`-backed scratch provider.
- *   - {@link createNodeHttpRemoteSync}: the live-network `HttpRemoteSync`
- *     pre-wired with `node:fs` + the node scratch provider (caller injects the
- *     `isomorphic-git/http/node` client).
  */
 import nodeFs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -19,14 +16,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { VersionedFile } from "@galley/shared";
 import {
-  HttpRemoteSync,
   commitTreeToRef,
   readTreeAtRef,
   redactRemoteError,
   DEFAULT_FETCH_LIMITS,
   type FetchLimits,
   type GitFs,
-  type GitHttpClient,
   type PushResult,
   type RemoteConfig,
   type RemoteSync,
@@ -41,24 +36,6 @@ export const nodeScratchProvider: ScratchProvider = {
   make: () => mkdtemp(join(tmpdir(), "galley-git-remote-")),
   cleanup: (path) => rm(path, { recursive: true, force: true }),
 };
-
-/**
- * Build the live-network {@link HttpRemoteSync} on Node: `node:fs` + the node
- * scratch provider, with the caller's injected `isomorphic-git/http/node` client.
- */
-export function createNodeHttpRemoteSync(
-  http: GitHttpClient,
-  nowSec?: () => number,
-  limits: FetchLimits = DEFAULT_FETCH_LIMITS,
-): HttpRemoteSync {
-  return new HttpRemoteSync(
-    http,
-    nodeGitFs,
-    nodeScratchProvider,
-    nowSec ?? (() => Math.floor(Date.now() / 1000)),
-    limits,
-  );
-}
 
 /**
  * Drives the projection directly against a *local bare repo* on `node:fs` (the

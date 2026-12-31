@@ -31,25 +31,12 @@ function installMemoryStorage(): Record<string, string> {
 }
 
 describe("defaults", () => {
-  it("single-file defaults match the pre-#11.1 grid (1 / 1.12 / 0.92)", () => {
-    expect(defaultState("single").sizes).toEqual({ editor: 1, center: 1.12, sidebar: 0.92 });
-    expect(defaultState("single").collapsed).toEqual({});
-  });
-
-  it("project defaults match the 4-col grid (0.5 / 1 / 1.12 / 0.92)", () => {
-    expect(defaultState("project").sizes).toEqual({
-      files: 0.5,
-      editor: 1,
-      center: 1.12,
-      sidebar: 0.92,
-    });
-  });
-
-  it("gridVars at defaults emit fr values identical to the CSS template", () => {
-    const s = defaultState("single");
-    expect(gridVars("single", s.sizes, s.collapsed)).toEqual({
-      "--col-editor": "1fr",
-      "--col-center": "1.12fr",
+  it("tiles editor/center/sidebar only (files lives in the dock)", () => {
+    const s = defaultState();
+    expect(s).toEqual({ sizes: { editor: 0.88, center: 1.24, sidebar: 0.92 }, collapsed: {} });
+    expect(gridVars(s.sizes, s.collapsed)).toEqual({
+      "--col-editor": "0.88fr",
+      "--col-center": "1.24fr",
       "--col-sidebar": "0.92fr",
     });
   });
@@ -57,60 +44,59 @@ describe("defaults", () => {
 
 describe("resizeAt (drag math)", () => {
   it("moves weight from the right column into the left one, conserving the joint total", () => {
-    const sizes = { ...DEFAULTS.single };
+    const sizes = { ...DEFAULTS };
     const next = resizeAt(sizes, "editor", "center", 0.3); // editor|center joint
-    expect(next.editor).toBeCloseTo(1.3);
-    expect(next.center).toBeCloseTo(0.82);
+    expect(next.editor).toBeCloseTo(1.18);
+    expect(next.center).toBeCloseTo(0.94);
     // sidebar untouched; total of the pair preserved
     expect(next.sidebar).toBe(0.92);
     expect(next.editor! + next.center!).toBeCloseTo(2.12);
   });
 
   it("clamps so neither side drops below the minimum", () => {
-    const sizes = { ...DEFAULTS.single };
+    const sizes = { ...DEFAULTS };
     const next = resizeAt(sizes, "editor", "center", -999); // drag editor to nothing
     expect(next.editor).toBeGreaterThanOrEqual(0.18);
     expect(next.editor! + next.center!).toBeCloseTo(2.12); // total still conserved
   });
 
   it("resizes two columns with a hidden one between them", () => {
-    const next = resizeAt(DEFAULTS.single, "editor", "sidebar", 0.3);
-    expect(next.editor).toBeCloseTo(1.3);
+    const next = resizeAt(DEFAULTS, "editor", "sidebar", 0.3);
+    expect(next.editor).toBeCloseTo(1.18);
     expect(next.sidebar).toBeCloseTo(0.62);
-    expect(next.center).toBe(DEFAULTS.single.center);
+    expect(next.center).toBe(DEFAULTS.center);
   });
 });
 
 describe("pxToFr", () => {
   it("maps a pixel delta to an fr delta against the visible fr total", () => {
-    const sizes = { ...DEFAULTS.single }; // visible total = 3.04
+    const sizes = { ...DEFAULTS }; // visible total = 3.04
     // Half the container width => half the fr total.
     expect(pxToFr(sizes, ["editor", "center", "sidebar"], 500, 1000)).toBeCloseTo(3.04 / 2);
   });
 
   it("ignores hidden columns in the visible total", () => {
-    const sizes = { ...DEFAULTS.single }; // visible total = 2.12
+    const sizes = { ...DEFAULTS }; // visible total = 2.12
     expect(pxToFr(sizes, ["editor", "center"], 1000, 1000)).toBeCloseTo(2.12);
   });
 
   it("returns 0 for a zero-width container", () => {
-    expect(pxToFr(DEFAULTS.single, ["editor", "center"], 100, 0)).toBe(0);
+    expect(pxToFr(DEFAULTS, ["editor", "center"], 100, 0)).toBe(0);
   });
 });
 
 describe("collapse", () => {
   it("a collapsed column emits 0fr from gridVars", () => {
-    const s = defaultState("project");
-    const vars = gridVars("project", s.sizes, { sidebar: true, files: true });
+    const vars = gridVars(DEFAULTS, { sidebar: true, files: true });
     expect(vars["--col-sidebar"]).toBe("0fr");
-    expect(vars["--col-files"]).toBe("0fr");
-    expect(vars["--col-editor"]).toBe("1fr");
+    expect(vars["--col-files"]).toBeUndefined(); // no column of its own
+    expect(vars["--col-editor"]).toBe("0.88fr");
   });
 });
 
 describe("sanitize", () => {
   it("drops unknown columns and clamps undersized ones", () => {
-    const s = sanitize("single", {
+    const s = sanitize({
       sizes: { editor: 0.0001, center: 2, bogus: 9 },
       collapsed: { sidebar: true, bogus: true },
     });
@@ -121,13 +107,12 @@ describe("sanitize", () => {
   });
 
   it("returns defaults for garbage", () => {
-    expect(sanitize("single", null)).toEqual(defaultState("single"));
-    expect(sanitize("single", 42)).toEqual(defaultState("single"));
+    expect(sanitize(null)).toEqual(defaultState());
+    expect(sanitize(42)).toEqual(defaultState());
   });
 
   it("only honours collapse flags for collapsible columns", () => {
-    // editor is not collapsible in single layout
-    const s = sanitize("single", { collapsed: { editor: true } });
+    const s = sanitize({ collapsed: { editor: true } });
     expect(s.collapsed).toEqual({});
   });
 });
@@ -138,62 +123,38 @@ describe("persistence round-trip", () => {
   });
 
   it("loadState returns defaults when nothing is stored", () => {
-    expect(loadState("single")).toEqual(defaultState("single"));
+    expect(loadState()).toEqual(defaultState());
   });
 
   it("fresh workspace can start with the agent collapsed without changing existing choices", () => {
-    expect(loadState("rail", ["sidebar"]).collapsed.sidebar).toBe(true);
-    saveState("rail", { sizes: { ...DEFAULTS.rail }, collapsed: {} });
-    expect(loadState("rail", ["sidebar"]).collapsed.sidebar).toBeUndefined();
-    expect(loadState("single").collapsed).toEqual({});
+    expect(loadState(["sidebar"]).collapsed.sidebar).toBe(true);
+    saveState({ sizes: { ...DEFAULTS }, collapsed: {} });
+    expect(loadState(["sidebar"]).collapsed.sidebar).toBeUndefined();
   });
 
   it("saveState then loadState restores sizes + collapsed", () => {
     const state = { sizes: { editor: 1.5, center: 0.8, sidebar: 0.74 }, collapsed: { sidebar: true } };
-    saveState("single", state);
-    expect(loadState("single")).toEqual(state);
+    saveState(state);
+    expect(loadState()).toEqual(state);
   });
 
-  it("keeps sibling layouts independent under the one versioned key", () => {
-    saveState("single", { sizes: { editor: 2, center: 1, sidebar: 1 }, collapsed: {} });
-    saveState("project", {
-      sizes: { files: 0.3, editor: 1, center: 1, sidebar: 1 },
+  it("restores what earlier versions saved, beside the layouts they had", () => {
+    localStorage.setItem(PANES_KEY, JSON.stringify({
+      single: { sizes: { editor: 2 }, collapsed: {} },
+      rail: { sizes: { editor: 1.5, center: 0.8, sidebar: 0.74 }, collapsed: { files: true } },
+    }));
+    const restored = loadState();
+    expect(restored).toEqual({
+      sizes: { editor: 1.5, center: 0.8, sidebar: 0.74 },
       collapsed: { files: true },
     });
-    // Saving project must not clobber single.
-    expect(loadState("single").sizes.editor).toBe(2);
-    expect(loadState("project").collapsed.files).toBe(true);
+    // Saved again under the same name, so an earlier version still finds it.
+    saveState(restored);
+    expect(JSON.parse(localStorage.getItem(PANES_KEY)!).rail).toEqual(restored);
   });
 
   it("survives a corrupt payload (falls back to defaults)", () => {
     localStorage.setItem(PANES_KEY, "{not json");
-    expect(loadState("single")).toEqual(defaultState("single"));
-  });
-});
-
-describe("rail layout (#19.2 — Rail & Islands shell)", () => {
-  beforeEach(() => {
-    installMemoryStorage();
-  });
-
-  it("tiles editor/center/sidebar only (files lives in the dock)", () => {
-    // The preview (center) is weighted wider than the editor by default so a page
-    // renders legibly out of the box (see usePanes DEFAULTS.rail). The agent
-    // (sidebar) share is unchanged; the extra preview width comes from the editor.
-    expect(defaultState("rail").sizes).toEqual({ editor: 0.88, center: 1.24, sidebar: 0.92 });
-    const s = defaultState("rail");
-    expect(Object.keys(gridVars("rail", s.sizes, s.collapsed))).toEqual([
-      "--col-editor",
-      "--col-center",
-      "--col-sidebar",
-    ]);
-  });
-
-  it("persists the files dock choice as a collapse flag without a files column", () => {
-    saveState("rail", { sizes: defaultState("rail").sizes, collapsed: { files: true } });
-    const restored = loadState("rail");
-    expect(restored.collapsed.files).toBe(true);
-    // The flag never leaks into the grid track vars.
-    expect(gridVars("rail", restored.sizes, restored.collapsed)["--col-files"]).toBeUndefined();
+    expect(loadState()).toEqual(defaultState());
   });
 });

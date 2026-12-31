@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   importLibrary,
-  searchCitations,
   searchCitationsDetailed,
   entryToResolved,
   bibEntryText,
@@ -18,7 +17,7 @@ import type { CrossrefMessage } from "@galley/agent";
  *
  * The fetch seam stays INJECTED + fail-closed — these tests never touch the
  * network: a fake fetch returns a Crossref search envelope (success) or a non-OK
- * response / rejection (failure), the exact shape `searchLiterature` consumes.
+ * response / rejection (failure), the exact shape the Crossref search consumes.
  */
 
 const BIBTEX_LIBRARY = `@article{vaswani2017,
@@ -164,7 +163,14 @@ describe("citation-library.importLibrary (#17.1)", () => {
   });
 });
 
-describe("citation-library.searchCitations (#17.4)", () => {
+/** The rows of a search that must succeed. */
+async function found(opts: Parameters<typeof searchCitationsDetailed>[0]) {
+  const outcome = await searchCitationsDetailed(opts);
+  if (!outcome.ok) throw new Error(outcome.reason);
+  return outcome.results;
+}
+
+describe("citation-library.searchCitationsDetailed (#17.4)", () => {
   const ITEMS: CrossrefMessage[] = [
     {
       DOI: "10.1145/3292500",
@@ -184,7 +190,7 @@ describe("citation-library.searchCitations (#17.4)", () => {
   ];
 
   it("lists keyed, reviewable results from a successful search", async () => {
-    const r = await searchCitations({ query: "computing", fetch: okSearchFetch(ITEMS) });
+    const r = await found({ query: "computing", fetch: okSearchFetch(ITEMS) });
     expect(r).toHaveLength(2);
     expect(r[0]!.entry.title).toBe("A Study of Things");
     expect(r[0]!.key).toBe("lovelace1843");
@@ -194,7 +200,7 @@ describe("citation-library.searchCitations (#17.4)", () => {
   });
 
   it("keys search results clear of the existing bibliography", async () => {
-    const r = await searchCitations({
+    const r = await found({
       query: "computing",
       fetch: okSearchFetch(ITEMS),
       existingKeys: ["lovelace1843"],
@@ -203,26 +209,9 @@ describe("citation-library.searchCitations (#17.4)", () => {
     expect(r[0]!.key).toContain("lovelace1843");
   });
 
-  it("fails closed to [] on a non-OK response (never throws)", async () => {
-    await expect(
-      searchCitations({ query: "computing", fetch: notOkFetch(503) }),
-    ).resolves.toEqual([]);
-  });
-
-  it("fails closed to [] on a thrown network error", async () => {
-    await expect(
-      searchCitations({ query: "computing", fetch: explodingFetch }),
-    ).resolves.toEqual([]);
-  });
-
-  it("returns [] for an empty query without touching the network", async () => {
-    await expect(
-      searchCitations({ query: "   ", fetch: explodingFetch }),
-    ).resolves.toEqual([]);
-  });
 });
 
-describe("citation-library.searchCitations — arXiv source (#6)", () => {
+describe("citation-library.searchCitationsDetailed — arXiv source (#6)", () => {
   /** A fake `fetch` returning an arXiv Atom feed as a 200 text body. */
   function okArxivFetch(body: string): typeof fetch {
     return (async () =>
@@ -251,7 +240,7 @@ describe("citation-library.searchCitations — arXiv source (#6)", () => {
       return { ok: true, status: 200, text: async () => ARXIV_FEED } as unknown as Response;
     }) as typeof fetch;
 
-    const r = await searchCitations({ query: "attention", fetch: fakeFetch, source: "arxiv" });
+    const r = await found({ query: "attention", fetch: fakeFetch, source: "arxiv" });
     expect(calledUrl).toContain("export.arxiv.org/api/query");
     expect(r).toHaveLength(1);
     expect(r[0]!.entry.title).toBe("Attention Is All You Need");
@@ -283,27 +272,16 @@ describe("citation-library.searchCitations — arXiv source (#6)", () => {
         }),
       } as unknown as Response;
     }) as typeof fetch;
-    const r = await searchCitations({ query: "computing", fetch: fakeFetch });
+    const r = await found({ query: "computing", fetch: fakeFetch });
     expect(calledUrl).toContain("api.crossref.org/works");
     expect(r).toHaveLength(1);
     expect(r[0]!.entry.title).toBe("A Crossref Work");
   });
 
-  it("fails closed to [] on a non-OK arXiv response (never throws)", async () => {
+  it.each([undefined, "arxiv"] as const)("answers an empty query without touching the network (%s)", async (source) => {
     await expect(
-      searchCitations({
-        query: "x",
-        source: "arxiv",
-        fetch: (async () =>
-          ({ ok: false, status: 503, text: async () => "" }) as unknown as Response) as typeof fetch,
-      }),
-    ).resolves.toEqual([]);
-  });
-
-  it("returns [] for an empty arXiv query without touching the network", async () => {
-    await expect(
-      searchCitations({ query: "   ", source: "arxiv", fetch: explodingFetch }),
-    ).resolves.toEqual([]);
+      searchCitationsDetailed({ query: "   ", ...(source ? { source } : {}), fetch: explodingFetch }),
+    ).resolves.toEqual({ ok: true, results: [] });
   });
 
   it("labels a DOI-less arXiv hit with `url` provenance, not `doi` (CA-P3)", async () => {
@@ -315,7 +293,7 @@ describe("citation-library.searchCitations — arXiv source (#6)", () => {
         <author><name>Ada Lovelace</name></author>
       </entry>
     </feed>`;
-    const r = await searchCitations({ query: "x", source: "arxiv", fetch: okArxivFetch(feed) });
+    const r = await found({ query: "x", source: "arxiv", fetch: okArxivFetch(feed) });
     expect(r).toHaveLength(1);
     expect(r[0]!.entry.doi).toBeUndefined();
     expect(r[0]!.kind).toBe("url"); // an unpublished preprint is identified by its URL
@@ -397,7 +375,7 @@ describe("citation-library.searchCitationsDetailed — arXiv failure vs empty", 
   });
 });
 
-describe("citation-library.searchCitations — OpenAlex + Semantic Scholar sources", () => {
+describe("citation-library.searchCitationsDetailed — OpenAlex + Semantic Scholar sources", () => {
   /** A fake `fetch` returning an OpenAlex works envelope as 200 JSON. */
   function okOpenAlexFetch(results: unknown[]): typeof fetch {
     return (async () =>
@@ -428,7 +406,7 @@ describe("citation-library.searchCitations — OpenAlex + Semantic Scholar sourc
         }),
       } as unknown as Response;
     }) as typeof fetch;
-    const r = await searchCitations({ query: "x", fetch: fakeFetch, source: "openalex" });
+    const r = await found({ query: "x", fetch: fakeFetch, source: "openalex" });
     expect(calledUrl).toContain("api.openalex.org/works");
     expect(r).toHaveLength(1);
     expect(r[0]!.entry.title).toBe("An OpenAlex Work");
@@ -456,7 +434,7 @@ describe("citation-library.searchCitations — OpenAlex + Semantic Scholar sourc
         }),
       } as unknown as Response;
     }) as typeof fetch;
-    const r = await searchCitations({ query: "x", fetch: fakeFetch, source: "semanticscholar" });
+    const r = await found({ query: "x", fetch: fakeFetch, source: "semanticscholar" });
     expect(calledUrl).toContain("api.semanticscholar.org/graph/v1/paper/search");
     expect(r).toHaveLength(1);
     expect(r[0]!.entry.title).toBe("An S2 Paper");
@@ -465,7 +443,7 @@ describe("citation-library.searchCitations — OpenAlex + Semantic Scholar sourc
   });
 
   it("keys results from the new sources clear of the existing bibliography", async () => {
-    const r = await searchCitations({
+    const r = await found({
       query: "x",
       source: "openalex",
       fetch: okOpenAlexFetch([

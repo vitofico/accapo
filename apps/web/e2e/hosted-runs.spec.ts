@@ -386,6 +386,11 @@ test("hosted queued cancellation survives reload without another create", async 
     );
     await expect(page.getByTestId("hosted-run")).toContainText("Queued");
     f.state.unreachable = false;
+    // An empty or wrong key name does not stop the updates of a run.
+    await page.getByLabel("Stored key name").fill("");
+    f.runs[0]!.state = "running";
+    await expect(page.getByTestId("hosted-run")).toContainText("Running", { timeout: 15_000 });
+    await page.getByLabel("Stored key name").fill("default");
     await page.getByRole("button", { name: "Cancel hosted run" }).click();
     await expect(page.getByTestId("hosted-run")).toContainText("Canceled");
     await page.reload();
@@ -446,6 +451,17 @@ test("hosted BYOK, account access, quota and sign-in errors are actionable witho
       page.getByRole("link", { name: "Account and billing" }),
     ).toHaveAttribute("href", "/cloud/dashboard");
     await expect(page.getByTestId("hosted-prepare")).toBeDisabled();
+    // Typing a key name keeps the account on screen and asks about it once.
+    const name = page.getByLabel("Stored key name");
+    const asked = f.state.gets;
+    await name.fill("");
+    await name.pressSequentially("my-project-key");
+    await expect(page.getByTestId("hosted-access")).toContainText("Account access is required", { timeout: 1 });
+    await expect(page.getByTestId("hosted-key-status")).toHaveText("…", { timeout: 1 });
+    await expect(page.getByTestId("hosted-key-status")).toContainText("No key is stored");
+    expect(f.state.gets).toBe(asked + 1);
+    await name.fill("default");
+    await expect(page.getByTestId("hosted-key-status")).toContainText("No key is stored");
     f.state.access = "enabled";
     await page.getByRole("button", { name: "Refresh status" }).click();
     await page.getByText("Manage model key", { exact: true }).click();

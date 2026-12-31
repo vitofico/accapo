@@ -98,3 +98,19 @@ export function DockedPanel({
     </section>
   );
 }
+
+/**
+ * Content built when first shown and then kept as it was while hidden: a hidden
+ * panel costs nothing per keystroke and still holds what was typed into it.
+ */
+export function KeptWhileHidden({
+  shown,
+  children,
+}: {
+  shown: boolean;
+  children: () => ReactNode;
+}) {
+  const last = useRef<ReactNode>(null);
+  if (shown) last.current = children();
+  return last.current;
+}

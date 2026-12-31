@@ -7,7 +7,7 @@
  * constant no-oracle response shapes, and that the routes are ABSENT when no
  * registry store is configured.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { Hono } from "hono";
 import type {
   ConnectorActivityEntry,
@@ -542,8 +542,9 @@ describe("what the connector applied (ADR-0033 §4)", () => {
   });
 
   it("answers only the project's owner, and only for a connected project", async () => {
-    const { app, sid, sessionStore } = await setup(true, true, history);
+    const { app, sid, sessionStore, store } = await setup(true, true, history);
     await connect(app, cookieFor(sid));
+    const list = vi.spyOn(store, "list");
     const paths = [
       `/connector/projects/${ROOM}/activity`,
       `/connector/projects/${ROOM}/checkpoints/${CHECKPOINT}`,
@@ -557,6 +558,23 @@ describe("what the connector applied (ADR-0033 §4)", () => {
       expect((await get(app, path)).status).toBe(401);
       expect((await get(app, path, cookieFor(bob.id))).status).toBe(404);
     }
+    // Alice's own rooms answer the same while they are not a connected project.
+    const connected = store.map.get(ROOM)!;
+    const { projectId: _, ...unnamed } = connected;
+    for (const other of [
+      { ...connected, kind: "copy" as const },
+      { ...connected, kind: "share" as const },
+      { ...connected, expiresAtMs: NOW },
+      unnamed,
+    ]) {
+      store.map.set(ROOM, other);
+      for (const path of paths)
+        expect((await get(app, path, cookieFor(sid))).status).toBe(404);
+    }
+    store.map.set(ROOM, connected);
+    for (const path of paths) expect((await get(app, path, cookieFor(sid))).status).toBe(200);
+    // One known room is looked up; nobody else's records are read for it.
+    expect(list).not.toHaveBeenCalled();
     await post(app, `/capability-rooms/${ROOM}/revoke`, { cookie: cookieFor(sid) });
     for (const path of paths)
       expect((await get(app, path, cookieFor(sid))).status).toBe(404);
@@ -713,9 +731,11 @@ describe("server copies (ADR-0035)", () => {
     });
     expect(changedAccount.status).toBe(409);
     expect(await changedAccount.json()).toEqual({ ok: false, code: "account_changed" });
+    const reads = vi.spyOn(store, "list");
     const listed = await app.request("/project-replicas", {
       headers: { cookie, "x-galley-expected-account": "alice" },
     });
+    expect(reads).toHaveBeenCalledTimes(1);
     expect(listed.headers.get("cache-control")).toBe("no-store");
     expect(await listed.json()).toEqual({
       ok: true,

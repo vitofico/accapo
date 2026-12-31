@@ -33,6 +33,7 @@ import {
   type ProjectShareState,
 } from "@galley/shared";
 import { KeyedMutex } from "./keyed-mutex.js";
+import { readMany } from "./read-many.js";
 import { FsProjectStore } from "./fs.js";
 import { FsSessionStore } from "./fs-auth-stores.js";
 
@@ -212,17 +213,17 @@ export class FsCapabilityRoomRegistry implements CapabilityRoomStore {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw err;
     }
-    const out: CapabilityRoomRecord[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const roomId = name.slice(0, -5);
-      if (!isRegisteredRoomId(roomId)) continue; // a foreign file is not a record
+    const roomIds = names
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => name.slice(0, -5))
+      .filter(isRegisteredRoomId); // a foreign file is not a record
+    const records = await readMany(roomIds, async (roomId) => {
       const rec = await readRecord(this.file(roomId));
       // Same filename↔record binding as get(): skip mismatched records so a
       // mis-filed payload can't ride into cap counts or the GC sweep.
-      if (rec !== null && rec.roomId === roomId) out.push(rec);
-    }
-    return out;
+      return rec !== null && rec.roomId === roomId ? rec : null;
+    });
+    return records.filter((rec) => rec !== null);
   }
 
   async remove(roomId: string): Promise<void> {

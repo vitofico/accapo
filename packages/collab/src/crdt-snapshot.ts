@@ -46,6 +46,6 @@ export function compactUpdates(updates: Uint8Array[]): Uint8Array {
 
 /**
  * Appended updates after which the sync server folds an open room's log into one
- * snapshot, where no storage quota bounds that log (docs/perf-notes.md).
+ * snapshot (docs/perf-notes.md).
  */
 export const COMPACTION_MAX_LOG_ENTRIES = 512;

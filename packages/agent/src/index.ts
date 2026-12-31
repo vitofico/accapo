@@ -92,16 +92,15 @@ export type {
 // Provider transport resolution + honest privacy copy.
 export {
   endpointDestination,
-  privacyPosture,
   privacyStatement,
   redactedConfig,
   resolveTransport,
 } from "./provider-transport.js";
-export type { PrivacyPosture, ResolvedTransport } from "./provider-transport.js";
+export type { ResolvedTransport } from "./provider-transport.js";
 
 // The default AI-SDK-backed LanguageModelClient (the adapter; ADR-0002).
 export { createModelClient, classifyProbeError } from "./model-client.js";
-export { listModels, listProviderModels } from "./list-models.js";
+export { listProviderModels } from "./list-models.js";
 export type { ListModelsResult, ListProviderModelsResult } from "./list-models.js";
 
 // Context economics (roadmap #9): the Typst document chunker + retrieval.
@@ -162,10 +161,6 @@ export type {
   DeduplicateSourceResult,
 } from "./citation-dedup.js";
 
-// Broken-reference diagnostics (roadmap #13.3): compose the label index with
-// known citation keys so `@cite` keys aren't falsely flagged as broken `@refs`.
-export { refDiagnostics } from "./ref-check.js";
-
 // Figure/sketch → Typst (CeTZ) core (roadmap #8): describe → compilable snippet.
 export { figureToTypst, cetzScaffold } from "./figure-to-typst.js";
 export type { FigureRequest, FigureResult, FigureDeps } from "./figure-to-typst.js";
@@ -218,14 +213,13 @@ export {
 export type { ImportFormat, ImportReferencesResult } from "./reference-import.js";
 
 // Literature search (roadmap #6): Crossref query -> candidate works.
-export { searchLiterature, searchLiteratureDetailed, buildSearchUrl } from "./literature-search.js";
+export { searchLiteratureDetailed, buildSearchUrl } from "./literature-search.js";
 export type { LiteratureSearchOutcome } from "./literature-search.js";
 
 // Literature search — arXiv source (roadmap #6): a SECOND search backend behind
 // the SAME injected-fetch seam; XXE/DoS-safe hand-rolled Atom parse, with
 // Crossref's discriminated failure/empty outcome.
 export {
-  searchArxiv,
   searchArxivDetailed,
   buildArxivSearchUrl,
 } from "./arxiv-search.js";
@@ -234,7 +228,6 @@ export {
 // CORS) behind the SAME injected-fetch seam; JSON, with Crossref's discriminated
 // failure/empty outcome.
 export {
-  searchOpenAlex,
   searchOpenAlexDetailed,
   buildOpenAlexSearchUrl,
 } from "./openalex-search.js";
@@ -243,7 +236,6 @@ export {
 // key-optional, rich CS/bio coverage) behind the SAME injected-fetch seam; JSON,
 // with Crossref's discriminated failure/empty outcome.
 export {
-  searchSemanticScholar,
   searchSemanticScholarDetailed,
   buildSemanticScholarSearchUrl,
 } from "./semantic-scholar-search.js";

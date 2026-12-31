@@ -2,22 +2,20 @@
  * #17.1 reference-library import + #17.4 literature search — the pure
  * helpers behind the CitationPanel's extra modes (paste-library, literature
  * search, and — reusing the same re-keying seam — the Zotero pull). They wrap the already-landed
- * `@galley/agent` cores (`importReferences`, `searchLiterature`, `toHayagriva`,
+ * `@galley/agent` cores (`importReferences`, the literature searches, `toHayagriva`,
  * `makeCiteKey`) and shape their output into the SAME `ResolvedCitation` the paste
  * flow produces, so a library row or a search hit flows through the panel's
  * existing review → `review.commit` path with zero new insertion machinery.
  *
- * Why re-key here: `importReferences` / `searchLiterature` assign keys against a
+ * Why re-key here: `importReferences` and the searches assign keys against a
  * fresh, internal set — they don't know the project's existing bibliography. These
  * helpers re-key every entry against `existingKeys` (via the core's `makeCiteKey`,
  * the same deterministic `<family><year>` + collision-suffix contract) so an Add
  * can never clobber an entry already in the bib, and flag the ones that collided
  * as `duplicate` for an honest "N already in your library" hint.
  *
- * PURE except for the injected `fetch` `searchCitations` is handed (mirrors the
- * panel's seam). `searchCitations` is FAIL-CLOSED — it flattens any failure to `[]`
- * and never throws. Prefer `searchCitationsDetailed`, which preserves every
- * backend's failure/empty distinction so a request the panel could not complete is
+ * PURE except for the injected `fetch` `searchCitationsDetailed` is handed (mirrors
+ * the panel's seam). It never throws, and preserves every backend's failure/empty distinction so a request the panel could not complete is
  * never rendered as a confident "no results".
  */
 import {
@@ -266,19 +264,4 @@ export async function searchCitationsDetailed(opts: {
   const outcome = await searchLiteratureDetailed(opts.query, { fetch: opts.fetch });
   if (!outcome.ok) return outcome;
   return { ok: true, results: toResults(outcome.entries) };
-}
-
-/**
- * Back-compat FAIL-CLOSED wrapper: returns just the rows, flattening any failure
- * to `[]`. Prefer {@link searchCitationsDetailed} when a failed request must read
- * differently from "no matches". Honors `source` like the detailed form.
- */
-export async function searchCitations(opts: {
-  query: string;
-  fetch: typeof fetch;
-  existingKeys?: Iterable<string>;
-  source?: CitationSearchSource;
-}): Promise<ResolvedCitation[]> {
-  const outcome = await searchCitationsDetailed(opts);
-  return outcome.ok ? outcome.results : [];
 }

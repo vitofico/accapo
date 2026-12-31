@@ -249,21 +249,3 @@ export function buildShareLink(room: string, syncOverride?: string, role?: Share
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }
-
-/**
- * Recover the room id from a share link built by {@link buildShareLink} —
- * relative (`/join/<room>?…`) or absolute (`https://host/join/<room>`). The
- * inverse the Share popover needs to look up the room's registration state
- * (#1 slice 2) without new plumbing through the host shell. Null for anything
- * that isn't a `/join/` link (the popover then renders exactly as before).
- */
-export function roomFromShareLink(link: string | null | undefined): string | null {
-  if (!link) return null;
-  const match = /\/join\/([^/?#]+)/.exec(link);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]!);
-  } catch {
-    return null; // malformed percent-encoding — not a link we minted
-  }
-}

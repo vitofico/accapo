@@ -24,7 +24,6 @@ export {
 // which is how the web app's GitHub push path reaches the same encoder.
 export {
   encodeMessage,
-  decodeMessage,
   sanitizeTrailer,
   coauthorEmail,
   CONTRIBUTOR_TRAILER,
@@ -50,7 +49,6 @@ export {
   redactRemoteError,
   LocalBareRemoteSync,
   HttpRemoteSync,
-  createNodeHttpRemoteSync,
   DEFAULT_FETCH_LIMITS,
 } from "./git-remote.js";
 export type {

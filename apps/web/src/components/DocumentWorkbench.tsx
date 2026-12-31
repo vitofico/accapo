@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { RevisionHistory } from "../revision-render.js";
 import { LivingNumberPicker } from "./LivingNumberPicker.js";
 import { DiffReview } from "./DiffReview.js";
@@ -147,13 +147,14 @@ function FileWorkbench({
     if (selectedReview)
       document.getElementById(`review-${selectedReview}`)?.focus();
   }, [selectedReview, reviewPage]);
-  let data = emptyWorkbench();
-  let invalid = false;
-  try {
-    if (metadataText) data = readWorkbench(metadataText);
-  } catch {
-    invalid = true;
-  }
+  const { data, invalid } = useMemo(() => {
+    try {
+      const data = metadataText ? readWorkbench(metadataText) : emptyWorkbench();
+      return { data, invalid: false };
+    } catch {
+      return { data: emptyWorkbench(), invalid: true };
+    }
+  }, [metadataText]);
   /** Show every reviewer comment from the page that holds this one. */
   const showReview = (id: string) => {
     setReviewerFilter("");
@@ -470,7 +471,11 @@ function FileWorkbench({
       ...item,
       reviewer: item.reviewer ?? "Unassigned",
     };
-  const letterItems = draftLetter ? data.reviews : completion.complete;
+  const letter = responseLetter(draftLetter ? data.reviews : completion.complete);
+  const evidence = data.evidence.map((item) => ({
+    item,
+    status: evidenceStatus(item, files, resolveAnchor),
+  }));
   const selectedOrigin =
     origins.find((file) => file.path === sourceSelectionPath) ?? origins[0];
   return (
@@ -753,11 +758,10 @@ function FileWorkbench({
               </label>
               <button type="submit">Attach source version</button>
             </form>
-            {data.evidence.map((item) => (
+            {evidence.map(({ item, status }) => (
               <article key={item.id} id={"evidence-" + item.id} tabIndex={-1}>
                 <p>
-                  {evidenceStatus(item, files, resolveAnchor)} ·{" "}
-                  {item.targetPath} ← {item.sourcePath}
+                  {status} · {item.targetPath} ← {item.sourcePath}
                 </p>
                 <blockquote>{item.passage}</blockquote>
                 {captureSelection && <button type="button" onClick={() => act(() => {
@@ -856,19 +860,11 @@ function FileWorkbench({
                 <button
                   disabled={
                     !item.excerpt ||
-                    evidenceStatus(item, files, resolveAnchor).startsWith(
-                      "Source passage changed",
-                    ) ||
-                    evidenceStatus(item, files, resolveAnchor) ===
-                      "Source changed" ||
-                    evidenceStatus(item, files, resolveAnchor) ===
-                      "Source unavailable" ||
-                    evidenceStatus(item, files, resolveAnchor).startsWith(
-                      "Claim",
-                    ) ||
-                    evidenceStatus(item, files, resolveAnchor).startsWith(
-                      "File path ambiguous",
-                    )
+                    status.startsWith("Source passage changed") ||
+                    status === "Source changed" ||
+                    status === "Source unavailable" ||
+                    status.startsWith("Claim") ||
+                    status.startsWith("File path ambiguous")
                   }
                   onClick={() =>
                     save({
@@ -1187,7 +1183,7 @@ function FileWorkbench({
           </label>
           <label>
             Response letter (copy or download)
-            <textarea readOnly value={responseLetter(letterItems)} />
+            <textarea readOnly value={letter} />
           </label>
           <a
             download="reviewer-response.md"
@@ -1199,7 +1195,7 @@ function FileWorkbench({
             href={
               !draftLetter && completion.unanswered.length
                 ? undefined
-                : `data:text/markdown;charset=utf-8,${encodeURIComponent(responseLetter(letterItems))}`
+                : `data:text/markdown;charset=utf-8,${encodeURIComponent(letter)}`
             }
           >
             Download response letter

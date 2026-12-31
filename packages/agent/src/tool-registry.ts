@@ -177,10 +177,12 @@ export interface ProjectFileEntry {
 }
 
 /** A single search match the seam reports (a structural subset of the web's
- * `SearchMatch` — the registry needs only the line + snippet for the model). */
+ * `SearchMatch` — the registry needs only the line, snippet and column for the model). */
 export interface ProjectSearchMatchLike {
   line: number;
   snippet: string;
+  /** Where the match starts in the line, so that a long line is shown around it. */
+  columnStart?: number;
 }
 
 /** Per-file search results from the seam (structural subset of `SearchFileResult`). */
@@ -195,6 +197,8 @@ export interface ProjectSearchFileLike {
 export interface ProjectSearchResultLike {
   files: ProjectSearchFileLike[];
   totalMatches: number;
+  /** Every match in the project, also those a cap left out of `files`. */
+  totalMatchesAll?: number;
   truncated?: boolean;
 }
 
@@ -308,7 +312,7 @@ export const PROJECT_TOOL_CAPS = {
   listFilesMaxEntries: 200,
   /** Max files a `search_project` result covers. */
   searchMaxFiles: 10,
-  /** Max matches shown per file in a `search_project` result. */
+  /** Max matching lines shown per file in a `search_project` result. */
   searchMaxMatchesPerFile: 10,
   /** Max characters of one search snippet (a pathological one-line file can't flood). */
   searchSnippetMaxChars: 160,
@@ -683,6 +687,14 @@ function lineArg(args: unknown, key: string): number | null {
   return value === null || (Number.isSafeInteger(value) && Number(value) > 0) ? (value as number | null) : NaN;
 }
 
+/** The line a match sits on. A line over `max` is cut to the part around the match. */
+function matchSnippet({ snippet, columnStart = 0 }: ProjectSearchMatchLike, max: number): string {
+  const line = snippet.trim();
+  const column = columnStart - (snippet.length - snippet.trimStart().length);
+  const start = Math.max(0, Math.min(column - Math.floor(max / 2), line.length - max));
+  return (start > 0 ? "…" : "") + sanitizeEcho(line.slice(start), max);
+}
+
 async function* runSearchProject(
   seams: ToolSeams,
   args: unknown,
@@ -709,19 +721,16 @@ async function* runSearchProject(
   const caps = PROJECT_TOOL_CAPS;
   const files = result.files.slice(0, caps.searchMaxFiles);
   let truncated = result.truncated === true || files.length < result.files.length;
-  let shown = 0;
   const lines: string[] = [];
   for (const file of files) {
-    const matches = file.matches.slice(0, caps.searchMaxMatchesPerFile);
-    if (file.truncated === true || matches.length < file.matches.length) truncated = true;
+    // One row for each line, however many matches it holds.
+    const matches = file.matches.filter((m, i) => m.line !== file.matches[i - 1]?.line);
+    if (file.truncated === true || matches.length > caps.searchMaxMatchesPerFile) truncated = true;
     const safePath = sanitizeEcho(file.path, caps.pathMaxChars);
-    for (const m of matches) {
-      const snippet = sanitizeEcho(m.snippet.trim(), caps.searchSnippetMaxChars);
-      lines.push(`${safePath}:${m.line}: ${snippet}`);
-      shown += 1;
-    }
+    for (const m of matches.slice(0, caps.searchMaxMatchesPerFile))
+      lines.push(`${safePath}:${m.line}: ${matchSnippet(m, caps.searchSnippetMaxChars)}`);
   }
-  if (shown === 0) {
+  if (lines.length === 0) {
     return {
       resultText: clampResult(
         `No matches for "${sanitizeEcho(query, caps.queryEchoMaxChars)}".`,
@@ -729,12 +738,13 @@ async function* runSearchProject(
       summary: "0 matches",
     };
   }
-  if (result.totalMatches > shown) truncated = true;
-  const head = `Found ${result.totalMatches} match(es); showing ${shown}:`;
+  const total = result.totalMatchesAll ?? result.totalMatches;
+  if (total > result.files.reduce((n, file) => n + file.matches.length, 0)) truncated = true;
+  const head = `Found ${total} match(es); showing ${lines.length} line(s):`;
   const tail = truncated ? "\n(results truncated — refine the query to see more)" : "";
   return {
     resultText: clampResult(`${head}\n${lines.join("\n")}${tail}`),
-    summary: `${shown} match(es) in ${files.length} file(s)${truncated ? " (truncated)" : ""}`,
+    summary: `${lines.length} line(s) in ${files.length} file(s)${truncated ? " (truncated)" : ""}`,
   };
 }
 

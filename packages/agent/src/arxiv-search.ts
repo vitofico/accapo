@@ -6,8 +6,7 @@
  * read-only metadata, and a DISCRIMINATED outcome (`searchArxivDetailed`) that keeps
  * a real failure (`network`/`server`/`malformed`) distinct from an honestly-empty
  * result set — so a blocked request can never masquerade as a confident "no
- * results". `searchArxiv` is the thin back-compat wrapper that flattens any failure
- * to `[]`. An empty/whitespace query short-circuits to an empty success without
+ * results". An empty/whitespace query short-circuits to an empty success without
  * touching the network. The mapped entries are deduped + stably keyed via
  * citation.ts's `dedupeEntries` / `makeCiteKey` so a hit is byte-for-byte
  * downstream-identical to a Crossref hit (ready for `toHayagriva`, the same
@@ -43,21 +42,20 @@
  *         tail (so N unclosed `<author>` opens is O(N), not O(N²)).
  *       * the whole body is rejected over `MAX_RESPONSE_CHARS` (Content-Length
  *         precheck where present, plus a post-read length check), and the entire
- *         parse/map/dedupe is wrapped so nothing can throw out of `searchArxiv`.
+ *         parse/map/dedupe is wrapped so nothing can throw out of `searchArxivDetailed`.
  *     Cost is strictly linear in the (capped) response length regardless of
  *     hostile padding or repeated unclosed tags.
  */
 import {
   type CitationEntry,
+  bareDoi,
   dedupeEntries,
   makeCiteKey,
 } from "./citation.js";
+import { clampRows } from "./literature-json.js";
 import type { LiteratureSearchOutcome } from "./literature-search.js";
 
 const ARXIV_API_HOST = "https://export.arxiv.org/api/query";
-const DEFAULT_ROWS = 10;
-const MIN_ROWS = 1;
-const MAX_ROWS = 100;
 
 // --- Defensive caps (all fail-closed; see file header) ----------------------
 /** Reject a response body larger than this (≈5 MB of UTF-16 chars). A legitimate
@@ -72,12 +70,6 @@ const MAX_ENTRY_CHARS = 200_000;
 const MAX_FIELD_CHARS = 50_000;
 /** Cap authors collected per entry (bounds the author walk on hostile input). */
 const MAX_AUTHORS = 200;
-
-/** Clamp a requested result count into arXiv's practical [1, 100] window. */
-function clampRows(rows: number | undefined): number {
-  const n = typeof rows === "number" && Number.isFinite(rows) ? Math.floor(rows) : DEFAULT_ROWS;
-  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, n));
-}
 
 /**
  * Build the fixed-host arXiv API search URL for a query. No credentials. We scope
@@ -218,14 +210,6 @@ function authorNames(block: string): string[] {
     from = close + "</author>".length;
   }
   return out;
-}
-
-const DOI_PREFIX_RE = /^(?:doi:|https?:\/\/(?:dx\.)?doi\.org\/)/i;
-
-/** Strip a `doi:`/`https://doi.org/` wrapper to the bare DOI core (lowercased
- *  comparison happens downstream via citation.ts's `normDoi`). */
-function bareDoi(input: string): string {
-  return input.trim().replace(DOI_PREFIX_RE, "");
 }
 
 /**
@@ -446,19 +430,4 @@ export async function searchArxivDetailed(
   } catch {
     return { ok: false, reason: "malformed" };
   }
-}
-
-/**
- * Back-compat FAIL-CLOSED wrapper over {@link searchArxivDetailed}: returns ordered,
- * de-duplicated, stably-keyed `CitationEntry[]` ready for `toHayagriva` — the SAME
- * output shape as `searchLiterature` (Crossref) — flattening ANY failure to `[]`.
- * Prefer the detailed form when a failed request must read differently from an
- * empty result set (otherwise a blocked request lies to the reader as "no results").
- */
-export async function searchArxiv(
-  query: string,
-  opts: { fetch: typeof fetch; rows?: number },
-): Promise<CitationEntry[]> {
-  const outcome = await searchArxivDetailed(query, opts);
-  return outcome.ok ? outcome.entries : [];
 }

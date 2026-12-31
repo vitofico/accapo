@@ -501,3 +501,100 @@ describe("bounded live preview snapshots", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+describe("CollabProject — reading unchanged files again", () => {
+  function project() {
+    const p = new CollabProject(new Y.Doc(), { newId: ids("f") });
+    p.create("/a.typ", "alpha", human);
+    p.create("/b.typ", "beta", human);
+    return p;
+  }
+  const texts = (p: CollabProject) => p.snapshot().files.map((f) => f.text);
+
+  it("walks only the edited file, for every wrapper of the document", () => {
+    const p = project();
+    texts(p);
+    const walked = ["f1", "f2"].map((id) => vi.spyOn(p.fileText(id) as { toString(): string }, "toString"));
+    p.transactFile("f1", (t) => t.insert(5, "!"), human);
+    expect(texts(p)).toEqual(["alpha!", "beta"]);
+    expect(texts(new CollabProject(p.doc))).toEqual(["alpha!", "beta"]);
+    expect(walked.map((spy) => spy.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it("never returns old text inside a transaction or an observer", () => {
+    const p = project();
+    texts(p);
+    const seen: string[] = [];
+    // Registered on the text itself, so it runs before every deep observer.
+    p.fileText("f1")!.observe(() => {
+      seen.push(texts(p)[0]!);
+      // A change made while the first one is still being announced.
+      if (seen.length === 1) {
+        p.transactFile("f1", (t) => {
+          t.insert(0, "<");
+          seen.push(texts(p)[0]!);
+        }, human);
+        seen.push(texts(p)[0]!);
+      }
+    });
+    p.doc.on("update", () => seen.push(texts(p)[0]!));
+    p.doc.transact(() => {
+      p.fileText("f1")!.insert(0, "1");
+      expect(texts(p)[0]).toBe("1alpha");
+      // A wrapper first made in the middle of a transaction.
+      expect(texts(new CollabProject(p.doc))[0]).toBe("1alpha");
+      p.fileText("f1")!.insert(0, "2");
+      expect(texts(p)[0]).toBe("21alpha");
+    });
+    expect(seen).toEqual(["21alpha", ...Array.from({ length: 5 }, () => "<21alpha")]);
+    expect(texts(p)[0]).toBe("<21alpha");
+  });
+
+  it("follows a document first wrapped in the middle of a transaction", () => {
+    const { doc } = project();
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    copy.transact(() => {
+      const p = new CollabProject(copy);
+      expect(texts(p)[0]).toBe("alpha");
+      p.fileText("f1")!.insert(0, "x");
+      expect(texts(p)[0]).toBe("xalpha");
+    });
+    expect(texts(new CollabProject(copy))[0]).toBe("xalpha");
+  });
+
+  it("matches the shared text after local, remote, undone and deleting edits", () => {
+    const a = project();
+    const b = new CollabProject(new Y.Doc(), { newId: ids("g") });
+    sync(a, b);
+    const undo = new Y.UndoManager(a.fileText("f1")!, {
+      trackedOrigins: new Set(["human:u1"]),
+      captureTimeout: 0,
+    });
+    const check = () => {
+      for (const p of [a, b])
+        expect(texts(p)).toEqual(["f1", "f2"].map((id) => p.fileText(id)!.toString()));
+    };
+    for (let i = 0; i < 200; i++) {
+      const p = i % 3 === 0 ? b : a;
+      const id = i % 2 === 0 ? "f1" : "f2";
+      p.transactFile(id, (t) => {
+        if (i % 5 === 4 && t.length > 3) t.delete(i % (t.length - 2), 2);
+        else t.insert(i % (t.length + 1), String(i));
+      }, human);
+      check();
+      if (i % 7 === 0) sync(a, b);
+      if (i % 11 === 0) undo.undo();
+      if (i % 13 === 0) undo.redo();
+      check();
+    }
+  });
+
+  it("still reads a destroyed document that is changed afterwards", () => {
+    const p = project();
+    texts(p);
+    p.destroy();
+    p.fileText("f1")!.insert(0, "x");
+    expect(texts(p)[0]).toBe("xalpha");
+  });
+});
