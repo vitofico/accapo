@@ -1111,6 +1111,52 @@ describe("buildBrowserCompiler (F9/F5)", () => {
     expect(out.diagnostics[0]!.message).not.toContain("\n");
     expect(out.diagnostics[0]!.message).not.toContain("\t");
   });
+
+  it("keeps the span and bounded, escaped hints", async () => {
+    const span = { offset: 6, endOffset: 9, start: { line: 2, column: 1 }, end: { line: 2, column: 4 } };
+    const rpc = async (): Promise<ControlRpcOutcome> => ({
+      ok: true,
+      result: {
+        ok: false,
+        pageCount: null,
+        diagnostics: [{
+          severity: "error",
+          message: "boom",
+          span: { ...span, text: "peer text" },
+          hints: ["try\nthis", "x".repeat(600), "c", "d", "e"],
+        }],
+      },
+    });
+    expect(await buildBrowserCompiler({ rpc, projectId: "proj-1" })()).toStrictEqual({
+      ok: false,
+      pageCount: null,
+      diagnostics: [{
+        severity: "error",
+        message: "boom",
+        span,
+        hints: ["try\\nthis", "x".repeat(512), "c", "d"],
+      }],
+    });
+  });
+
+  it("reads an older browser's answer, and drops a malformed span or hints without losing the diagnostic", async () => {
+    const old = { severity: "error", message: "boom", path: "/main.typ" };
+    const at = { line: 2, column: 1 };
+    const malformed = [
+      { ...old, span: { offset: 1.5, endOffset: 2, start: at, end: at } },
+      { ...old, span: { offset: 1, endOffset: 2, start: { line: "2", column: 1 }, end: at } },
+      { ...old, span: "2:1", hints: [1] },
+    ];
+    const rpc = async (): Promise<ControlRpcOutcome> => ({
+      ok: true,
+      result: { ok: false, pageCount: null, diagnostics: [old, ...malformed] },
+    });
+    expect(await buildBrowserCompiler({ rpc, projectId: "proj-1" })()).toStrictEqual({
+      ok: false,
+      pageCount: null,
+      diagnostics: [old, old, old, old],
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

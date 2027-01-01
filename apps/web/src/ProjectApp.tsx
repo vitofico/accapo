@@ -5754,11 +5754,7 @@ export function ProjectApp({
     return {
       ok: errors.length === 0,
       pageCount,
-      diagnostics: diagnostics.map((d) => ({
-        severity: d.severity,
-        message: d.message,
-        ...(d.path !== undefined ? { path: d.path } : {}),
-      })),
+      diagnostics,
     };
   };
 

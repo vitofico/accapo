@@ -40,7 +40,7 @@
  * control-responder-mount.ts, which the app mounts from main.tsx.
  */
 import { controlPage } from "./control-page.js";
-import { isSafeProjectPath } from "@galley/shared";
+import { isSafeProjectPath, type Diagnostic } from "@galley/shared";
 import type { ControlRequest, ControlResponseInput, FileProposalOp } from "@galley/collab";
 import { fileProposalSizeViolation } from "@galley/collab";
 
@@ -594,6 +594,9 @@ export const COMPILE_MAX_DIAGNOSTICS = 2000;
 export const COMPILE_DIAGNOSTIC_MESSAGE_MAX_CHARS = 4000;
 /** Longest path the kernel accepts in a diagnostic (its `maxMainFileChars`). */
 const COMPILE_DIAGNOSTIC_PATH_MAX_CHARS = 1024;
+/** Most hints one diagnostic carries, and the longest one (its `maxHints`, `maxHintChars`). */
+const COMPILE_DIAGNOSTIC_MAX_HINTS = 4;
+const COMPILE_DIAGNOSTIC_HINT_MAX_CHARS = 512;
 /** UTF-8 bytes of JSON for the whole list, inside the mailbox's `maxResponseBytes`. */
 const COMPILE_DIAGNOSTICS_MAX_BYTES = 200 * 1024;
 
@@ -615,6 +618,14 @@ function boundDiagnostics(
       ...(d.path !== undefined
         ? { path: d.path.slice(0, COMPILE_DIAGNOSTIC_PATH_MAX_CHARS) }
         : {}),
+      ...(d.span !== undefined ? { span: d.span } : {}),
+      ...(d.hints !== undefined
+        ? {
+            hints: d.hints
+              .slice(0, COMPILE_DIAGNOSTIC_MAX_HINTS)
+              .map((hint) => hint.slice(0, COMPILE_DIAGNOSTIC_HINT_MAX_CHARS)),
+          }
+        : {}),
     };
     bytes += encoder.encode(JSON.stringify(entry)).length + 1;
     // The last place is for the note below.
@@ -633,14 +644,14 @@ function boundDiagnostics(
 /**
  * The diagnostics-only compile result (F9): the open project's current
  * `{ok, pageCount, diagnostics}`. `ok` is `errors.length === 0`; `pageCount` is the
- * live preview's page count (null when not yet rendered). Each diagnostic carries
- * the shared {@link Diagnostic} minimal fields the kernel relays.
+ * live preview's page count (null when not yet rendered). Each diagnostic is the
+ * shared {@link Diagnostic}: `answerCompileRequest` bounds it before it is sent.
  */
 export interface CompileDiagnostics {
   scratchDigest?: string;
   ok: boolean;
   pageCount: number | null;
-  diagnostics: { severity: "error" | "warning"; message: string; path?: string }[];
+  diagnostics: Diagnostic[];
 }
 
 /**
@@ -667,7 +678,7 @@ export type CompileSeam = (
  *   - the seam returns null (unknown project) → a generic refusal; `{refused}` →
  *     the (truncated) handler reason; `{ok,pageCount,diagnostics}` → ONLY the
  *     contract picks (no file text rides along), with the diagnostics bounded in
- *     number, message length and total size so a hostile/huge list cannot overflow
+ *     number, message and hint length and total size so a hostile/huge list cannot overflow
  *     the control-RPC record cap. Errors come first, and a last warning says how
  *     many are missing.
  */

@@ -527,6 +527,7 @@ The full trust boundaries are in [`security-model.md`](security-model.md).
 | `relay_unreachable` | The sync relay is not running, or `--sync` names another one. |
 | `project_not_ready` | The room is still syncing, or it is empty: check that the project is shared and `--room` is current. The kernel keeps running, so the next call works once the file syncs. |
 | `the saved pairing at … cannot be used on this machine` | The pairing file is damaged, unreadable or was copied without its key. Pair again with a new code. |
+| `the saved pairing belongs to the relay at …` | The bridge keeps one pairing, and it was made on another address than `--sync` or `--url` names. Start with that address, or pair again to replace it. |
 | HTTP 503 `unavailable` from the hosted connector | The server cannot read its token records right now. The token is still good: retry shortly. |
 | `no responder answered '<op>' within …ms` | Agent Access is not enabled in the tab, or you revoked and the room id changed. |
 | `the responder refused this request` | The browser declined. You rejected the confirmation, or named a project that is not in the library. |

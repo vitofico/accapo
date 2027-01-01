@@ -98,7 +98,9 @@ recording relay plus a later code leak.
 - Stored at `${XDG_STATE_HOME:-$HOME/.local/state}/galley/kernel/pairing.json`,
   env override `GALLEY_MCP_PAIRING_FILE`. Directory mode **0700**, file mode
   **0600**.
-- Content: `{ controlRoom, responseKey(base64url), pairedAt, mac(base64url) }`.
+- Content: `{ controlRoom, responseKey(base64url), syncUrl, pairedAt, mac(base64url) }`.
+  `syncUrl` is the relay the pairing was made on. The MAC covers it, so an edited or
+  removed relay is refused. Files written before it was stored still load.
 - The MAC is a **local integrity check** (copy/tamper detection, NOT
   confidentiality): a separate 32-byte **local integrity key** is generated once
   at the state root (file mode 0600), and the pairing MAC =
@@ -112,7 +114,7 @@ recording relay plus a later code leak.
   (e.g. a future bug, or a same-host attacker who also stole `integrity.key`) cannot
   smuggle a non-capability room or a bad key onto the join path. On load the file +
   dir modes are re-asserted (0600 / 0700) as defense-in-depth.
-- Persists **only** the control pairing (controlRoom + responseKey) — never a
+- Persists **only** the control pairing (controlRoom + responseKey) and its relay — never a
   project shareRoom / grantId as reusable kernel authority.
 
 ### 3. Resolution order (`apps/mcp/src/{config,main}.ts`)
@@ -130,7 +132,7 @@ authority in order:
    after success. A failed handshake preserves the stored pairing and stops startup.
    Any legacy room/key present alongside the code are ignored with a warning.
 2. else **legacy args** — ephemeral override, never persisted.
-3. else a **MAC-verified durable pairing**.
+3. else a **MAC-verified durable pairing**, when `--sync` names the relay it was made on.
 4. else an honest error.
 
 Rationale: the legacy path bakes a long-lived secret into argv/shell-history (the

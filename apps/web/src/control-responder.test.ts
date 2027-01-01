@@ -763,6 +763,23 @@ describe("answerCompileRequest (F9) — the pure core", () => {
     }
   });
 
+  it("keeps the span and a bounded set of hints, and sends neither when the compiler gave none", async () => {
+    const span = { offset: 6, endOffset: 9, start: { line: 2, column: 1 }, end: { line: 2, column: 4 } };
+    const plain = { severity: "warning" as const, message: "w" };
+    const listed = await compiled({
+      ok: false,
+      pageCount: null,
+      diagnostics: [
+        { severity: "error", message: "boom", span, hints: ["x".repeat(600), "b", "c", "d", "e"] },
+        plain,
+      ],
+    });
+    expect(listed).toStrictEqual([
+      { severity: "error", message: "boom", span, hints: ["x".repeat(512), "b", "c", "d"] },
+      plain,
+    ]);
+  });
+
   type Listed = { severity: string; message: string; path?: string }[];
   const compiled = async (diagnostics: Awaited<ReturnType<CompileSeam>>) => {
     const res = await answerCompileRequest(req("compile", { projectId: "p" }), async () => diagnostics);
