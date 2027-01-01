@@ -166,6 +166,41 @@ describe("MAC integrity — fail closed", () => {
   });
 });
 
+describe("the stored relay", () => {
+  const paired = { ...PAIRING, syncUrl: "wss://one.example/sync" };
+  const rewrite = (change: (blob: Record<string, unknown>) => void): void => {
+    const blob = JSON.parse(readFileSync(file(), "utf8")) as Record<string, unknown>;
+    change(blob);
+    writeFileSync(file(), JSON.stringify(blob));
+  };
+
+  it("is saved and loaded with the pairing", async () => {
+    await savePairing(paired, env());
+    expect(await loadPairing(env())).toEqual({ pairing: paired });
+  });
+
+  it.each([
+    ["edited", (blob: Record<string, unknown>) => { blob["syncUrl"] = "wss://two.example/sync"; }],
+    ["removed", (blob: Record<string, unknown>) => { delete blob["syncUrl"]; }],
+    ["not text", (blob: Record<string, unknown>) => { blob["syncUrl"] = null; }],
+  ])("cannot be %s without failing the MAC", async (_, change) => {
+    await savePairing(paired, env());
+    rewrite(change);
+    expect(await loadPairing(env())).toEqual(INVALID);
+  });
+
+  it("loads a file written before the relay was stored, and refuses one added to it", async () => {
+    // Written by the release before the relay was stored, with this integrity key.
+    writeFileSync(join(dir, "integrity.key"), Buffer.alloc(32, 1).toString("base64url"));
+    writeFileSync(file(), JSON.stringify({
+      ...PAIRING, pairedAt: 1_700_000_000_000, mac: "xvPoPJQ4FDyEVPBrBFd1_ZJZLqUT9q-R953-3_dyWEs",
+    }));
+    expect(await loadPairing(env())).toEqual({ pairing: PAIRING });
+    rewrite((blob) => { blob["syncUrl"] = paired.syncUrl; });
+    expect(await loadPairing(env())).toEqual(INVALID);
+  });
+});
+
 describe("shape validation (#4) — fail-closed on save AND load", () => {
   it("savePairing REFUSES a non-capability controlRoom", async () => {
     await expect(savePairing({ ...PAIRING, controlRoom: "not-a-cap" }, env())).rejects.toThrow(

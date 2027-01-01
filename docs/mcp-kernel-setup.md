@@ -265,10 +265,10 @@ kernel pairs (or 10 minutes pass) it is inert. The browser stores the pairing un
 the responder. Reopening Accapo resumes access.
 
 **Durable pairing.** After a successful handshake the kernel stores the obtained
-room + key under `${XDG_STATE_HOME:-$HOME/.local/state}/galley/kernel/pairing.json`
+room, key and relay under `${XDG_STATE_HOME:-$HOME/.local/state}/galley/kernel/pairing.json`
 (dir 0700, file 0600, integrity-MAC'd with a local-only key so a copied file fails
 on another machine). **Later kernel runs need no re-paste.** Run `galley-mcp
---sync <url>` and omit the code from flags and the environment. After Revoke and
+--sync <url>` with the address you paired on and omit the code from flags and the environment. After Revoke and
 re-enable, launch with the new pairing code. A successful handshake replaces the
 previous pairing.
 

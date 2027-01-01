@@ -41,18 +41,22 @@ async function deadPort(): Promise<number> {
 }
 
 describe("galley-mcp bin", () => {
-  it("resumes an authenticated durable pairing using only --sync", async () => {
+  it.each([
+    // A file written before the relay was stored resumes on whatever --sync names.
+    ["an older file", undefined, "wss://relay.invalid"],
+    ["another spelling of its relay", "wss://relay.invalid:443/", "wss://RELAY.invalid"],
+  ])("resumes an authenticated durable pairing using only --sync (%s)", async (_, syncUrl, sync) => {
     const dir = await mkdtemp(join(tmpdir(), "galley-resume-"));
     const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
     await savePairing({
       controlRoom: "share-0123456789abcdef0123456789abcdef",
       responseKey: Buffer.alloc(32, 7).toString("base64url"),
+      ...(syncUrl !== undefined ? { syncUrl } : {}),
     }, env);
-    const port = await deadPort();
     const client = new Client({ name: "galley-resume-test", version: "0.0.0" });
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [BIN, "--sync", `ws://127.0.0.1:${port}`],
+      args: [BIN, "--sync", sync],
       env,
       stderr: "ignore",
     });
@@ -157,6 +161,7 @@ describe("galley-mcp bin", () => {
       const stored = (await loadPairing(env)).pairing;
       expect(stored?.controlRoom).toBe(replacement.controlRoom);
       expect(stored?.responseKey === replacement.responseKey).toBe(true);
+      expect(stored?.syncUrl).toBe(syncUrl);
       expect((await client.listTools()).tools.some((tool) => tool.name === "list_projects")).toBe(true);
       await expect.poll(() => stderr).toContain(`control room configured: ${roomFingerprint(replacement.controlRoom)}`);
     } finally {
@@ -210,6 +215,46 @@ describe("galley-mcp bin", () => {
       for (const secret of Object.values(saved)) expect(stderr).not.toContain(secret);
     } finally {
       child.kill();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("refuses to take a saved pairing to another relay, and never contacts it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "galley-other-relay-"));
+    const env = { GALLEY_MCP_PAIRING_FILE: join(dir, "pairing.json") };
+    const saved = {
+      controlRoom: "share-0123456789abcdef0123456789abcdef",
+      responseKey: Buffer.alloc(32, 7).toString("base64url"),
+    };
+    let contacts = 0;
+    const other = createServer((socket) => { contacts++; socket.destroy(); });
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const { port } = other.address() as { port: number };
+    const start = async (pairedOn: string, sync: string) => {
+      await savePairing({ ...saved, syncUrl: pairedOn }, env);
+      const child = spawn(process.execPath, [BIN, "--sync", sync], {
+        env: { ...process.env, ...env },
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+      try {
+        expect(await new Promise((resolve) => child.once("close", resolve))).toBe(1);
+      } finally {
+        child.kill();
+      }
+      for (const secret of [...Object.values(saved), "user", "hidden"]) expect(stderr).not.toContain(secret);
+      return stderr;
+    };
+    try {
+      const moved = await start("wss://user:hidden@one.example/hidden", `ws://127.0.0.1:${port}/hidden`);
+      expect(moved).toContain(`belongs to the relay at one.example, but this start uses 127.0.0.1:${port}`);
+      expect(moved).toContain("start with the first address, or pair again");
+      expect(await start(`ws://127.0.0.1:${port}/one`, `ws://127.0.0.1:${port}/two`))
+        .toContain("another scheme or path on that host");
+      expect(contacts).toBe(0);
+    } finally {
+      other.close();
       await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);

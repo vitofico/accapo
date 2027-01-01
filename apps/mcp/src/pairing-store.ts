@@ -18,7 +18,8 @@
  *   and the kernel asks to pair again. This is v1: 0600 + MAC. AES-at-rest, an OS
  *   keychain, and per-secret encryption are deliberately CUT from v1 (ADR-0026):
  *   the file perms are the confidentiality boundary, the MAC is the tamper/copy
- *   boundary.
+ *   boundary. The relay is part of the MAC input whenever it is stored, so editing
+ *   or removing it fails the MAC. Files written before it existed still load.
  *
  * FAIL CLOSED: every read path returns a null pairing on absent / unreadable /
  * malformed / wrong-shape / MAC-mismatch — never a throw, never a half-trusted
@@ -67,6 +68,8 @@ export interface DurablePairing {
   controlRoom: string;
   /** base64url of the 32-byte response-auth key. */
   responseKey: string;
+  /** The relay the pairing was made on. Absent in files written before it was stored. */
+  syncUrl?: string;
 }
 
 /** The on-disk blob: the pairing + when it was paired + the integrity MAC. */
@@ -159,11 +162,19 @@ function deriveMacKey(localKey: Buffer): Buffer {
 /**
  * The exact bytes the MAC covers: a fixed positional array of strings (no key-order
  * ambiguity, injective). `pairedAt` is a decimal string so it can't collide with a
- * field's text. The `mac` field is NEVER part of its own input.
+ * field's text. The `mac` field is NEVER part of its own input. The relay is a
+ * fifth item only when stored: an older file keeps the four it was signed with, and
+ * a file whose relay was removed no longer matches the five it was signed with.
  */
 function pairingMacBytes(p: StoredPairing): Buffer {
   return Buffer.from(
-    JSON.stringify(["galley.pairing.v1", p.controlRoom, p.responseKey, String(p.pairedAt)]),
+    JSON.stringify([
+      "galley.pairing.v1",
+      p.controlRoom,
+      p.responseKey,
+      String(p.pairedAt),
+      ...(p.syncUrl !== undefined ? [p.syncUrl] : []),
+    ]),
     "utf8",
   );
 }
@@ -193,6 +204,7 @@ export async function savePairing(pairing: DurablePairing, env: Env = process.en
   const stored: StoredPairing = {
     controlRoom: pairing.controlRoom,
     responseKey: pairing.responseKey,
+    ...(pairing.syncUrl !== undefined ? { syncUrl: pairing.syncUrl } : {}),
     pairedAt: Date.now(),
     mac: "",
   };
@@ -236,6 +248,7 @@ export async function loadPairing(env: Env = process.env): Promise<LoadedPairing
   if (
     typeof v["controlRoom"] !== "string" ||
     typeof v["responseKey"] !== "string" ||
+    (v["syncUrl"] !== undefined && typeof v["syncUrl"] !== "string") ||
     typeof v["pairedAt"] !== "number" ||
     typeof v["mac"] !== "string" ||
     v["mac"] === ""
@@ -245,6 +258,7 @@ export async function loadPairing(env: Env = process.env): Promise<LoadedPairing
   const stored: StoredPairing = {
     controlRoom: v["controlRoom"],
     responseKey: v["responseKey"],
+    ...(v["syncUrl"] !== undefined ? { syncUrl: v["syncUrl"] } : {}),
     pairedAt: v["pairedAt"],
     mac: v["mac"],
   };
@@ -261,6 +275,7 @@ export async function loadPairing(env: Env = process.env): Promise<LoadedPairing
   const pairing: DurablePairing = {
     controlRoom: stored.controlRoom,
     responseKey: stored.responseKey,
+    ...(stored.syncUrl !== undefined ? { syncUrl: stored.syncUrl } : {}),
   };
   // #4: even a MAC-VERIFIED blob must pass the shape gate before it reaches the join
   // path (defense-in-depth: a future bug, or a same-host attacker who also has the

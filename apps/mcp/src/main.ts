@@ -13,6 +13,23 @@ import { createLocalServer } from "./local-server.js";
 /** How long the last update to the relay may take when the bridge exits. */
 const EXIT_FLUSH_MS = 500;
 
+/** One spelling per relay: the URL parser settles case and default port, then trailing slashes go. */
+const relayIdentity = (syncUrl: string): string => new URL(syncUrl).href.replace(/\/+$/, "");
+
+/**
+ * Refuse to take a saved pairing to another relay: its room would not answer there,
+ * and the room id is a capability that relay must not see. Names the hosts only.
+ */
+function assertPairedRelay(pairedUrl: string, syncUrl: string): void {
+  if (relayIdentity(pairedUrl) === relayIdentity(syncUrl)) return;
+  const [paired, requested] = [new URL(pairedUrl).host, new URL(syncUrl).host];
+  throw new Error(
+    `the saved pairing belongs to the relay at ${paired}, but this start uses ` +
+      (paired === requested ? "another scheme or path on that host" : requested) +
+      ": start with the first address, or pair again from Settings → Agent Access",
+  );
+}
+
 /** A supplied pairing code starts a new handshake. A launch with only a relay resumes the saved pairing. */
 async function resolveControlAuthority(
   config: ControlKernelConfig,
@@ -30,6 +47,7 @@ async function resolveControlAuthority(
     if (durable !== null) {
       const responseKey = base64UrlToBytes(durable.responseKey);
       if (responseKey !== null && responseKey.length === 32) {
+        if (durable.syncUrl !== undefined) assertPairedRelay(durable.syncUrl, config.syncUrl);
         console.error(
           "galley mcp kernel: resumed a durable pairing (no re-paste needed). " +
             `Control room ${roomFingerprint(durable.controlRoom)}`,
@@ -53,11 +71,15 @@ async function resolveControlAuthority(
   }
   console.error("galley mcp kernel: running the pairing handshake with the supplied code");
   const result = await runPairingHandshake(config.pairingCode, { syncUrl: config.syncUrl });
-  // Persist ONLY the control pairing (room + key) — best-effort; a write failure
+  // Persist ONLY the control pairing (room + key) and its relay — best-effort; a write failure
   // is logged but the in-memory pairing still serves THIS run.
   try {
     await savePairing(
-      { controlRoom: result.controlRoom, responseKey: bytesToBase64Url(result.responseKey) },
+      {
+        controlRoom: result.controlRoom,
+        responseKey: bytesToBase64Url(result.responseKey),
+        syncUrl: config.syncUrl,
+      },
       process.env,
     );
     console.error(
