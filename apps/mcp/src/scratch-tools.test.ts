@@ -392,6 +392,30 @@ it("matches browser and kernel fingerprints through the compile RPC", async () =
   expect(project.snapshot().files).toHaveLength(1);
 });
 
+it("returns the browser's line numbers and hints from preview_changes", async () => {
+  const [scratchHelper, responderHelper] = ["../../web/src/paired-scratch.js", "../../web/src/control-responder.js"];
+  const { checkPairedScratch } = await import(scratchHelper);
+  const { answerCompileRequest } = await import(responderHelper);
+  const diagnostic = {
+    severity: "error",
+    message: "unknown variable: foo",
+    path,
+    span: { offset: 1, endOffset: 4, start: { line: 1, column: 2 }, end: { line: 1, column: 5 } },
+    hints: ["define foo first"],
+  };
+  const check = async () => ({ ...pass, ok: false, pageCount: null, diagnostics: [diagnostic] });
+  const compileBrowser = buildBrowserCompiler({
+    projectId: "p",
+    rpc: (op, params) =>
+      answerCompileRequest({ id: "request", op, createdAt: 0, params }, (_: string, scratch: unknown) =>
+        checkPairedScratch(project, scratch, async () => undefined, async () => ({ check, dispose() {} }))),
+  });
+  const { call, project } = await setup({ compileBrowser });
+  expect(await call({ ops: [edit("#foo")] })).toMatchObject({
+    source: "browser", ok: false, diagnostics: [diagnostic],
+  });
+});
+
 it.each([false, true])(
   "refuses missing assets before invoking a compiler (hosted %s)",
   async (hosted) => {

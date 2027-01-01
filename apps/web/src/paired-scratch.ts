@@ -122,9 +122,9 @@ export async function checkPairedScratch(
       const result = await worker.check({ ...built.input, ...(binaryFiles.length ? { binaryFiles } : {}) });
       if (revision !== project.revision()) return { refused: "Project changed during scratch check." };
       // Send one more than the kernel's 32 displayed items so it can signal
-      // truncation. Even fully JSON-escaped rows fit the 256 KiB control cap.
+      // truncation. answerCompileRequest bounds the hints and the total size.
       const diagnostics = result.diagnostics.slice(0, 33).map(d => ({
-        severity: d.severity,
+        ...d,
         message: clip(d.message, 768),
         ...(d.path !== undefined ? { path: clip(d.path, 512) } : {}),
       }));

@@ -90,6 +90,9 @@ export const CONTROL_TOOL_LIMITS = {
    * slices to its own COMPILE_MAX_DIAGNOSTICS first; this is the kernel-side wall.
    */
   maxDiagnostics: 2000,
+  /** Max hints one browser diagnostic carries, and characters of each. */
+  maxHints: 4,
+  maxHintChars: 512,
   /** Max characters of an open_project room id (mintShareRoom yields ~42). */
   maxRoomChars: 128,
   /** Max characters of an open_project syncUrl. */
@@ -600,6 +603,11 @@ export function buildBinaryReleaser(deps: {
   };
 }
 
+const sourcePositionSchema = z.object({
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
+});
+
 /**
  * The validated browser-routed `compile` result (F9). The browser answers
  * `{ok, pageCount, diagnostics}` — the diagnostics it already computed for its
@@ -607,6 +615,8 @@ export function buildBinaryReleaser(deps: {
  * project (or a hostile peer seeding the room) cannot overflow the control-RPC
  * record cap or flood a downstream model; drop any extra fields the responder
  * sends (`.passthrough()` tolerates them but we re-emit only the validated picks).
+ * `span` and `hints` are extras: an older browser omits them, and a malformed one
+ * is dropped rather than costing the agent the diagnostic it belongs to.
  */
 const compileBrowserResultSchema = z
   .object({
@@ -620,6 +630,16 @@ const compileBrowserResultSchema = z
             severity: z.enum(["error", "warning"]),
             message: z.string().max(CONTROL_TOOL_LIMITS.maxToolTextChars),
             path: z.string().max(CONTROL_TOOL_LIMITS.maxMainFileChars).optional(),
+            span: z
+              .object({
+                offset: z.number().int().nonnegative(),
+                endOffset: z.number().int().nonnegative(),
+                start: sourcePositionSchema,
+                end: sourcePositionSchema,
+              })
+              .optional()
+              .catch(undefined),
+            hints: z.array(z.string()).optional().catch(undefined),
           })
           .passthrough(),
       ),
@@ -638,7 +658,7 @@ const compileBrowserResultSchema = z
  *   - a result that does not parse → `{error: "the browser returned an invalid
  *     compile result"}` (never the raw payload);
  *   - on success re-emit ONLY the validated picks, escaping control chars on the
- *     author-controlled message/path (same policy as list_files/list_versions).
+ *     author-controlled message/path/hints (same policy as list_files/list_versions).
  * The kernel's `compile` handler maps `{error}` → an isError result and a parsed
  * `{ok,pageCount,diagnostics}` → its `source:"browser"` payload.
  */
@@ -683,6 +703,14 @@ export function buildBrowserCompiler(deps: {
         severity: d.severity,
         message: escapeControlChars(d.message),
         ...(d.path !== undefined ? { path: escapeControlChars(d.path) } : {}),
+        ...(d.span !== undefined ? { span: d.span } : {}),
+        ...(d.hints !== undefined
+          ? {
+              hints: d.hints
+                .slice(0, CONTROL_TOOL_LIMITS.maxHints)
+                .map((hint) => escapeControlChars(hint.slice(0, CONTROL_TOOL_LIMITS.maxHintChars))),
+            }
+          : {}),
       })),
     };
   };
